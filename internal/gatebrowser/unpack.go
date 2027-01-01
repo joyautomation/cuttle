@@ -18,7 +18,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // browserFile is the browser's own program, the one file of the zip that is run.
@@ -132,7 +132,7 @@ func judge(entries []*zip.File, top string, lim Limits) (map[string]*zip.File, e
 			return nil, fmt.Errorf("%q is not a plain path in the folder %s", f.Name, top)
 		}
 		if name == sandbox.BrowserLauncher || name == listFile {
-			return nil, fmt.Errorf("it holds a file %s, which Cuttle writes itself", name)
+			return nil, fmt.Errorf("it holds a file %s, which Reef writes itself", name)
 		}
 		if files[name] != nil {
 			return nil, fmt.Errorf("it holds %q twice", name)
@@ -174,7 +174,7 @@ func checkFiles(dir, zipSum string) error {
 	}
 	lines := bufio.NewScanner(bytes.NewReader(b))
 	if !lines.Scan() || lines.Text() != "zip "+zipSum {
-		return fmt.Errorf("%s is from another download than this Cuttle's", dir)
+		return fmt.Errorf("%s is from another download than this Reef's", dir)
 	}
 	want := map[string]string{}
 	for lines.Scan() {

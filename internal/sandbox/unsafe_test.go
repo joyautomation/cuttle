@@ -31,7 +31,7 @@ func TestUnsafeRefusesWithoutEnv(t *testing.T) {
 
 func TestUnsafeEnvAndBinds(t *testing.T) {
 	t.Setenv(UnsafeEnv, "1")
-	t.Setenv("CUTTLE_SECRET_TEST", "leak")
+	t.Setenv("REEF_SECRET_TEST", "leak")
 	tree, ctxDir := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(ctxDir, "context.md"), []byte("ctx"), 0o600)
 	var out bytes.Buffer
@@ -39,9 +39,9 @@ func TestUnsafeEnvAndBinds(t *testing.T) {
 	h, err := u.Start(context.Background(), Spec{
 		Profile:   Agent,
 		Argv:      []string{"/bin/sh", "-c", `env | sort; pwd; cat "$CTX/context.md"; echo hi > made`},
-		Env:       map[string]string{"CTX": "/cuttle", "ROUND": "2"},
+		Env:       map[string]string{"CTX": "/reef", "ROUND": "2"},
 		ReadWrite: []Bind{{Src: tree, Dst: "/work"}},
-		ReadOnly:  []Bind{{Src: ctxDir, Dst: "/cuttle"}},
+		ReadOnly:  []Bind{{Src: ctxDir, Dst: "/reef"}},
 		Dir:       "/work",
 		Stdout:    &out,
 		Stderr:    &out,
@@ -53,7 +53,7 @@ func TestUnsafeEnvAndBinds(t *testing.T) {
 		t.Fatalf("exit %d %v: %s", code, err, out.String())
 	}
 	s := out.String()
-	if strings.Contains(s, "CUTTLE_SECRET_TEST") || strings.Contains(s, "HOME=") {
+	if strings.Contains(s, "REEF_SECRET_TEST") || strings.Contains(s, "HOME=") {
 		t.Errorf("environment inherited:\n%s", s)
 	}
 	if !strings.Contains(s, "ROUND=2") || !strings.Contains(s, "\n"+tree+"\n") || !strings.Contains(s, "ctx") {

@@ -63,8 +63,8 @@ test("Show logic: Monaco's stylesheet loads on a unit page (the front marks it s
 });
 
 // LD, FBD and SFC: the model of the commit the unit runs, drawn in the real viewer, with the source
-// text always below it. The viewer files need dist/diagram (CI builds it and sets CUTTLE_REQUIRE_VIEWER).
-const required = !!process.env.CUTTLE_REQUIRE_VIEWER;
+// text always below it. The viewer files need dist/diagram (CI builds it and sets REEF_REQUIRE_VIEWER).
+const required = !!process.env.REEF_REQUIRE_VIEWER;
 let pristine: Record<string, unknown>;
 const reset = () => {
 	pristine ??= structuredClone(fake.state.logic);
@@ -75,7 +75,7 @@ const reset = () => {
 	fake.state.logicFail = false; fake.state.logicDelay = 0; fake.state.logicCalls = 0;
 };
 test.beforeEach(async ({ page }) => {
-	const r = await page.request.get(fake.front + '/_cuttle/diagram/host.html');
+	const r = await page.request.get(fake.front + '/_reef/diagram/host.html');
 	if (required) expect(r.status(), 'the viewer must be served (npm run build && npm run build:diagram)').toBe(200);
 	else test.skip(r.status() !== 200, 'the viewer is not built');
 	reset();
@@ -233,8 +233,8 @@ for (const [task, title, lang] of [['ladder', 'Seal', 'LD'], ['blocks', 'Blocks'
 }
 
 // A message from any window but the card that framed the viewer is dropped before the viewer sees it.
-test('a cuttleReadOnly from another window does not change the viewer (it only listens to its own card)', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-diagram');
+test('a reefReadOnly from another window does not change the viewer (it only listens to its own card)', async ({ page }) => {
+	await page.goto(fake.front + '/_reef/#/requests/r-diagram');
 	await expect(page.locator('article.card')).toBeVisible();
 	await page.locator('details.file > summary').evaluateAll((els) => els.forEach((e) => ((e.parentElement as HTMLDetailsElement).open = true))); // the file panels start folded
 	// The card draws its diagrams by itself once its panel is open; nothing to tap.
@@ -245,7 +245,7 @@ test('a cuttleReadOnly from another window does not change the viewer (it only l
 	await page.evaluate(() => {
 		const sib = document.createElement('iframe');
 		document.body.appendChild(sib);
-		(sib.contentWindow as Window & { eval(s: string): void }).eval("for (let i = 0; i < window.parent.frames.length; i++) window.parent.frames[i].postMessage({ type: 'cuttleReadOnly' }, '*')"); // every frame: the card draws more than one
+		(sib.contentWindow as Window & { eval(s: string): void }).eval("for (let i = 0; i < window.parent.frames.length; i++) window.parent.frames[i].postMessage({ type: 'reefReadOnly' }, '*')"); // every frame: the card draws more than one
 	});
 	await page.waitForTimeout(500);
 	expect(await fr.locator('.legend:visible').count()).toBe(before);

@@ -11,10 +11,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 // Units reads a running unit's controller: unitread.Reader.

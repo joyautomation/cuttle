@@ -40,21 +40,21 @@
       "gate": [
         {
           "unit": "",
-          "step": "cuttle-check",
+          "step": "reef-check",
           "ok": false,
           "req_ids": [],
           "diagnostics": [
             {
               "severity": "error",
-              "id": "cuttle/plan",
-              "file": "CUTTLE-PLAN.md",
-              "message": "CUTTLE-PLAN.md has no numbered item. Write the whole plan again."
+              "id": "reef/plan",
+              "file": "REEF-PLAN.md",
+              "message": "REEF-PLAN.md has no numbered item. Write the whole plan again."
             }
           ],
           "finished": true
         }
       ],
-      "plan_refused": "CUTTLE-PLAN.md has no numbered item. Write the whole plan again."
+      "plan_refused": "REEF-PLAN.md has no numbered item. Write the whole plan again."
     },
     {
       "n": 2,

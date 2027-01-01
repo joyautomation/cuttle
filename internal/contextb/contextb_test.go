@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/unitread"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/unitread"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 func write(t *testing.T, root, rel, body string) {
@@ -209,7 +209,7 @@ func TestContextOfAUnitOnAnotherInstance(t *testing.T) {
 	write(t, root, "system.yaml", "version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}, {unit: well, on: b}]\nroles: [{role: builder, on: a}]\n")
 	s := build(t, root, store.Request{ID: "r-20261212-0004", Where: store.Where{Unit: "well"}})
 	for _, want := range []string{"instance `a` is assigned: `lift`", "instance `b` is assigned: `well`",
-		"This Cuttle is on `a`", "don't call it applied", "Not read: the unit is assigned to instance `b`."} {
+		"This Reef is on `a`", "don't call it applied", "Not read: the unit is assigned to instance `b`."} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}

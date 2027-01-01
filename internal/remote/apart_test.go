@@ -128,7 +128,7 @@ func files(t *testing.T, dir string) (all []string) {
 	return all
 }
 
-// The system repo holds what Cuttle put there, whatever server a push goes to.
+// The system repo holds what Reef put there, whatever server a push goes to.
 func TestAPushBringsNothingIntoTheSystemRepo(t *testing.T) {
 	t.Parallel()
 	url, asked := oldServer(t)

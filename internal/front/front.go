@@ -1,6 +1,6 @@
-// Package front is the HTTP layer of the cuttle front (:8080): routing,
-// sessions, CORS, multipart, attachments and SSE for /_cuttle/.
-// Every /_cuttle/api route calls authz.Check first; the unit of a new
+// Package front is the HTTP layer of the reef front (:8080): routing,
+// sessions, CORS, multipart, attachments and SSE for /_reef/.
+// Every /_reef/api route calls authz.Check first; the unit of a new
 // request comes from the Grant, never from the browser.
 package front
 
@@ -29,16 +29,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/session"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/session"
 )
 
-// Front serves /_cuttle/. Zero values are not usable: set Service, Token,
+// Front serves /_reef/. Zero values are not usable: set Service, Token,
 // User, Origins and Instance.
 type Front struct {
 	Service api.Service
-	// Token is CUTTLE_TOKEN: what /_cuttle/login accepts.
+	// Token is REEF_TOKEN: what /_reef/login accepts.
 	Token string
 	// Name is the instance's: its session cookie is named after it.
 	Name string
@@ -50,7 +50,7 @@ type Front struct {
 	Instance func(ctx context.Context) api.InstanceStatus
 	// Here is "Go back" and its end on an instance that follows a builder. Nil on a builder: both are refused.
 	Here Here
-	// Assets serves /_cuttle/overlay.js and the rest of the overlay (nil: 404).
+	// Assets serves /_reef/overlay.js and the rest of the overlay (nil: 404).
 	Assets http.Handler
 	// Heartbeat is the SSE comment interval, default 15s.
 	Heartbeat time.Duration
@@ -60,13 +60,13 @@ type Front struct {
 	// Secure marks the session cookie Secure even when the request did not
 	// arrive over TLS (an https front in front of this listener).
 	Secure bool
-	// Runner serves the runner API under /_cuttle/runner/v1/ (Runner's
+	// Runner serves the runner API under /_reef/runner/v1/ (Runner's
 	// Handler). Nil: those routes are 404.
 	Runner http.Handler
-	// Instances serves the instance API under /_cuttle/instance/v1/ (Instances' Handler), as
+	// Instances serves the instance API under /_reef/instance/v1/ (Instances' Handler), as
 	// Runner is served. Nil: those routes are 404.
 	Instances http.Handler
-	// ServiceAPI serves the service API under /_cuttle/service/v1/
+	// ServiceAPI serves the service API under /_reef/service/v1/
 	// (ServiceAPI's Handler). Nil: those routes are 404.
 	ServiceAPI http.Handler
 	// Agent serves the MCP server at AgentPath (Agent's Handler). Nil: the
@@ -108,17 +108,17 @@ const (
 	maxStreams   = 32
 	loginWindow  = time.Minute
 	maxCreates   = 4
-	// MinTokenLen is the shortest CUTTLE_TOKEN the front accepts.
+	// MinTokenLen is the shortest REEF_TOKEN the front accepts.
 	MinTokenLen = 16
-	// ReqHeader marks an API call made by Cuttle's own client code. A
+	// ReqHeader marks an API call made by Reef's own client code. A
 	// cross-origin page can't add it without a CORS preflight.
-	ReqHeader = "X-Cuttle-Req"
+	ReqHeader = "X-Reef-Req"
 )
 
-// CheckToken says whether token is long enough to be CUTTLE_TOKEN.
+// CheckToken says whether token is long enough to be REEF_TOKEN.
 func CheckToken(token string) error {
 	if len(token) < MinTokenLen {
-		return fmt.Errorf("CUTTLE_TOKEN must be at least %d characters", MinTokenLen)
+		return fmt.Errorf("REEF_TOKEN must be at least %d characters", MinTokenLen)
 	}
 	return nil
 }
@@ -131,9 +131,9 @@ func (f *Front) init() {
 	})
 }
 
-// shell is the HTML page for /_cuttle/ and /_cuttle/login: no inline script,
+// shell is the HTML page for /_reef/ and /_reef/login: no inline script,
 // so the overlay is the only code on it.
-const shell = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Cuttle</title><script type="module" src="/_cuttle/overlay.js"></script>
+const shell = `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Reef</title><script type="module" src="/_reef/overlay.js"></script>
 `
 
 // Handler returns the handler for the front's listener.
@@ -144,24 +144,24 @@ func (f *Front) Handler() http.Handler {
 
 func (f *Front) routes() []route {
 	return []route{
-		{"/_cuttle/login", noBearer(f.login)},
-		{"/_cuttle/logout", noBearer(f.logout)},
-		{"GET /_cuttle/files/{rid}/{aid}/{token}", http.HandlerFunc(f.attachment)},
-		{"/_cuttle/api/requests", noBearer(f.requests)},
-		{"/_cuttle/api/requests/{id}", noBearer(f.request)},
-		{"/_cuttle/api/requests/{id}/{op}", noBearer(f.requestOp)},
-		{"/_cuttle/api/instance", noBearer(f.instance)},
-		{"/_cuttle/api/instance/go-back", noBearer(f.hold(Here.GoBack))},
-		{"/_cuttle/api/instance/let-go", noBearer(f.hold(Here.LetGo))},
-		{"/_cuttle/api/logic/diagram", noBearer(f.logicDiagram)},
-		{"/_cuttle/api/stream", noBearer(f.stream)},
-		{"/_cuttle/api/", noBearer(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })},
-		{"/_cuttle/runner/", orNone(f.Runner)},
-		{"/_cuttle/instance/", orNone(f.Instances)},
-		{"/_cuttle/service/", orNone(f.ServiceAPI)},
+		{"/_reef/login", noBearer(f.login)},
+		{"/_reef/logout", noBearer(f.logout)},
+		{"GET /_reef/files/{rid}/{aid}/{token}", http.HandlerFunc(f.attachment)},
+		{"/_reef/api/requests", noBearer(f.requests)},
+		{"/_reef/api/requests/{id}", noBearer(f.request)},
+		{"/_reef/api/requests/{id}/{op}", noBearer(f.requestOp)},
+		{"/_reef/api/instance", noBearer(f.instance)},
+		{"/_reef/api/instance/go-back", noBearer(f.hold(Here.GoBack))},
+		{"/_reef/api/instance/let-go", noBearer(f.hold(Here.LetGo))},
+		{"/_reef/api/logic/diagram", noBearer(f.logicDiagram)},
+		{"/_reef/api/stream", noBearer(f.stream)},
+		{"/_reef/api/", noBearer(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })},
+		{"/_reef/runner/", orNone(f.Runner)},
+		{"/_reef/instance/", orNone(f.Instances)},
+		{"/_reef/service/", orNone(f.ServiceAPI)},
 		{AgentPath, orNone(f.Agent)},
 		{AgentPath + "/", http.HandlerFunc(http.NotFound)},
-		{"/_cuttle/", http.HandlerFunc(f.assets)},
+		{"/_reef/", http.HandlerFunc(f.assets)},
 	}
 }
 
@@ -234,7 +234,7 @@ func (f *Front) hasSession(r *http.Request) bool {
 	return false
 }
 
-// secure sets the headers every /_cuttle/ answer carries.
+// secure sets the headers every /_reef/ answer carries.
 func secure(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -371,7 +371,7 @@ func (f *Front) tellLogin(peer string, now time.Time) string {
 	default:
 		said = fmt.Sprintf("Failed tries in the last minute: %s (%d)", peer, len(f.fails[peer]))
 	}
-	line := fmt.Sprintf("cuttle sign-in: tries refused since the last line like this: %d. %s", f.loginRefused, said)
+	line := fmt.Sprintf("reef sign-in: tries refused since the last line like this: %d. %s", f.loginRefused, said)
 	f.loginRefused, f.loginTold = 0, now
 	return line
 }
@@ -426,7 +426,7 @@ func clientIP(r *http.Request) string {
 }
 
 // check runs authz.Check for an API call. Every API call except the stream
-// (an EventSource can't set headers) must carry X-Cuttle-Req. The CORS
+// (an EventSource can't set headers) must carry X-Reef-Req. The CORS
 // headers go out only once the call is allowed, so a page that isn't
 // entitled to the answer can't read even the refusal.
 func (f *Front) check(w http.ResponseWriter, r *http.Request, a authz.Action) (api.Caller, bool) {
@@ -501,7 +501,7 @@ func (f *Front) preflight(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Access-Control-Allow-Credentials", "true")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
-		w.Header().Set("Access-Control-Allow-Headers", "X-Cuttle-Req, Content-Type, Last-Event-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "X-Reef-Req, Content-Type, Last-Event-ID")
 		w.Header().Set("Access-Control-Max-Age", "600")
 		w.Header().Add("Vary", "Origin")
 	}
@@ -992,7 +992,7 @@ func quoteFilename(s string) string {
 	return b.String()
 }
 
-// assets serves the HTML shell at /_cuttle/ and the overlay files under it.
+// assets serves the HTML shell at /_reef/ and the overlay files under it.
 // Browsers load a module script in CORS mode, so unit and twin pages need a
 // grant to read it (it holds no secret).
 func (f *Front) assets(w http.ResponseWriter, r *http.Request) {
@@ -1000,7 +1000,7 @@ func (f *Front) assets(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.URL.Path == "/_cuttle/" || r.URL.Path == "/_cuttle/index.html" {
+	if r.URL.Path == "/_reef/" || r.URL.Path == "/_reef/index.html" {
 		serveShell(w, r)
 		return
 	}
@@ -1019,14 +1019,14 @@ func (f *Front) assets(w http.ResponseWriter, r *http.Request) {
 	// front itself loaded (no Origin, so no grant) must not be used for a unit page.
 	w.Header().Add("Vary", "Origin")
 	secure(w)
-	if strings.HasPrefix(r.URL.Path, "/_cuttle/diagram/") {
+	if strings.HasPrefix(r.URL.Path, "/_reef/diagram/") {
 		diagramHeaders(w, o)
 	}
 	f.Assets.ServeHTTP(w, r)
 }
 
 // diagramHeaders are the headers of the diagram viewer's page and files
-// (/_cuttle/diagram/, Nautilus's webview-ui built from a pinned commit). The
+// (/_reef/diagram/, Nautilus's webview-ui built from a pinned commit). The
 // card frames the page with sandbox="allow-scripts" and no allow-same-origin,
 // so the page's origin is opaque, and the CSP says the same (a page opened
 // on its own is sandboxed too). Its files are public build output, so they

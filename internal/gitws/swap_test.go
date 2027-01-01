@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // A file swapped for a directory (or back) must not drop a kept entry.

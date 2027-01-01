@@ -36,8 +36,8 @@ files() {
   mkdir -p "$top/case/rel"
   CASE=$top/case
   local f
-  for f in "cuttle_$1_linux_amd64.tar.gz" "cuttle_$1_linux_arm64.tar.gz" "cuttle-mcp_$1_darwin_amd64.tar.gz" \
-    "cuttle-mcp_$1_darwin_arm64.tar.gz" "cuttle-mcp_$1_windows_amd64.zip"; do
+  for f in "reef_$1_linux_amd64.tar.gz" "reef_$1_linux_arm64.tar.gz" "reef-mcp_$1_darwin_amd64.tar.gz" \
+    "reef-mcp_$1_darwin_arm64.tar.gz" "reef-mcp_$1_windows_amd64.zip"; do
     echo "$f" >"$CASE/rel/$f"
   done
   sums
@@ -83,8 +83,8 @@ files v1.2.3; publish STATUS=diverged -- v1.2.3 --check; refused "a check of a t
 files v1.2.3; publish "RELEASES=v1.2.3" -- v1.2.3 --check; refused "a check over a release that exists" "exists already"
 files v1.2.3; publish -- v1.2.3 --force; refused "an option it doesn't know" "what is --force?"
 
-files v1.2.3; echo more >>"$CASE/rel/cuttle_v1.2.3_linux_arm64.tar.gz"; publish -- v1.2.3; refused "a wrong sum" "a sum is wrong"
-files v1.2.3; rm "$CASE/rel/cuttle_v1.2.3_linux_arm64.tar.gz"; sums; publish -- v1.2.3; refused "a missing architecture" "aren't those of a release"
+files v1.2.3; echo more >>"$CASE/rel/reef_v1.2.3_linux_arm64.tar.gz"; publish -- v1.2.3; refused "a wrong sum" "a sum is wrong"
+files v1.2.3; rm "$CASE/rel/reef_v1.2.3_linux_arm64.tar.gz"; sums; publish -- v1.2.3; refused "a missing architecture" "aren't those of a release"
 files v1.2.3; sed -i '/linux_arm64/d' "$CASE/rel/SHA256SUMS"; publish -- v1.2.3; refused "an archive without a sum" "doesn't list each archive"
 files v1.2.3; echo x >"$CASE/rel/extra"; publish -- v1.2.3; refused "a file that isn't a release's" "aren't those of a release"
 files v1.2.3; publish STATUS=diverged -- v1.2.3; refused "a tag not on main" "isn't on main's history"

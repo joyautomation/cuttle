@@ -4,7 +4,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/session"
+	"github.com/joyautomation/reef/internal/session"
 )
 
 func TestSignedIn(t *testing.T) {

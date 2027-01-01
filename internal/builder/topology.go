@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // What a change of system.yaml means for the other instances.
@@ -17,7 +17,7 @@ import (
 func (b *Builder) signs() bool { return b.Remote != nil && b.Remote.Signs() }
 
 // systems are system.yaml at base and at commit. prev is nil when base's is one that this
-// Cuttle refuses: the change may be what repairs it.
+// Reef refuses: the change may be what repairs it.
 func (b *Builder) systems(base, commit string) (prev, next *system.System, err error) {
 	if next, err = b.System(commit); err != nil {
 		return nil, nil, err
@@ -53,7 +53,7 @@ func (b *Builder) cantFollow(ctx context.Context, base, commit string) (string, 
 		return "", nil
 	}
 	m := ms[0]
-	why := fmt.Sprintf("%s goes to %s, and it was on %s, which may be cut off and run it still: Cuttle can't move a unit between instances yet, nor rename an instance that has units. "+
+	why := fmt.Sprintf("%s goes to %s, and it was on %s, which may be cut off and run it still: Reef can't move a unit between instances yet, nor rename an instance that has units. "+
 		"If it was put on %s by mistake, or must move, give it a new name on %s, and take the old one out", m.Unit, m.To, strings.Join(m.From, " and "), m.From[0], m.To)
 	if len(ms) > 1 {
 		why += fmt.Sprintf(" (the same for %d more)", len(ms)-1)
@@ -88,8 +88,8 @@ func (b *Builder) tooNew(ctx context.Context, prev, next *system.System) (string
 	if len(old) == 0 {
 		return "", nil
 	}
-	return fmt.Sprintf("system.yaml goes to version %d, and it isn't known that Cuttle on %s can read that: it would take no change any more. "+
-		"Update Cuttle there and let it report to this builder, or take the instance out of the system first, in a change of its own", next.Version, strings.Join(old, " and ")), nil
+	return fmt.Sprintf("system.yaml goes to version %d, and it isn't known that Reef on %s can read that: it would take no change any more. "+
+		"Update Reef there and let it report to this builder, or take the instance out of the system first, in a change of its own", next.Version, strings.Join(old, " and ")), nil
 }
 
 // topology is what the change from base to commit does to the units of the instances, for

@@ -8,27 +8,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // TestLiveGate runs the real gate in the real bwrap sandbox on a project.
 // LIVE_SRC is a unit directory and LIVE_NAUT a naut; without them it takes
-// examples/lift-station of CUTTLE_TEST_NAUT_SRC and CUTTLE_TEST_NAUT.
+// examples/lift-station of REEF_TEST_NAUT_SRC and REEF_TEST_NAUT.
 func TestLiveGate(t *testing.T) {
 	src, naut := os.Getenv("LIVE_SRC"), os.Getenv("LIVE_NAUT")
-	if at := os.Getenv("CUTTLE_TEST_NAUT_SRC"); src == "" && at != "" {
+	if at := os.Getenv("REEF_TEST_NAUT_SRC"); src == "" && at != "" {
 		src = filepath.Join(at, "examples", "lift-station")
 	}
 	if naut == "" {
-		naut = os.Getenv("CUTTLE_TEST_NAUT")
+		naut = os.Getenv("REEF_TEST_NAUT")
 	}
 	if src == "" || naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT or CUTTLE_TEST_NAUT_SRC is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT or REEF_TEST_NAUT_SRC is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC to run the gate on a real unit")
+		t.Skip("set REEF_TEST_NAUT and REEF_TEST_NAUT_SRC to run the gate on a real unit")
 	}
 	root := t.TempDir()
 	exp := filepath.Join(root, "export")

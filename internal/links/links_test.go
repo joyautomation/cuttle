@@ -81,7 +81,7 @@ func TestSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = `group: cuttle
+	const want = `group: reef
 types:
   - name: Pump
     fields:
@@ -156,7 +156,7 @@ func TestManifestWithoutLinksIsTheUnitsOwn(t *testing.T) {
 			t.Errorf("%s: a unit without links on a box without a broker runs another manifest", u)
 		}
 	}
-	// Not even one that Cuttle can't read.
+	// Not even one that Reef can't read.
 	if got, err := Manifest([]byte("a: [\n"), "scada", false, ""); err != nil || string(got) != "a: [\n" {
 		t.Errorf("%q, %v", got, err)
 	}
@@ -173,7 +173,7 @@ func TestManifest(t *testing.T) {
 		t.Errorf("a reader without a broker: %+v", s)
 	}
 	_, s = made(t, own, true, broker)
-	if s.Sparkplug["broker"] != broker || len(s.Drivers) != 1 || s.Drivers[0]["broker"] != broker || s.Drivers[0]["host-id"] != "cuttle-scada" {
+	if s.Sparkplug["broker"] != broker || len(s.Drivers) != 1 || s.Drivers[0]["broker"] != broker || s.Drivers[0]["host-id"] != "reef-scada" {
 		t.Errorf("a reader: %+v", s)
 	}
 	_, s = made(t, "drivers:\n  - { type: Memory }\n  - { type: runtime, tags: [] }\n  - {}\n", true, broker)
@@ -199,7 +199,7 @@ func TestManifest(t *testing.T) {
 // naut's part of Make: the files that it would leave.
 func fakeNaut(t *testing.T, dir string, leave ...string) func() error {
 	return func() error {
-		if b, err := os.ReadFile(dir + "/" + SitesFile); err != nil || !strings.HasPrefix(string(b), "group: cuttle\n") {
+		if b, err := os.ReadFile(dir + "/" + SitesFile); err != nil || !strings.HasPrefix(string(b), "group: reef\n") {
 			t.Errorf("naut's site list: %q, %v", b, err)
 		}
 		os.MkdirAll(dir+"/tags", 0o755)
@@ -273,7 +273,7 @@ func TestPrepareLeavesTheOldManifest(t *testing.T) {
 	if err := os.WriteFile(p, []byte(own), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stuck := p + ".cuttle-new"
+	stuck := p + ".reef-new"
 	if err := os.MkdirAll(stuck+"/x", 0o755); err != nil { // the new one can't be written there
 		t.Fatal(err)
 	}
@@ -304,8 +304,8 @@ func TestPrepareLeavesTheOldManifest(t *testing.T) {
 	}
 }
 
-const boundGood = `# Made by cuttle links
-group: cuttle
+const boundGood = `# Made by reef links
+group: reef
 types:
   - name: Pump
     fields: [{ name: Run, type: Boolean }, { name: Hz, type: Double }]
@@ -329,10 +329,10 @@ func TestReadBound(t *testing.T) {
 		t.Error("its types")
 	}
 	for name, by := range map[string][2]string{
-		"another group":           {"group: cuttle", "group: plant"},
+		"another group":           {"group: reef", "group: plant"},
 		"no node":                 {boundGood[strings.Index(boundGood, "nodes:"):], "nodes: []\ntags: []\n"},
 		"a node twice":            {"edgenode: well-2", "edgenode: well-1"},
-		"a node that is no unit":  {"edgenode: well-2", "edgenode: cuttle_cut_well-2"},
+		"a node that is no unit":  {"edgenode: well-2", "edgenode: reef_cut_well-2"},
 		"another online tag":      {"onlinetag: B__Online", "onlinetag: B_Up"},
 		"a tag of no node":        {"node: well-2, metric", "node: well-3, metric"},
 		"a type that isn't there": {"type: Pump }", "type: Pumps }"},
@@ -341,7 +341,7 @@ func TestReadBound(t *testing.T) {
 		"an array":                {"metric: Level,", "metric: Level, arraylen: 3,"},
 		"an array in a type":      {"{ name: Run,", "{ name: Run, arraylen: 3,"},
 		"a structure in a type":   {"{ name: Run, type: Boolean", "{ name: Run, type: Pump"},
-		"a key twice":             {"group: cuttle", "group: cuttle\ngroup: cuttle"},
+		"a key twice":             {"group: reef", "group: reef\ngroup: reef"},
 		"no YAML":                 {boundGood, "\t"},
 	} {
 		if bad := strings.Replace(boundGood, by[0], by[1], 1); bad == boundGood {
@@ -393,9 +393,9 @@ func TestASourceIsPutAgain(t *testing.T) {
 		want string
 	}{
 		{nil, "well-1 well-2 well-1 well-2 well-1"},
-		{[]string{"well-1"}, "cuttle_cut_well-1 well-2 cuttle_cut_well-1 well-2 cuttle_cut_well-1"},
-		{[]string{"well-2"}, "well-1 cuttle_cut_well-2 well-1 cuttle_cut_well-2 well-1"},
-		{[]string{"well-1", "well-2"}, "cuttle_cut_well-1 cuttle_cut_well-2 cuttle_cut_well-1 cuttle_cut_well-2 cuttle_cut_well-1"},
+		{[]string{"well-1"}, "reef_cut_well-1 well-2 reef_cut_well-1 well-2 reef_cut_well-1"},
+		{[]string{"well-2"}, "well-1 reef_cut_well-2 well-1 reef_cut_well-2 well-1"},
+		{[]string{"well-1", "well-2"}, "reef_cut_well-1 reef_cut_well-2 reef_cut_well-1 reef_cut_well-2 reef_cut_well-1"},
 		{[]string{"other"}, "well-1 well-2 well-1 well-2 well-1"},
 	} {
 		if err := s.Put(broker, c.cut); err != nil {
@@ -414,7 +414,7 @@ func TestASourceIsPutAgain(t *testing.T) {
 	if err := s.Put("", nil); err != nil || !strings.Contains(has(manifestName), CutOff) {
 		t.Errorf("no broker: %v %s", err, has(manifestName))
 	}
-	// One that naut would read otherwise than Cuttle does: all is cut off, and the unit still publishes.
+	// One that naut would read otherwise than Reef does: all is cut off, and the unit still publishes.
 	put(manifestName, "name: scada\n")
 	put(ManifestFile, "group: other\n")
 	if s, err = Take(dir, "scada"); err != nil || s.BoundErr == nil {

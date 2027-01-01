@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contextb"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/contextb"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 // The unit tools and a round's context read one State alike: what one calls

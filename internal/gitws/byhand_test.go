@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
-// The commits that change more than Cuttle's records, whatever they say of themselves: a merge by what it brings to main's own
-// line, one that looks like Cuttle's by its message too, and an empty one not.
+// The commits that change more than Reef's records, whatever they say of themselves: a merge by what it brings to main's own
+// line, one that looks like Reef's by its message too, and an empty one not.
 func TestByHand(t *testing.T) {
 	r, base := newRepo(t, map[string]string{"units/a/a.st": "a1\n"})
 	commit := func(who, msg string, parents []string, files map[string]string) string {
@@ -42,14 +42,14 @@ func TestByHand(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	one := commit("Ana \x1b[31m B", "Raise the limit\n\nbecause", []string{base}, map[string]string{"units/a/a.st": "a2\n"})
-	record := commit("cuttle", "a record", []string{one}, map[string]string{".cuttle/requests/r-1.md": "x\n"})
+	record := commit("reef", "a record", []string{one}, map[string]string{".reef/requests/r-1.md": "x\n"})
 	empty := commit("Ana", "nothing", []string{record}, nil)
 	side := commit("Bo", "on a branch", []string{base}, map[string]string{"units/b/b.st": "b\n"})
 	merge := commit("Bo", "Merge it", []string{empty, side}, map[string]string{"units/b/b.st": "b\n"})
-	posing := commit("cuttle", "A change\n\nCuttle-Request: r-20260101-0001\nCuttle-Approved-By: admin\n", []string{merge}, map[string]string{"shared/x.yaml": "x\n"})
+	posing := commit("reef", "A change\n\nReef-Request: r-20260101-0001\nReef-Approved-By: admin\n", []string{merge}, map[string]string{"shared/x.yaml": "x\n"})
 
 	got, err := r.ByHand(ctx, base, posing)
-	want := []string{posing + " cuttle: A change", merge + " Bo: Merge it", one + " Ana [31m B: Raise the limit"}
+	want := []string{posing + " reef: A change", merge + " Bo: Merge it", one + " Ana [31m B: Raise the limit"}
 	var have []string
 	for _, c := range got {
 		have = append(have, c.Commit+" "+c.Author+": "+c.Subject)

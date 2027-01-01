@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func TestARuleThatIsSwitchedOffFailsTheCheck(t *testing.T) {
@@ -58,12 +58,12 @@ func TestARuleThatIsSwitchedOffFailsTheCheck(t *testing.T) {
 
 // The real naut names what check: disable: keeps back, and the check step fails for it.
 func TestRealNautRuleOff(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT is not set")
 		}
-		t.Skip("CUTTLE_TEST_NAUT is not set")
+		t.Skip("REEF_TEST_NAUT is not set")
 	}
 	const manifest = "name: u\ntasks:\n  - { program: main.st, scan: 50ms }\ntags:\n  - { name: Loose, role: output, type: BOOL }\n  - { name: Out, role: state, init: 0 }\n"
 	const program = "FUNCTION_BLOCK Tot\nVAR RETAIN n : INT; END_VAR\nn := n + 1;\nEND_FUNCTION_BLOCK\nPROGRAM Main\nVAR_EXTERNAL Out : INT; END_VAR\nVAR T : Tot; END_VAR\nT();\nOut := T.n;\nEND_PROGRAM\n"
@@ -101,12 +101,12 @@ func TestRealNautRuleOff(t *testing.T) {
 // naut leaves these out without a word, so nothing here can fail for them. The README says so:
 // should naut come to say it, this test fails, and the README has to follow.
 func TestRealNautDoesNotSayThatAStructureRuleIsOff(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT is not set")
 		}
-		t.Skip("CUTTLE_TEST_NAUT is not set")
+		t.Skip("REEF_TEST_NAUT is not set")
 	}
 	for more, warned := range map[string]bool{"": true, "check: { disable: [LD005] }\n": false} {
 		root := t.TempDir()

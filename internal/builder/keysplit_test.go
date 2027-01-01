@@ -18,7 +18,7 @@ var splitKeys = map[string]struct {
 	prefix int
 }{
 	"anthropic":           {"sk-" + "ant-api03-" + body(95), 7},
-	"cuttle":              {"cuttle_" + "pat_" + body(43), 11},
+	"reef":                {"reef_" + "pat_" + body(43), 11},
 	"aws":                 {"AKIA" + "FAKE2FAKE3FAKE45", 4},
 	"github":              {"ghp" + "_" + body(36), 4},
 	"github fine-grained": {"github_" + "pat_" + body(82), 11},
@@ -97,7 +97,7 @@ func TestSplitKeyNotCaught(t *testing.T) {
 // Sentences that name a prefix are no keys, however their words run on.
 func TestSplitKeyLeavesProse(t *testing.T) {
 	for _, text := range []string{
-		"a cuttle_rt_ token is the runner's and the cuttle_pat_ ones are for people",
+		"a reef_rt_ token is the runner's and the reef_pat_ ones are for people",
 		"Keys start with sk-ant- and go on with letters and digits after that",
 		"The prefix sk-ant-api03- is followed by the key itself, which nobody may paste here",
 		"The prefix sk-ant-api03- is followed by 95 characters or so",

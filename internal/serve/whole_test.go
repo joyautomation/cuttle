@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // halves are what a power cut can leave of a file that was not synced.

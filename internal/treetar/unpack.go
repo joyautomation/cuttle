@@ -15,7 +15,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // Archive layout: result.json first, then everything under tree/.
@@ -257,7 +257,7 @@ func Unpack(body io.Reader, dst string, opt Options) (Unpacked, error) {
 // check stops it.
 func noSpace(err error) error {
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
-		return &Error{Code: runnerapi.CodeNoSpace, Detail: "Cuttle's disk is full"}
+		return &Error{Code: runnerapi.CodeNoSpace, Detail: "Reef's disk is full"}
 	}
 	return err
 }
@@ -552,7 +552,7 @@ func (u *unpacker) space() error {
 		return err
 	}
 	if free < u.opt.MinFree {
-		return &Error{Code: runnerapi.CodeNoSpace, Detail: "Cuttle's disk is nearly full"}
+		return &Error{Code: runnerapi.CodeNoSpace, Detail: "Reef's disk is nearly full"}
 	}
 	return nil
 }

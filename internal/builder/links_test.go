@@ -2,10 +2,10 @@ package builder
 
 import (
 	"fmt"
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/system"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const readsWell = "reads:\n  - from: well\n    prefix: W\n    tags: [{ tag: Level, type: LREAL }]\n"
@@ -56,7 +56,7 @@ func TestTheGateGetsTheLinksOfMain(t *testing.T) {
 						t.Errorf("main's files: %q, %v", b, err)
 					}
 				}
-				return []store.GateStep{{Step: store.StepCuttleCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}}
+				return []store.GateStep{{Step: store.StepReefCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}}
 			}
 			id := e.create("a link", "lift")
 			for i := 0; i < 5 && e.get(id).State != store.Review; i++ {
@@ -74,7 +74,7 @@ func TestTheGateGetsTheLinksOfMain(t *testing.T) {
 func cutGate(links ...string) []store.GateStep { return linkGate(system.IDLinksCut, links...) }
 
 func linkGate(id string, links ...string) []store.GateStep {
-	s := store.GateStep{Step: store.StepCuttleCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+	s := store.GateStep{Step: store.StepReefCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	for _, l := range links {
 		s.Diagnostics = append(s.Diagnostics, store.Diagnostic{Severity: store.SevWarning, ID: id, Message: l})
 	}
@@ -283,13 +283,13 @@ func TestLinksThatAreOff(t *testing.T) {
 		agent, off string
 		flag       bool
 	}{
-		"off, a link":     {brings, "Cuttle runs without --link-broker", true},
-		"off, none":       {editLift, "Cuttle runs without --link-broker", false},
+		"off, a link":     {brings, "Reef runs without --link-broker", true},
+		"off, none":       {editLift, "Reef runs without --link-broker", false},
 		"they do, a link": {brings, "", false},
-		"off, one goes":   {"rm units/lift/links.yaml", "Cuttle runs without --link-broker", false},
+		"off, one goes":   {"rm units/lift/links.yaml", "Reef runs without --link-broker", false},
 	} {
 		e := setup(t, c.agent)
-		e.b.LinksOff, e.b.Version = c.off, "test" // the version of the runner, which offers cuttle check and with it cuttle links
+		e.b.LinksOff, e.b.Version = c.off, "test" // the version of the runner, which offers reef check and with it reef links
 		if strings.HasPrefix(c.agent, "rm ") {
 			head, _ := e.ws.Head(e.ctx)
 			e.ws.commits[head].files["units/lift/links.yaml"] = readsWell
@@ -350,7 +350,7 @@ func TestBrokenLinksAreAcceptedOfAPlainUndoOnly(t *testing.T) {
 		t.Errorf("another naut, approved: %v", err)
 	}
 	// What the card says to do is the way on: after the restart the same checks can be accepted.
-	if !strings.Contains(whyNautMoved, "Restart cuttle serve") {
+	if !strings.Contains(whyNautMoved, "Restart reef serve") {
 		t.Error(whyNautMoved)
 	}
 	on, son, _, rvn := overrideEnv(t, cutGate(a))
@@ -382,7 +382,7 @@ func TestBrokenLinksAreAcceptedOfAPlainUndoOnly(t *testing.T) {
 func TestARevertThatBringsALinkSaysThatTheyAreOff(t *testing.T) {
 	base, _ := svcSetup(t, editLift)
 	e := withOrderGate(base)
-	e.b.LinksOff = "Cuttle runs without --link-broker"
+	e.b.LinksOff = "Reef runs without --link-broker"
 	head, _ := e.ws.Head(e.ctx)
 	e.ws.commits[head].files["units/lift/links.yaml"] = readsWell
 	id := e.inReview(map[string]string{"units/lift/links.yaml": ""})
@@ -406,7 +406,7 @@ func TestTheCardAndTheMergeNameTheSameLinks(t *testing.T) {
 	}
 	rd, far, was := &store.LinkPair{Reader: "rd", Owner: "own"}, &store.LinkPair{Reader: "far", Owner: "own"}, &store.LinkPair{Reader: "old", Owner: "well-1"}
 	r := store.Request{ID: "r-20261209-0001", RevertOf: store.Reverts("r-20261209-0002"), Decision: &store.Decision{Kind: store.Approve, By: "Ann"},
-		Rounds: []store.Round{{N: 1, Gate: []store.GateStep{{Step: store.StepCuttleCheck, OK: true, Diagnostics: []store.Diagnostic{
+		Rounds: []store.Round{{N: 1, Gate: []store.GateStep{{Step: store.StepReefCheck, OK: true, Diagnostics: []store.Diagnostic{
 			link(system.IDLinksCut, store.SevWarning, rd), link(system.IDLinksCut, store.SevWarning, rd), link(system.IDLinksCut, store.SevWarning, far),
 			link(system.IDLinksCut, store.SevWarning, nil), link(system.IDLinksBroken, store.SevWarning, was), link(system.IDLinksRead, store.SevInfo, nil)}}}}}}
 	trailers := func(r store.Request) (out []string) {
@@ -443,7 +443,7 @@ func TestTheCardAndTheMergeNameTheSameLinks(t *testing.T) {
 	if got := trailers(r); !slices.Equal(got, []string{"old well-1"}) {
 		t.Errorf("no revert: %q", got)
 	}
-	r.Rounds[0].Gate[0].Diagnostics[4].Link = &store.LinkPair{Reader: "rd own\nCuttle-Cuts-Link: a", Owner: "b"}
+	r.Rounds[0].Gate[0].Diagnostics[4].Link = &store.LinkPair{Reader: "rd own\nReef-Cuts-Link: a", Owner: "b"}
 	if ts, err := mergeTrailers(r); err == nil {
 		t.Errorf("a name that is none: %v", ts)
 	}

@@ -20,7 +20,7 @@ try {
 	page.on('pageerror', (e) => consoles.push('pageerror ' + e.message));
 	await page.goto(base + '/_test/parent');
 	await page.evaluate((m) => { window.MODEL = m; window.go(); }, { type: 'model', model, title: 'real-title', readOnly: true });
-	const frame = () => page.frames().find((f) => f.url().includes('/_cuttle/diagram/host.html'));
+	const frame = () => page.frames().find((f) => f.url().includes('/_reef/diagram/host.html'));
 	await page.waitForFunction(() => window.readies >= 1, null, { timeout: 15000 });
 	check(true, '');
 	const f = frame();
@@ -31,7 +31,7 @@ try {
 	const inside = await f.evaluate(async () => {
 		const r = { origin: window.origin };
 		try { localStorage.getItem('x'); r.storage = 'allowed'; } catch { r.storage = 'blocked'; }
-		try { await fetch('/_cuttle/api/instance', { credentials: 'include' }); r.fetch = 'allowed'; } catch { r.fetch = 'blocked'; }
+		try { await fetch('/_reef/api/instance', { credentials: 'include' }); r.fetch = 'allowed'; } catch { r.fetch = 'blocked'; }
 		try { await fetch('http://127.0.0.1:1/'); r.fetchOther = 'allowed'; } catch { r.fetchOther = 'blocked'; }
 		return r;
 	});
@@ -53,7 +53,7 @@ try {
 	// not even from itself: host.js's `card === window` half. It is sandboxed
 	// by its own CSP there too.
 	const alone = await browser.newPage();
-	await alone.goto(base + '/_cuttle/diagram/host.html');
+	await alone.goto(base + '/_reef/diagram/host.html');
 	check((await alone.evaluate(() => window.origin)) === 'null', 'the page opened alone is not sandboxed by its CSP');
 	await alone.evaluate((m) => window.postMessage({ ...m, title: 'SELF-TITLE' }, '*'), { type: 'model', model, readOnly: true });
 	await alone.waitForTimeout(800);
@@ -63,8 +63,8 @@ try {
 	check(!consoles.some((c) => /Content Security Policy|Refused|blocked by CORS|CORP|ERR_BLOCKED/i.test(c) && !/fetch|connect-src/i.test(c)),
 		'a load was blocked: ' + consoles.filter((c) => /Content Security Policy|Refused|CORS|CORP|ERR_BLOCKED/i.test(c)).join(' | '));
 	check(requests.every((u) => u.startsWith(base)), 'the page asked for another origin: ' + requests.filter((u) => !u.startsWith(base)).join(' '));
-	const files = requests.filter((u) => u.includes('/_cuttle/diagram/')).map((u) => u.slice(base.length)).sort();
-	check(files.join() === '/_cuttle/diagram/fbd-flow.css,/_cuttle/diagram/fbd-flow.js,/_cuttle/diagram/host.html,/_cuttle/diagram/host.js', 'files loaded: ' + files);
+	const files = requests.filter((u) => u.includes('/_reef/diagram/')).map((u) => u.slice(base.length)).sort();
+	check(files.join() === '/_reef/diagram/fbd-flow.css,/_reef/diagram/fbd-flow.js,/_reef/diagram/host.html,/_reef/diagram/host.js', 'files loaded: ' + files);
 } finally {
 	await browser.close();
 }

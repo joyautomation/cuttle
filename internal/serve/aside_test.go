@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 const freshStart = `{"gen":"first"}` // what the stand-in naut saves when it was given nothing
@@ -115,7 +115,7 @@ func TestARollBackFromAVersionWithoutAPlace(t *testing.T) {
 	}
 }
 
-// diesBare ends Cuttle in the health wait of c2, which has no place and runs, and makes the copies old.
+// diesBare ends Reef in the health wait of c2, which has no place and runs, and makes the copies old.
 func (s *savedHost) diesBare(prev string, back map[string]string) {
 	s.t.Helper()
 	func() {
@@ -291,7 +291,7 @@ func TestACopyMadeAfterTheStartComesBack(t *testing.T) {
 func TestNothingIsSetAsideWithoutItsCopy(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsBare("c3")
-	s.leftover(stateB) // as an older Cuttle left it, or a person
+	s.leftover(stateB) // as an older Reef left it, or a person
 	on := true
 	full(t, &on)
 	s.h.setAside("u", "c3", false)

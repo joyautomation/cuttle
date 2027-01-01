@@ -23,9 +23,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/treetar"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/treetar"
 )
 
 var (
@@ -48,7 +48,7 @@ type lease struct {
 	next     int    // the round a next-round answer named
 	lostWhy  string // the lease_lost reason, or the call that ended it
 	started  bool   // the agent started in the current round
-	saved    int    // the last round whose upload Cuttle has, by a heartbeat
+	saved    int    // the last round whose upload Reef has, by a heartbeat
 	changed  chan struct{}
 
 	ctx    context.Context // ends when the lease is lost or the runner stops
@@ -182,9 +182,9 @@ func (l *lease) waitNext(n int) (int, bool) {
 }
 
 // heartbeat keeps the lease until it ends. A network error is retried with
-// backoff; lease_lost ends the lease; any other refusal of Cuttle's (a revoked
+// backoff; lease_lost ends the lease; any other refusal of Reef's (a revoked
 // token's 401) ends it too, and the take that follows says why. What something
-// in between refuses is retried as well, but only while Cuttle can still hold
+// in between refuses is retried as well, but only while Reef can still hold
 // the lease: LeaseTTL after the last good heartbeat it has lapsed.
 func (l *lease) heartbeat(every time.Duration) {
 	r := l.r
@@ -223,10 +223,10 @@ func (l *lease) heartbeat(every time.Duration) {
 		case errors.As(err, &a) && a.foreign():
 			left := r.Times.LeaseTTL - time.Since(good)
 			if left <= 0 {
-				l.lose(fmt.Sprintf("something between this machine and Cuttle refused the heartbeats until the lease lapsed; the last: %s", a.Message))
+				l.lose(fmt.Sprintf("something between this machine and Reef refused the heartbeats until the lease lapsed; the last: %s", a.Message))
 				return
 			}
-			r.logf("runner: heartbeat: something between this machine and Cuttle refused it: %s; retrying", a.Message)
+			r.logf("runner: heartbeat: something between this machine and Reef refused it: %s; retrying", a.Message)
 			t.Reset(min(back, left))
 			back = min(back*2, r.Times.BackoffHi)
 		case IsNet(err) || IsCode(err, runnerapi.CodeInternal) || IsCode(err, runnerapi.CodeStaleRound):
@@ -260,7 +260,7 @@ func (l *lease) answered(round int, ans *runnerapi.HeartbeatAnswer) {
 	})
 }
 
-// has reports whether a heartbeat said that Cuttle has round n's upload.
+// has reports whether a heartbeat said that Reef has round n's upload.
 func (l *lease) has(n int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -348,7 +348,7 @@ func (l *lease) retry(ctx context.Context, what string, call func() error, again
 }
 
 // runRound fetches round n's context, runs the agent and uploads the tree.
-// A nil error means the upload was accepted or the round ended at Cuttle's
+// A nil error means the upload was accepted or the round ended at Reef's
 // word; the caller then waits for the heartbeat.
 func (l *lease) runRound(n int, dir string) error {
 	r := l.r
@@ -381,7 +381,7 @@ func (l *lease) runRound(n int, dir string) error {
 	if err != nil {
 		return l.notStarted(n, err, false)
 	}
-	for _, d := range []string{"tree", "cuttle"} {
+	for _, d := range []string{"tree", "reef"} {
 		if err := os.MkdirAll(filepath.Join(in, d), 0o755); err != nil {
 			return l.notStarted(n, err, true)
 		}
@@ -389,9 +389,9 @@ func (l *lease) runRound(n int, dir string) error {
 	if r.subscription() {
 		// a subscription runner is a
 		// personal runner, never a pool's, and works only its owner's own
-		// requests, or one its owner picked up. Cuttle checks it; this is
-		// a consistency check (the fields come from Cuttle), and an empty
-		// owner or scope (an older Cuttle) is refused too.
+		// requests, or one its owner picked up. Reef checks it; this is
+		// a consistency check (the fields come from Reef), and an empty
+		// owner or scope (an older Reef) is refused too.
 		if err := checkPersonal(job.Lease); err != nil {
 			return l.notStarted(n, err, false)
 		}
@@ -420,7 +420,7 @@ func (l *lease) runRound(n int, dir string) error {
 	go func() { defer close(sent); l.sendEvents(n, events) }()
 	timeout := time.Duration(job.TimeoutS) * time.Second
 	res, aerr := r.Adapter.Run(ctx, adapter.Job{
-		Dir: filepath.Join(in, "tree"), Context: filepath.Join(in, "cuttle"), Brief: brief,
+		Dir: filepath.Join(in, "tree"), Context: filepath.Join(in, "reef"), Brief: brief,
 		Model: model, BudgetUSD: budgetUSD, Timeout: timeout,
 	}, events)
 	close(events)
@@ -459,7 +459,7 @@ func (l *lease) runRound(n int, dir string) error {
 		l.release(n, l.refusedWhy(archive, refused))
 		return &ErrStopTaking{Why: l.refusedWhy(archive, refused)}
 	case refused != nil && errors.Is(err, errLost) && l.pastDeadline():
-		// Cuttle ended the lease before the runner's own timer did: there
+		// Reef ended the lease before the runner's own timer did: there
 		// is nothing to give back, and the refusals are no less a reason
 		// to stop.
 		return &ErrStopTaking{Why: l.refusedWhy(archive, refused)}
@@ -469,7 +469,7 @@ func (l *lease) runRound(n int, dir string) error {
 }
 
 // retryRefused is retry for a call whose refusal by something between here
-// and Cuttle may pass: that is tried again too, for RefusedFor on end; only a
+// and Reef may pass: that is tried again too, for RefusedFor on end; only a
 // 413 won't change for the same request. refused is that refusal, when it was
 // the last answer.
 func (l *lease) retryRefused(ctx context.Context, what string, call func() error, again ...string) (err error, refused *APIError) {
@@ -480,13 +480,13 @@ func (l *lease) retryRefused(ctx context.Context, what string, call func() error
 		switch {
 		case err != nil && ctx.Err() != nil:
 			// Cut short, or answered as the round ended. A refusal that
-			// isn't Cuttle's says nothing new then, and what ended the
-			// round does. Cuttle's own answer stands.
+			// isn't Reef's says nothing new then, and what ended the
+			// round does. Reef's own answer stands.
 			if errors.As(err, &a) {
 				if a.foreign() {
 					return context.Cause(ctx)
 				}
-				refused = nil // Cuttle answered: the way is open
+				refused = nil // Reef answered: the way is open
 			}
 			return err
 		case !errors.As(err, &a) || !a.foreign():
@@ -504,9 +504,9 @@ func (l *lease) retryRefused(ctx context.Context, what string, call func() error
 	return err, refused
 }
 
-// upload sends round n's archive until Cuttle has it or refuses it, as
+// upload sends round n's archive until Reef has it or refuses it, as
 // retryRefused does. An upload can arrive and its answer not come back: once
-// a heartbeat says that Cuttle has it, it is done.
+// a heartbeat says that Reef has it, it is done.
 func (l *lease) upload(ctx context.Context, n int, archive string) (error, *APIError) {
 	return l.retryRefused(ctx, "upload", func() error {
 		if l.has(n) {
@@ -520,21 +520,21 @@ func (l *lease) upload(ctx context.Context, n int, archive string) (error, *APIE
 	}, runnerapi.CodeIncomplete, runnerapi.CodeNoSpace, runnerapi.CodeUploadInProgress)
 }
 
-// refusedWhy is why a runner stops when something between here and Cuttle
+// refusedWhy is why a runner stops when something between here and Reef
 // keeps refusing a round's upload: its work is lost, and the next round's
 // would be too, after the agent was paid for it.
 func (l *lease) refusedWhy(archive string, a *APIError) string {
 	if a.Status != http.StatusRequestEntityTooLarge {
-		return fmt.Sprintf("something between this machine and Cuttle refused the upload (%s), not Cuttle itself", a.Message)
+		return fmt.Sprintf("something between this machine and Reef refused the upload (%s), not Reef itself", a.Message)
 	}
 	size := int64(0)
 	if fi, err := os.Stat(archive); err == nil {
 		size = fi.Size()
 	}
-	return fmt.Sprintf("a proxy between this machine and Cuttle refuses uploads of this size (%d bytes): raise its limit for request bodies", size)
+	return fmt.Sprintf("a proxy between this machine and Reef refuses uploads of this size (%d bytes): raise its limit for request bodies", size)
 }
 
-// pastDeadline reports whether Cuttle ended the lease for the round's
+// pastDeadline reports whether Reef ended the lease for the round's
 // deadline.
 func (l *lease) pastDeadline() bool {
 	l.mu.Lock()
@@ -590,7 +590,7 @@ func readJob(in, leaseID string, n int) (*runnerapi.Job, string, error) {
 	}
 	defer jf.Close()
 	var job runnerapi.Job
-	// Tolerant of unknown fields: a field a newer Cuttle adds must not
+	// Tolerant of unknown fields: a field a newer Reef adds must not
 	// stop this runner. What the runner relies on is
 	// checked below and in runRound.
 	if err := runnerapi.DecodeTolerant(jf, 64<<10, &job); err != nil {
@@ -696,9 +696,9 @@ func size(evs []runnerapi.Event) int {
 }
 
 // withDefaults fills the lease's zero limits the packer uses (an older
-// Cuttle, or a field it doesn't send) from the default limits. FileBytes,
-// StreamBytes and Depth are Cuttle's to enforce: the packer sends such
-// files and paths, and Cuttle refuses them one by one.
+// Reef, or a field it doesn't send) from the default limits. FileBytes,
+// StreamBytes and Depth are Reef's to enforce: the packer sends such
+// files and paths, and Reef refuses them one by one.
 func withDefaults(l runnerapi.Limits) runnerapi.Limits {
 	d := runnerapi.DefaultLimits()
 	set := func(v *int, def int) {
@@ -721,8 +721,8 @@ func withDefaults(l runnerapi.Limits) runnerapi.Limits {
 }
 
 // pack writes the upload archive: result.json, then the tree. It is kept
-// until Cuttle answers accepted, so a retry sends the same bytes. A result
-// with error set goes alone, with no tree: Cuttle ends such a round without
+// until Reef answers accepted, so a retry sends the same bytes. A result
+// with error set goes alone, with no tree: Reef ends such a round without
 // one, and a tree it would refuse must not hide the agent's reason.
 // A tree the runner can't send (unreadable, over the caps, a path the
 // result can't name) is such a result too, so the round ends once instead
@@ -758,7 +758,7 @@ func (r *Runner) pack(tree, path string, limits runnerapi.Limits, model string, 
 		default:
 			plan = p
 			if r.subscription() {
-				// Never in API-key mode: an older Cuttle refuses the whole
+				// Never in API-key mode: an older Reef refuses the whole
 				// upload for an unknown why.
 				if err := p.LeaveOut([]byte(SetupTokenPrefix), treetar.WhyKeyShaped); err != nil {
 					rs.Error = r.clean("the runner couldn't read the tree: "+err.Error(), runnerapi.ErrorMax)

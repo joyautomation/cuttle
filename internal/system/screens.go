@@ -22,7 +22,7 @@ import (
 // the pump under the tank) isn't seen. It only warns.
 
 // IDScreenPipe is a warning: a pump or valve with no pipe, on a screen with pipes. A unit's copy of one counts too.
-const IDScreenPipe = "cuttle/screen-unpiped"
+const IDScreenPipe = "reef/screen-unpiped"
 
 const (
 	maxScreens     = 50

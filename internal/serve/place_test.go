@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 // without removes the unit's files of one kind beside the copies.
@@ -82,7 +82,7 @@ func TestARollBackAsksForNoFilesOfTheVersionsBetween(t *testing.T) {
 	}
 }
 
-// Its files can still be read where every version can: a note of an older Cuttle, or none, changes nothing.
+// Its files can still be read where every version can: a note of an older Reef, or none, changes nothing.
 func TestARollBackWithoutANoteAsksForTheFiles(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsA()
@@ -91,7 +91,7 @@ func TestARollBackWithoutANoteAsksForTheFiles(t *testing.T) {
 	s.ownValues(s.back())
 }
 
-// A start of the same version again writes down what an older Cuttle didn't.
+// A start of the same version again writes down what an older Reef didn't.
 func TestASecondStartNotesThePlace(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsA()
@@ -121,8 +121,8 @@ func TestThatAVersionWasWellIsNoted(t *testing.T) {
 	s.othersValues(s.back(), "c5", "SP")
 }
 
-// An older Cuttle didn't note it. Then its list says that it had a result.
-func TestAListOfAnOlderCuttleIsAResult(t *testing.T) {
+// An older Reef didn't note it. Then its list says that it had a result.
+func TestAListOfAnOlderReefIsAResult(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsA()
 	if ua := s.apply3(stateB, ""); !ua.OK {

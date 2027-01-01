@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A person can approve a failed check only if the pinned naut says that it looked at
@@ -19,12 +19,12 @@ import (
 // Two can't be: IO021, since an I/O list binds only drivers that do nothing on loss,
 // and alarms/contact, which needs the contacts file of the controller.
 func TestTheRulesComeFromACompleteCheck(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT to the pinned naut")
+		t.Skip("set REEF_TEST_NAUT to the pinned naut")
 	}
 	const (
 		manifest = "name: u\ntasks:\n  - { program: main.st, scan: 100ms }\ntags:\n  - { name: Level, role: input, type: REAL, init: 0.0 }\ndriver:\n  type: memory\n"
@@ -147,13 +147,13 @@ func TestTheRulesComeFromACompleteCheck(t *testing.T) {
 		files map[string]string
 		id    string // "": it passes
 	}{
-		{"no suite", unit(""), "cuttle/no-tests"},
-		{"a suite where naut doesn't look", unit("", ".t/u_test.yaml", one), "cuttle/no-tests"},
-		{"a suite by another name", unit("", "test.yaml", one, "u_test.yml", one), "cuttle/no-tests"},
-		{"an empty file", unit("", "u_test.yaml", ""), "cuttle/nothing-tested"},
-		{"an empty list", unit("", "u_test.yaml", "tests: []\n"), "cuttle/nothing-tested"},
-		{"an empty suite beside a good one", unit("", "a_test.yaml", one, "u_test.yaml", "tests: []\n"), "cuttle/nothing-tested"},
-		{"a case without a step", unit("", "u_test.yaml", "tests: [{ name: a }]\n"), "cuttle/nothing-tested"},
+		{"no suite", unit(""), "reef/no-tests"},
+		{"a suite where naut doesn't look", unit("", ".t/u_test.yaml", one), "reef/no-tests"},
+		{"a suite by another name", unit("", "test.yaml", one, "u_test.yml", one), "reef/no-tests"},
+		{"an empty file", unit("", "u_test.yaml", ""), "reef/nothing-tested"},
+		{"an empty list", unit("", "u_test.yaml", "tests: []\n"), "reef/nothing-tested"},
+		{"an empty suite beside a good one", unit("", "a_test.yaml", one, "u_test.yaml", "tests: []\n"), "reef/nothing-tested"},
+		{"a case without a step", unit("", "u_test.yaml", "tests: [{ name: a }]\n"), "reef/nothing-tested"},
 		{"a case", unit("", "u_test.yaml", one), ""},
 		{"a case, deeper", unit("", "t/deep/u_test.yaml", one), ""},
 	} {

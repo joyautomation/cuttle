@@ -1,45 +1,45 @@
 #!/bin/sh
-# Cuttle's setup for a guest: a virtual machine with a fresh Ubuntu 24.04 that
-# does nothing else than run `cuttle runner`. `cuttle guest-setup` prints this
+# Reef's setup for a guest: a virtual machine with a fresh Ubuntu 24.04 that
+# does nothing else than run `reef runner`. `reef guest-setup` prints this
 # script. Read it, then run it in the guest, as the guest's own login:
 #
-#   ./cuttle guest-setup | cat > ~/guest-setup.sh
+#   ./reef guest-setup | cat > ~/guest-setup.sh
 #   less ~/guest-setup.sh
 #   sudo sh ~/guest-setup.sh lima ADDRESS MODE [own-ca]
-#   sudo sh ~/guest-setup.sh hyperv ADDRESS MODE CUTTLE_IP RESOLVER [own-ca]
+#   sudo sh ~/guest-setup.sh hyperv ADDRESS MODE REEF_IP RESOLVER [own-ca]
 #
 #   lima, hyperv   what the guest runs on: a Mac (not ready: the runner refuses to start there), or Windows with Hyper-V
-#   ADDRESS    Cuttle's address for runners: https://<name>:8443
+#   ADDRESS    Reef's address for runners: https://<name>:8443
 #   MODE       api-key, or subscription for your own Claude plan
-#   CUTTLE_IP  the IPv4 address behind that name: the guest's firewall needs it
+#   REEF_IP  the IPv4 address behind that name: the guest's firewall needs it
 #   RESOLVER   the IPv4 address of the DNS server that the guest asks
-#   own-ca     Cuttle's https certificate comes from a CA of your own (root.crt)
+#   own-ca     Reef's https certificate comes from a CA of your own (root.crt)
 #
 # It refuses a machine that isn't such a guest, before it changes anything. Run
-# it again at any time: after a run that stopped, or with a newer cuttle.
+# it again at any time: after a run that stopped, or with a newer reef.
 #
 # What it changes, in this order:
-#   /etc/cuttle/guest                 a mark: this guest was made by this script
+#   /etc/reef/guest                 a mark: this guest was made by this script
 #   apt                               bubblewrap, git, curl, ca-certificates, unattended-upgrades
-#   /etc/apt/apt.conf.d/52cuttle-guest   security updates each day, and a restart at 04:00 when one needs it
-#   the account cuttle                no password, no sudo, a group of its own
-#   /opt/cuttle/bin                   cuttle, claude and naut, root's
-#   /opt/cuttle/libexec               the sandbox's copy of bubblewrap, and the script that makes it
-#   /etc/apparmor.d/cuttle-bwrap      the profile of that copy
-#   /etc/systemd/system/cuttle-bwrap-copy.*      makes the copy again when Ubuntu updates bubblewrap
-#   /etc/systemd/user/cuttle-runner.service      the runner
+#   /etc/apt/apt.conf.d/52reef-guest   security updates each day, and a restart at 04:00 when one needs it
+#   the account reef                no password, no sudo, a group of its own
+#   /opt/reef/bin                   reef, claude and naut, root's
+#   /opt/reef/libexec               the sandbox's copy of bubblewrap, and the script that makes it
+#   /etc/apparmor.d/reef-bwrap      the profile of that copy
+#   /etc/systemd/system/reef-bwrap-copy.*      makes the copy again when Ubuntu updates bubblewrap
+#   /etc/systemd/user/reef-runner.service      the runner
 # And on Hyper-V, before the account:
-#   /etc/modprobe.d/cuttle-no-vsock.conf   no sockets to the Windows host, and none that the firewall can't tell the
+#   /etc/modprobe.d/reef-no-vsock.conf   no sockets to the Windows host, and none that the firewall can't tell the
 #                                     owner of; then the initramfs. The first run may end here and ask for a restart
-#   /etc/apt/preferences.d/cuttle-guest   root's programs that could fetch something for the runner stay out
-#   /etc/hosts, /etc/systemd/resolved.conf.d/50-cuttle.conf   Cuttle's name, and the DNS server
+#   /etc/apt/preferences.d/reef-guest   root's programs that could fetch something for the runner stay out
+#   /etc/hosts, /etc/systemd/resolved.conf.d/50-reef.conf   Reef's name, and the DNS server
 #   /etc/subuid, /etc/subgid          the account's lines go
 #   /etc/cron.deny, /etc/at.deny      a line for the account: their jobs would start without the firewall's rules
-#   /etc/cuttle/egress.nft, /etc/cuttle/egress-check.sh   the guest's firewall: what the account may reach, and that
+#   /etc/reef/egress.nft, /etc/reef/egress-check.sh   the guest's firewall: what the account may reach, and that
 #                                     from outside only the PC comes in, by ssh
-#   /etc/systemd/system/cuttle-egress.service, user@<number>.service.d   without it systemd starts nothing of the account
+#   /etc/systemd/system/reef-egress.service, user@<number>.service.d   without it systemd starts nothing of the account
 #   nftables.service                  masked: it would empty that firewall
-#   /etc/ssh/sshd_config.d/20-cuttle-guest.conf   ssh lets everybody in as before, but not the account
+#   /etc/ssh/sshd_config.d/20-reef-guest.conf   ssh lets everybody in as before, but not the account
 # To take it away, delete the guest.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -47,9 +47,9 @@ LC_ALL=C
 export PATH LC_ALL
 umask 022
 
-# The cuttle that printed this script. It is copied only if it is still the same.
-cuttle_from=@CUTTLE_FROM@
-cuttle_sum=@CUTTLE_SUM@
+# The reef that printed this script. It is copied only if it is still the same.
+reef_from=@REEF_FROM@
+reef_sum=@REEF_SUM@
 
 claude_version=@CLAUDE_VERSION@
 claude_sum_amd64=@CLAUDE_SUM_AMD64@
@@ -60,25 +60,25 @@ go_version=@GO_VERSION@
 go_sum_amd64=@GO_SUM_AMD64@
 go_sum_arm64=@GO_SUM_ARM64@
 
-# The Nautilus that this cuttle was tested with.
+# The Nautilus that this reef was tested with.
 naut_repo=@NAUT_REPO@
 naut_commit=@NAUT_COMMIT@
 
-mark=/etc/cuttle/guest
-rules=/etc/cuttle/egress.nft
-bin=/opt/cuttle/bin
-lib=/opt/cuttle/libexec
+mark=/etc/reef/guest
+rules=/etc/reef/egress.nft
+bin=/opt/reef/bin
+lib=/opt/reef/libexec
 work= # the directory for downloads, while there is one
 updated= # 1 once this run has made a program new
 
-say() { echo "cuttle guest setup: $*"; }
+say() { echo "reef guest setup: $*"; }
 stop() { say "$*" >&2; exit 1; }
 refuse() { stop "$* Nothing was changed."; }
 
 usage() {
   echo "usage: sudo sh guest-setup.sh lima https://<name>:8443 api-key|subscription [own-ca]" >&2
   echo "         (on a Mac. Not ready: the runner refuses to start there)" >&2
-  echo "       sudo sh guest-setup.sh hyperv https://<name>:8443 api-key|subscription <Cuttle's IPv4 address> <DNS server's IPv4 address> [own-ca]" >&2
+  echo "       sudo sh guest-setup.sh hyperv https://<name>:8443 api-key|subscription <Reef's IPv4 address> <DNS server's IPv4 address> [own-ca]" >&2
   exit 2
 }
 
@@ -95,7 +95,7 @@ check_args() {
   esac
   if [ "$kind" = hyperv ]; then
     [ $# -ge 2 ] || usage
-    cuttle_ip=$1 resolver=$2
+    reef_ip=$1 resolver=$2
     shift 2
   fi
   [ $# -le 1 ] || usage
@@ -123,15 +123,15 @@ is_ipv4() (
 )
 
 check_network() {
-  is_ipv4 "$cuttle_ip" || refuse "Cuttle's address must be the IPv4 address of one machine, such as 192.0.2.7, and not this guest."
+  is_ipv4 "$reef_ip" || refuse "Reef's address must be the IPv4 address of one machine, such as 192.0.2.7, and not this guest."
   is_ipv4 "$resolver" || refuse "The DNS server must be the IPv4 address of one machine, such as 192.0.2.1, and not this guest."
   name=${server#https://}
   port=443
   case $name in *:*) port=${name#*:} name=${name%%:*} ;; esac
   case $port in '' | *[!0-9]* | 0* | ??????*) refuse "\"$port\" is no port: https://<name>:8443." ;; esac
   [ "$port" -le 65535 ] || refuse "\"$port\" is no port: https://<name>:8443."
-  case $name in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9] | *..* | [Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]) refuse "\"$name\" is no name for Cuttle." ;; esac
-  case $name in *[!0-9.]*) ;; *) [ "$name" = "$cuttle_ip" ] || refuse "Cuttle's address is $cuttle_ip in one place and $name in the other." ;; esac
+  case $name in '' | [!A-Za-z0-9]* | *[!A-Za-z0-9] | *..* | [Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]) refuse "\"$name\" is no name for Reef." ;; esac
+  case $name in *[!0-9.]*) ;; *) [ "$name" = "$reef_ip" ] || refuse "Reef's address is $reef_ip in one place and $name in the other." ;; esac
 }
 
 check_machine() {
@@ -187,12 +187,12 @@ check_hyperv() {
     refuse "cloud-init is on: a disk that somebody attaches later could change this guest. Turn it off: sudo touch /etc/cloud/cloud-init.disabled"
   # Where there is such a list of who may, the list of who may not isn't read.
   for f in /etc/cron.allow /etc/at.allow; do
-    [ ! -e $f ] || ! grep -q '^[[:space:]]*cuttle[[:space:]]*$' $f || refuse "$f lets the account cuttle have jobs, which would start without the guest's firewall. Take its line out."
+    [ ! -e $f ] || ! grep -q '^[[:space:]]*reef[[:space:]]*$' $f || refuse "$f lets the account reef have jobs, which would start without the guest's firewall. Take its line out."
   done
-  # Another address for Cuttle's name, in a line that isn't ours.
-  got=$(awk -v name="$name" -v ip="$cuttle_ip" '/# cuttle guest-setup$/ { next } { sub(/#.*/, "") }
+  # Another address for Reef's name, in a line that isn't ours.
+  got=$(awk -v name="$name" -v ip="$reef_ip" '/# reef guest-setup$/ { next } { sub(/#.*/, "") }
     { for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name) && $1 != ip) print $1 }' /etc/hosts | head -n 1)
-  [ -z "$got" ] || refuse "/etc/hosts has $got for $name, not $cuttle_ip."
+  [ -z "$got" ] || refuse "/etc/hosts has $got for $name, not $reef_ip."
 }
 
 # The way out of this guest is the PC that it runs on, and the only one that the firewall lets in.
@@ -200,7 +200,7 @@ check_way_in() {
   host=$(ip -4 route show default | ways_out)
   is_ipv4 "$host" || refuse "This guest must have one way out, by IPv4, which is the PC that it runs on. Its default routes go to: ${host:-nothing}."
   got=$(ss -Htn state established 'sport = :22' | other_logins)
-  [ -z "$got" ] || refuse "Somebody is signed in here by ssh from$got, and the guest's firewall would cut that off: it lets in ssh only from the guest's default gateway, $host. That must be the PC that the guest runs on, as cuttle-hyperv.ps1 makes it. Run this by ssh from $host, or in the machine's own window."
+  [ -z "$got" ] || refuse "Somebody is signed in here by ssh from$got, and the guest's firewall would cut that off: it lets in ssh only from the guest's default gateway, $host. That must be the PC that the guest runs on, as reef-hyperv.ps1 makes it. Run this by ssh from $host, or in the machine's own window."
 }
 
 # ways_out reads the default routes and prints each gateway once.
@@ -224,8 +224,8 @@ check_fresh() {
     return 0
   fi
   [ ! -e "$mark" ] && [ ! -L "$mark" ] || refuse "$mark is here, and isn't this script's."
-  ! getent passwd cuttle >/dev/null || refuse "There is an account cuttle that this script didn't make."
-  ! getent group cuttle >/dev/null || refuse "There is a group cuttle that this script didn't make."
+  ! getent passwd reef >/dev/null || refuse "There is an account reef that this script didn't make."
+  ! getent group reef >/dev/null || refuse "There is a group reef that this script didn't make."
 
   login=${SUDO_USER:-root}
   other=$(getent passwd | strangers "$login")
@@ -238,7 +238,7 @@ check_fresh() {
   for f in "$login_home"/*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     case ${f##*/} in
-    cuttle | cuttle-mcp | cuttle_*_linux_*.tar.gz | SHA256SUMS | LICENSE | NOTICE | THIRD_PARTY_LICENSES | guest-setup.sh) ;;
+    reef | reef-mcp | reef_*_linux_*.tar.gz | SHA256SUMS | LICENSE | NOTICE | THIRD_PARTY_LICENSES | guest-setup.sh) ;;
     *) refuse "This machine isn't fresh: it has $f. Make a new guest for the runner, or take away what isn't needed here." ;;
     esac
   done
@@ -258,10 +258,10 @@ strangers() {
 }
 
 # The copy comes first and is what is checked, since others may write to the original.
-check_cuttle() {
-  [ -f "$cuttle_from" ] || refuse "$cuttle_from is gone. Print this script again with the cuttle that is to be installed."
-  got=$(sha256sum <"$cuttle_from" | cut -d' ' -f1)
-  [ "$got" = "$cuttle_sum" ] || refuse "$cuttle_from has changed since it printed this script. Print it again."
+check_reef() {
+  [ -f "$reef_from" ] || refuse "$reef_from is gone. Print this script again with the reef that is to be installed."
+  got=$(sha256sum <"$reef_from" | cut -d' ' -f1)
+  [ "$got" = "$reef_sum" ] || refuse "$reef_from has changed since it printed this script. Print it again."
 }
 
 # --- The steps ---
@@ -270,9 +270,9 @@ tidy() { [ -z "$work" ] || rm -rf "$work"; }
 
 # put FILE: its input becomes FILE, root's and 0644, in one step.
 put() {
-  cat >"$1.cuttle-new"
-  chmod 0644 "$1.cuttle-new"
-  mv -fT "$1.cuttle-new" "$1"
+  cat >"$1.reef-new"
+  chmod 0644 "$1.reef-new"
+  mv -fT "$1.reef-new" "$1"
 }
 
 # program FILE NAME: a checked file in the work directory becomes a program, in one step.
@@ -325,14 +325,14 @@ add_packages() {
 # this is a second line. A module that is loaded already stays, so then the guest
 # must start anew, before there is an account that could use it.
 block_modules() {
-  conf=/etc/modprobe.d/cuttle-no-vsock.conf
+  conf=/etc/modprobe.d/reef-no-vsock.conf
   modules="vsock hv_sock vsock_loopback vsock_diag vhost_vsock vmw_vsock_vmci_transport vmw_vmci vmw_vsock_virtio_transport vmw_vsock_virtio_transport_common smc smc_diag rxrpc pppox pppoe pptp l2tp_ppp rds rds_tcp rds_rdma appletalk atm can can_raw can_bcm can_isotp can_j1939 can_gw bluetooth nfc qrtr"
   for m in $modules; do echo "install $m /bin/false"; done | put $conf
   # The first modules come from the initramfs, which has a copy of that file.
   sum=$(sha256sum <$conf)
-  if [ "$(cat /etc/cuttle/initramfs 2>/dev/null)" != "$sum" ]; then
+  if [ "$(cat /etc/reef/initramfs 2>/dev/null)" != "$sum" ]; then
     update-initramfs -u -k all
-    echo "$sum" | put /etc/cuttle/initramfs
+    echo "$sum" | put /etc/reef/initramfs
   fi
   for m in $modules; do
     if grep -q "^$m " /proc/modules; then
@@ -342,15 +342,15 @@ block_modules() {
   done
 }
 
-# Cuttle's name needs no DNS server, and the guest asks one for the rest.
-name_cuttle() {
-  { grep -v '# cuttle guest-setup$' /etc/hosts || true
-    [ "$name" = "$cuttle_ip" ] || echo "$cuttle_ip $name # cuttle guest-setup"
-  } >/etc/cuttle/hosts
-  cmp -s /etc/cuttle/hosts /etc/hosts || put /etc/hosts </etc/cuttle/hosts
-  rm /etc/cuttle/hosts
+# Reef's name needs no DNS server, and the guest asks one for the rest.
+name_reef() {
+  { grep -v '# reef guest-setup$' /etc/hosts || true
+    [ "$name" = "$reef_ip" ] || echo "$reef_ip $name # reef guest-setup"
+  } >/etc/reef/hosts
+  cmp -s /etc/reef/hosts /etc/hosts || put /etc/hosts </etc/reef/hosts
+  rm /etc/reef/hosts
   mkdir -p /etc/systemd/resolved.conf.d
-  put /etc/systemd/resolved.conf.d/50-cuttle.conf <<CONF
+  put /etc/systemd/resolved.conf.d/50-reef.conf <<CONF
 [Resolve]
 DNS=$resolver
 Domains=~.
@@ -383,50 +383,50 @@ other_resolvers() {
 }
 
 keep_out() {
-  put /etc/apt/preferences.d/cuttle-guest <<CONF
-Explanation: Cuttle's guest: programs of root that could fetch something for the runner's account
+  put /etc/apt/preferences.d/reef-guest <<CONF
+Explanation: Reef's guest: programs of root that could fetch something for the runner's account
 Package: $unwanted
 Pin: release a=*
 Pin-Priority: -1
 CONF
 }
 
-# What the account may reach: names, Anthropic, Cuttle. The rules go by the
+# What the account may reach: names, Anthropic, Reef. The rules go by the
 # number of a packet's account. The last one has no number: it refuses every
 # other account, and every packet that has none. And what may come in: nothing from
 # outside but ssh from the PC, or the kernel would answer for the account, by packets
 # that have no number and belong to a connection.
 install_firewall() {
-  [ "$uid" -lt 60000 ] && [ "$uid" != "$admin_uid" ] || stop "the account cuttle has the number $uid, which the firewall can't tell from others"
+  [ "$uid" -lt 60000 ] && [ "$uid" != "$admin_uid" ] || stop "the account reef has the number $uid, which the firewall can't tell from others"
   # The kernel's name for the account is in the rules and in a file's name.
   if [ -e "$rules" ]; then
     got=$(sed -n 's/^    meta skuid \([0-9]*\) jump runner$/\1/p' "$rules")
-    [ -z "$got" ] || [ "$got" = "$uid" ] || stop "the firewall's rules ($rules) are for account number $got, and cuttle is $uid. Make a new guest"
+    [ -z "$got" ] || [ "$got" = "$uid" ] || stop "the firewall's rules ($rules) are for account number $got, and reef is $uid. Make a new guest"
   fi
-  for f in /etc/systemd/system/user@*.service.d/cuttle-egress.conf; do
-    [ ! -e "$f" ] || [ "$f" = "/etc/systemd/system/user@$uid.service.d/cuttle-egress.conf" ] || stop "$f is for another account number than cuttle's, $uid. Make a new guest"
+  for f in /etc/systemd/system/user@*.service.d/reef-egress.conf; do
+    [ ! -e "$f" ] || [ "$f" = "/etc/systemd/system/user@$uid.service.d/reef-egress.conf" ] || stop "$f is for another account number than reef's, $uid. Make a new guest"
   done
   # useradd gives an account a range of further numbers.
   for f in /etc/subuid /etc/subgid; do
-    { [ ! -e $f ] || grep -v -e '^cuttle:' -e "^$uid:" $f || true; } | put $f
+    { [ ! -e $f ] || grep -v -e '^reef:' -e "^$uid:" $f || true; } | put $f
   done
 
   # cron and at start an account's jobs by themselves, also when the rules didn't load.
   for f in /etc/cron.deny /etc/at.deny; do
-    { [ ! -e $f ] || grep -vx cuttle $f || true; echo cuttle; } | put $f
+    { [ ! -e $f ] || grep -vx reef $f || true; echo reef; } | put $f
   done
 
   put "$rules" <<RULES
-# What the runner's account may reach. Accounts by number: $uid cuttle, $admin_uid this guest's login.
+# What the runner's account may reach. Accounts by number: $uid reef, $admin_uid this guest's login.
 # Its own chain comes first, and knows only addresses. "Established" there would let the account answer one that came in,
 # or send on a flow by UDP that a system account opened, from the port that this one just left.
 # The last rule of output has no number, so it refuses what no other rule knows.
 # Some answers have no number either: the kernel's own, for a listener whose queue is full. So nothing comes in from outside
 # but ssh from the PC that this guest runs on, $host. The first rule of input is for the runner, which can't read
 # these rules: only that rule gives its try this answer.
-table inet cuttle_egress
-delete table inet cuttle_egress
-table inet cuttle_egress {
+table inet reef_egress
+delete table inet reef_egress
+table inet reef_egress {
   chain output {
     type filter hook output priority filter; policy accept;
     meta skuid $uid jump runner
@@ -440,14 +440,14 @@ table inet cuttle_egress {
     ip daddr 127.0.0.53 udp dport 53 accept
     ip daddr 127.0.0.53 tcp dport 53 accept
     ip daddr { 160.79.104.0/23, 153.61.224.0/22 } tcp dport 443 accept
-    ip daddr $cuttle_ip tcp dport $port accept
+    ip daddr $reef_ip tcp dport $port accept
     counter reject with icmpx admin-prohibited
   }
   chain input {
     type filter hook input priority filter; policy drop;
     # The runner sees this rule and no other. So whoever changes these rules later, in any chain, must take another address
-    # here and in the runner, or it takes the rules of an older guest for the new ones. 127.0.0.2 was the one before.
-    ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
+    # here and in the runner, or it takes the rules of an older guest for the new ones. 127.0.0.3 was the one before.
+    ip saddr 127.0.0.4 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
     iifname "lo" accept
     ct state established,related accept
     ip saddr $host tcp dport 22 accept
@@ -455,7 +455,7 @@ table inet cuttle_egress {
   }
 }
 RULES
-  put /etc/cuttle/egress-check.sh <<'CHECK'
+  put /etc/reef/egress-check.sh <<'CHECK'
 #!/bin/sh
 # The first rule of output must send the account's packets to its chain, and the first one there must be the DNS server's: an older script had
 # one for connections, which let the account use those of others. So no rule of that chain may know them. The first one of input is what the runner tries. The last rule of each chain must refuse, with no account
@@ -466,9 +466,9 @@ for c in output runner input; do
   case $c in
   output) first='meta skuid [0-9]+ jump runner' ;;
   runner) first='ip daddr 127\.0\.0\.53 udp dport 53 accept' hook= ;;
-  input) first='ip saddr 127\.0\.0\.3 ip daddr 127\.0\.0\.53 tcp dport 53 reject with icmp (type )?prot-unreachable' last=drop ;;
+  input) first='ip saddr 127\.0\.0\.4 ip daddr 127\.0\.0\.53 tcp dport 53 reject with icmp (type )?prot-unreachable' last=drop ;;
   esac
-  all=$(/usr/sbin/nft list chain inet cuttle_egress $c)
+  all=$(/usr/sbin/nft list chain inet reef_egress $c)
   [ -z "$hook" ] || printf '%s\n' "$all" | grep -qE "^[[:space:]]*$hook\$" || { echo "chain $c is not where the kernel asks it"; exit 1; }
   lines=$(printf '%s\n' "$all" | grep -E '^[[:space:]]+[a-z].*' | grep -vE '^[[:space:]]*(chain|type) ')
   printf '%s\n' "$lines" | head -n 1 | grep -qE "^[[:space:]]*$first\$" || { echo "chain $c does not begin with \"$first\""; exit 1; }
@@ -480,9 +480,9 @@ CHECK
   # No Condition...= here: one that isn't met is no failure, and the account would start without rules.
   # Before=user@...: with it systemd keeps that unit in memory. Without it, and with rules that don't load, logind asks for the
   # unit's state, systemd loads it to answer and drops it, which makes logind ask again, for ever: nobody can sign in.
-  put /etc/systemd/system/cuttle-egress.service <<UNIT
+  put /etc/systemd/system/reef-egress.service <<UNIT
 [Unit]
-Description=Cuttle: what the runner's account may reach
+Description=Reef: what the runner's account may reach
 DefaultDependencies=no
 After=local-fs.target
 Before=network-pre.target
@@ -491,26 +491,26 @@ Wants=network-pre.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/sbin/nft -f /etc/cuttle/egress.nft
-ExecStart=/bin/sh /etc/cuttle/egress-check.sh
+ExecStart=/usr/sbin/nft -f /etc/reef/egress.nft
+ExecStart=/bin/sh /etc/reef/egress-check.sh
 [Install]
 WantedBy=multi-user.target
 UNIT
   mkdir -p "/etc/systemd/system/user@$uid.service.d"
-  put "/etc/systemd/system/user@$uid.service.d/cuttle-egress.conf" <<'UNIT'
+  put "/etc/systemd/system/user@$uid.service.d/reef-egress.conf" <<'UNIT'
 [Unit]
-Requires=cuttle-egress.service
-After=cuttle-egress.service
+Requires=reef-egress.service
+After=reef-egress.service
 UNIT
   # Ubuntu's own service starts and ends with an empty set of rules.
   systemctl --quiet mask --now nftables.service
   systemctl daemon-reload
-  systemctl --quiet enable cuttle-egress.service
-  if systemctl --quiet is-active cuttle-egress.service; then
+  systemctl --quiet enable reef-egress.service
+  if systemctl --quiet is-active reef-egress.service; then
     # Never by a restart of the unit: that would end the account's programs, and a request with them.
-    nft -f "$rules" && sh /etc/cuttle/egress-check.sh || firewall_failed
+    nft -f "$rules" && sh /etc/reef/egress-check.sh || firewall_failed
   else
-    systemctl start cuttle-egress.service || firewall_failed
+    systemctl start reef-egress.service || firewall_failed
   fi
   refuse_ssh
 }
@@ -520,12 +520,12 @@ UNIT
 # not who may come in: nobody else is shut out. The file is there also without sshd, for one that is installed later.
 refuse_ssh() {
   mkdir -p /etc/ssh/sshd_config.d
-  echo "DenyUsers cuttle" | put /etc/ssh/sshd_config.d/20-cuttle-guest.conf
+  echo "DenyUsers reef" | put /etc/ssh/sshd_config.d/20-reef-guest.conf
   [ -x /usr/sbin/sshd ] || return 0
   mkdir -p /run/sshd # sshd wants it for the check too, and it is there only once sshd has run
   /usr/sbin/sshd -t || stop "sshd doesn't take its settings (/etc/ssh), for the reason above. Put them right BEFORE a restart of this guest, or nobody comes in by ssh, and run this script again"
-  /usr/sbin/sshd -T -C "user=cuttle,host=$host,addr=$host,laddr=$host,lport=22" | grep -qx "denyusers cuttle" ||
-    stop "sshd doesn't read /etc/ssh/sshd_config.d/20-cuttle-guest.conf, which keeps the account cuttle out. /etc/ssh/sshd_config must have Ubuntu's line: Include /etc/ssh/sshd_config.d/*.conf"
+  /usr/sbin/sshd -T -C "user=reef,host=$host,addr=$host,laddr=$host,lport=22" | grep -qx "denyusers reef" ||
+    stop "sshd doesn't read /etc/ssh/sshd_config.d/20-reef-guest.conf, which keeps the account reef out. /etc/ssh/sshd_config must have Ubuntu's line: Include /etc/ssh/sshd_config.d/*.conf"
   # One that doesn't run reads the file when it starts.
   if systemctl --quiet is-active ssh.service; then systemctl reload ssh.service; fi
 }
@@ -533,7 +533,7 @@ refuse_ssh() {
 firewall_failed() {
   # The firewall's unit too, or a start of the account by hand would find it active, and nobody would
   # load and check the file again. Stopping it leaves the rules that the kernel has.
-  systemctl stop "user@$uid.service" cuttle-egress.service || true
+  systemctl stop "user@$uid.service" reef-egress.service || true
   stop "the guest's firewall ($rules) doesn't load, for the reason above, so the runner is STOPPED. It starts again only with rules that load: run this script again"
 }
 
@@ -548,8 +548,8 @@ install_packages() {
   done
   # The second try is for a run that was cut off in the middle of dpkg's work.
   add_packages || { dpkg --configure -a; add_packages; }
-  put /etc/apt/apt.conf.d/52cuttle-guest <<'CONF'
-// Cuttle's guest: nobody signs in here to do updates.
+  put /etc/apt/apt.conf.d/52reef-guest <<'CONF'
+// Reef's guest: nobody signs in here to do updates.
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Automatic-Reboot "true";
@@ -560,21 +560,21 @@ CONF
 
 make_account() {
   # Not adduser: Ubuntu's also puts the account into the group users.
-  getent passwd cuttle >/dev/null || useradd -m -U -s /usr/sbin/nologin -c "Cuttle's runner" cuttle
-  uid=$(id -u cuttle)
-  [ "$uid" -ge 1000 ] && [ "$(id -G cuttle)" = "$(id -g cuttle)" ] && [ "$(id -Gn cuttle)" = cuttle ] ||
-    stop "the account cuttle isn't as this script makes it: $(id cuttle). It must be in its own group only"
+  getent passwd reef >/dev/null || useradd -m -U -s /usr/sbin/nologin -c "Reef's runner" reef
+  uid=$(id -u reef)
+  [ "$uid" -ge 1000 ] && [ "$(id -G reef)" = "$(id -g reef)" ] && [ "$(id -Gn reef)" = reef ] ||
+    stop "the account reef isn't as this script makes it: $(id reef). It must be in its own group only"
 }
 
 install_programs() {
-  rm -rf /opt/cuttle/setup.*
-  work=$(mktemp -d /opt/cuttle/setup.XXXXXXXX)
+  rm -rf /opt/reef/setup.*
+  work=$(mktemp -d /opt/reef/setup.XXXXXXXX)
   chmod 0711 "$work" # naut's build reads Go in it
 
-  if ! sum_is "$bin/cuttle" "$cuttle_sum"; then
-    cp -- "$cuttle_from" "$work/cuttle"
-    sum_is "$work/cuttle" "$cuttle_sum" || stop "$cuttle_from has changed since it printed this script. Print it again"
-    program "$work/cuttle" cuttle
+  if ! sum_is "$bin/reef" "$reef_sum"; then
+    cp -- "$reef_from" "$work/reef"
+    sum_is "$work/reef" "$reef_sum" || stop "$reef_from has changed since it printed this script. Print it again"
+    program "$work/reef" reef
   fi
   if ! sum_is "$bin/claude" "$claude_sum"; then
     fetch "https://downloads.claude.ai/claude-code-releases/$claude_version/linux-$claude_arch/claude" "$claude_sum" "$work/claude"
@@ -615,22 +615,22 @@ build_naut() {
 }
 
 install_sandbox() {
-  put "$lib/sandbox-setup.sh" <<'CUTTLE_SANDBOX_SETUP'
+  put "$lib/sandbox-setup.sh" <<'REEF_SANDBOX_SETUP'
 @SANDBOX_SETUP@
-CUTTLE_SANDBOX_SETUP
-  sh "$lib/sandbox-setup.sh" cuttle
-  [ -x "$lib/cuttle-bwrap" ] || stop "the sandbox's setup made no copy of bubblewrap: is Ubuntu's limit on user namespaces missing here?"
+REEF_SANDBOX_SETUP
+  sh "$lib/sandbox-setup.sh" reef
+  [ -x "$lib/reef-bwrap" ] || stop "the sandbox's setup made no copy of bubblewrap: is Ubuntu's limit on user namespaces missing here?"
   # Without this the copy would keep the old bugs when Ubuntu updates bubblewrap.
-  put /etc/systemd/system/cuttle-bwrap-copy.service <<'UNIT'
+  put /etc/systemd/system/reef-bwrap-copy.service <<'UNIT'
 [Unit]
-Description=Cuttle's copy of bubblewrap, made again from Ubuntu's
+Description=Reef's copy of bubblewrap, made again from Ubuntu's
 [Service]
 Type=oneshot
-ExecStart=/bin/sh /opt/cuttle/libexec/sandbox-setup.sh cuttle
+ExecStart=/bin/sh /opt/reef/libexec/sandbox-setup.sh reef
 [Install]
 WantedBy=multi-user.target
 UNIT
-  put /etc/systemd/system/cuttle-bwrap-copy.path <<'UNIT'
+  put /etc/systemd/system/reef-bwrap-copy.path <<'UNIT'
 [Unit]
 Description=Ubuntu's bubblewrap changes
 [Path]
@@ -639,13 +639,13 @@ PathChanged=/usr/bin/bwrap
 WantedBy=paths.target
 UNIT
   systemctl daemon-reload
-  systemctl --quiet enable cuttle-bwrap-copy.service
-  systemctl --quiet enable --now cuttle-bwrap-copy.path
+  systemctl --quiet enable reef-bwrap-copy.service
+  systemctl --quiet enable --now reef-bwrap-copy.path
 }
 
 # The last step: a run that stopped before it leaves no runner that takes requests.
 install_runner() {
-  conf=%h/.config/cuttle
+  conf=%h/.config/reef
   args="--guest=$kind --server $server --token-file $conf/runner-token"
   need="ConditionPathExists=$conf/runner-token"
   if [ "$ca" = own-ca ]; then
@@ -654,33 +654,33 @@ install_runner() {
 ConditionPathExists=$conf/root.crt"
   fi
   if [ "$mode" = subscription ]; then key=claude-token opt=--claude-token-file; else key=anthropic-key opt=--anthropic-key-file; fi
-  put /etc/systemd/user/cuttle-runner.service <<UNIT
+  put /etc/systemd/user/reef-runner.service <<UNIT
 [Unit]
-Description=Cuttle's runner
-ConditionUser=cuttle
+Description=Reef's runner
+ConditionUser=reef
 $need
 ConditionPathExists=$conf/$key
 StartLimitIntervalSec=0
 [Service]
-ExecStart=$bin/cuttle runner $args $opt $conf/$key --claude $bin/claude --claude-version $claude_version --naut $bin/naut --state %h/.local/state/cuttle-runner
+ExecStart=$bin/reef runner $args $opt $conf/$key --claude $bin/claude --claude-version $claude_version --naut $bin/naut --state %h/.local/state/reef-runner
 NoNewPrivileges=yes
 UMask=0077
 Restart=always
 RestartSec=60
-# 3: Cuttle has another naut. 4: the agent can't start, or the token is refused. A person has to look.
+# 3: Reef has another naut. 4: the agent can't start, or the token is refused. A person has to look.
 RestartPreventExitStatus=3 4
 [Install]
 WantedBy=default.target
 UNIT
   systemctl start "user@$uid.service"
   wait_for_logins
-  systemctl --user -M cuttle@ daemon-reload
-  systemctl --quiet --global enable cuttle-runner.service
+  systemctl --user -M reef@ daemon-reload
+  systemctl --quiet --global enable reef-runner.service
 }
 
 finish() {
   say "done."
-  if systemctl --user -M cuttle@ --quiet is-active cuttle-runner.service; then
+  if systemctl --user -M reef@ --quiet is-active reef-runner.service; then
     if [ -n "$updated" ]; then
       # It checked claude and naut when it started, and starts them by their paths.
       echo "The runner still runs, and it NEEDS A RESTART: the update takes effect only then, and until then the old"
@@ -689,7 +689,7 @@ finish() {
       echo "The runner still runs as it was. To start it anew, which ends a request that it works on (needed if an"
       echo "earlier run of this script said so, or was cut off):"
     fi
-    echo "  sudo systemctl --user -M cuttle@ restart cuttle-runner"
+    echo "  sudo systemctl --user -M reef@ restart reef-runner"
     return 0
   fi
   if [ "$kind" = lima ]; then
@@ -697,7 +697,7 @@ finish() {
     echo "on a real one yet. Put no token and no key into this guest. The rest of this text is for later."
     echo
   fi
-  take="sudo -H -u cuttle sh -c 'umask 077; mkdir -p ~/.config/cuttle; cat > ~/.config/cuttle/<name>'"
+  take="sudo -H -u reef sh -c 'umask 077; mkdir -p ~/.config/reef; cat > ~/.config/reef/<name>'"
   if [ "$kind" = hyperv ]; then
     where="On the PC that this guest runs on, in cmd.exe (PowerShell has no \"<\"), for each of these files:"
     line="ssh $SUDO_USER@<guest> \"$take\" < <file>"
@@ -711,7 +711,7 @@ Now the keys. $where
   $line
 
   <name>         <file>
-  runner-token   what \`cuttle runner-token add --auth $mode\` made
+  runner-token   what \`reef runner-token add --auth $mode\` made
 TEXT
   if [ "$mode" = subscription ]; then
     echo "  claude-token   what \`claude setup-token\` printed"
@@ -723,8 +723,8 @@ TEXT
 
 Then start the runner, and look at what it says. From then on it starts with the guest.
 
-  sudo systemctl --user -M cuttle@ start cuttle-runner
-  sudo journalctl -f _SYSTEMD_USER_UNIT=cuttle-runner.service
+  sudo systemctl --user -M reef@ start reef-runner
+  sudo journalctl -f _SYSTEMD_USER_UNIT=reef-runner.service
 TEXT
 }
 
@@ -734,19 +734,19 @@ main() {
   check_programs
   [ "$kind" != hyperv ] || check_hyperv
   check_fresh
-  check_cuttle
+  check_reef
 
-  exec 9>/run/cuttle-guest-setup.lock
+  exec 9>/run/reef-guest-setup.lock
   flock -n 9 || stop "another run of this script is at work"
   trap tidy EXIT
   trap 'exit 1' HUP INT TERM
 
-  root_dir /etc/cuttle
-  printf '# Made by `cuttle guest-setup`.\nkind=%s\n' "$kind" | put "$mark"
+  root_dir /etc/reef
+  printf '# Made by `reef guest-setup`.\nkind=%s\n' "$kind" | put "$mark"
   more_packages=
   if [ "$kind" = hyperv ]; then
     block_modules
-    name_cuttle
+    name_reef
     keep_out
     more_packages=nftables
   fi
@@ -755,9 +755,9 @@ main() {
   [ "$kind" != hyperv ] || install_firewall
   # From here on programs of the account can run.
   wait_for_logins
-  loginctl enable-linger cuttle
+  loginctl enable-linger reef
   root_dir /opt
-  root_dir /opt/cuttle
+  root_dir /opt/reef
   root_dir "$bin"
   root_dir "$lib"
   install_programs

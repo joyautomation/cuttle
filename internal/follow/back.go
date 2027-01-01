@@ -12,17 +12,17 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // "Go back" at the box: a person leaves the newest change here, without the builder and the git server, and
 // the units stay on what they ran before it until the person lets go or a go-ahead has other files for this
 // box. Go-aheads are fetched, checked and saved all the while.
 //
-// What that needs is in a file of its own, backFile, because follow.json is read strictly: a Cuttle from before
+// What that needs is in a file of its own, backFile, because follow.json is read strictly: a Reef from before
 // this, put back, would else start no unit. It knows nothing of the hold and runs the newest approved version.
 //
 // The order of the files. After an apply backFile is written first. Killed before follow.json is, the
@@ -99,7 +99,7 @@ func (d *Dir) way(joined ...string) (way, error) {
 	case err != nil:
 		return way{}, errors.New("it is damaged")
 	case w.V != format:
-		return way{}, fmt.Errorf("its format is version %d, and this Cuttle knows version %d", w.V, format)
+		return way{}, fmt.Errorf("its format is version %d, and this Reef knows version %d", w.V, format)
 	case !slices.Contains(joined, w.Joined):
 		return way{}, errors.New("it doesn't belong to the keys here")
 	case !w.whole():
@@ -132,7 +132,7 @@ func (f *Follower) openWay() {
 	w, err := f.Dir.way(f.id.hash)
 	if err != nil {
 		f.wayBad = err.Error()
-		f.Logf("cuttle serve: WARNING: whether a person holds the units here on an older version can't be read (%s: %v). Each starts on the version that it ran last, and new versions wait until a person lets go on this instance's page", f.Dir.file(backFile), err)
+		f.Logf("reef serve: WARNING: whether a person holds the units here on an older version can't be read (%s: %v). Each starts on the version that it ran last, and new versions wait until a person lets go on this instance's page", f.Dir.file(backFile), err)
 	}
 	f.setWay(w)
 }
@@ -237,7 +237,7 @@ func (f *Follower) endHold(ctx context.Context) error {
 	if err := f.putWay(w); err != nil {
 		return fmt.Errorf("that the hold here has ended can't be saved, so it stands: %w", err)
 	}
-	f.Logf("cuttle serve: the hold of %s, since %s, has ended: the go-ahead number %d has other files for this instance", h.By, h.At.Format(time.RFC3339), f.st.rec.Number)
+	f.Logf("reef serve: the hold of %s, since %s, has ended: the go-ahead number %d has other files for this instance", h.By, h.At.Format(time.RFC3339), f.st.rec.Number)
 	return nil
 }
 
@@ -332,7 +332,7 @@ func (f *Follower) offer(ctx context.Context) *api.GoBackOffer {
 		o.Units = append(o.Units, api.GoBackUnit{Unit: n, To: s.Units[n].Commit})
 		ts, err := f.Repo.Titles(ctx, s.Units[n].Commit, now.Commit, n, api.MaxChanges+1)
 		if err != nil { // the page says that it isn't known
-			f.Logf("cuttle serve: the changes of %s can't be listed: %v", n, err)
+			f.Logf("reef serve: the changes of %s can't be listed: %v", n, err)
 		}
 		// A change to files that every unit reads is in no unit's list.
 		paths, perr := f.Repo.Changes(ctx, s.Units[n].Commit, now.Commit)
@@ -479,7 +479,7 @@ func (f *Follower) GoBack(ctx context.Context, by, leaves string) error {
 		if err := f.putWay(w); err != nil {
 			return fmt.Errorf("it can't be saved, so nothing was changed: %w", err)
 		}
-		f.Logf("cuttle serve: %s went back from the version %s: the units it changed stay on what they ran before", by, now.Commit)
+		f.Logf("reef serve: %s went back from the version %s: the units it changed stay on what they ran before", by, now.Commit)
 		f.applied, f.moved = false, false
 		f.showWay(ctx)
 		return nil
@@ -505,7 +505,7 @@ func (f *Follower) letGo(ctx context.Context, by, left string) error {
 		}
 		f.wayBad = ""
 		if err := f.putWay(way{LetGo: did}); err != nil {
-			f.Logf("cuttle serve: %s: %v", f.Dir.file(backFile), err)
+			f.Logf("reef serve: %s: %v", f.Dir.file(backFile), err)
 		}
 	case h == nil || h.Left.Commit != left:
 		return wrongState("the hold that the page showed isn't there any more")
@@ -516,7 +516,7 @@ func (f *Follower) letGo(ctx context.Context, by, left string) error {
 			return fmt.Errorf("it can't be saved, so nothing was changed: %w", err)
 		}
 	}
-	f.Logf("cuttle serve: %s let go: the units here follow what is approved again", by)
+	f.Logf("reef serve: %s let go: the units here follow what is approved again", by)
 	f.applied = false
 	f.showWay(ctx)
 	return nil

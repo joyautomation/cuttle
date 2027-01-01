@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // The round for the drawing. An agent can't see the screen that it draws. When the checks pass
@@ -29,11 +29,11 @@ import (
 // those of store.NautPin. render/... are all that naut says of the look of a page it opened in a
 // browser: a pipe drawn wrong, a text under one, contrast. An older naut says hmi/render-warning for
 // each. mimics/warning is about the file of a screen, and what it names. Not here: mimics/unpiped,
-// which Cuttle says itself, and mimics/port-outside, which only warns of a stub that sticks out.
+// which Reef says itself, and mimics/port-outside, which only warns of a stub that sticks out.
 var drawingWarnings = map[store.GateStepName]map[string]bool{
-	store.StepScreens:     LookWarnings,
-	store.StepCheck:       {"mimics/warning": true},
-	store.StepCuttleCheck: {system.IDScreenPipe: true},
+	store.StepScreens:   LookWarnings,
+	store.StepCheck:     {"mimics/warning": true},
+	store.StepReefCheck: {system.IDScreenPipe: true},
 }
 
 // LookWarnings are naut's warnings about the look of a screen that it opened in a browser: a rule each, and
@@ -46,7 +46,7 @@ var LookWarnings = map[string]bool{
 }
 
 const (
-	truncated = "cuttle/truncated" // the gate's line for the findings that it doesn't list
+	truncated = "reef/truncated" // the gate's line for the findings that it doesn't list
 	// drawingLook is how long the look at the drawings of the base may take.
 	drawingLook   = 5 * time.Minute
 	maxDrawing    = 20  // warnings that the agent gets
@@ -180,7 +180,7 @@ func (b *Builder) sortDrawing(ctx context.Context, r, was store.Request, steps [
 			continue
 		}
 		near := slices.ContainsFunc(changed, func(p string) bool {
-			// naut names a file by its place in the unit, cuttle check by that in the repo.
+			// naut names a file by its place in the unit, reef check by that in the repo.
 			return w.File != "" && (p == w.File || p == path.Join("units", w.Unit, w.File)) || w.File == "" && UnitOf(p) == w.Unit && drawingFile(p)
 		})
 		w.Old = true
@@ -470,7 +470,7 @@ func (b *Builder) drawingKept(id string) (done bool) {
 		return nil
 	}))
 	if err != nil && !errors.Is(err, errNoChange) {
-		log.Printf("cuttle: %s: back to the change from before its round for the drawing: %v", id, err)
+		log.Printf("reef: %s: back to the change from before its round for the drawing: %v", id, err)
 	}
 	return err == nil
 }

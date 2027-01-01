@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // fakeRemote is a scripted remote and CI.
@@ -266,7 +266,7 @@ func idx(l []string, s string) int {
 
 func TestRemoteCIFailureGoesBackToReview(t *testing.T) {
 	e, fr, ck := remoteEnv(t)
-	fr.ci = []CIResult{{State: CIFail, Seen: true, Detail: "cuttle-gate: a TODO file", URL: "https://ci.example/run/1"}}
+	fr.ci = []CIResult{{State: CIFail, Seen: true, Detail: "reef-gate: a TODO file", URL: "https://ci.example/run/1"}}
 	id := toWaiting(t, e)
 	base, _ := e.ws.Head(e.ctx)
 	ck.add(11 * time.Second)
@@ -397,7 +397,7 @@ func TestRemoteRefusals(t *testing.T) {
 		flag store.FlagKind
 	}{
 		{"diverged", func(f *fakeRemote) {
-			f.mainErr = &RefusedError{Why: "remote main holds commits Cuttle doesn't", Diverged: true}
+			f.mainErr = &RefusedError{Why: "remote main holds commits Reef doesn't", Diverged: true}
 		}, store.FlagRemoteDiverged},
 		{"push refused", func(f *fakeRemote) { f.pushErr = &RefusedError{Why: "401 bad credential"} }, store.FlagRemoteRefused},
 	} {

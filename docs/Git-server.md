@@ -1,6 +1,6 @@
 # The git server
 
-`cuttle serve --remote <url> --remote-token-file <file>` pushes every approved change to a git server of yours, before
+`reef serve --remote <url> --remote-token-file <file>` pushes every approved change to a git server of yours, before
 it goes onto the plant. The URL is `https://...` or `file:///...`; the token file has mode 0600. Then say what the
 server checks: name each check of its CI with `--remote-ci-check`, or give `--remote-no-ci`. With neither, `serve`
 doesn't start.
@@ -8,10 +8,10 @@ doesn't start.
 ## A git server without CI
 
 `--remote-no-ci` is for a plain git server: one that runs nothing on a pushed commit, such as a bare repository on
-another disk. Cuttle pushes the branch `cuttle/<id>`, puts the change on `main` and pushes `main`, with no wait in
+another disk. Reef pushes the branch `reef/<id>`, puts the change on `main` and pushes `main`, with no wait in
 between. It goes with no `--remote-ci-*` setting.
 
-Cuttle's own checks are unchanged, and you still approve each change. What you give up is the second opinion: nothing
+Reef's own checks are unchanged, and you still approve each change. What you give up is the second opinion: nothing
 outside this machine checks a commit before it goes onto the plant. If your git server has CI, name its checks.
 
 A server that refuses the push of the branch sends the request back to review, and one that refuses the push of `main`
@@ -19,30 +19,30 @@ leaves it not applied, as with CI. A revert waits instead, and is tried again. A
 remote too, and over `https://` the user name sent with the token is always `x-access-token`.
 
 A request that was waiting for CI when you restarted `serve` with `--remote-no-ci` goes on without that check. So does
-a revert whose check had FAILED, and a request whose check failed while `serve` was down. Your approval and Cuttle's
+a revert whose check had FAILED, and a request whose check failed while `serve` was down. Your approval and Reef's
 own checks stand. The request's activity says once that it goes on without the check, and what was last heard of it.
 The card and the MCP tools keep the same line as the flag `no-server-check`. A request that was approved but not yet
 on its way to the git server gets no such line: it never waited for a check there.
 
 ## A revert before the server has it
 
-With `cuttle serve --remote`, an approved change is pushed to your git server first and goes onto the plant after it. A
+With `reef serve --remote`, an approved change is pushed to your git server first and goes onto the plant after it. A
 revert doesn't have to wait for that: while its push isn't through, its card on the front page offers **Apply now, push
 later**. The second step says why it waits and which other changes go along. One revert goes at a time: until the git
 server has it, no other is offered.
 
 The commit on `main` names who did it and why the revert was waiting **when they clicked**
-(`Cuttle-Sent-Before-Push: ana (at the click: remote down)`). The git server can be back by the time the commit is made.
+(`Reef-Sent-Before-Push: ana (at the click: remote down)`). The git server can be back by the time the commit is made.
 
 A unit that can't run the revert is put back to what it ran. The card then offers **Try again**, which puts the same
 revert on the plant once more: before its push is through, and after it until a newer change has been on its way there.
-A restart of Cuttle doesn't try it again on such a unit, which goes on with the change that you took out. The front page
+A restart of Reef doesn't try it again on such a unit, which goes on with the change that you took out. The front page
 says so.
 
 Whatever keeps a revert from the git server, its approval stays and it waits: no answer, a refused token, a protected
 `main`, checks there that failed or never ran. When its push of `main` is refused, or somebody changed `main` there by
 hand, the card shows one line of git commands that lets the revert through, for somebody who may change `main`. They
-paste it as it is into a clone whose `origin` is this git server. The line needs the branch `cuttle/<id>`, which Cuttle
+paste it as it is into a clone whose `origin` is this git server. The line needs the branch `reef/<id>`, which Reef
 puts there. If the server refuses that branch, there is no line, and the card says so.
 
 A revert that is approved, and whose branch the git server refuses or whose checks there aren't green, holds back every
@@ -51,13 +51,13 @@ other approval, for as long as that lasts. Get the checks green, apply it now, o
 Until the push is through:
 
 - The plant runs a commit that the git server doesn't have. The front page says so in red.
-- Cuttle changes nothing else on the plant. It tries the push again by itself.
+- Reef changes nothing else on the plant. It tries the push again by itself.
 - With a `--signing-key`, a revert that changes a unit of another instance, or which instance has a unit, isn't offered: that
   instance hears of it only through the git server.
-- **Don't go back to an older version of Cuttle.** That one starts the plant on the git server's commit, which still
+- **Don't go back to an older version of Reef.** That one starts the plant on the git server's commit, which still
   has the change that you took out. A revert of several changes has [more to look
-  at](../README.md#an-older-version-of-cuttle), also when it isn't on the plant yet.
-- **Don't move `main` of the system repository back.** `cuttle serve` doesn't start when `main` lacks such a revert. Put
+  at](../README.md#an-older-version-of-reef), also when it isn't on the plant yet.
+- **Don't move `main` of the system repository back.** `reef serve` doesn't start when `main` lacks such a revert. Put
   `main` on a commit that has it again. The error names the revert and its commit; so does `merge` in the revert's file
   under `requests` in the state folder.
 
@@ -65,40 +65,40 @@ Until the push is through:
 
 A system can have more instances than the one that builds. They need to know which version a person approved, and the git
 server alone can't tell them: whoever can push to it could name any. So the builder signs. With `--signing-key`, every
-push of `main` takes a **go-ahead** along: a small signed record at `refs/cuttle/go` that names, for each instance, the
+push of `main` takes a **go-ahead** along: a small signed record at `refs/reef/go` that names, for each instance, the
 commit that it may run and a hash of that commit's files. `main` and the go-ahead land together or not at all, with four
 exceptions: the first go-ahead follows `main`, with one instance `main` can go alone to a server that takes no go-aheads,
 somebody can let `main` in by hand, and a server can take the go-ahead and refuse `main`. In the first and the third case
-Cuttle adds the go-ahead, and in the last one it sends `main` again with the go-ahead that is there.
+Reef adds the go-ahead, and in the last one it sends `main` again with the go-ahead that is there.
 
 The other instances obey it: see [An instance that follows the builder](#an-instance-that-follows-the-builder). A system that
 never had a `--signing-key` works as before.
 
 ### Make the keys
 
-On the builder, once, as the user that runs `cuttle serve`:
+On the builder, once, as the user that runs `reef serve`:
 
 ```sh
-cuttle builder-key new --name plc-1 --out ~/keys/plc-1.key
+reef builder-key new --name plc-1 --out ~/keys/plc-1.key
 ```
 
-`plc-1` is the builder's name in `system.yaml` and in `CUTTLE_INSTANCE`. The command writes the private key (mode 0600)
-and `plc-1.key.pub`. It never prints the private key, and neither does anything else in Cuttle.
+`plc-1` is the builder's name in `system.yaml` and in `REEF_INSTANCE`. The command writes the private key (mode 0600)
+and `plc-1.key.pub`. It never prints the private key, and neither does anything else in Reef.
 
 A second machine that may become the builder gets a key **of its own**, made there. It must be for the same system, so
 give it the first one's public file:
 
 ```sh
-cuttle builder-key new --name plc-2 --out ~/keys/plc-2.key --system-from plc-1.key.pub
+reef builder-key new --name plc-2 --out ~/keys/plc-2.key --system-from plc-1.key.pub
 ```
 
 Then start the builder with its private key and the other one's public key:
 
 ```sh
-cuttle serve ... --signing-key ~/keys/plc-1.key --builder-key ~/keys/plc-2.key.pub
+reef serve ... --signing-key ~/keys/plc-1.key --builder-key ~/keys/plc-2.key.pub
 ```
 
-**A unit's process runs as the same user as serve, so it is trusted like serve; today only cuttle check's rules on the
+**A unit's process runs as the same user as serve, so it is trusted like serve; today only reef check's rules on the
 manifest keep a unit from naming paths on the machine.** On the builder that also covers the
 file behind `--signing-key`: a unit's process there could read it.
 
@@ -110,15 +110,15 @@ refuses a key there. Keys never come from the repo or from `system.yaml`, since 
 If the builder's disk is lost and no copy of its key exists, every other instance has to be given a new one by hand.
 
 1. Copy the private key to a USB stick: `cp ~/keys/plc-1.key /media/stick/`.
-2. Check the copy: `cuttle builder-key show /media/stick/plc-1.key`. It must say `a private key, whole`, and the key id must
-   be the one that `cuttle builder-key show ~/keys/plc-1.key` prints. Many sticks know no file modes. `show` then adds that
-   `cuttle serve` doesn't take the key from there. That's no fault of the copy: after copying it back, run `chmod 600` on it.
+2. Check the copy: `reef builder-key show /media/stick/plc-1.key`. It must say `a private key, whole`, and the key id must
+   be the one that `reef builder-key show ~/keys/plc-1.key` prints. Many sticks know no file modes. `show` then adds that
+   `reef serve` doesn't take the key from there. That's no fault of the copy: after copying it back, run `chmod 600` on it.
 3. Unplug the stick and lock it away. Whoever has the key and may push to the git server decides what the plant runs.
 
 ### Set up the git server
 
-- Only the builders may push `main` and `refs/cuttle/*`, and nobody else may delete or force them. On a plain git server, give
-  only the builders' account write access to the repository. Rules for branches often don't cover `refs/cuttle/*`: check that yours do.
+- Only the builders may push `main` and `refs/reef/*`, and nobody else may delete or force them. On a plain git server, give
+  only the builders' account write access to the repository. Rules for branches often don't cover `refs/reef/*`: check that yours do.
 - The server must take an atomic push (`git push --atomic`) and a ref outside `refs/heads`.
 
 This was tried with git 2.43 and a `file://` repository. Hosted git servers haven't been tried yet.
@@ -127,21 +127,21 @@ A server that takes no go-aheads is no use for several instances: `serve` says s
 `main` goes there as it does without a key, and the log warns. If the server took go-aheads before and stops, `serve` starts
 and the units run, but with several instances no change goes out.
 
-Before the first go-ahead, the server's `main` and Cuttle's must be the same commit. If they aren't, a system of one instance
-sorts that out with its next change. With several, push Cuttle's `main` there by hand once. `~/system.git` stands for the
+Before the first go-ahead, the server's `main` and Reef's must be the same commit. If they aren't, a system of one instance
+sorts that out with its next change. With several, push Reef's `main` there by hand once. `~/system.git` stands for the
 system repo (`--repo`), and the address for the one given with `--remote`. The log has the line with yours:
 
 ```sh
 git --git-dir ~/system.git push https://git.example.com/plant.git refs/heads/main:refs/heads/main
 ```
 
-It forces nothing. If git refuses it, the server's `main` has commits that Cuttle's lacks: look at those first.
+It forces nothing. If git refuses it, the server's `main` has commits that Reef's lacks: look at those first.
 
-With a `--builder-key`, Cuttle keeps the rules for several instances, however many the system has: another builder can exist.
+With a `--builder-key`, Reef keeps the rules for several instances, however many the system has: another builder can exist.
 
 ### What can't be signed
 
-A version with a symlink, a submodule, one path twice, or a file name that Cuttle refuses isn't signed, and a change that has
+A version with a symlink, a submodule, one path twice, or a file name that Reef refuses isn't signed, and a change that has
 one goes back to review. If such a file is on `main` already, take it out in the system repo by hand. With one instance, or
 before the first go-ahead, you can also start `serve` once without `--signing-key` to let the change through that removes it.
 
@@ -149,56 +149,56 @@ before the first go-ahead, you can also start `serve` once without `--signing-ke
 
 Once a go-ahead has landed, leaving out `--signing-key` doesn't free `main`. The units start in every case.
 
-| What this Cuttle knows | What happens to `main` |
+| What this Reef knows | What happens to `main` |
 |---|---|
 | another instance is the builder now | nothing is pushed, with the key or without it |
 | it signed before, several instances | nothing is pushed until `serve` has the key again |
 | it signed before, one instance | it is pushed without a go-ahead, and the log warns |
 
-Cuttle reads this from its own system repo. It doesn't stop a machine whose system repo was lost or restored from an old
+Reef reads this from its own system repo. It doesn't stop a machine whose system repo was lost or restored from an old
 copy, or a person who may push. Only the git server's own rules do.
 
-### When the go-ahead on the server isn't Cuttle's last one
+### When the go-ahead on the server isn't Reef's last one
 
-Cuttle never writes over a go-ahead that it doesn't expect. It says so on the card, and the log has the whole text with the
+Reef never writes over a go-ahead that it doesn't expect. It says so on the card, and the log has the whole text with the
 git command to use. The units keep running.
 
-| What Cuttle says | What it can be | What to do |
+| What Reef says | What it can be | What to do |
 |---|---|---|
-| the go-ahead is gone | somebody deleted the ref, or the server was restored | First make sure that no other builder has taken over. Then put it back with the command in the log. With one instance and no `--builder-key`, Cuttle does it by itself |
+| the go-ahead is gone | somebody deleted the ref, or the server was restored | First make sure that no other builder has taken over. Then put it back with the command in the log. With one instance and no `--builder-key`, Reef does it by itself |
 | it is an older one | the server was restored from a copy | the same |
 | no key held here signed it | somebody else wrote there | Find out who can push. Then the same |
-| it has this Cuttle's own key, and this Cuttle didn't make it | this machine or its system repo was restored from a copy | Take the server's over with the command in the log. Cuttle then says that the server's `main` is newer than the one here. Stop `serve`, take that over too with the next command in the log, and start it again |
+| it has this Reef's own key, and this Reef didn't make it | this machine or its system repo was restored from a copy | Take the server's over with the command in the log. Reef then says that the server's `main` is newer than the one here. Stop `serve`, take that over too with the next command in the log, and start it again |
 | the same | **somebody has a copy of the key** | See below |
 | the go-ahead saved in the system repo doesn't hold with the keys given | `serve` was given a new key | See below |
-| another instance is the builder now | it has taken over, with its own key | This Cuttle pushes nothing any more |
+| another instance is the builder now | it has taken over, with its own key | This Reef pushes nothing any more |
 | another instance was made the builder over an old go-ahead | the server had an old go-ahead when it took over | Put nothing back yet: an instance that obeys the new builder would refuse the old one for good. Look on every instance's own page first which builder it obeys |
 
 ### A key was stolen or lost
 
 These steps are for the key that signed the last go-ahead. For the key of an instance that only **may** become the builder:
-take its right to push away first. Then make new join files without that key (`cuttle instance add`), and join every instance
-with `--new-keys`, as in step 5. Start the builder's `cuttle serve` without that `--builder-key` too. The go-ahead stays.
+take its right to push away first. Then make new join files without that key (`reef instance add`), and join every instance
+with `--new-keys`, as in step 5. Start the builder's `reef serve` without that `--builder-key` too. The go-ahead stays.
 
 A thief needs the key **and** the right to push. Take the right away first, since that works at once:
 
 1. Withdraw the builders' push access at the git server, and give a new token only to the builder that you trust. Then look at
    what the server's `main` has. It must be what you approved.
-2. Make a new key with `cuttle builder-key new`. If the other builder's key stays, name its public file with `--system-from`.
+2. Make a new key with `reef builder-key new`. If the other builder's key stays, name its public file with `--system-from`.
    Every instance has to join again with it (step 5).
 3. **First look whether a change is halfway**, on some instances and not on others. The first go-ahead of the new key has every
    instance run what is on `main`, also one where that change was stopped or hadn't come yet. If an instance must not get it,
    revert the change now, while `serve` still runs.
 
-   Then stop `cuttle serve`. The last go-ahead is signed with the old key, and with the new one Cuttle would refuse every change
+   Then stop `reef serve`. The last go-ahead is signed with the old key, and with the new one Reef would refuse every change
    because of it. Remove it here and on the server.
 
    **Only do this if no other builder has taken over since, and only after step 1.** Whoever may still push with the old key
    could put a go-ahead back.
 
-   When the server's `main` isn't Cuttle's, put it right before that: until then the first go-ahead, or the next change, is
+   When the server's `main` isn't Reef's, put it right before that: until then the first go-ahead, or the next change, is
    refused. The first line prints the commit that the server has. Look at it, in a clone of your own. The second
-   line puts Cuttle's `main` there, **also over commits that Cuttle doesn't have**, so first keep what you still need of them.
+   line puts Reef's `main` there, **also over commits that Reef doesn't have**, so first keep what you still need of them.
    Git refuses it when the server has another commit by then than the one that you looked at. If the first line prints
    nothing, the server has no `main`: put nothing in the place of `ID-THAT-IT-PRINTED`.
 
@@ -210,25 +210,25 @@ git --git-dir ~/system.git push --force-with-lease=refs/heads/main:ID-THAT-IT-PR
    Then remove the go-ahead:
 
 ```sh
-git --git-dir ~/system.git for-each-ref --format='delete %(refname)' refs/cuttle/go refs/cuttle/pending refs/cuttle/given-up |
+git --git-dir ~/system.git for-each-ref --format='delete %(refname)' refs/reef/go refs/reef/pending refs/reef/given-up |
   git --git-dir ~/system.git update-ref --stdin
-git --git-dir ~/system.git push https://git.example.com/plant.git :refs/cuttle/go
+git --git-dir ~/system.git push https://git.example.com/plant.git :refs/reef/go
 ```
 
-4. Start `cuttle serve` with the new `--signing-key`. When the server's `main` and Cuttle's are the same commit, it signs the
+4. Start `reef serve` with the new `--signing-key`. When the server's `main` and Reef's are the same commit, it signs the
    first go-ahead at once.
 
-5. For every other instance make a new file (`cuttle instance add`), carry it there and join with `--new-keys`, after you
-   have compared the key ids. An instance runs on with what it has until you stop its `cuttle serve` for the join. **Join with
+5. For every other instance make a new file (`reef instance add`), carry it there and join with `--new-keys`, after you
+   have compared the key ids. An instance runs on with what it has until you stop its `reef serve` for the join. **Join with
    new keys only while that machine can reach the git server:** the new keys can't vouch for the version saved there, so
    after the join none of its units runs until it has heard a go-ahead that they signed.
 
-For a key that is lost, with no copy, do steps 2 to 5. The lines leave it in place when Cuttle has saved that another instance
+For a key that is lost, with no copy, do steps 2 to 5. The lines leave it in place when Reef has saved that another instance
 is the builder now, and it goes on refusing.
 
 ## An instance that follows the builder
 
-A second machine runs its own units with `cuttle serve --follow <the git server>`. It asks the server for a new go-ahead every
+A second machine runs its own units with `reef serve --follow <the git server>`. It asks the server for a new go-ahead every
 10 seconds, checks it with keys that you carried there, and brings its units to the version that it names. It never pushes.
 It needs a way to the builder to [say what it runs](#let-the-builder-show-what-it-runs): without that, every change that has
 work for it stops there, see [below](#a-change-goes-from-one-instance-to-the-next). Requests are approved on the
@@ -240,32 +240,32 @@ builder. The instance's pages can [send them there](#let-the-builder-take-reques
 2. On the builder, make the file for it:
 
 ```sh
-cuttle instance add plc-2 --repo ~/system.git --signing-key ~/keys/plc-1.key --out plc-2.join
+reef instance add plc-2 --repo ~/system.git --signing-key ~/keys/plc-1.key --out plc-2.join
 ```
 
    Name every other builder's public file with `--builder-key`. If `plc-2` may become the builder one day, that is also its
    own, and every other instance has to join with a file that names it too.
 3. Carry the file to the new machine yourself, on a stick or with `scp`. Nothing in it is secret, but whoever can change it
    on the way chooses whom the instance obeys. **One file is for one machine**: two that join with it would both run its
-   units, and Cuttle can't see that yet.
+   units, and Reef can't see that yet.
 4. On the new machine:
 
 ```sh
-cuttle instance join plc-2.join --state ~/state
+reef instance join plc-2.join --state ~/state
 ```
 
    Compare the key ids that it prints with those that `add` printed. It also prints the instance's own sign-in token, once.
-5. Give the machine a token for the git server that can **only read**, in a file with mode 0600. Cuttle can't check that it
-   is one. Then start it, with the sign-in token in `CUTTLE_TOKEN`:
+5. Give the machine a token for the git server that can **only read**, in a file with mode 0600. Reef can't check that it
+   is one. Then start it, with the sign-in token in `REEF_TOKEN`:
 
 ```sh
-cuttle serve --follow https://git.example.com/plant.git --follow-token-file ~/git.token --state ~/state
+reef serve --follow https://git.example.com/plant.git --follow-token-file ~/git.token --state ~/state
 ```
 
 The flags for a builder (`--repo`, `--remote...`, `--signing-key`, runners) are refused with `--follow`. The front page shows
 the version, the number of the go-ahead, when the server was last heard, and why something isn't obeyed.
 
-**A unit's process runs as the same user as serve, so it is trusted like serve; today only cuttle check's rules on the
+**A unit's process runs as the same user as serve, so it is trusted like serve; today only reef check's rules on the
 manifest keep a unit from naming paths on the machine.**
 
 ### What it obeys, and what not
@@ -273,20 +273,20 @@ manifest keep a unit from naming paths on the machine.**
 It runs a version only if a carried key signed it for this instance, the go-ahead is newer than every one before and follows
 them without a gap, and the files are exactly the signed ones, at every start of a unit. If it was off, it holds each
 go-ahead that it missed to the same rules, also to the one that a term belongs to one builder's key. It also refuses a version that
-`cuttle check` refuses, even a signed one. **Whatever is refused, or can't be reached, leaves the units running as they are.**
+`reef check` refuses, even a signed one. **Whatever is refused, or can't be reached, leaves the units running as they are.**
 
 - **The server is gone:** the units run on. After a restart it waits 15 seconds for the server and then starts them on the
   saved version. The page says so.
 - **`main` on the git server doesn't count:** the signature is the approval. If the server takes the go-ahead and refuses `main`,
   the instances run the change, while the builder's card says that its push is pending and the builder's own units wait.
-  Cuttle keeps trying with the same go-ahead, so an instance that obeys it already sees nothing new, and it goes through by itself once the server lets `main` in, unless a person stops the push. A stop
+  Reef keeps trying with the same go-ahead, so an instance that obeys it already sees nothing new, and it goes through by itself once the server lets `main` in, unless a person stops the push. A stop
   doesn't take the change back from an instance that has it: the card then says which units there can run it. The change goes
   no further, and nothing else lands until a person tries it again or reverts it.
 - **A stop asks the server first what it has**, since a push can arrive though its answer is lost. If it has all of the change,
   the push isn't stopped and the change goes on. If it gives no answer, or the look fails, the card says that this isn't
   known, and why, and which units can run the change if it did arrive. **Try again** or a revert settles it once a push
   gets through. The look has 15 seconds, so with a large history or a slow line it can end as "not known" when somebody
-  changed the server's `main` by hand: Cuttle then has to fetch that `main` first.
+  changed the server's `main` by hand: Reef then has to fetch that `main` first.
 - **"Not pushed" is what the server answered when it was asked.** A mirror that is behind can answer so for a change that is
   there, and a push that was cut off can still arrive after the look. The next push finds that.
 - **When only `main` is missing, `main` travels alone**, and the server doesn't check once more that the go-ahead there is
@@ -299,15 +299,15 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   server names by then. So a right go-ahead that comes after a refused one can take up to 5 minutes, and one more `--poll`,
   until it is fetched. The same holds after a fetch that broke off. The wait ends for good with the next one that is obeyed.
 - **Only the versions that are obeyed stay on the disk**, each with its history. A go-ahead is fetched apart from what the units run.
-  Cuttle packs its version anew out of that and removes the rest. While it is looked at it can take about 4.5 GB, and
+  Reef packs its version anew out of that and removes the rest. While it is looked at it can take about 4.5 GB, and
   what is new in the version once more, so leave that much free. For good, each version that is obeyed takes the room of the
   files that it changed: each of them whole, compressed, also when only a line of it changed.
 - **Git may take only so much memory for what a git server gives:** 128 MB to ask for refs and to read a go-ahead, 512 MB to
   fetch a version or to push. That is for each process of git, and there can be four at once. A server that gives more than that
   isn't read, and the page or the log names that limit. There is no setting for it. An ordinary system
-  repo stays far below. The limit needs Linux 4.7 or newer: on a machine that doesn't keep it, Cuttle warns in its log when it
-  starts. When the machine's own hard limit on memory for data is lower, Cuttle can't talk to the git server, and says so.
-- **What a git server makes git write during a push** is held to 64 MB in all, which Cuttle looks at each second. Above that
+  repo stays far below. The limit needs Linux 4.7 or newer: on a machine that doesn't keep it, Reef warns in its log when it
+  starts. When the machine's own hard limit on memory for data is lower, Reef can't talk to the git server, and says so.
+- **What a git server makes git write during a push** is held to 64 MB in all, which Reef looks at each second. Above that
   it ends the push, says so, and tries again later. An ordinary git server makes it write nothing.
 - **A unit doesn't take a version:** it goes back to the one before, and that version isn't tried on it again, also when a
   newer go-ahead names it or the instance starts again. The next other version is. A new unit has none to go back to and is
@@ -339,29 +339,29 @@ units go back to which version, and whether the builder is told.
 - It survives a restart. The builder's front page shows who went back and when, if the instance [reports](#let-the-builder-show-what-it-runs).
 - Only a person who is signed in on the instance's front page can do it: no agent, no token, and no page of a unit.
 
-**If nobody can reach that page,** let go on the machine itself, as the user that runs Cuttle. It shows who holds the units and asks
-before it does anything. `cuttle serve` can run meanwhile, and takes it up by itself at its next look at the git server:
+**If nobody can reach that page,** let go on the machine itself, as the user that runs Reef. It shows who holds the units and asks
+before it does anything. `reef serve` can run meanwhile, and takes it up by itself at its next look at the git server:
 
 ```sh
-cuttle instance let-go --state ~/state --by "Ana"
+reef instance let-go --state ~/state --by "Ana"
 ```
 
 Your name and the time are saved on that machine, as with a click on the page.
 
-**If Cuttle can't read whether a person holds the units** (`back.json` in the state folder is damaged), it doesn't guess: each unit
+**If Reef can't read whether a person holds the units** (`back.json` in the state folder is damaged), it doesn't guess: each unit
 starts on the version that it ran last, and new versions wait until somebody lets go. A unit that the newest go-ahead has taken away
-from this instance doesn't start: another one may run it by now. If the file is gone altogether, Cuttle can't tell
+from this instance doesn't start: another one may run it by now. If the file is gone altogether, Reef can't tell
 that there was one, and follows what is approved.
 
-**An older Cuttle doesn't know of "Go back".** Put back on such a machine, it ignores the hold and runs the newest approved version.
+**An older Reef doesn't know of "Go back".** Put back on such a machine, it ignores the hold and runs the newest approved version.
 
 **A go-ahead that follows a refused one can be refused too, by every instance and also when it is right in itself:** what it
 builds on doesn't hold. That is so when a term has two builders' keys, or goes down. The page names the number and says why. The
 units run on, and nothing after it is obeyed until the instance joins with a file that names a newer go-ahead:
 
-1. On the builder, once its newest go-ahead is right and on the git server, make a new file with `cuttle instance add`, as in
+1. On the builder, once its newest go-ahead is right and on the git server, make a new file with `reef instance add`, as in
    [An instance that follows the builder](#an-instance-that-follows-the-builder).
-2. Carry it to the instance yourself. Stop `cuttle serve` there, run `cuttle instance join <file> --state ~/state`, and start it
+2. Carry it to the instance yourself. Stop `reef serve` there, run `reef instance join <file> --state ~/state`, and start it
    again. It obeys that go-ahead and the ones after it.
 3. Do this for each instance, each with a file of its own.
 
@@ -394,7 +394,7 @@ there at once. If your instances run already, give each of them a token before y
 [Let the builder show what it runs](#let-the-builder-show-what-it-runs):
 
 ```sh
-cuttle instance-token add --state ~/state --name plc-2 --out plc-2.token
+reef instance-token add --state ~/state --name plc-2 --out plc-2.token
 ```
 
 **It stops, and goes to nobody else,** when an instance refuses the change, goes back to an older version, isn't well with it
@@ -412,31 +412,31 @@ else lands until a person decides:**
   only doesn't wait for it. If it is back by the end and doesn't run the change well, the card names it and says what is wrong: another version, a unit that is down or isn't healthy. A new try waits for it again.
   **It isn't offered when the change takes a unit away from that instance,** as the instance may still run it. That is also so for
   the revert of a change that gave it the unit. Then only the instance ends the stop: get it heard again, or give it a token with
-  `cuttle instance-token add`, and press **Try again**. Until then nothing else lands.
+  `reef instance-token add`, and press **Try again**. Until then nothing else lands.
 - **Revert it.** Those that have the change get the revert first, a minute apart when they are well, and then the others. The approval of the revert
   stops the change at once. If that approval is lost, as when `main` moved, the change stays stopped and its card says so.
 
 **A revert of a change that went everywhere** is as quick for each instance that gets exactly the files again that it ran before
 the change, and that reported then that it was healthy with them. Those come first, a minute apart. An instance that a newer change
 has altered since would get a mix that it never ran: it comes after them, and is waited for as with any other change. So is one that
-loses a unit by the revert, and every instance when the change itself went out with an older Cuttle, which didn't save what ran before.
+loses a unit by the revert, and every instance when the change itself went out with an older Reef, which didn't save what ran before.
 **A revert that takes out another revert is never quick,** alone or with others: it brings back what somebody took out, and that it ran well before
 says nothing about that. This also holds while that other revert is on its way still. It goes to one instance after the other as any change does.
 Until its turn an instance keeps the change, and the card of the revert says how long that is for the last one. One that nobody hears
 doesn't hold up the others that go back a minute apart; the revert stops at it once they all have it.
 
-**Commits that you put on `main` by hand** belong to no request, so nobody approved them and nobody waits for them: Cuttle signs such a commit for
+**Commits that you put on `main` by hand** belong to no request, so nobody approved them and nobody waits for them: Reef signs such a commit for
 all instances at once, as it always did. While a change is on its way or stopped, nothing by hand goes out. The
 card of a revert names the commits by hand that would go out with it, and its approval holds for exactly those. A commit by
 hand on top of a change whose push was refused, so that no instance was ever told of it, goes to nobody: both go out with the next request that is approved, one
 instance after the other.
 
-**Before you go back to an older Cuttle on the builder,** let a change that is on its way end, or revert it. A Cuttle from before
+**Before you go back to an older Reef on the builder,** let a change that is on its way end, or revert it. A Reef from before
 the buttons above holds `main` for such a change, brings it to nobody else, has no button for it, and signs its revert for all
 instances at once. An even older one doesn't know that the change is on its way, and signs the next one for everybody.
 
-**Started without the git server or the signing key,** Cuttle moves nothing between the instances. The card of a change that is on
-its way says so, and it goes on once Cuttle is started with both.
+**Started without the git server or the signing key,** Reef moves nothing between the instances. The card of a change that is on
+its way says so, and it goes on once Reef is started with both.
 
 ### Let the builder show what it runs
 
@@ -444,15 +444,15 @@ Without this the builder's front page lists the instance as "Never heard", and c
 to 20 seconds, and at a change, which version each of its units runs and whether it is healthy.
 
 1. The builder needs an address for other machines: the one for runners, `--runner-addr` and `--runner-origin` with a proxy
-   that ends https. [A runner on another machine](Remote-runner.md#1-give-the-runners-an-address-on-the-cuttle-host) says how.
+   that ends https. [A runner on another machine](Remote-runner.md#1-give-the-runners-an-address-on-the-reef-host) says how.
 2. On the builder, make a token for the instance, under its name in `system.yaml`:
 
 ```sh
-cuttle instance-token add --state ~/state --name plc-2 --out plc-2.token
+reef instance-token add --state ~/state --name plc-2 --out plc-2.token
 ```
 
 3. Carry the file to the instance, mode 0600. **This one is secret**, other than the join file.
-4. Start the instance's `cuttle serve --follow ...` with two more options, and `--report-ca <file>` if the proxy's certificate is
+4. Start the instance's `reef serve --follow ...` with two more options, and `--report-ca <file>` if the proxy's certificate is
    from a CA of your own:
 
 ```sh
@@ -469,16 +469,16 @@ decides one thing: whether a change goes on to the next instance.
   something back by hand: "or a newer version" is meant so.
 - **What needs a look is said beside the instance:** two programs that report under one name, an instance that went back to an
   older go-ahead (a machine put back from a copy), a clock that is minutes off, and a version that the builder doesn't have.
-- **A newer version of `system.yaml`** can't be approved before each other instance has reported that its Cuttle can read it.
-  Update Cuttle there first. An instance that doesn't report has to be set up to do so, or taken out of the system.
+- **A newer version of `system.yaml`** can't be approved before each other instance has reported that its Reef can read it.
+  Update Reef there first. An instance that doesn't report has to be set up to do so, or taken out of the system.
 - **An instance that says nothing for a minute** reads "NOT HEARD SINCE", with what it reported last. So does every instance
   after a restart of the builder, until it reports again.
 - **The builder is gone, or refuses the reports:** the units run on, and the instance's own page says why. A change that is on its way waits, and
   each instance has the whole of its time again once the builder is back.
 - **What the token opens:** the one call that takes reports, for that one instance. Whoever steals it can make the builder's page
   wrong about that instance, and so have a change stop there or go on from there, and nothing else. A token made with `--requests` opens more: see below.
-- **Replace a token:** `cuttle instance-token revoke`, then `add`, and put the new file in the place of the old one on the
-  instance. It is used within seconds, without a restart. `cuttle instance-token list` shows them all.
+- **Replace a token:** `reef instance-token revoke`, then `add`, and put the new file in the place of the old one on the
+  instance. It is used within seconds, without a restart. `reef instance-token list` shows them all.
 - **An instance that you took out of the system** is listed until it reports that its units have stopped, or until you
   revoke its token.
 
@@ -491,8 +491,8 @@ set up on it. Its pages also list what was filed there. Requests are read, answe
 1. Give the instance a token with that right. The right is never added to a token that exists, so an older token has to go first:
 
 ```sh
-cuttle instance-token revoke --state ~/state --name plc-2
-cuttle instance-token add --state ~/state --name plc-2 --requests --out plc-2.token
+reef instance-token revoke --state ~/state --name plc-2
+reef instance-token add --state ~/state --name plc-2 --requests --out plc-2.token
 ```
 
 2. Put the new file in the place of the old one on the instance. The old token is refused from the moment that it is revoked,
@@ -509,7 +509,7 @@ cuttle instance-token add --state ~/state --name plc-2 --requests --out plc-2.to
   `--front-origin` that other machines can open. The page names that host: look at it before you sign in there.
 - **A unit's page** lists what was filed from that unit's pages. The front page lists all that was filed on the instance.
 
-**To take the right away,** do the same without `--requests`. `cuttle instance-token list` shows which tokens have it.
+**To take the right away,** do the same without `--requests`. `reef instance-token list` shows which tokens have it.
 
 - **What the builder knows of such a request** is which instance's token it came with, and that the newest go-ahead gives that
   instance the unit it names. That it was a person, and what they typed, is the instance's word. The card says so.
@@ -525,9 +525,9 @@ cuttle instance-token add --state ~/state --name plc-2 --requests --out plc-2.to
 - **Which runner works it:** a pool runner. A person's own runner takes it only once that person has picked it up on the builder, and
   then it works from that person's words. **A plan is different:** if the agent proposes a list of steps, whoever approves the list
   files its steps as their own requests, so their own runner may work them without a pick-up. The card says so before the approval.
-- **Before you go back to an older Cuttle on the builder,** revoke the tokens with this right and remove their entries: a Cuttle from
+- **Before you go back to an older Reef on the builder,** revoke the tokens with this right and remove their entries: a Reef from
   before it refuses the whole file `instances.json`, and with it every report. Finish or reject the open requests of instances first:
-  an older Cuttle drops the mark that says where they came from, and it doesn't come back.
+  an older Reef drops the mark that says where they came from, and it doesn't come back.
 
 ### Join again
 
@@ -544,7 +544,7 @@ A copy of the state folder knows only the go-aheads up to that day. When `serve`
 no unit until you say that no other copy of the instance runs:
 
 ```sh
-cuttle instance confirm --state ~/state
+reef instance confirm --state ~/state
 ```
 
 | Put back how | Does it see it? |
@@ -559,7 +559,7 @@ It sees this on ext4, xfs and btrfs. On any other file system it warns at every 
 machine: a copied folder on ext4, and that ext4, xfs and btrfs don't raise a false alarm after a remount.
 
 **Make a backup of a state folder in use with `cp -a`, not with `cp -al`.** The hard links of `cp -al` give the file in which a
-running unit saves its values a second name, and Cuttle doesn't take such a file. Until naut saves again, which it does only
+running unit saves its values a second name, and Reef doesn't take such a file. Until naut saves again, which it does only
 when a saved value has changed, and that can take days:
 
 - the page says that the unit's saved values are not copied,
@@ -573,12 +573,12 @@ find <backup> -samefile ~/state/exports/<export>/units/<unit>/retain.json
 
 ### Put a machine back from a disk image or a snapshot
 
-Cuttle can't see that this happened. It starts the units by itself, also when it can't reach the git server, and then on the
+Reef can't see that this happened. It starts the units by itself, also when it can't reach the git server, and then on the
 older version that the image had. So keep the outputs apart until you know what runs:
 
 1. Switch the old machine off, or unplug it from the outputs, and make sure that it stays so. Two machines with one name would
    both drive them.
-2. Unplug the new machine from the outputs, or switch their power off. Do it before the first start: `cuttle serve` may start
+2. Unplug the new machine from the outputs, or switch their power off. Do it before the first start: `reef serve` may start
    with the machine.
 3. Put the image back and start the machine, with its network to the git server.
 4. Open its front page and sign in with the instance's token. Wait until the page says that the git server was heard after this
@@ -586,7 +586,7 @@ older version that the image had. So keep the outputs apart until you know what 
 5. On the builder, print the newest go-ahead, and compare its `number` with the one on the page:
 
 ```sh
-git --git-dir ~/system.git show refs/cuttle/go:go.json
+git --git-dir ~/system.git show refs/reef/go:go.json
 ```
 
 6. Look at the units' pages. What they had saved, such as setpoints and counters, is from the day of the image too. Put right
@@ -598,7 +598,7 @@ outputs only if that older version may run the plant.
 
 ### What was tried
 
-Two built Cuttles were run end to end with a `file://` git server. On GitHub, over https with git 2.43, these were tried in a
+Two built Reefs were run end to end with a `file://` git server. On GitHub, over https with git 2.43, these were tried in a
 private repository: the push of `main` together with the go-ahead, the same push while somebody else moved one of the two (neither
 of them landed), and an instance's look at the go-ahead and fetch of all of it. Not tried there: a `main` with branch
 protection, and a token that can only read.

@@ -18,14 +18,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // Defaults.
@@ -33,8 +33,8 @@ const (
 	DefaultMaxRounds     = 3                        // rounds per person input (the first, an answer, a comment). One for the drawing can come on top
 	DefaultMaxRequestUSD = 10.0                     // per request, all rounds
 	MaxInterruptions     = runnerapi.CountedCutsMax // counted cuts before the request fails
-	CuttleAgent          = "cuttle"
-	DefaultTimeout       = 15 * time.Minute // a round's timeout (cuttle serve --round-timeout)
+	ReefAgent            = "reef"
+	DefaultTimeout       = 15 * time.Minute // a round's timeout (reef serve --round-timeout)
 )
 
 // Builder runs requests one at a time. It is the only writer
@@ -76,7 +76,7 @@ type Builder struct {
 	// naut has none, and no brief speaks of it. Set before Run.
 	Guide string
 	Sink  EventSink
-	// LinksOff is why no link between units gives a value as Cuttle runs, a sentence without its
+	// LinksOff is why no link between units gives a value as Reef runs, a sentence without its
 	// full stop, "" when they do. Agents aren't told of links then, and the card of a change that
 	// brings one says it. Set before Run.
 	LinksOff string
@@ -91,10 +91,10 @@ type Builder struct {
 	State       string // <state>: round dirs under agent/, exports under export/
 	Attachments string // where request attachments are kept: <dir>/<request id>/<attachment id>
 
-	// NautVersion is Cuttle's naut version: a take from a runner whose
+	// NautVersion is Reef's naut version: a take from a runner whose
 	// naut differs is refused.
 	NautVersion string
-	// Version is this cuttle's own version. A round's brief names `cuttle check` only when the
+	// Version is this reef's own version. A round's brief names `reef check` only when the
 	// runner has exactly this one; "" never.
 	Version string
 	// Remote, when set, is CI/CD mode: an approved change is
@@ -249,7 +249,7 @@ type dueTwin struct{ spec contract.TwinSpec }
 
 const noTwin = "No twin was started for any unit of this request"
 
-// unitNames stands before Cuttle's words on the card. A unit's folder is the
+// unitNames stands before Reef's words on the card. A unit's folder is the
 // change's, so one that is no unit's name is not repeated there.
 func unitNames(units []string) string {
 	names := make([]string, len(units))
@@ -303,7 +303,7 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 		}
 		b.Logf("builder: %s: twin: %v", id, err)
 		link := contract.TwinLink{Unit: unitNames(spec.Units),
-			Notes: []contract.TwinNote{{Text: noTwin + ": the log of cuttle serve says why."}}}
+			Notes: []contract.TwinNote{{Text: noTwin + ": the log of reef serve says why."}}}
 		var no *contract.TwinRefused
 		if errors.As(err, &no) {
 			link = contract.TwinLink{Unit: no.Unit, Notes: []contract.TwinNote{{Text: noTwin + ": " + no.Why, Naut: no.Naut}}}
@@ -570,7 +570,7 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 			_, err = b.Store.Transition(r.ID, store.Queued, store.From(store.Working, func(x *store.Request) error {
 				x.Interrupted++
 				x.NextRound = store.RoundRestart
-				if xl := x.Latest(); xl != nil && xl.Agent != CuttleAgent {
+				if xl := x.Latest(); xl != nil && xl.Agent != ReefAgent {
 					xl.Cut = store.CutRestart
 				}
 				return nil
@@ -719,7 +719,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		return
 	}
 	if (cur.State == store.Working || cur.State == store.Gating) && openDrawing(&cur) != nil {
-		if gerr = b.dropDrawing(r.ID, store.DrawingCuttle); gerr != nil {
+		if gerr = b.dropDrawing(r.ID, store.DrawingReef); gerr != nil {
 			b.Logf("builder: %s: giving up: %v", r.ID, gerr)
 		}
 		b.mu.Lock()
@@ -790,7 +790,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			break
 		}
 		boxes, ferr := b.freezeFor(ctx, r, m)
-		// No push of Cuttle's came this far. Somebody's hand may have brought it there.
+		// No push of Reef's came this far. Somebody's hand may have brought it there.
 		never := false
 		if b.Remote != nil && (boxes != nil || ferr != nil) {
 			short, cancel := context.WithTimeout(ctx, revertAsks)
@@ -805,7 +805,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			}
 			if ferr != nil {
 				// This is on main, so without a rollout the next push would take it to every instance at
-				// once. It stops in this write, as Cuttle can end before the next one, and a new try works
+				// once. It stops in this write, as Reef can end before the next one, and a new try works
 				// out the instances.
 				b.Logf("builder: %s: giving up: what it does to the instances isn't known: %v", r.ID, ferr)
 				now := b.now().UTC()
@@ -843,7 +843,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 	b.mu.Unlock()
 }
 
-// anywayLimit is how long git calls may take that a stop of Cuttle doesn't cancel. Variable for tests.
+// anywayLimit is how long git calls may take that a stop of Reef doesn't cancel. Variable for tests.
 var anywayLimit = time.Minute
 
 // anyway is the context of such calls: their answer decides what is saved about a request, so
@@ -885,7 +885,7 @@ func spent(r store.Request) float64 {
 }
 
 // round runs a queued request that no runner runs: a revert (its only
-// round is Cuttle's), or a request whose cap is spent (less than $0.50
+// round is Reef's), or a request whose cap is spent (less than $0.50
 // left, so no runner may take it): that fails, as a spent cap always has.
 func (b *Builder) round(ctx context.Context, r store.Request) error {
 	if r.RevertOf == "" {
@@ -906,7 +906,7 @@ func (b *Builder) round(ctx context.Context, r store.Request) error {
 		x.Base = head
 		x.Branch = "req/" + x.ID
 		x.NextRound, x.Conflict, x.ConflictBase = "", "", ""
-		x.Rounds = append(x.Rounds, store.Round{N: x.NextN(), Kind: store.RoundRevert, Agent: CuttleAgent, StartedAt: b.Now().UTC()})
+		x.Rounds = append(x.Rounds, store.Round{N: x.NextN(), Kind: store.RoundRevert, Agent: ReefAgent, StartedAt: b.Now().UTC()})
 		return nil
 	}))
 	if err != nil {
@@ -926,7 +926,7 @@ func (b *Builder) round(ctx context.Context, r store.Request) error {
 // everything, so the round runs again instead.
 func (b *Builder) finishedTree(r store.Request) (string, []Refusal, bool) {
 	l := r.Latest()
-	if l == nil || l.EndedAt == nil || l.RunnerFailed != "" || l.Commit != "" || r.RevertOf != "" || l.Kind == store.RoundRevert || l.Agent == CuttleAgent {
+	if l == nil || l.EndedAt == nil || l.RunnerFailed != "" || l.Commit != "" || r.RevertOf != "" || l.Kind == store.RoundRevert || l.Agent == ReefAgent {
 		return "", nil, false
 	}
 	rd := b.roundDir(r.ID, l.N)
@@ -954,7 +954,7 @@ func (b *Builder) finish(ctx context.Context, r store.Request, parent, tree stri
 		}
 		if openDrawing(&r) != nil {
 			b.Logf("builder: %s: ingest of the round for the drawing: %v", r.ID, err)
-			return b.dropAndGate(ctx, r.ID, store.DrawingCuttle)
+			return b.dropAndGate(ctx, r.ID, store.DrawingReef)
 		}
 		_, terr := b.Store.Transition(r.ID, store.Failed, store.From(store.Working, func(x *store.Request) error {
 			x.FailedReason = "ingest failed"
@@ -1063,7 +1063,7 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 		if err != nil {
 			return err
 		}
-		if l.Kind != store.RoundRevert { // Cuttle made that one
+		if l.Kind != store.RoundRevert { // Reef made that one
 			if l.Moves, err = b.movesIn(ctx, x.Base, ing.Commit, changed); err != nil {
 				return err
 			}
@@ -1665,7 +1665,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 			}))
 			return err
 		}
-		// A clean rebase is a round of its own, by cuttle, with its own
+		// A clean rebase is a round of its own, by reef, with its own
 		// commit, tree and gate. It is gated below before any merge. Its
 		// flags are computed again on the rebased change,
 		// and if the change is not the one the reviewer saw, it goes back
@@ -1713,7 +1713,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		now := b.Now().UTC()
 		rebase = func(x *store.Request) {
 			x.Base = head
-			round := store.Round{N: x.NextN(), Kind: store.RoundRebase, Agent: CuttleAgent,
+			round := store.Round{N: x.NextN(), Kind: store.RoundRebase, Agent: ReefAgent,
 				StartedAt: now, EndedAt: &now, Commit: rp.Commit, Tree: rp.Tree, Moves: moves,
 				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
@@ -1809,7 +1809,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		return b.viaRemote(ctx, r, head, spec)
 	}
 	if b.Remote == nil && r.Remote != nil && r.RevertOf != "" {
-		// Cuttle was started without the remote that this revert waited for: it goes on
+		// Reef was started without the remote that this revert waited for: it goes on
 		// as if there had been none.
 		if r, err = b.dropStaged(ctx, r); err != nil {
 			return err
@@ -1862,9 +1862,9 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (b
 }
 
 // mergeTrailers are the merge's trailers: the request, its approver, and
-// one Cuttle-Overrode per failed check that the approver took upon themselves, and
-// one Cuttle-Sent-Before-Push when a person sent it onto the plant first, and
-// one Cuttle-Ref per ref, Cuttle-Plan on a step of a plan, and one Cuttle-Cuts-Link per link that doesn't fit
+// one Reef-Overrode per failed check that the approver took upon themselves, and
+// one Reef-Sent-Before-Push when a person sent it onto the plant first, and
+// one Reef-Ref per ref, Reef-Plan on a step of a plan, and one Reef-Cuts-Link per link that doesn't fit
 // afterwards. The refs were checked at create; they are
 // checked again here, where they become commit text, and a bad one stops
 // the merge rather than write a trailer from it. Last come the trailers of
@@ -1876,23 +1876,23 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 	if r.Decision == nil || r.Decision.Kind != store.Approve {
 		return nil, fmt.Errorf("builder: %s: no approval to name in the merge", r.ID)
 	}
-	t := [][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Approved-By", oneLine(r.Decision.By)}}
+	t := [][2]string{{"Reef-Request", r.ID}, {"Reef-Approved-By", oneLine(r.Decision.By)}}
 	if o := r.Decision.Overrode; o != nil {
 		for _, f := range o.Failed {
-			t = append(t, [2]string{"Cuttle-Overrode", failedText(f)})
+			t = append(t, [2]string{"Reef-Overrode", failedText(f)})
 		}
 	}
 	if n := r.Decision.ApplyNow; n != nil {
-		t = append(t, [2]string{"Cuttle-Sent-Before-Push", oneLine(n.By) + " (at the click: " + whyNow(n.Why) + ")"})
+		t = append(t, [2]string{"Reef-Sent-Before-Push", oneLine(n.By) + " (at the click: " + whyNow(n.Why) + ")"})
 	}
 	for _, ref := range r.Refs {
-		t = append(t, [2]string{"Cuttle-Ref", ref.String()})
+		t = append(t, [2]string{"Reef-Ref", ref.String()})
 	}
 	if p := r.OfPlan; p != nil {
 		if !store.ValidID(p.Wish) || p.Step < 1 {
 			return nil, fmt.Errorf("builder: %s: not a step of a plan: %q", r.ID, p.Wish)
 		}
-		t = append(t, [2]string{"Cuttle-Plan", fmt.Sprintf("%s step %d", p.Wish, p.Step)})
+		t = append(t, [2]string{"Reef-Plan", fmt.Sprintf("%s step %d", p.Wish, p.Step)})
 	}
 	for _, l := range r.LinkPairs(true) {
 		if !system.UnitName(l.Reader) || !system.UnitName(l.Owner) {
@@ -1905,7 +1905,7 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 
 // CutsLink is the trailer of a merge after which a link doesn't fit: "<reader> <owner>". Each instance reads
 // it before it applies the merge (gitws.Repo.LinkCuts).
-const CutsLink = "Cuttle-Cuts-Link"
+const CutsLink = "Reef-Cuts-Link"
 
 type gateRun struct {
 	steps []store.GateStep
@@ -2005,7 +2005,7 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (was map[string]system.Marks, err error) {
 	defer func() {
 		if x := recover(); x != nil {
-			log.Printf("cuttle: looking for values that nothing keeps: %v", x)
+			log.Printf("reef: looking for values that nothing keeps: %v", x)
 			was, err = nil, nil
 		}
 	}()
@@ -2031,7 +2031,7 @@ func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (wa
 func (b *Builder) linksBefore(ctx context.Context, base, after, tmp string, changed []string) (was *system.LinksBefore, err error) {
 	defer func() {
 		if x := recover(); x != nil {
-			log.Printf("cuttle: looking for tag links: %v", x)
+			log.Printf("reef: looking for tag links: %v", x)
 			was, err = nil, nil
 		}
 	}()
@@ -2079,7 +2079,7 @@ func (b *Builder) markApplying(id, merge string, boxes []rollout.Box) error {
 			return nil
 		}
 		if b.Remote == nil && x.Remote != nil && x.Remote.Phase == store.RemoteFailed {
-			// Cuttle runs without the remote now, and this one wasn't on its way there. What is
+			// Reef runs without the remote now, and this one wasn't on its way there. What is
 			// left says why it waited, or how an earlier try ended, and would make apply ask for
 			// a push of main that nobody can do.
 			x.Remote = nil
@@ -2176,7 +2176,7 @@ func (b *Builder) elsewhere(ctx context.Context, r store.Request) (func(*contrac
 	prev, err := b.System(r.Base)
 	var refused system.Refused
 	if errors.As(err, &refused) {
-		prev = nil // one that this Cuttle refuses: the change may be what repairs it
+		prev = nil // one that this Reef refuses: the change may be what repairs it
 	} else if err != nil {
 		return nil, fmt.Errorf("reading system.yaml from before the change: %w", err)
 	}
@@ -2223,7 +2223,7 @@ func touches(paths []string) func(unit string) bool {
 
 // nameLast has the line of a unit that is down and that this apply didn't bring up name the version
 // that it ran last, for the starts to come (Start.back). It is never the one that just failed. old is
-// the result before a click, nil for none: it can know what this Cuttle doesn't.
+// the result before a click, nil for none: it can know what this Reef doesn't.
 func (b *Builder) nameLast(res, old *contract.ApplyResult) {
 	res.Units = slices.Clone(res.Units) // the start's result has them too
 	for i := range res.Units {
@@ -2253,7 +2253,7 @@ func (b *Builder) nameLast(res, old *contract.ApplyResult) {
 func (b *Builder) bring(ctx context.Context, r store.Request) (contract.ApplyResult, error) {
 	if res, first := b.byStart(r); res != nil {
 		if first {
-			b.say(r, "Cuttle ended in the middle of its apply. This result is from the start after that")
+			b.say(r, "Reef ended in the middle of its apply. This result is from the start after that")
 		}
 		return *res, nil
 	}
@@ -2288,7 +2288,7 @@ func (b *Builder) recordRejection(ctx context.Context, r store.Request) error {
 	if err != nil {
 		return err
 	}
-	trailers, err := withVia([][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Rejected-By", oneLine(r.Decision.By)}}, r)
+	trailers, err := withVia([][2]string{{"Reef-Request", r.ID}, {"Reef-Rejected-By", oneLine(r.Decision.By)}}, r)
 	if err != nil {
 		return err
 	}

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func TestVisible(t *testing.T) {

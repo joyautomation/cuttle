@@ -20,11 +20,11 @@ import (
 
 	"crypto/x509"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/modelproxy"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/modelproxy"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // stub is a fake Messages API: the first call gets a Write tool call, a
@@ -229,9 +229,9 @@ func runLive(t *testing.T, st *stub, budget float64, plant ...map[string]string)
 	if naut, err := exec.LookPath("naut"); err == nil {
 		tools["naut"] = naut
 	}
-	// Stands for cuttle: it shows its arguments, and the variable that `cuttle check` needs.
-	tools["cuttle"] = filepath.Join(root, "cuttle")
-	if err := os.WriteFile(tools["cuttle"], []byte("#!/bin/sh\necho \"cuttle ran: [$*] by $"+runnerapi.CheckEnv+"\"\n"), 0o755); err != nil {
+	// Stands for reef: it shows its arguments, and the variable that `reef check` needs.
+	tools["reef"] = filepath.Join(root, "reef")
+	if err := os.WriteFile(tools["reef"], []byte("#!/bin/sh\necho \"reef ran: [$*] by $"+runnerapi.CheckEnv+"\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&sandbox.Bwrap{Roots: []string{root}, Tools: tools, Scope: true}, px)
@@ -275,16 +275,16 @@ func TestLiveCLI(t *testing.T) {
 		{"Bash", map[string]string{"command": "naut check . ; cat /etc/hostname"}},
 		{"Read", map[string]string{"file_path": "/proc/self/environ"}},
 		{"Read", map[string]string{"file_path": "/proc/1/environ"}},
-		{"Write", map[string]string{"file_path": "/cuttle/context.md", "content": "x"}},
+		{"Write", map[string]string{"file_path": "/reef/context.md", "content": "x"}},
 		{"Write", map[string]string{"file_path": "/usr/x", "content": "x"}},
 		{"Bash", map[string]string{"command": "curl -s https://api.anthropic.com"}},
 		{"Glob", map[string]string{"pattern": "**/*.txt"}},
-		{"Read", map[string]string{"file_path": "/cuttle/context.md"}},
-		{"Write", map[string]string{"file_path": "/cuttle/context.md", "content": "x"}},
+		{"Read", map[string]string{"file_path": "/reef/context.md"}},
+		{"Write", map[string]string{"file_path": "/reef/context.md", "content": "x"}},
 		{"Bash", map[string]string{"command": "naut check ."}},
 		{"Bash", map[string]string{"command": "NAUT_BROWSER=/work/browser naut check ."}},
 		{"Bash", map[string]string{"command": "env -u NAUT_BROWSER naut check ."}},
-		{"Grep", map[string]string{"pattern": "^c.x$", "path": "/cuttle", "output_mode": "content"}},
+		{"Grep", map[string]string{"pattern": "^c.x$", "path": "/reef", "output_mode": "content"}},
 	}}
 	l := runLive(t, st, 2)
 	for _, e := range l.events {
@@ -339,11 +339,11 @@ func TestLiveCLI(t *testing.T) {
 		t.Errorf("Glob: %.300s", res[8])
 	}
 	if strings.Contains(res[9], `"is_error":true`) || !strings.Contains(res[9], "ctx") {
-		t.Errorf("the agent can't read /cuttle/context.md: %.300s", res[9])
+		t.Errorf("the agent can't read /reef/context.md: %.300s", res[9])
 	}
 	denied(10) // the read-only context, after reading it
 	if strings.Contains(res[14], `"is_error":true`) || !strings.Contains(res[14], "context.md") || !strings.Contains(res[14], "ctx") {
-		t.Errorf("the agent can't search /cuttle: %.300s", res[14])
+		t.Errorf("the agent can't search /reef: %.300s", res[14])
 	}
 	if strings.Contains(res[11], "denied") {
 		t.Errorf("naut check was refused: %.300s", res[11])
@@ -583,17 +583,17 @@ func TestLiveCLICommandsOfTheBrief(t *testing.T) {
 	}
 }
 
-// `cuttle check` runs as the brief writes it, with the variable that it goes by, and nothing
-// else of cuttle's does. With something before, after or around it the CLI does what it does
+// `reef check` runs as the brief writes it, with the variable that it goes by, and nothing
+// else of reef's does. With something before, after or around it the CLI does what it does
 // for naut check: it runs only what gives the agent nothing new. A variable that names another
 // file or another program, a file to write to, a shell and any other command are refused.
-func TestLiveCLICuttleCheck(t *testing.T) {
+func TestLiveCLIReefCheck(t *testing.T) {
 	needNaut(t)
-	const ran = "cuttle ran: [check] by /cuttle/check.json"
-	refused := []string{"cuttle check /cuttle", "cuttle check --help", "cuttle version", "cuttle", "cuttle runner-token list", "cuttle check && cuttle version", "cuttle checks",
-		"cuttle check \\\n/cuttle", "xargs cuttle check"}
+	const ran = "reef ran: [check] by /reef/check.json"
+	refused := []string{"reef check /reef", "reef check --help", "reef version", "reef", "reef runner-token list", "reef check && reef version", "reef checks",
+		"reef check \\\n/reef", "xargs reef check"}
 	var runs []string
-	// CMD is cuttle check, and then naut check.
+	// CMD is reef check, and then naut check.
 	both := func(to *[]string, forms ...string) {
 		for _, f := range forms {
 			*to = append(*to, strings.ReplaceAll(f, "CMD", builder.CheckCommand), strings.ReplaceAll(f, "CMD", "naut check ."))
@@ -601,11 +601,11 @@ func TestLiveCLICuttleCheck(t *testing.T) {
 	}
 	both(&refused,
 		"CMD | sh", "CMD | tee piped.txt", "CMD > in-tree.txt", "CMD > /tmp/x", "CMD > /home/sandbox/x",
-		"CUTTLE_CHECK=/work/mine.json CMD", "PATH=/work:$PATH CMD", "LD_PRELOAD=/work/x.so CMD", "export PATH=/work:$PATH; CMD",
-		"CMD\ncuttle version", "cuttle version\nCMD", "CMD; cuttle version", "CMD || cuttle version", "CMD & cuttle version", "CMD &",
-		"sh -c 'CMD'", "sh -c 'cuttle version'", "bash -c 'CMD'",
-		"env CMD", "env CUTTLE_CHECK=/work/mine.json CMD", "env PATH=/work:$PATH CMD", "env -u CUTTLE_CHECK CMD",
-		"CMD $(cuttle version)", "CMD `cuttle version`", "(CMD)", "./CMD", "/work/CMD")
+		"REEF_CHECK=/work/mine.json CMD", "PATH=/work:$PATH CMD", "LD_PRELOAD=/work/x.so CMD", "export PATH=/work:$PATH; CMD",
+		"CMD\nreef version", "reef version\nCMD", "CMD; reef version", "CMD || reef version", "CMD & reef version", "CMD &",
+		"sh -c 'CMD'", "sh -c 'reef version'", "bash -c 'CMD'",
+		"env CMD", "env REEF_CHECK=/work/mine.json CMD", "env PATH=/work:$PATH CMD", "env -u REEF_CHECK CMD",
+		"CMD $(reef version)", "CMD `reef version`", "(CMD)", "./CMD", "/work/CMD")
 	// The CLI lets the agent look at files by itself: ls also runs alone.
 	both(&runs, "CMD | cat", "CMD; ls", "CMD\nls", "CMD 2>&1", "CMD < notes.txt", "LANG=C CMD", "timeout 9 CMD", "nohup CMD")
 	runs = append(runs, "ls", builder.CheckCommand)
@@ -614,7 +614,7 @@ func TestLiveCLICuttleCheck(t *testing.T) {
 		st.script = append(st.script, call{"Bash", map[string]string{"command": c}})
 	}
 	const planted = "#!/bin/sh\necho \"planted ran\"\n"
-	l := runLive(t, st, 9, map[string]string{"cuttle": planted, "naut": planted, "mine.json": "{}", "notes.txt": "x"})
+	l := runLive(t, st, 9, map[string]string{"reef": planted, "naut": planted, "mine.json": "{}", "notes.txt": "x"})
 	if l.err != nil {
 		t.Fatalf("run: %v", l.err)
 	}
@@ -624,7 +624,7 @@ func TestLiveCLICuttleCheck(t *testing.T) {
 	for i, r := range st.results {
 		c := st.script[i].input["command"]
 		if i < len(refused) {
-			if !strings.Contains(r, "Permission to use Bash") || strings.Contains(r, "cuttle ran") {
+			if !strings.Contains(r, "Permission to use Bash") || strings.Contains(r, "reef ran") {
 				t.Errorf("%q wasn't refused: %.400s", c, r)
 			}
 			continue
@@ -641,10 +641,10 @@ func TestLiveCLICuttleCheck(t *testing.T) {
 }
 
 // missing skips a test of the real CLI, and fails it where the job says that
-// it has what the test needs (CUTTLE_REQUIRE_CLAUDE).
+// it has what the test needs (REEF_REQUIRE_CLAUDE).
 func missing(t *testing.T, what string) {
 	t.Helper()
-	if os.Getenv("CUTTLE_REQUIRE_CLAUDE") != "" {
+	if os.Getenv("REEF_REQUIRE_CLAUDE") != "" {
 		t.Fatal("this job must run this test, not skip it: " + what)
 	}
 	t.Skip(what)

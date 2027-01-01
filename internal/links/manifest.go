@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // CutOff is the broker of a unit whose links are cut off: nothing can listen on port 0. So its
@@ -100,7 +100,7 @@ func manifest(own []byte, unit string, reads bool, broker, from string) ([]byte,
 			Stale    string `yaml:"stale-after"`
 			Alive    string `yaml:"keepalive"`
 			Unknown  string `yaml:"on-unknown"` // an owner publishes all its tags, and few are read
-		}{"sparkplug-host", "links", from, Group, "cuttle-" + unit, &no, ManifestFile, staleAfter, keepalive, "ignore"}); err != nil {
+		}{"sparkplug-host", "links", from, Group, "reef-" + unit, &no, ManifestFile, staleAfter, keepalive, "ignore"}); err != nil {
 			return nil, err
 		}
 		drop(m, "driver")
@@ -167,7 +167,7 @@ func set(m *yaml.Node, key string, v any) {
 
 // Prepare makes the manifest that unit runs, in udir: its folder in a copy of the tree that is this
 // run's own, and that was checked already if anything checks it. The file keeps its name, so that
-// naut's command line stays the one that a controller left by an earlier Cuttle is known by.
+// naut's command line stays the one that a controller left by an earlier Reef is known by.
 func Prepare(udir, unit, broker string) error {
 	s, err := Take(udir, unit)
 	if err != nil {
@@ -289,7 +289,7 @@ func Bare(udir string) error {
 
 // replace writes b beside name and puts it in its place, so that a full disk leaves name as it was.
 func replace(root *os.Root, name string, b []byte) error {
-	tmp := name + ".cuttle-new"
+	tmp := name + ".reef-new"
 	err := root.Remove(tmp) // and nothing is written through a link of that name
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
 		if err = writeNew(root, tmp, b); err == nil {

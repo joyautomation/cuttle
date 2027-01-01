@@ -1,4 +1,4 @@
-module github.com/joyautomation/cuttle
+module github.com/joyautomation/reef
 
 go 1.25.0
 

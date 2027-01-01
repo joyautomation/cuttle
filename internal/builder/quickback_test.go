@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // withoutRan is for a test that only asks who has what to do.
@@ -144,13 +144,13 @@ func TestWhoGetsBackWhatItRanWell(t *testing.T) {
 			rv := w.revertEverywhere(h)
 			return []string{w.outEverywhere(map[string]string{every: "newer"}), rv}
 		}},
-		"a revert of an older Cuttle": {change: map[string]string{every: "h"}, takes: func(w *world, h string) []string {
+		"a revert of an older Reef": {change: map[string]string{every: "h"}, takes: func(w *world, h string) []string {
 			rv := w.revertEverywhere(h)
 			_, err := w.st.Update(rv, func(x *store.Request) error { x.Rollout = nil; return nil })
 			w.ok(err)
 			return []string{w.outEverywhere(map[string]string{every: "newer"}), rv}
 		}},
-		"of an older Cuttle": {change: map[string]string{every: "h"}, after: func(w *world, h string) {
+		"of an older Reef": {change: map[string]string{every: "h"}, after: func(w *world, h string) {
 			_, err := w.st.Update(h, func(x *store.Request) error {
 				for i := range x.Rollout.Tries[0].Boxes {
 					x.Rollout.Tries[0].Boxes[i].Ran = nil

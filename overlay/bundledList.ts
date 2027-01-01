@@ -13,7 +13,7 @@ const lists = new Map<string, Set<string>>();
 
 export function bundledList(file: string) {
 	return {
-		name: 'cuttle:bundled-list',
+		name: 'reef:bundled-list',
 		apply: 'build' as const,
 		generateBundle(_: unknown, bundle: Record<string, { moduleIds?: string[] }>) {
 			const key = resolve(file);

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 func TestRunnerOnly(t *testing.T) {
@@ -27,26 +27,26 @@ func TestRunnerOnly(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w.Code
 	}
-	if st := do("/_cuttle/runner/v1/take", "127.0.0.1:8080", nil); st != 204 || hit != "/_cuttle/runner/v1/take" {
+	if st := do("/_reef/runner/v1/take", "127.0.0.1:8080", nil); st != 204 || hit != "/_reef/runner/v1/take" {
 		t.Errorf("the runner API: %d %q", st, hit)
 	}
-	for _, p := range []string{"/", "/_cuttle/", "/_cuttle/login", "/_cuttle/api/requests", "/_cuttle/mcp", "/_cuttle/service/v1/x", "/_cuttle/runner/", "/_cuttle/runner/v2/take"} {
+	for _, p := range []string{"/", "/_reef/", "/_reef/login", "/_reef/api/requests", "/_reef/mcp", "/_reef/service/v1/x", "/_reef/runner/", "/_reef/runner/v2/take"} {
 		if st := do(p, "127.0.0.1:8080", nil); st != 404 || hit != "" {
 			t.Errorf("%s: %d, reached %q", p, st, hit)
 		}
 	}
 	for _, host := range []string{"evil.example:8080", "127.0.0.1", "localhost", "localhost:8081", "localhost.evil.example:8080", "127.0.0.2:8080", "127.0.0.1:8081", "", ":443"} {
-		if st := do("/_cuttle/runner/v1/take", host, nil); st != 421 || hit != "" {
+		if st := do("/_reef/runner/v1/take", host, nil); st != 421 || hit != "" {
 			t.Errorf("Host %s: %d", host, st)
 		}
 	}
 	// A runner on this machine may say localhost, and the listener's proxy says that it is one.
 	for _, host := range []string{"localhost:8080", "LocalHost:8080"} {
-		if st := do("/_cuttle/runner/v1/take", host, map[string]string{"X-Forwarded-For": "10.0.0.7"}); st != 204 || hit == "" {
+		if st := do("/_reef/runner/v1/take", host, map[string]string{"X-Forwarded-For": "10.0.0.7"}); st != 204 || hit == "" {
 			t.Errorf("Host %s: %d", host, st)
 		}
 	}
-	if st := do("/_cuttle/runner/v1/take", "127.0.0.1:8080", map[string]string{"Origin": "http://127.0.0.1:8080"}); st != 403 || hit != "" {
+	if st := do("/_reef/runner/v1/take", "127.0.0.1:8080", map[string]string{"Origin": "http://127.0.0.1:8080"}); st != 403 || hit != "" {
 		t.Errorf("Origin: %d", st)
 	}
 }
@@ -55,7 +55,7 @@ func TestRunnerOnly(t *testing.T) {
 func hostCall(t *testing.T, wrap func(http.Handler) http.Handler, host string, hdr map[string]string) (status int, reached bool, message string) {
 	t.Helper()
 	h := wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true; w.WriteHeader(http.StatusNoContent) }))
-	r := httptest.NewRequest(http.MethodPost, "/_cuttle/runner/v1/take", nil)
+	r := httptest.NewRequest(http.MethodPost, "/_reef/runner/v1/take", nil)
 	r.Host = host
 	for k, v := range hdr {
 		r.Header.Set(k, v)
@@ -74,25 +74,25 @@ func TestRunnerOnlyOrigin(t *testing.T) {
 		origin, host string
 		ok           bool
 	}{
-		{"https://cuttle.example:8443", "cuttle.example:8443", true},
-		{"https://cuttle.example:8443", "Cuttle.Example:8443", true},
-		{"https://cuttle.example:8443", "127.0.0.1:8080", true},
-		{"https://cuttle.example:8443", "cuttle.example", false},
-		{"https://cuttle.example:8443", "cuttle.example:443", false},
-		{"https://cuttle.example:8443", "cuttle.example:8443.evil.example", false},
-		{"https://cuttle.example:8443", "evil.example:8443", false},
-		{"https://cuttle.example:8443", "localhost:8080", true},
-		{"https://cuttle.example:8443", "localhost:8443", false},
-		{"https://cuttle.example:8443", "", false},
-		{"https://cuttle.example", "cuttle.example", true},
-		{"https://cuttle.example", "cuttle.example:443", true},
-		{"https://cuttle.example", "cuttle.example:80", false},
-		{"https://cuttle.example", "", false},
+		{"https://reef.example:8443", "reef.example:8443", true},
+		{"https://reef.example:8443", "Reef.Example:8443", true},
+		{"https://reef.example:8443", "127.0.0.1:8080", true},
+		{"https://reef.example:8443", "reef.example", false},
+		{"https://reef.example:8443", "reef.example:443", false},
+		{"https://reef.example:8443", "reef.example:8443.evil.example", false},
+		{"https://reef.example:8443", "evil.example:8443", false},
+		{"https://reef.example:8443", "localhost:8080", true},
+		{"https://reef.example:8443", "localhost:8443", false},
+		{"https://reef.example:8443", "", false},
+		{"https://reef.example", "reef.example", true},
+		{"https://reef.example", "reef.example:443", true},
+		{"https://reef.example", "reef.example:80", false},
+		{"https://reef.example", "", false},
 		{"https://10.0.0.5:8443", "10.0.0.5:8443", true},
 		{"https://10.0.0.5:8443", "10.0.0.6:8443", false},
 		{"https://[fd7a:115c:a1e0::1]:8443", "[fd7a:115c:a1e0:0::1]:8443", true},
 		{"https://[fd7a:115c:a1e0::1]", "[fd7a:115c:a1e0::1]", true},
-		{"http://cuttle.example:8443", "cuttle.example:8443", false},
+		{"http://reef.example:8443", "reef.example:8443", false},
 	} {
 		st, reached, why := hostCall(t, func(h http.Handler) http.Handler { return RunnerOnly(h, nil, "127.0.0.1:8080", c.origin) }, c.host, nil)
 		if reached != c.ok || c.ok != (st == 204) || !c.ok && (st != 421 || !strings.Contains(why, "--runner-origin")) {
@@ -100,9 +100,9 @@ func TestRunnerOnlyOrigin(t *testing.T) {
 		}
 	}
 	st, reached, _ := hostCall(t, func(h http.Handler) http.Handler {
-		return RunnerOnly(h, nil, "127.0.0.1:8080", "https://cuttle.example")
+		return RunnerOnly(h, nil, "127.0.0.1:8080", "https://reef.example")
 	},
-		"cuttle.example", map[string]string{"Origin": "https://cuttle.example"})
+		"reef.example", map[string]string{"Origin": "https://reef.example"})
 	if st != 403 || reached {
 		t.Errorf("a browser on the origin: %d, reached %v", st, reached)
 	}
@@ -113,7 +113,7 @@ func TestRunnerOnlyOrigin(t *testing.T) {
 func TestRunnerLocal(t *testing.T) {
 	for host, ok := range map[string]bool{"127.0.0.1:8080": true, "127.0.0.1:9000": true, "127.0.0.1": true, "127.1.2.3:8080": true,
 		"[::1]:8080": true, "[::1]": true, "localhost:8080": true, "LocalHost": true,
-		"cuttle.example": false, "cuttle.example.ts.net:443": false, "10.0.0.5:8080": false, "100.64.1.2:8080": false,
+		"reef.example": false, "reef.example.ts.net:443": false, "10.0.0.5:8080": false, "100.64.1.2:8080": false,
 		"localhost.evil.example:8080": false, "127.0.0.1.evil.example": false, "0.0.0.0:8080": false, "": false, ":8080": false} {
 		st, reached, why := hostCall(t, RunnerLocal, host, nil)
 		if reached != ok || ok != (st == 204) || !ok && (st != 421 || !strings.Contains(why, "--runner-addr") || !strings.Contains(why, "--runner-origin")) {
@@ -177,7 +177,7 @@ func TestRefusedTokensTold(t *testing.T) {
 	if len(lines) != 3 || !strings.Contains(lines[2], "10.0.0.8") || strings.Contains(lines[2], "203.0.113.9") {
 		t.Fatalf("two lines: %q", lines)
 	}
-	if all := strings.Join(lines, ""); strings.Contains(all, "cuttle_rt_") || strings.Contains(all, "nope") {
+	if all := strings.Join(lines, ""); strings.Contains(all, "reef_rt_") || strings.Contains(all, "nope") {
 		t.Errorf("a token in the log: %q", all)
 	}
 }

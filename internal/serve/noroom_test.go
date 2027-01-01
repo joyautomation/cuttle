@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 // refuses has the disk take no write of these from now on, while on.
@@ -298,7 +298,7 @@ func TestWhatIsSavedAfterARollBackWithoutAMarkIsKept(t *testing.T) {
 				t.Errorf("runs %s on %s (%s)", s.h.Running()["u"], s.has(), s.kinds())
 			}
 		})
-		t.Run(what+", still no room, Cuttle starts again", func(t *testing.T) {
+		t.Run(what+", still no room, Reef starts again", func(t *testing.T) {
 			s, _ := setUp(t)
 			s.again()
 			b := logs(t)
@@ -306,7 +306,7 @@ func TestWhatIsSavedAfterARollBackWithoutAMarkIsKept(t *testing.T) {
 				t.Errorf("%+v, started on %s (%s): %s", ua, s.has(), s.kinds(), b.String())
 			}
 		})
-		t.Run(what+", Cuttle starts again", func(t *testing.T) {
+		t.Run(what+", Reef starts again", func(t *testing.T) {
 			s, on := setUp(t)
 			*on = false
 			s.again()
@@ -465,7 +465,7 @@ func TestAPutBackThatIsThereIsDone(t *testing.T) {
 	s.backToA("after the failure")
 }
 
-// Cuttle was killed in a put-back, and the next one has no room to finish it, or can't read the copy. That is
+// Reef was killed in a put-back, and the next one has no room to finish it, or can't read the copy. That is
 // said with the reason, whatever starts then, and the values aren't taken for the old version's.
 func TestAPutBackThatTheDiskDoesNotLetFinish(t *testing.T) {
 	for _, why := range []string{"no room", "unreadable"} {
@@ -588,7 +588,7 @@ func TestAPutBackThatTheDiskDoesNotLetFinish(t *testing.T) {
 	})
 }
 
-// There was no room for a copy of what the failed version left, only for its mark, when Cuttle was killed: with
+// There was no room for a copy of what the failed version left, only for its mark, when Reef was killed: with
 // the old values' copy damaged, nothing tells that they are back.
 func TestAMarkAloneDoesNotSayThatTheValuesAreBack(t *testing.T) {
 	s := newSavedHost(t)

@@ -203,13 +203,13 @@ func TestTheFormOfARecord(t *testing.T) {
 	for _, tc := range []struct{ name, old, new, want string }{
 		{"an unknown field", `"v":1,`, `"v":1,"force":true,`, "unknown field"},
 		{"an unknown field of an instance", `{"name":"plc-1",`, `{"name":"plc-1","hold":true,`, "unknown field"},
-		{"a field twice", `"number":1,`, `"number":1,"number":1,`, "written as Cuttle writes it"},
-		{"a field in capitals", `"at":`, `"At":`, "written as Cuttle writes it"},
-		{"a missing field", `,"moves":[]`, ``, "written as Cuttle writes it"},
-		{"no moves, as null", `"moves":[]`, `"moves":null`, "written as Cuttle writes it"},
-		{"a space", `"v":1,`, `"v": 1,`, "written as Cuttle writes it"},
+		{"a field twice", `"number":1,`, `"number":1,"number":1,`, "written as Reef writes it"},
+		{"a field in capitals", `"at":`, `"At":`, "written as Reef writes it"},
+		{"a missing field", `,"moves":[]`, ``, "written as Reef writes it"},
+		{"no moves, as null", `"moves":[]`, `"moves":null`, "written as Reef writes it"},
+		{"a space", `"v":1,`, `"v": 1,`, "written as Reef writes it"},
 		{"something after the end", "}\n", "}\n{}\n", "after its end"},
-		{"no line end", "}\n", "}", "written as Cuttle writes it"},
+		{"no line end", "}\n", "}", "written as Reef writes it"},
 		{"not JSON", good, "go", "can't be read"},
 		{"another version", `"v":1,`, `"v":2,`, "version 2"},
 		{"not complete", `"complete":true`, `"complete":false`, "doesn't name every instance"},
@@ -464,7 +464,7 @@ func TestFilesHash(t *testing.T) {
 	}
 }
 
-const knownSum = "94aa9d8f32648ba573a42d4e4b6975d510679af1fc3f7179b6dbd21afdfab4fb"
+const knownSum = "75ca44b35e7bb17f2d0b5f856664009715df7d8108adefd570b103b3eab821b7"
 
 func TestMayRun(t *testing.T) {
 	dir := t.TempDir()

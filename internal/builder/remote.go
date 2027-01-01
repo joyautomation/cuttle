@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // The BYO remote: a change a person approved is staged, pushed to
@@ -41,12 +41,12 @@ type CIResult struct {
 
 // RefusedError is a refusal that retrying doesn't change: a bad or
 // unauthorised credential, a protected branch, a remote that holds commits
-// Cuttle doesn't. The request goes back to review; a revert waits.
+// Reef doesn't. The request goes back to review; a revert waits.
 type RefusedError struct {
 	Why      string
 	Diverged bool
 	Theirs   string // the commit that the remote's main is at, in full, when Diverged
-	Here     bool   // Cuttle itself refuses to push it, whatever the server would say
+	Here     bool   // Reef itself refuses to push it, whatever the server would say
 }
 
 func (e *RefusedError) Error() string {
@@ -92,7 +92,7 @@ func (e *LookError) Unwrap() error { return e.Err }
 
 // unseen says on the card why a look failed.
 func unseen(err error) string {
-	why := "something failed on this machine, and Cuttle's log says what"
+	why := "something failed on this machine, and Reef's log says what"
 	var look *LookError
 	if errors.As(err, &look) {
 		if look.Why == "" {
@@ -109,7 +109,7 @@ const announcedText = "remote: the git server took the go-ahead and not main, so
 // returns has the credential scrubbed. Implemented by internal/remote.
 type Remote interface {
 	// CheckMain refuses (RefusedError, Diverged) unless the remote's main
-	// is main's ancestor or equal to it. When Cuttle signs, it refuses too while the push
+	// is main's ancestor or equal to it. When Reef signs, it refuses too while the push
 	// of main that comes later couldn't go through.
 	CheckMain(ctx context.Context, head string) error
 	// HeldHead is the newest commit on main (at or below head) the remote's
@@ -118,9 +118,9 @@ type Remote interface {
 	// ancestor of head. serve starts the plant on this and no later commit.
 	HeldHead(ctx context.Context, head string) (string, error)
 	// MainHolds says whether the remote's main is commit, or has it as an ancestor. A
-	// remote without a main, or with one that Cuttle's repo lacks, is a no.
+	// remote without a main, or with one that Reef's repo lacks, is a no.
 	MainHolds(ctx context.Context, commit string) (bool, error)
-	// PushBranch pushes commit as cuttle/<id>, in place of what is there.
+	// PushBranch pushes commit as reef/<id>, in place of what is there.
 	PushBranch(ctx context.Context, id, commit string) error
 	// KeepBranch is PushBranch without force: it never replaces a commit that isn't
 	// below commit.
@@ -134,7 +134,7 @@ type Remote interface {
 	// along. Main alone on the server isn't enough then.
 	Signs() bool
 	// Announced reports whether the server's go-ahead has every instance run commit, or a
-	// version that comes after it. Always, when Cuttle doesn't sign.
+	// version that comes after it. Always, when Reef doesn't sign.
 	Announced(ctx context.Context, commit string) (bool, error)
 	// Reached asks the server what it has of commit, whatever came of a push of it. An error:
 	// that isn't known, and a LookError says why. Without a key it knows of no go-ahead.
@@ -145,9 +145,9 @@ type Remote interface {
 	// goes ahead of a server that is down.
 	CanSign(ctx context.Context, commit string, ask bool) error
 	// PushMain pushes commit to the remote's main, fast-forward only, with its go-ahead
-	// when Cuttle signs. nil: the server has all of it.
+	// when Reef signs. nil: the server has all of it.
 	PushMain(ctx context.Context, commit string) error
-	// DeleteBranch removes cuttle/<id>.
+	// DeleteBranch removes reef/<id>.
 	DeleteBranch(ctx context.Context, id string) error
 }
 
@@ -171,7 +171,7 @@ func (t RemoteTimes) withDefaults() RemoteTimes {
 	return t
 }
 
-func remoteBranch(id string) string { return "cuttle/" + id }
+func remoteBranch(id string) string { return "reef/" + id }
 
 func isRemoteFlag(k store.FlagKind) bool {
 	return k == store.FlagCIFailed || k == store.FlagRemoteRefused || k == store.FlagRemoteDiverged || k == store.FlagRemoteStopped
@@ -360,7 +360,7 @@ func (b *Builder) dropStaged(ctx context.Context, r store.Request) (store.Reques
 }
 
 // endRemote tidies a request that ended: its staged ref here and, unless it
-// was applied (the push of main already deleted it), cuttle/<id> on the
+// was applied (the push of main already deleted it), reef/<id> on the
 // remote. Best effort: a failure is logged and nothing waits on it.
 func (b *Builder) endRemote(ctx context.Context, r store.Request) {
 	if b.Remote == nil {
@@ -450,7 +450,7 @@ func (b *Builder) viaRemote(ctx context.Context, r store.Request, head string, s
 	return fmt.Errorf("builder: %s: remote phase %q", r.ID, rg.Phase)
 }
 
-// checkMain asks the remote whether its main is still where Cuttle's is. A revert waits
+// checkMain asks the remote whether its main is still where Reef's is. A revert waits
 // for a remote that is down, so it asks briefly: git's own limit is 2 min, which nothing
 // else in the loop would get past.
 func (b *Builder) checkMain(ctx context.Context, r store.Request, head string) error {
@@ -503,7 +503,7 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 		// error, under the same overall timeout.
 		cerr := b.checkMain(ctx, r, rg.Onto)
 		if cerr == nil {
-			cerr = b.canSign(ctx, rg.Staged) // staged by a Cuttle without a key, perhaps
+			cerr = b.canSign(ctx, rg.Staged) // staged by a Reef without a key, perhaps
 		}
 		if cerr != nil {
 			if errors.Is(cerr, errPutOff) {
@@ -853,7 +853,7 @@ var errArrived = errors.New("the git server has it")
 
 // endUnpushed ends r, which is merged here and whose push of main didn't get through. how says
 // what ended it. The server is asked first what it has: a push can have arrived whose answer
-// was lost, or that Cuttle didn't live to read. refused is the error of the push that ends it;
+// was lost, or that Reef didn't live to read. refused is the error of the push that ends it;
 // nil: a person stops it, and then one that has all arrived doesn't end (errArrived).
 //
 // It is saved as apply-failed with no unit, as nothing here had it; when the server has its
@@ -882,7 +882,7 @@ func (b *Builder) endUnpushed(ctx context.Context, r store.Request, refused erro
 	told := r.Remote.Announced || errors.As(refused, &landed) || has.GoAhead
 	byHand := ""
 	if ref := (*RefusedError)(nil); errors.As(refused, &ref) && ref.Diverged {
-		byHand = " Before that, somebody who may change the git server's main has to put it back to a commit that Cuttle made."
+		byHand = " Before that, somebody who may change the git server's main has to put it back to a commit that Reef made."
 	}
 	name := func(*contract.ApplyResult) {}
 	if told || asked != nil && b.Remote.Signs() {
@@ -1221,7 +1221,7 @@ func (b *Builder) pushMain(ctx context.Context, r store.Request) (stopped bool, 
 		}
 		reason = where + ", push pending: " + shortText(reason)
 		up, checks, url := false, "", ""
-		// When Cuttle itself holds main back, nobody is to let it in by hand: no branch.
+		// When Reef itself holds main back, nobody is to let it in by hand: no branch.
 		if ref != nil && !ref.Here {
 			if up, checks, url = b.offerBranch(ctx, r); !up && r.Remote.AtBranch == "" {
 				checks = noBranch(r.ID)

@@ -287,7 +287,7 @@ func TestRefusedBoundedAndQuoted(t *testing.T) {
 	defer s.Close()
 	c := client(s.Socket)
 	for i := 0; i < maxRefused+50; i++ {
-		req, _ := http.NewRequest("POST", "http://x/v1/x%0acuttle:%20model%20proxy:%20FORGED", strings.NewReader("{}"))
+		req, _ := http.NewRequest("POST", "http://x/v1/x%0areef:%20model%20proxy:%20FORGED", strings.NewReader("{}"))
 		resp, err := c.Do(req)
 		if err != nil {
 			t.Fatal(err)

@@ -7,7 +7,7 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // fold is what a Mac or Windows disk compares paths by, the two taken

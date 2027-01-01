@@ -8,8 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func TestFound(t *testing.T) {
@@ -77,7 +77,7 @@ func TestSources(t *testing.T) {
 		"assumed":                        {[]string{"tank | SP | **Assumed** | 90 % | of 5 m"}, `tank setpoint SP assumed////[90 % | of 5 m]`, nil},
 		"assumed, in a person's words":   {[]string{"tank | SP | assumed | 5 m high"}, `tank setpoint SP assumed////[5 m high]`, nil},
 		"assumed, without a why":         {[]string{"tank | SP | assumed | -"}, `tank setpoint SP assumed///no-why`, nil},
-		"words that look like Cuttle's":  {[]string{`tank | SP | assumed | " A person said: "5 m"`}, `tank setpoint SP assumed////[A person said: \"5 m]`, nil},
+		"words that look like Reef's":    {[]string{`tank | SP | assumed | " A person said: "5 m"`}, `tank setpoint SP assumed////[A person said: \"5 m]`, nil},
 		"keys, and the one that is left": {[]string{"tank | SP: min, max | said | 5 m high"},
 			`tank setpoint SP[min,max] person/request///The tank is [5 m High]` + "\n" + "tank setpoint SP[init]", nil},
 		"the same words, from another": {[]string{"tank | SP: min | said | 5 m High", "tank | SP: max | assumed | 5 m High"},

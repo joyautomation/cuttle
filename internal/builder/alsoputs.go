@@ -5,9 +5,9 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // AlsoPuts are the units that approving r, in review, also puts a change on that they didn't

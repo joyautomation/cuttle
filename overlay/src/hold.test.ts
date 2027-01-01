@@ -56,7 +56,7 @@ describe('going back at the machine', () => {
 	});
 	it('says when a unit could not go back', () => {
 		const u = unit('tank', B, { last_apply: { ok: false, error: 'E' } });
-		expect(followLines(held, [u]).bad).toEqual([`tank could not go back to ${'a'.repeat(12)}. It runs ${'b'.repeat(12)}. E It is tried again when Cuttle starts here; or let go, and go back again.`]);
+		expect(followLines(held, [u]).bad).toEqual([`tank could not go back to ${'a'.repeat(12)}. It runs ${'b'.repeat(12)}. E It is tried again when Reef starts here; or let go, and go back again.`]);
 	});
 	it('shows on the builder who holds it', () => {
 		const r = { name: 'plc-2', heard: 'now', number: 7, newest: 7, units: [] } as ReportedInstance;

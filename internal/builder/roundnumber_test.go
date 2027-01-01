@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // dropAnswered gives a request in review whose round 2 asked, was answered and was then dropped, as the
@@ -73,7 +73,7 @@ func TestTheNumberOfAnAnsweredRoundIsNotGivenAgain(t *testing.T) {
 	}
 }
 
-// Numbers that were left out stay left out: for the round after failed checks, and for Cuttle's own when
+// Numbers that were left out stay left out: for the round after failed checks, and for Reef's own when
 // main moved before the approval.
 func TestRoundNumbersGoOnAfterAGap(t *testing.T) {
 	e, id := dropAnswered(t)

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 func readTestFile(t *testing.T, body string) ([]test, []string, bool) {

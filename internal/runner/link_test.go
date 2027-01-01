@@ -1,6 +1,6 @@
 package runner
 
-// A bad link between the runner and Cuttle: clocks that are apart, transfers
+// A bad link between the runner and Reef: clocks that are apart, transfers
 // that go silent, connections that die, and a proxy's own answers.
 
 import (
@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/budget"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/budget"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 const day = 24 * time.Hour
@@ -37,15 +37,15 @@ func TestClockLocal(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		had      time.Duration // the difference seen before
-		deadline time.Duration // Cuttle's, from this machine's now
+		deadline time.Duration // Reef's, from this machine's now
 		date     string
 		want     time.Duration // from now
 	}{
 		{"the same clock", 0, time.Hour, date(0), time.Hour},
 		{"near enough", 0, time.Hour, date(-3 * time.Second), time.Hour},
-		{"Cuttle a day behind", 0, time.Hour - day, date(-day), time.Hour},
-		{"Cuttle a day ahead", 0, time.Hour + day, date(day), time.Hour},
-		{"Cuttle decades ahead", 0, time.Hour + 20000*day, date(20000 * day), time.Hour},
+		{"Reef a day behind", 0, time.Hour - day, date(-day), time.Hour},
+		{"Reef a day ahead", 0, time.Hour + day, date(day), time.Hour},
+		{"Reef decades ahead", 0, time.Hour + 20000*day, date(20000 * day), time.Hour},
 		{"put right since", day, time.Hour, date(0), time.Hour},
 		{"just passed", 0, -30*time.Second + day, date(day), -30 * time.Second},
 		{"no Date", 0, time.Hour - day, "", time.Hour - day},
@@ -164,7 +164,7 @@ func TestClocksFarApart(t *testing.T) {
 			if len(h.srv.uploads) != 1 || len(h.srv.releases) != 0 {
 				t.Fatalf("uploads %d releases %+v; log:\n%s", len(h.srv.uploads), h.srv.releases, h.logs)
 			}
-			if n := strings.Count(h.logs.String(), "clock is 26h0m"); n != 1 || !strings.Contains(h.logs.String(), name+" Cuttle's") {
+			if n := strings.Count(h.logs.String(), "clock is 26h0m"); n != 1 || !strings.Contains(h.logs.String(), name+" Reef's") {
 				t.Errorf("told %d times:\n%s", n, h.logs)
 			}
 			// newHarness's ledger has the real clock.
@@ -803,14 +803,14 @@ func (b *heldBody) Close() error { b.hold(); return b.ReadCloser.Close() }
 
 // The round ends between the answer to an upload and the runner's look at it.
 // A proxy's refusal then says nothing: the round ends for what ended it, and
-// the runner stops only for a refusal from before. Cuttle's own answer stands.
+// the runner stops only for a refusal from before. Reef's own answer stands.
 func TestRoundEndsAsTheUploadIsAnswered(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		at     int              // the upload whose answer the round ends on
 		by     string           // what ends it
-		own    string           // the code of Cuttle's own answer; a proxy's 403 when empty
-		ownAt  int              // the first upload Cuttle answers; 0: all of them
+		own    string           // the code of Reef's own answer; a proxy's 403 when empty
+		ownAt  int              // the first upload Reef answers; 0: all of them
 		reason runnerapi.Reason // of the lease_lost; expired when empty
 		stop   bool             // the runner stops
 		why    string           // the release's reason; none when empty
@@ -818,15 +818,15 @@ func TestRoundEndsAsTheUploadIsAnswered(t *testing.T) {
 	}{
 		{name: "a refusal, then the deadline", at: 2, by: "deadline", stop: true, why: "403 Forbidden"},
 		{name: "the first refusal", at: 1, by: "deadline", why: errDeadline.Error(), log: "passed its deadline"},
-		{name: "Cuttle's own answer", at: 1, by: "deadline", own: runnerapi.CodeAlreadyUploaded, log: "refused for good"},
-		{name: "Cuttle ends the round, after a refusal", at: 2, by: "deadline", own: runnerapi.CodeBadUpload, ownAt: 2, log: "refused for good"},
-		{name: "Cuttle takes the upload, after a refusal", at: 2, by: "deadline", own: "ok", ownAt: 2, log: "uploaded"},
+		{name: "Reef's own answer", at: 1, by: "deadline", own: runnerapi.CodeAlreadyUploaded, log: "refused for good"},
+		{name: "Reef ends the round, after a refusal", at: 2, by: "deadline", own: runnerapi.CodeBadUpload, ownAt: 2, log: "refused for good"},
+		{name: "Reef takes the upload, after a refusal", at: 2, by: "deadline", own: "ok", ownAt: 2, log: "uploaded"},
 		{name: "the lease is lost", at: 2, by: "lost", log: "lost (expired); the round is discarded"},
-		// Cuttle's clock can be ahead: it says that the deadline passed
+		// Reef's clock can be ahead: it says that the deadline passed
 		// before the runner's own timer does.
-		{name: "a refusal, then Cuttle says the deadline passed", at: 2, by: "lost", reason: runnerapi.ReasonDeadline, stop: true},
-		{name: "the first refusal, and Cuttle says the deadline passed", at: 1, by: "lost", reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
-		{name: "a refusal, then Cuttle's own lease_lost", at: 2, by: "lost", own: runnerapi.CodeLeaseLost, ownAt: 2, reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
+		{name: "a refusal, then Reef says the deadline passed", at: 2, by: "lost", reason: runnerapi.ReasonDeadline, stop: true},
+		{name: "the first refusal, and Reef says the deadline passed", at: 1, by: "lost", reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
+		{name: "a refusal, then Reef's own lease_lost", at: 2, by: "lost", own: runnerapi.CodeLeaseLost, ownAt: 2, reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
 		{name: "the runner is stopped", at: 2, by: "shutdown", why: errShutdown.Error()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -998,7 +998,7 @@ func TestHeartbeatRefusedOnTheWay(t *testing.T) {
 	}
 }
 
-// Every heartbeat after a good one is refused in between: Cuttle lets the
+// Every heartbeat after a good one is refused in between: Reef lets the
 // lease lapse then, and the agent is stopped by that time, not at the round's
 // deadline. A refusal is no good heartbeat.
 func TestHeartbeatsRefusedUntilTheLeaseLapses(t *testing.T) {
@@ -1032,7 +1032,7 @@ func TestHeartbeatsRefusedUntilTheLeaseLapses(t *testing.T) {
 	}
 }
 
-// Cuttle ended the lease while something in between refused the heartbeats:
+// Reef ended the lease while something in between refused the heartbeats:
 // the first one that gets through stops the agent.
 func TestLeaseEndedBehindRefusedHeartbeats(t *testing.T) {
 	t.Parallel()
@@ -1057,8 +1057,8 @@ func TestLeaseEndedBehindRefusedHeartbeats(t *testing.T) {
 	}
 }
 
-// Cuttle's own refusal of a heartbeat ends the lease at once.
-func TestCuttleRefusesTheHeartbeat(t *testing.T) {
+// Reef's own refusal of a heartbeat ends the lease at once.
+func TestReefRefusesTheHeartbeat(t *testing.T) {
 	t.Parallel()
 	for _, code := range []string{runnerapi.CodeUnauthenticated, runnerapi.CodeForbidden} {
 		var stopped atomic.Int64
@@ -1076,7 +1076,7 @@ func TestCuttleRefusesTheHeartbeat(t *testing.T) {
 	}
 }
 
-// A 2xx that says nothing of the lease isn't Cuttle's: it is no good heartbeat.
+// A 2xx that says nothing of the lease isn't Reef's: it is no good heartbeat.
 func TestHeartbeatAnswerWithoutAStatus(t *testing.T) {
 	t.Parallel()
 	for name, f := range map[string]http.HandlerFunc{
@@ -1093,7 +1093,7 @@ func TestHeartbeatAnswerWithoutAStatus(t *testing.T) {
 }
 
 // Round 1's upload arrives and its answer never comes back. Once a heartbeat
-// says that Cuttle has it, the runner stops sending it and goes on to round 2,
+// says that Reef has it, the runner stops sending it and goes on to round 2,
 // even when the last try was refused for good.
 func TestUploadSavedAndNotAnswered(t *testing.T) {
 	t.Parallel()
@@ -1263,23 +1263,23 @@ func TestContextRefusedOnEnd(t *testing.T) {
 }
 
 // The round ends between the answer to a context fetch and the runner's look
-// at it. Cuttle's own answer stands; a refusal from before is named.
+// at it. Reef's own answer stands; a refusal from before is named.
 func TestRoundEndsAsTheContextIsAnswered(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		at     int    // the fetch whose answer the round ends on
 		by     string // what ends it
-		stale  bool   // Cuttle answers stale_round; a proxy's 403 otherwise
+		stale  bool   // Reef answers stale_round; a proxy's 403 otherwise
 		reason runnerapi.Reason
 		why    string // the release's reason; none when empty
 		log    string
 	}{
-		{name: "Cuttle's stale_round, at the deadline", at: 1, by: "deadline", stale: true, log: "round 1: server: 409 stale_round"},
-		{name: "Cuttle's stale_round, the runner is stopped", at: 1, by: "shutdown", stale: true, why: errShutdown.Error()},
+		{name: "Reef's stale_round, at the deadline", at: 1, by: "deadline", stale: true, log: "round 1: server: 409 stale_round"},
+		{name: "Reef's stale_round, the runner is stopped", at: 1, by: "shutdown", stale: true, why: errShutdown.Error()},
 		{name: "a refusal, then the deadline", at: 2, by: "deadline", why: "403 Forbidden"},
 		{name: "the first refusal, at the deadline", at: 1, by: "deadline", why: errDeadline.Error(), log: "a slow link, or a clock that is off"},
 		{name: "a refusal, then the lease is lost", at: 2, by: "lost", log: "lost (expired); the round is discarded"},
-		{name: "a refusal, then Cuttle says the deadline passed", at: 2, by: "lost", reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
+		{name: "a refusal, then Reef says the deadline passed", at: 2, by: "lost", reason: runnerapi.ReasonDeadline, log: "lost (deadline); the round is discarded"},
 		{name: "a refusal, then the runner is stopped", at: 2, by: "shutdown", why: errShutdown.Error()},
 	} {
 		t.Run(c.name, func(t *testing.T) {

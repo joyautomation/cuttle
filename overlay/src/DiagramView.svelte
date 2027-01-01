@@ -44,7 +44,7 @@
 			res = r;
 		} catch (e) {
 			if (mine !== seq) return;
-			err = c.signal.aborted ? 'the server did not answer in time' : e instanceof ApiError ? clean(e.message) : 'Cannot reach Cuttle';
+			err = c.signal.aborted ? 'the server did not answer in time' : e instanceof ApiError ? clean(e.message) : 'Cannot reach Reef';
 		} finally {
 			clearTimeout(timer);
 			if (mine === seq) busy = false;

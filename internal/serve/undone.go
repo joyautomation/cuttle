@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // savedState is naut's saved file as far as a list of differences needs it. What it holds

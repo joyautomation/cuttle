@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // List page sizes.
@@ -36,7 +36,7 @@ type Service struct {
 	Store        *store.File
 	Builder      *Builder
 	Attachments  string // the builder's: <dir>/<request id>/<attachment id>
-	InstanceName string // CUTTLE_INSTANCE, for Where.Instance
+	InstanceName string // REEF_INSTANCE, for Where.Instance
 	// Diagrams answers GET /requests/{id}/diagram. Nil: every side falls
 	// back to the text diff with a reason.
 	Diagrams Diagrams
@@ -45,7 +45,7 @@ type Service struct {
 	// either: the answer is a fallback with a reason.
 	Logic   LogicModels
 	Running func() map[string]string
-	// NautMoved, when there is one, says that naut isn't the one Cuttle started with
+	// NautMoved, when there is one, says that naut isn't the one Reef started with
 	// (api.InstanceStatus.NautMoved): then the card offers no approval of failed checks.
 	// It waits for nothing, so it may be a few seconds old.
 	NautMoved func() string
@@ -84,7 +84,7 @@ var (
 
 // NewService makes the Service and wires it in: it becomes st.OnChange
 // (request.state events), b.Sink (request.event events) and b.TwinChanged,
-// replacing what was there. instance is CUTTLE_INSTANCE. status may be nil.
+// replacing what was there. instance is REEF_INSTANCE. status may be nil.
 func NewService(st *store.File, b *Builder, instance string, status func(context.Context) (api.InstanceStatus, error)) (*Service, error) {
 	if st == nil || b == nil || b.WS == nil {
 		return nil, errors.New("service: needs the store, the builder and its workspace")
@@ -852,7 +852,7 @@ func (s *Service) bare(c api.Caller, r store.Request) api.Detail {
 	// upload token id never leave the server.
 	lease := api.ViewOf(r.Lease)
 	r.Lease = nil
-	if a := r.AgainBy(); a != nil && r.Again == nil { // an older Cuttle's place for it
+	if a := r.AgainBy(); a != nil && r.Again == nil { // an older Reef's place for it
 		d, n := *r.Decision, *r.Decision.ApplyNow
 		n.Again, d.ApplyNow = nil, &n
 		r.Again, r.Decision = a, &d
@@ -992,7 +992,7 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 		if l == nil || len(l.Questions) == 0 {
 			return &store.WrongStateError{State: r.Shown(), Why: "the latest round asked nothing"}
 		}
-		// A round kept by a Cuttle from before can ask the same words more
+		// A round kept by a Reef from before can ask the same words more
 		// than once, apart from space at the ends: each asking takes its own
 		// answer, in order, and only all of them say which is which.
 		asked := map[string][]string{}
@@ -1183,7 +1183,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	return s.acted(ctx, c, r, store.Approved)
 }
 
-// keepsBuilder refuses a commit whose system.yaml this Cuttle could not start on again: one
+// keepsBuilder refuses a commit whose system.yaml this Reef could not start on again: one
 // that takes its instance out, or gives the builder role to another. It refuses one that
 // moves a unit between instances too. A file that can't be
 // read is the checks' to say.
@@ -1356,7 +1356,7 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string, b api.Rev
 		why := ""
 		switch {
 		case u == nil, u.Unsure && len(u.Together) == 0, !u.Clean && !u.Overlap:
-			why = "Cuttle can't say right now what goes out together, so nothing was filed. Try again"
+			why = "Reef can't say right now what goes out together, so nothing was filed. Try again"
 		case !slices.Equal(ids, b.Together):
 			why = "what goes out together isn't what the card showed, so nothing was filed. Look at it again"
 		}
@@ -1364,7 +1364,7 @@ func (s *Service) Revert(ctx context.Context, c api.Caller, id string, b api.Rev
 			return api.CreateResponse{}, &store.WrongStateError{State: target.Shown(), Why: why}
 		}
 	}
-	// These words are Cuttle's, so they don't repeat a key, or the start of one
+	// These words are Reef's, so they don't repeat a key, or the start of one
 	// where the title was cut.
 	was := listTitle(target)
 	t := cleanText("Revert: "+was, maxTitle, false)

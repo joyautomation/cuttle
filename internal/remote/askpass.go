@@ -7,14 +7,14 @@ import (
 	"strings"
 )
 
-// Askpass answers git's credential prompt (`cuttle git-askpass <prompt>`).
+// Askpass answers git's credential prompt (`reef git-askpass <prompt>`).
 // The token file's path and the one host it may be given to come in the
 // environment; the token itself never does. It answers only a prompt that
 // names that host, so a redirect or a second remote gets nothing.
 func Askpass(prompt string, env func(string) string, out io.Writer) error {
-	file, host := env("CUTTLE_ASKPASS_FILE"), env("CUTTLE_ASKPASS_HOST")
+	file, host := env("REEF_ASKPASS_FILE"), env("REEF_ASKPASS_HOST")
 	if file == "" || host == "" {
-		return errors.New("git-askpass: not run by cuttle")
+		return errors.New("git-askpass: not run by reef")
 	}
 	if !promptNames(prompt, host) {
 		return errors.New("git-askpass: not the configured host")

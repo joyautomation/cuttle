@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // An apply of a commit that a unit already runs keeps what the start of that run found it

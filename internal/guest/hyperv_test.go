@@ -61,7 +61,7 @@ type fakeNet struct {
 
 const (
 	theListener = "127.0.0.1:40001"
-	theInput    = "127.0.0.3 127.0.0.53:53" // what the rules for what comes in refuse
+	theInput    = "127.0.0.4 127.0.0.53:53" // what the rules for what comes in refuse
 )
 
 func (n *fakeNet) connect(family int, from netip.Addr, to netip.AddrPort, limit time.Duration) error {
@@ -146,12 +146,12 @@ func goodHyperV(t *testing.T, files map[string]string) (*Host, *fakeNet) {
 	h.VM = func(context.Context) (string, error) { return "microsoft", nil }
 	h.Container = func(context.Context) (string, error) { return "none", nil }
 	h.Getenv = func(string) string { return "" }
-	h.User = func() (string, error) { return "cuttle", nil }
+	h.User = func() (string, error) { return "reef", nil }
 	h.Socket = sockets(nil)
 	h.StateFS = func(string) (FS, error) { return FS{Magic: magicExt, MountID: 31, Size: 64 << 30}, nil }
 	h.Resolve = func(_ context.Context, host string) (netip.Addr, error) {
 		switch host {
-		case "cuttle.test":
+		case "reef.test":
 			return netip.MustParseAddr("192.0.2.7"), nil
 		case "api.anthropic.com":
 			return netip.MustParseAddr("160.79.104.10"), nil
@@ -169,7 +169,7 @@ func declareHyperV(t *testing.T, h *Host) (*Guest, error) {
 	t.Helper()
 	g, err := h.Declare(t.Context(), "hyperv")
 	if err == nil {
-		g.Reach = Reach{Cuttle: "cuttle.test:8443", Closed: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.99:502")}}
+		g.Reach = Reach{Reef: "reef.test:8443", Closed: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.99:502")}}
 	}
 	return g, err
 }
@@ -297,8 +297,8 @@ func TestHyperVFiles(t *testing.T) {
 		{"no list of what is built in", map[string]string{aBuiltin: "ABSENT"}, "can't tell what is built into"},
 		{"an empty one", map[string]string{aBuiltin: ""}, "is empty"},
 
-		{"more user numbers", map[string]string{"etc/subuid": "admin:1:1\ncuttle:165536:65536\n"}, "/etc/subuid gives"},
-		{"more group numbers", map[string]string{"etc/subgid": "cuttle:165536:65536\n"}, "/etc/subgid gives"},
+		{"more user numbers", map[string]string{"etc/subuid": "admin:1:1\nreef:165536:65536\n"}, "/etc/subuid gives"},
+		{"more group numbers", map[string]string{"etc/subgid": "reef:165536:65536\n"}, "/etc/subgid gives"},
 		{"more, by number", map[string]string{"etc/subuid": "1001:165536:65536\n"}, "/etc/subuid gives"},
 		{"no word on user numbers", map[string]string{"etc/subuid": "ABSENT"}, "further numbers"},
 		{"no word on group numbers", map[string]string{"etc/subgid": "ABSENT"}, "further numbers"},
@@ -321,7 +321,7 @@ func TestHyperVFiles(t *testing.T) {
 		refused(t, p, checkHyperV(t, h), "is a directory")
 	}
 	// The account of a number that only looks like ours, and one that has ended.
-	h, _ = goodHyperV(t, map[string]string{"etc/subuid": "cuttle2:1:1\n10011:1:1\n# cuttle\n", "proc/99/x": ""})
+	h, _ = goodHyperV(t, map[string]string{"etc/subuid": "reef2:1:1\n10011:1:1\n# reef\n", "proc/99/x": ""})
 	if err := checkHyperV(t, h); err != nil {
 		t.Error(err)
 	}
@@ -333,7 +333,7 @@ func TestHyperVWithAFilter(t *testing.T) {
 		"strict":        strings.Replace(cleanStatus, "Seccomp:\t0", "Seccomp:\t1", 1),
 		"a filter":      strings.Replace(cleanStatus, "Seccomp:\t0", "Seccomp:\t2", 1),
 		"no word on it": strings.Replace(cleanStatus, "Seccomp:\t0\n", "", 1),
-		"by a name":     strings.Replace(strings.Replace(cleanStatus, "Seccomp:\t0\n", "", 1), "cuttle", "x Seccomp:\t0", 1),
+		"by a name":     strings.Replace(strings.Replace(cleanStatus, "Seccomp:\t0\n", "", 1), "reef", "x Seccomp:\t0", 1),
 	} {
 		h, n := goodHyperV(t, map[string]string{"proc/self/status": status})
 		refused(t, what, checkHyperV(t, h), "--guest=hyperv", "filter of system calls", "RestrictAddressFamilies=")
@@ -346,7 +346,7 @@ func TestHyperVWithAFilter(t *testing.T) {
 func TestHyperVAccountsName(t *testing.T) {
 	for what, f := range map[string]func() (string, error){
 		"none":     func() (string, error) { return "", nil },
-		"an error": func() (string, error) { return "cuttle", errors.New("unknown") },
+		"an error": func() (string, error) { return "reef", errors.New("unknown") },
 	} {
 		h, _ := goodHyperV(t, nil)
 		h.User = f
@@ -378,7 +378,7 @@ func TestHyperVSocketsToTheHost(t *testing.T) {
 
 // Also with a firewall that refuses every connect, as it does here.
 func TestHyperVFamiliesOfTheKernelsOwn(t *testing.T) {
-	const fix = "run `cuttle guest-setup`'s script again, then restart the guest"
+	const fix = "run `reef guest-setup`'s script again, then restart the guest"
 	for family, name := range map[int]string{unix.AF_SMC: "AF_SMC", unix.AF_RXRPC: "AF_RXRPC", unix.AF_RDS: "AF_RDS", unix.AF_PPPOX: "AF_PPPOX"} {
 		for _, c := range []struct {
 			err  error
@@ -449,7 +449,7 @@ func TestGuestsFirewall(t *testing.T) {
 	} {
 		h, n := goodHyperV(t, nil)
 		n.answer[theInput] = c.err
-		refused(t, fmt.Sprintf("what comes in: %v", c.err), checkHyperV(t, h), c.says, "run `cuttle guest-setup`'s script again")
+		refused(t, fmt.Sprintf("what comes in: %v", c.err), checkHyperV(t, h), c.says, "run `reef guest-setup`'s script again")
 	}
 	// And their answer is one for that try alone.
 	for _, k := range closed {
@@ -466,7 +466,7 @@ func TestGuestsFirewall(t *testing.T) {
 	n.answer[theListener] = errNoFamily
 	refused(t, "TCP without a family", checkHyperV(t, h), "it wasn't the firewall")
 
-	for k, says := range map[string]string{"192.0.2.7:8443": "can't reach Cuttle", "160.79.104.10:443": "can't reach api.anthropic.com"} {
+	for k, says := range map[string]string{"192.0.2.7:8443": "can't reach Reef", "160.79.104.10:443": "can't reach api.anthropic.com"} {
 		h, n := goodHyperV(t, nil)
 		n.answer[k] = syscall.EHOSTUNREACH
 		refused(t, k, checkHyperV(t, h), says)
@@ -486,9 +486,9 @@ func TestGuestsFirewallWithoutAnAddress(t *testing.T) {
 		{"a way out without a gateway", route("ppp0 00000000 00000000 0001 0 0 0 00000000 0 0 0\n"), nil, "no way out"},
 		{"a gateway that can't be read", route("eth0 00000000 0102 0003 0 0 0 00000000 0 0 0\n"), nil, "can't be read"},
 		{"no routes", map[string]string{aRoute: "ABSENT"}, nil, "the Windows host's address"},
-		{"nobody said where Cuttle is", nil, func(_ *Host, g *Guest) { g.Reach.Cuttle = "" }, "Cuttle's address"},
-		{"no such name", nil, func(_ *Host, g *Guest) { g.Reach.Cuttle = "other.test:1" }, "no such name: other.test"},
-		{"no such port", nil, func(_ *Host, g *Guest) { g.Reach.Cuttle = "cuttle.test:nothing-has-this" }, "Cuttle's port"},
+		{"nobody said where Reef is", nil, func(_ *Host, g *Guest) { g.Reach.Reef = "" }, "Reef's address"},
+		{"no such name", nil, func(_ *Host, g *Guest) { g.Reach.Reef = "other.test:1" }, "no such name: other.test"},
+		{"no such port", nil, func(_ *Host, g *Guest) { g.Reach.Reef = "reef.test:nothing-has-this" }, "Reef's port"},
 		{"no names", nil, func(h *Host, _ *Guest) {
 			old := h.Resolve
 			h.Resolve = func(ctx context.Context, n string) (netip.Addr, error) {
@@ -656,7 +656,7 @@ func TestThisHostHasTheWaysForHyperV(t *testing.T) {
 // Later an outage is a line in the log when it begins and one when it ends. It
 // neither stops the runner nor hides a hole.
 func TestOutageIsNoFaultOfTheFirewall(t *testing.T) {
-	const cuttle, model = "192.0.2.7:8443", "160.79.104.10:443"
+	const reef, model = "192.0.2.7:8443", "160.79.104.10:443"
 	h, n := goodHyperV(t, nil)
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	h.Now = func() time.Time { return now }
@@ -675,18 +675,18 @@ func TestOutageIsNoFaultOfTheFirewall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, c := range []struct {
-		cuttle, model error
-		says          []string
+		reef, model error
+		says        []string
 	}{
-		{os.ErrDeadlineExceeded, nil, []string{"can't reach Cuttle"}},
+		{os.ErrDeadlineExceeded, nil, []string{"can't reach Reef"}},
 		{syscall.ECONNREFUSED, nil, nil},
 		{syscall.ECONNREFUSED, os.ErrDeadlineExceeded, []string{"can't reach api.anthropic.com"}},
-		{nil, nil, []string{"can reach Cuttle", "can reach api.anthropic.com"}},
+		{nil, nil, []string{"can reach Reef", "can reach api.anthropic.com"}},
 		{nil, nil, nil},
-		{os.ErrDeadlineExceeded, os.ErrDeadlineExceeded, []string{"can't reach Cuttle", "can't reach api.anthropic.com"}},
+		{os.ErrDeadlineExceeded, os.ErrDeadlineExceeded, []string{"can't reach Reef", "can't reach api.anthropic.com"}},
 	} {
 		now, log = now.Add(egressEvery), nil
-		n.answer[cuttle], n.answer[model] = c.cuttle, c.model
+		n.answer[reef], n.answer[model] = c.reef, c.model
 		if err := g.Check(t.Context(), "/state"); err != nil {
 			t.Errorf("%d: %v", i, err)
 		}
@@ -743,7 +743,7 @@ func TestLostRouteIsNoFaultOfTheFirewall(t *testing.T) {
 		n.answer[k] = syscall.ENETUNREACH
 	}
 	says("the routes go", "no route to api.anthropic.com without TLS (160.79.104.10)", "no route to the Windows host (192.0.2.1)",
-		"no route to a closed address (192.0.2.99)", "can't reach Cuttle", "can't reach api.anthropic.com")
+		"no route to a closed address (192.0.2.99)", "can't reach Reef", "can't reach api.anthropic.com")
 	says("still gone")
 
 	// The connects to itself need no route, so they still show the firewall.
@@ -779,6 +779,6 @@ func TestLostRouteIsNoFaultOfTheFirewall(t *testing.T) {
 
 	clear(n.answer)
 	says("the routes are back", "a route to api.anthropic.com without TLS", "a route to the Windows host", "a route to a closed address",
-		"can reach Cuttle", "can reach api.anthropic.com")
+		"can reach Reef", "can reach api.anthropic.com")
 	says("still there")
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // The manifests of the two versions that testdata/stays.json is from: what the real unit had

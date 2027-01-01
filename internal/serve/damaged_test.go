@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // c5 started on nothing, so no list says that it had a result: its note alone does.
@@ -100,7 +100,7 @@ func TestANoteThatCannotBeReadStays(t *testing.T) {
 }
 
 // The values of a unit that was deleted, in a copy that can't be read, don't go back when the unit that was
-// made again fails: neither when that is found before, nor when Cuttle finishes what it has begun.
+// made again fails: neither when that is found before, nor when Reef finishes what it has begun.
 func TestADamagedCopyIsNotGivenBack(t *testing.T) {
 	for _, at := range []string{"aside", "noted"} {
 		t.Run(at, func(t *testing.T) {
@@ -135,7 +135,7 @@ func TestADamagedCopyIsNotGivenBack(t *testing.T) {
 	}
 }
 
-// killedBack has c2 fail, having saved stateB, and Cuttle killed at a step of putting back what was saved before.
+// killedBack has c2 fail, having saved stateB, and Reef killed at a step of putting back what was saved before.
 // The copy with that is damaged then.
 func (s *savedHost) killedBack(at, prev string) {
 	s.t.Helper()
@@ -159,7 +159,7 @@ func (s *savedHost) killedBack(at, prev string) {
 	s.damage("c1")
 }
 
-// The next Cuttle can't finish what the killed one had begun. c1 goes on with what c2 left, and isn't told that
+// The next Reef can't finish what the killed one had begun. c1 goes on with what c2 left, and isn't told that
 // it is its own, however far that had come. Once the values are back, their copy doesn't matter.
 func TestAPutBackThatCannotBeFinishedIsSaid(t *testing.T) {
 	for _, at := range []string{"noted", "set aside", "put back"} {
@@ -222,7 +222,7 @@ func TestAGiveBackThatCannotBeFinishedIsSaid(t *testing.T) {
 	}
 }
 
-// Cuttle was killed before c3's old values were out of the way, so c4 finds them. It lost nothing that c3 had,
+// Reef was killed before c3's old values were out of the way, so c4 finds them. It lost nothing that c3 had,
 // and c3's files can't be had: what its start wrote down is enough to say so.
 func TestAResultAsksForNoFilesOfTheVersionBefore(t *testing.T) {
 	s := newSavedHost(t)

@@ -18,13 +18,13 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/system"
 )
 
-// ExportFunc writes a plain copy of a commit's tree (no .git, no .cuttle,
+// ExportFunc writes a plain copy of a commit's tree (no .git, no .reef,
 // regular files only) into a missing or empty directory. It is
 // builder.Workspace.Export.
 type ExportFunc func(ctx context.Context, commit, dst string) error
@@ -262,7 +262,7 @@ func (h *NautHost) endRecord(unit string) {
 		err = syncDir(filepath.Dir(h.lastPath(unit)))
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("cuttle: WARNING: %s: the record of its ended run could not be kept: %v", unit, h.plain(err))
+		log.Printf("reef: WARNING: %s: the record of its ended run could not be kept: %v", unit, h.plain(err))
 	}
 }
 
@@ -275,7 +275,7 @@ func (h *NautHost) recordedExport(unit string) string {
 	}
 	var r runRecord
 	if json.Unmarshal(b, &r) != nil || r.Export == "" || r.Export == "." || r.Export == ".." || filepath.Base(r.Export) != r.Export {
-		log.Printf("cuttle: %s: the record of its last run is damaged; its retained state is the last copy", unit)
+		log.Printf("reef: %s: the record of its last run is damaged; its retained state is the last copy", unit)
 		return ""
 	}
 	dir := filepath.Join(h.StateDir, "exports", r.Export)
@@ -287,7 +287,7 @@ func (h *NautHost) recordedExport(unit string) string {
 
 // clear makes sure that no controller of unit is left from an earlier serve
 // on this state directory, then takes over what that run left: its retained
-// state, newer than our copy since it ran on while cuttle was down, and its
+// state, newer than our copy since it ran on while reef was down, and its
 // export, which goes away. An error means the unit must not start; it says
 // what a person has to do, and is logged here, once as long as it stays the
 // same.
@@ -302,7 +302,7 @@ func (h *NautHost) clear(ctx context.Context, unit string) error {
 			h.warned = map[string]string{}
 		}
 		h.warned[unit] = err.Error()
-		log.Printf("cuttle: WARNING: unit %s: %v", unit, err)
+		log.Printf("reef: WARNING: unit %s: %v", unit, err)
 	}
 	return err
 }
@@ -314,10 +314,10 @@ func (h *NautHost) clearRun(ctx context.Context, unit string) error {
 	}
 	defer lf.Close()
 	if s, found := strangers(h.lock(unit)); len(s) > 0 {
-		return errors.New("the unit is NOT started: a controller that this cuttle didn't start is already running for it. It may be left from an older cuttle, or started by hand. Cuttle doesn't stop it. If nothing assigns the unit to this instance any more, it shouldn't run here at all." +
-			listed(s, "What to do: run \"kill %[1]s\", check that it is gone (\"ps -p %[2]s\" lists no process), then restart cuttle serve."))
+		return errors.New("the unit is NOT started: a controller that this reef didn't start is already running for it. It may be left from an older reef, or started by hand. Reef doesn't stop it. If nothing assigns the unit to this instance any more, it shouldn't run here at all." +
+			listed(s, "What to do: run \"kill %[1]s\", check that it is gone (\"ps -p %[2]s\" lists no process), then restart reef serve."))
 	} else if found {
-		return errors.New("the unit is NOT started: a controller that this cuttle didn't start was running for it a moment ago, but none was there long enough to be named. It may have just ended, or something may be starting it again and again.\nWhat to do: restart cuttle serve. If this comes back, look for what starts the controller (an older cuttle, a service, a script) and stop that first.")
+		return errors.New("the unit is NOT started: a controller that this reef didn't start was running for it a moment ago, but none was there long enough to be named. It may have just ended, or something may be starting it again and again.\nWhat to do: restart reef serve. If this comes back, look for what starts the controller (an older reef, a service, a script) and stop that first.")
 	}
 	if dir := h.recordedExport(unit); dir != "" {
 		l := h.savedLock(unit)
@@ -326,7 +326,7 @@ func (h *NautHost) clearRun(ctx context.Context, unit string) error {
 		err := h.dropExport(unit, root, dir, saves(root))
 		l.Unlock()
 		if err != nil {
-			log.Printf("cuttle: %s: removing the last run's export: %v", unit, err)
+			log.Printf("reef: %s: removing the last run's export: %v", unit, err)
 		}
 	}
 	h.endRecord(unit)
@@ -338,14 +338,14 @@ func (h *NautHost) clearRun(ctx context.Context, unit string) error {
 // it can (a leftover is better than no controller). It goes by the lock files
 // and by the controllers that run in this state's exports, not by the units
 // that will start: a unit may have been unassigned meanwhile, and an older
-// cuttle made no lock file. What can't or mustn't be ended is logged with its
+// reef made no lock file. What can't or mustn't be ended is logged with its
 // pid, and Start refuses its unit.
 func (h *NautHost) EndLeftovers(ctx context.Context) {
 	units := controllers(h.lock("").Exports)
 	dir := filepath.Dir(h.lock("").Path)
 	ents, err := os.ReadDir(dir) // not a glob: the state's path may hold any character
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("cuttle: WARNING: looking for controllers an earlier serve left running: %v. One may be running unseen. What to do: let the user that runs cuttle serve read and write %s, then restart cuttle serve.", err, dir)
+		log.Printf("reef: WARNING: looking for controllers an earlier serve left running: %v. One may be running unseen. What to do: let the user that runs reef serve read and write %s, then restart reef serve.", err, dir)
 	}
 	for _, e := range ents {
 		if unit, ok := strings.CutSuffix(e.Name(), ".lock"); ok && unit != "" {
@@ -446,7 +446,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 				naut, failed = h.Pick(failed), ""
 			}
 			if err := h.link(ctx, unit, src, naut); err != nil {
-				log.Printf("cuttle: unit %s isn't started now: %v", unit, h.plain(err))
+				log.Printf("reef: unit %s isn't started now: %v", unit, h.plain(err))
 				return nil // the supervisor tries again
 			}
 			c := exec.CommandContext(ctx, naut, runArgs...)
@@ -510,7 +510,7 @@ func (h *NautHost) carry(unit, commit, kind string, need bool, udir string) (kep
 	kept.Untold = maybe && err == nil
 	if err != nil {
 		if kept.Unread = !errors.Is(err, os.ErrNotExist); kept.Unread {
-			log.Printf("cuttle: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))
+			log.Printf("reef: WARNING: unit %s starts without its saved values: they can't be read: %v", unit, h.plain(err))
 		}
 		on.unread = kept.Unread
 		if kind == kindStart {
@@ -558,7 +558,7 @@ func readRegular(path string) ([]byte, error) { return readCapped(path, maxRegul
 // readSavedFile is readRegular for a file of saved values.
 func readSavedFile(path string) ([]byte, error) { return readCapped(path, MaxSaved) }
 
-// readCapped is for the files that are Cuttle's own, readRun for those in a unit's folder. It takes one that has a
+// readCapped is for the files that are Reef's own, readRun for those in a unit's folder. It takes one that has a
 // second name: bringBack links a copy to the saved file, and a unit that is rolled back starts on that.
 func readCapped(path string, most int64) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
@@ -644,7 +644,7 @@ func (h *NautHost) saveRetain(unit, root string, place savesAnswer) error {
 	}
 	if err != nil {
 		if _, perr := os.Stat(h.retainPath(unit)); perr == nil && os.IsNotExist(err) {
-			log.Printf("cuttle: WARNING: %s: the run had no %s but the previous one did; its operator setpoints are not updated (the earlier copy is kept)", unit, retainFile)
+			log.Printf("reef: WARNING: %s: the run had no %s but the previous one did; its operator setpoints are not updated (the earlier copy is kept)", unit, retainFile)
 		}
 		if os.IsNotExist(err) {
 			return nil
@@ -712,14 +712,14 @@ func (h *NautHost) noteCopy(unit string, err error) {
 	}
 	if why == "" {
 		delete(h.notCopied, unit)
-		log.Printf("cuttle: %s: its saved values are copied again", unit)
+		log.Printf("reef: %s: its saved values are copied again", unit)
 		return
 	}
 	if h.notCopied == nil {
 		h.notCopied = map[string]contract.NotCopied{}
 	}
 	h.notCopied[unit] = contract.NotCopied{Why: why, Copy: at, Unread: unread}
-	log.Printf("cuttle: WARNING: %s: its saved values are not copied (%v). The copy made before is kept, and a later start loads that one", unit, err)
+	log.Printf("reef: WARNING: %s: its saved values are not copied (%v). The copy made before is kept, and a later start loads that one", unit, err)
 }
 
 // dropExport saves what the ended run in export retained and removes the
@@ -729,11 +729,11 @@ func (h *NautHost) noteCopy(unit string, err error) {
 func (h *NautHost) dropExport(unit, root, export string, place savesAnswer) error {
 	if err := h.saveRetain(unit, root, place); err != nil {
 		if !errors.Is(err, errNotWhole) && !errors.Is(err, errNotWholeUnread) {
-			log.Printf("cuttle: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
+			log.Printf("reef: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
 			h.markKept(unit, export)
 			return nil
 		}
-		log.Printf("cuttle: WARNING: %s: the ended run's %v; the copy stays as it is", unit, h.plain(err))
+		log.Printf("reef: WARNING: %s: the ended run's %v; the copy stays as it is", unit, h.plain(err))
 	}
 	if h.wasKept(unit, export) {
 		return nil // an earlier serve marked it and ended before it forgot the run

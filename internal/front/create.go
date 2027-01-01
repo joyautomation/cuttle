@@ -14,8 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const (
@@ -206,7 +206,7 @@ func readCapped(r io.Reader, max int64) ([]byte, error) {
 }
 
 // uploadPrefix starts the name of each file that spool makes.
-const uploadPrefix = "cuttle-upload-"
+const uploadPrefix = "reef-upload-"
 
 // ClearSpool removes the uploads that a process which was killed left in dir. The caller holds
 // the state directory's lock and takes no upload yet. Links are not followed, and stay.

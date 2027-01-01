@@ -86,7 +86,7 @@ type Landed struct {
 // Seen is what is known of an instance now. For the builder's own it is what its units do.
 type Seen struct {
 	CanReport bool      // it has a token
-	Heard     bool      // lately, since this Cuttle started
+	Heard     bool      // lately, since this Reef started
 	At        time.Time // of its last report, zero: none is known
 	Twice     bool      // two programs report as it
 	OK        bool      // it says that nothing is wrong with it

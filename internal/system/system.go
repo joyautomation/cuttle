@@ -12,10 +12,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
-// Reads is the newest version of system.yaml that this Cuttle can read. An instance reports it,
+// Reads is the newest version of system.yaml that this Reef can read. An instance reports it,
 // and no change to a newer version is merged before every instance can read that.
 const Reads = 1
 
@@ -98,13 +98,13 @@ func (r Refused) Error() string { return r.Err.Error() }
 // Unwrap gives what the file was refused for.
 func (r Refused) Unwrap() error { return r.Err }
 
-// Validate checks the schema: a version that this Cuttle reads, unique instance names, assignments
+// Validate checks the schema: a version that this Reef reads, unique instance names, assignments
 // and roles that name declared instances, each unit assigned to at most one
 // instance, and unit names that are safe path components. At most one
 // instance is the builder, and a system of several instances names it.
 func (s *System) Validate() error { return s.validate(Reads) }
 
-// validate is Validate for a Cuttle that reads the versions 1 to reads.
+// validate is Validate for a Reef that reads the versions 1 to reads.
 func (s *System) validate(reads int) error {
 	if s.Version < 1 || s.Version > reads {
 		most := ""
@@ -181,7 +181,7 @@ func (s *System) Builder() string {
 	return ""
 }
 
-// CanServe says why cuttle serve can't run as the instance name, nil if it can.
+// CanServe says why reef serve can't run as the instance name, nil if it can.
 func (s *System) CanServe(name string) error {
 	names := make([]string, len(s.Instances))
 	for i, x := range s.Instances {
@@ -192,10 +192,10 @@ func (s *System) CanServe(name string) error {
 		all = "none"
 	}
 	if !slices.Contains(names, name) {
-		return fmt.Errorf("system.yaml: no instance is named %q (CUTTLE_INSTANCE). It names: %s", name, all)
+		return fmt.Errorf("system.yaml: no instance is named %q (REEF_INSTANCE). It names: %s", name, all)
 	}
 	if b := s.Builder(); name != b {
-		return fmt.Errorf("system.yaml: instance %q (CUTTLE_INSTANCE) is not the builder, %q is, and cuttle serve runs only as the builder. It names: %s", name, b, all)
+		return fmt.Errorf("system.yaml: instance %q (REEF_INSTANCE) is not the builder, %q is, and reef serve runs only as the builder. It names: %s", name, b, all)
 	}
 	return nil
 }

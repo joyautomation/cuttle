@@ -14,14 +14,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 // A unit that reads another one is compared with it each time that it starts. naut takes a tag that the
-// owner doesn't have, or has as another type, without a word, and __Online is TRUE then. So Cuttle cuts the
+// owner doesn't have, or has as another type, without a word, and __Online is TRUE then. So Reef cuts the
 // link to such an owner. A unit that runs is never touched for it: the page says so (LinkFaults).
 
 // linkLimit is what all of that may take of a start. An owner that runs and isn't compared by then is cut.
@@ -79,13 +79,13 @@ func (h *NautHost) link(ctx context.Context, unit string, s *links.Source, naut 
 	broker, run := h.LinkBroker, &linkRun{old: h.LinksOldNaut, cut: map[string]misfit{}}
 	if broker != "" && h.LinksFit != nil && !h.LinksFit(ctx, naut) {
 		broker, run.old = "", true
-		log.Printf("cuttle: WARNING: the links of %s are cut off: it starts from %s, which is too old for them or doesn't say what it is", unit, naut)
+		log.Printf("reef: WARNING: the links of %s are cut off: it starts from %s, which is too old for them or doesn't say what it is", unit, naut)
 	}
 	run.off = broker == ""
 	if s.Reads() {
 		run.reads = s.Bound
 		if s.BoundErr != nil {
-			log.Printf("cuttle: WARNING: the links of %s are cut off: what it reads can't be told: %v", unit, h.plain(s.BoundErr))
+			log.Printf("reef: WARNING: the links of %s are cut off: what it reads can't be told: %v", unit, h.plain(s.BoundErr))
 		} else if !run.off {
 			for owner, m := range h.compare(ctx, s.Bound) {
 				if m != nil {
@@ -105,14 +105,14 @@ func (h *NautHost) link(ctx context.Context, unit string, s *links.Source, naut 
 	var cut []string
 	for o, m := range run.cut {
 		cut = append(cut, o)
-		log.Printf("cuttle: WARNING: %s starts with its link to %s cut: %s", unit, o, m)
+		log.Printf("reef: WARNING: %s starts with its link to %s cut: %s", unit, o, m)
 	}
 	slices.Sort(cut)
 	if err := s.Put(broker, cut); err != nil {
 		if s.Reads() {
 			return err
 		}
-		log.Printf("cuttle: WARNING: %s doesn't publish its tags, so no other unit can read them: %v", unit, h.plain(err))
+		log.Printf("reef: WARNING: %s doesn't publish its tags, so no other unit can read them: %v", unit, h.plain(err))
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

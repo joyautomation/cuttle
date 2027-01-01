@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 func manyKeys(n int) string {

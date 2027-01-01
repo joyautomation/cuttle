@@ -3,7 +3,7 @@ package runnerapi
 import "time"
 
 // Budget is a runner's day in API-key mode, the shape the old
-// instance budget had. Runner says: Cuttle shows it and never leases to a
+// instance budget had. Runner says: Reef shows it and never leases to a
 // runner that says Exhausted. Subscription mode sends none.
 type Budget struct {
 	Day          string  `json:"day"` // UTC, 2006-01-02
@@ -18,15 +18,15 @@ type Budget struct {
 // Runner is what a runner says about itself, in every take. Every string
 // but Auth follows ValidLabel or ValidVersion.
 type Runner struct {
-	Version      string `json:"version"` // the cuttle binary's
+	Version      string `json:"version"` // the reef binary's
 	Agent        string `json:"agent"`
 	AgentVersion string `json:"agent_version"`
 	Auth         Auth   `json:"auth"` // must be the token's
 	Model        string `json:"model"`
-	NautVersion  string `json:"naut_version"` // must be Cuttle's, or 409 version_mismatch
+	NautVersion  string `json:"naut_version"` // must be Reef's, or 409 version_mismatch
 	// Kernel is the release of the guest's kernel, sent only by a runner in
 	// a declared guest: an old kernel is the usual way out of a sandbox. A
-	// Cuttle from before this field refuses a take that has it.
+	// Reef from before this field refuses a take that has it.
 	Kernel string  `json:"kernel,omitempty"`
 	Budget *Budget `json:"budget,omitempty"`
 }
@@ -54,7 +54,7 @@ func (b TakeBody) Wait() time.Duration {
 }
 
 // Limits are the upload caps, sent with each lease so the packer
-// knows them. Cuttle enforces its own copy.
+// knows them. Reef enforces its own copy.
 type Limits struct {
 	FileBytes      int64 `json:"file_bytes"`
 	Entries        int   `json:"entries"`
@@ -92,7 +92,7 @@ type Lease struct {
 	// By is who made the request, and Owner the runner token's owner,
 	// sent only on a subscription token's lease, where By == Owner, or
 	// PickedBy == Owner for a request the owner picked up; the runner checks it again before any agent starts
-	// (a consistency check: all come from Cuttle). An API-key lease has
+	// (a consistency check: all come from Reef). An API-key lease has
 	// neither, so a runner from before them still reads its job.json.
 	By    string `json:"by,omitempty"`
 	Owner string `json:"owner,omitempty"`
@@ -158,7 +158,7 @@ type Result struct {
 	Auth         Auth     `json:"auth"` // must be the token's
 	ExitCode     int      `json:"exit_code"`
 	Turns        int      `json:"turns"`
-	CostUSD      float64  `json:"cost_usd"` // clamped to CostUSDMax by Cuttle
+	CostUSD      float64  `json:"cost_usd"` // clamped to CostUSDMax by Reef
 	TimedOut     bool     `json:"timed_out"`
 	OverBudget   bool     `json:"over_budget"`
 	Error        string   `json:"error"` // set when the agent couldn't run to an end
@@ -169,7 +169,7 @@ type Result struct {
 	Notes        []string `json:"notes"`
 }
 
-// Cost is CostUSD clamped to CostUSDMax, as Cuttle records it.
+// Cost is CostUSD clamped to CostUSDMax, as Reef records it.
 func (r Result) Cost() float64 {
 	if r.CostUSD > CostUSDMax {
 		return CostUSDMax

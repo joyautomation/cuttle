@@ -2,7 +2,7 @@
 // site list that naut makes the import files from, and the manifest that a unit with links, or on
 // a box with a broker, runs.
 //
-// Only units/<unit>/links.yaml is written by hand. Files are made from it by `cuttle links`.
+// Only units/<unit>/links.yaml is written by hand. Files are made from it by `reef links`.
 package links
 
 import (
@@ -16,7 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // The files of a unit with links. All but Name are made from it.
@@ -27,11 +27,11 @@ const (
 	TagsFile     = "tags/links.yaml"     // the linked tags, which nautilus.yaml lists under tag-files
 )
 
-// Made are the files that `cuttle links` makes.
+// Made are the files that `reef links` makes.
 var Made = []string{ManifestFile, TypesFile, TagsFile}
 
 // Group is the Sparkplug group that all units publish in; a unit's edge node is its name.
-const Group = "cuttle"
+const Group = "reef"
 
 // OnlineSuffix ends the tag, after a link's prefix, that is TRUE while the owner answers.
 const OnlineSuffix = "__Online"
@@ -107,7 +107,7 @@ func Parse(data []byte) (*File, error) {
 	var f File
 	if err := dec.Decode(&f); err != nil {
 		if errors.Is(err, io.EOF) {
-			return nil, errors.New("is empty: write reads: [] when the unit reads nothing any more, and run `cuttle links`")
+			return nil, errors.New("is empty: write reads: [] when the unit reads nothing any more, and run `reef links`")
 		}
 		return nil, err
 	}
@@ -118,9 +118,9 @@ func Parse(data []byte) (*File, error) {
 	return &f, f.validate()
 }
 
-// ErrNothing is what Parse says of a file that reads nothing. `cuttle links` takes such a file away
+// ErrNothing is what Parse says of a file that reads nothing. `reef links` takes such a file away
 // with all that was made from it: an agent has no other way to.
-var ErrNothing = errors.New("reads: names no unit. When the unit reads nothing any more, take " + TagsFile + " out of tag-files and run `cuttle links`, which then takes this file and those made from it away")
+var ErrNothing = errors.New("reads: names no unit. When the unit reads nothing any more, take " + TagsFile + " out of tag-files and run `reef links`, which then takes this file and those made from it away")
 
 func (f *File) validate() error {
 	if len(f.Reads) == 0 {

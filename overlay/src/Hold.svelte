@@ -13,7 +13,7 @@
 		if (!v || busy) return;
 		busy = true; err = '';
 		try { onDone(await client.hold(v.what, v.commit)); asked = ''; }
-		catch (e) { err = e instanceof NoAnswer ? 'No answer from Cuttle: whether it was done shows here in a moment.' : clean((e as Error).message); }
+		catch (e) { err = e instanceof NoAnswer ? 'No answer from Reef: whether it was done shows here in a moment.' : clean((e as Error).message); }
 		finally { busy = false; }
 	}
 </script>

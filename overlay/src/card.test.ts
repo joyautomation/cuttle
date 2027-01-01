@@ -28,7 +28,7 @@ describe('questions beside a change', () => {
 	});
 	it('stay after a gate fix, a clean rebase and a restart, with their round', () => {
 		for (const kind of ['gate', 'rebase', 'restart']) expect(askedBeside(with_([{ kind }]))).toEqual({ ...ONE, say: 'Asked in round 1.' });
-		expect(askedBeside(with_([{ kind: 'gate' }, { kind: 'rebase', agent: 'cuttle' }]))).toEqual({ ...ONE, say: 'Asked in round 1.' });
+		expect(askedBeside(with_([{ kind: 'gate' }, { kind: 'rebase', agent: 'reef' }]))).toEqual({ ...ONE, say: 'Asked in round 1.' });
 	});
 	it('stay after a comment that does not answer them, once its round has run', () => {
 		expect(askedBeside(with_([{ kind: 'comment' }], comment(1, 7)))).toEqual({ ...ONE, say: 'Asked in round 1, not asked again since your comment.' });
@@ -91,7 +91,7 @@ describe('a revert whose checks failed', () => {
 		expect(canApprove(fx('detail_override')).ok).toBe(false);
 	});
 	it('counts one as one', () => {
-		const o = overrideOf(with_((d) => { d.override!.failed = [{ unit: '', step: 'cuttle-check', errors: 1 }]; }))!;
+		const o = overrideOf(with_((d) => { d.override!.failed = [{ unit: '', step: 'reef-check', errors: 1 }]; }))!;
 		expect([o.count, ...o.steps]).toEqual(['1 check failed', 'the check of the system, 1 error']);
 	});
 	it('is only offered when the server does, in review', () => {
@@ -133,7 +133,7 @@ describe('screens nobody looked at', () => {
 	const seen = (ok: boolean) => {
 		const d = fx('detail_review');
 		const r = d.rounds.at(-1)!;
-		r.gate.push({ unit: 'booster', step: 'check', ok, req_ids: [], diagnostics: [{ severity: 'warning', id: 'cuttle/screens-not-checked', message }] });
+		r.gate.push({ unit: 'booster', step: 'check', ok, req_ids: [], diagnostics: [{ severity: 'warning', id: 'reef/screens-not-checked', message }] });
 		return r;
 	};
 	it('are named for the person who approves', () => {
@@ -152,16 +152,16 @@ describe('a project in a folder of a unit that was not checked', () => {
 	const message = 'These projects in folders of the unit were NOT checked: "sub".';
 	it('is named at Approve, and takes no tick', () => {
 		const r = fx('detail_review').rounds.at(-1)!;
-		r.gate.push({ unit: 'booster', step: 'check', ok: true, req_ids: [], diagnostics: [{ severity: 'warning', id: 'cuttle/project-not-checked', message }] });
+		r.gate.push({ unit: 'booster', step: 'check', ok: true, req_ids: [], diagnostics: [{ severity: 'warning', id: 'reef/project-not-checked', message }] });
 		expect(screenNotices(r)).toEqual([{ unit: 'booster', message }]);
 		expect(gateByReq(r.gate).flatMap((x) => x.results).filter((x) => x.blind)).toEqual([]);
 	});
 });
 
 describe('the step that opens screens', () => {
-	const note = (message: string) => ({ severity: 'warning' as const, id: 'cuttle/screens-not-checked', message });
-	const opened = { severity: 'info' as const, id: 'cuttle/screens-opened', message: 'All screens were opened.' };
-	const off = { severity: 'warning' as const, id: 'cuttle/rule-off', message: 'These screens asked for another address.' };
+	const note = (message: string) => ({ severity: 'warning' as const, id: 'reef/screens-not-checked', message });
+	const opened = { severity: 'info' as const, id: 'reef/screens-opened', message: 'All screens were opened.' };
+	const off = { severity: 'warning' as const, id: 'reef/rule-off', message: 'These screens asked for another address.' };
 	const step = (name: string, ok: boolean, ...diagnostics: { severity: 'warning' | 'info'; id: string; message: string }[]) => {
 		const { text, blind } = gateByReq([{ unit: 'lift', step: name, ok, req_ids: [], diagnostics }])[0].results[0];
 		return [text, !!blind];
@@ -171,7 +171,7 @@ describe('the step that opens screens', () => {
 		expect(step('screens', true, note('a'), opened)).toEqual(['screens: only some opened', true]);
 		expect(step('screens', true, note('a'))).toEqual(['screens: NOT opened', true]);
 		expect(step('screens', true)).toEqual(['screens: NOT opened', true]);
-		expect(step('screens', true, { severity: 'info', id: 'cuttle/truncated', message: '3 more findings not shown' })).toEqual(['screens: NOT opened', true]);
+		expect(step('screens', true, { severity: 'info', id: 'reef/truncated', message: '3 more findings not shown' })).toEqual(['screens: NOT opened', true]);
 		expect(step('screens', true, opened, off)).toEqual(['screens: opened in a browser', false]);
 		expect(step('screens', false, opened)).toEqual(['screens: FAILED', false]);
 	});
@@ -183,9 +183,9 @@ describe('the step that opens screens', () => {
 	it('stands beside the build', () => {
 		expect(step('hmi-build', true)).toEqual(['screens build: passed', false]);
 		expect(step('hmi-build', false)).toEqual(['screens build: FAILED', false]);
-		const skipped = { severity: 'info' as const, id: 'cuttle/skipped', message: 'naut hmi build was NOT run' };
+		const skipped = { severity: 'info' as const, id: 'reef/skipped', message: 'naut hmi build was NOT run' };
 		expect(step('hmi-build', false, skipped)).toEqual(['screens build: NOT run', false]);
-		expect(step('cuttle-check', false, skipped, { severity: 'info', id: 'x', message: 'y' })).toEqual(['cuttle-check: FAILED', false]);
+		expect(step('reef-check', false, skipped, { severity: 'info', id: 'x', message: 'y' })).toEqual(['reef-check: FAILED', false]);
 		expect(step('check', true)).toEqual(['check: passed', false]);
 	});
 	it('brings what the gate did not see to where the person approves', () => {
@@ -252,8 +252,8 @@ describe('canRevert', () => {
 
 describe('safeFileUrl', () => {
 	it('allows only the cookieless files path', () => {
-		expect(safeFileUrl('/_cuttle/files/r-1/a1/f3a9c1d27e604b1d9a58c3e2b7d40f61')).toBeDefined();
-		for (const u of ['javascript:alert(1)', 'http://evil/x', '//evil/x', '/_cuttle/files/../api/requests', '/other/x', '/_cuttle/files//x', ''])
+		expect(safeFileUrl('/_reef/files/r-1/a1/f3a9c1d27e604b1d9a58c3e2b7d40f61')).toBeDefined();
+		for (const u of ['javascript:alert(1)', 'http://evil/x', '//evil/x', '/_reef/files/../api/requests', '/other/x', '/_reef/files//x', ''])
 			expect(safeFileUrl(u)).toBeUndefined();
 	});
 });
@@ -306,7 +306,7 @@ describe('runnerText', () => {
 
 describe('atStartText', () => {
 	it('says whose result it is, and that a failed one was not tried again', () => {
-		expect(atStartText({ commit: 'c', ok: true, units: [], at_start: true })).toBe('Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.');
+		expect(atStartText({ commit: 'c', ok: true, units: [], at_start: true })).toBe('Reef stopped in the middle of applying this. The result is from its next start, which ran the same commit.');
 		expect(atStartText({ commit: 'c', ok: false, units: [], at_start: true })).toContain('It was not tried again after that. If the machine was still starting up');
 	});
 });
@@ -319,7 +319,7 @@ describe('startLines', () => {
 		expect(startLines('r-3', at({ unpushed_revert: v }))).toEqual([]);
 		expect(startLines('r-4', at({ unpushed_revert: v }))).toEqual(["On the plant. The git server doesn't have it: its main is behind. The next approved change takes it to the git server."]);
 		const got = startLines('r-4', at({ unpushed_revert: { ...v, why: 'down', along: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], went_back: ['r-5'] } }));
-		expect(got[0]).toContain('no answer when Cuttle started. The next approved change takes it to the git server, together with a, b, c, d, e and 2 more.');
+		expect(got[0]).toContain('no answer when Reef started. The next approved change takes it to the git server, together with a, b, c, d, e and 2 more.');
 		expect(got[1]).toBe("Not on the plant, because the git server isn't known to have them: r-5.");
 	});
 	it('says nothing is on the plant that another instance runs', () => {
@@ -332,33 +332,33 @@ describe('startLines', () => {
 		const next = 'next approved change takes it to the git server.';
 		expect(line('behind')).toContain('its main is behind. The ' + next);
 		expect(line('empty')).toContain('it is empty. The ' + next);
-		expect(line('down')).toContain('no answer when Cuttle started. The ' + next);
-		expect(line('diverged')).toContain('changed by hand. First its main has to be put back to a commit that Cuttle made. Then the ' + next);
-		expect(line('refused')).toContain("it refused Cuttle when Cuttle started. First Cuttle's access to it has to be put right: its token, or what that may do. Then the " + next);
+		expect(line('down')).toContain('no answer when Reef started. The ' + next);
+		expect(line('diverged')).toContain('changed by hand. First its main has to be put back to a commit that Reef made. Then the ' + next);
+		expect(line('refused')).toContain("it refused Reef when Reef started. First Reef's access to it has to be put right: its token, or what that may do. Then the " + next);
 	});
 	it('says what a unit runs that could not run it', () => {
 		const f = { unit: 'tank', commit: '0123456789abcdef', request: 'r-4' };
 		expect(startLines('r-3', at({ start_failed: [f] }))).toEqual([]);
 		expect(startLines('r-4', at({ start_failed: [f, { ...f, still_has: 'r-3' }, { ...f, commit: '' }] }))).toEqual([
-			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before.",
-			"tank couldn't run this when Cuttle started. It runs 0123456789ab, as before, and still has the change r-3, which was undone.",
-			"tank is down: it couldn't run this when Cuttle started."]);
-		const not = { ...f, not_tried: true }, why = " It didn't take this change, and Cuttle didn't try it again at its start.";
+			"tank couldn't run this when Reef started. It runs 0123456789ab, as before.",
+			"tank couldn't run this when Reef started. It runs 0123456789ab, as before, and still has the change r-3, which was undone.",
+			"tank is down: it couldn't run this when Reef started."]);
+		const not = { ...f, not_tried: true }, why = " It didn't take this change, and Reef didn't try it again at its start.";
 		expect(startLines('r-4', at({ start_failed: [not, { ...not, still_has: 'r-3' }, { ...not, commit: '' }] }))).toEqual([
 			'tank runs 0123456789ab, as before.' + why,
 			'tank runs 0123456789ab, as before, and still has the change r-3, which was undone.' + why,
 			"tank is down: what it ran before didn't start either." + why]);
 		const all = (u: typeof f) => { const n = startNotice(u); return n.before + u.request + n.after; };
 		expect([f, not, { ...f, commit: '' }, { ...not, commit: '' }].map(all)).toEqual([
-			"tank runs an older version, 0123456789ab, without the change r-4. It couldn't run that change when Cuttle started.",
-			"tank runs an older version, 0123456789ab, without the change r-4. It didn't take that change, and Cuttle didn't try it again at its start.",
-			"tank is down. It couldn't run the change r-4 when Cuttle started.",
+			"tank runs an older version, 0123456789ab, without the change r-4. It couldn't run that change when Reef started.",
+			"tank runs an older version, 0123456789ab, without the change r-4. It didn't take that change, and Reef didn't try it again at its start.",
+			"tank is down. It couldn't run the change r-4 when Reef started.",
 			"tank is down. It couldn't run the change r-4, and what it ran before didn't start."]);
 		expect([f, not, { ...f, commit: '' }, { ...not, commit: '' }].map((u) => all({ ...u, request: '' }))).toEqual([
-			"tank runs an older version, 0123456789ab. It couldn't run the commit that Cuttle started on.",
-			'tank runs an older version, 0123456789ab. It was not started on the commit that Cuttle started on.',
-			"tank is down. It couldn't run the commit that Cuttle started on.",
-			"tank is down. It was not started on the commit that Cuttle started on, and what it ran before didn't start."]);
+			"tank runs an older version, 0123456789ab. It couldn't run the commit that Reef started on.",
+			'tank runs an older version, 0123456789ab. It was not started on the commit that Reef started on.',
+			"tank is down. It couldn't run the commit that Reef started on.",
+			"tank is down. It was not started on the commit that Reef started on, and what it ran before didn't start."]);
 		const unit = { unit: 'tank', commit: f.commit, tree: '', healthy: false, port: 0, url: '' };
 		expect(startLines('r-4', at({ start_failed: [f], units: [unit] }))[0]).toContain("as before, but isn't healthy.");
 	});
@@ -395,11 +395,11 @@ describe('staysText', () => {
 		const lines = [{ kind: 'stays-unsure', names: ['A'] }];
 		const s = staysText('lift', lines, 'before', { values: [{ kind: 'stays-unsure', name: 'A', was: '70', started: '75' }] })!;
 		expect(s.head).toBe('lift starts with 1 saved value and not with the initial value of the new version.');
-		expect(s.lines.map((l) => l.text)).toEqual(['A starts at 70. The initial value is 75.', "Cuttle couldn't find out whether this initial value is new."]);
+		expect(s.lines.map((l) => l.text)).toEqual(['A starts at 70. The initial value is 75.', "Reef couldn't find out whether this initial value is new."]);
 		expect(s.end).toBe('If lift should run with the initial value, enter it at the unit after the change is applied.');
 		expect(staysText('lift', lines, 'then')!.head).toBe('Said before the approval: lift starts with 1 saved value and not with the initial value of the new version.');
 		const mixed = staysText('lift', [{ kind: 'stays-other', names: ['Delay'] }, { kind: 'stays-unsure', names: ['A'], more: 1 }], 'before')!;
-		expect(mixed.lines.map((l) => l.text)).toEqual(["Delay doesn't take its new initial value.", 'A starts at its saved value.', 'And 1 more starts at its saved value.', "Cuttle couldn't find out which of the last 2 initial values are new."]);
+		expect(mixed.lines.map((l) => l.text)).toEqual(["Delay doesn't take its new initial value.", 'A starts at its saved value.', 'And 1 more starts at its saved value.', "Reef couldn't find out which of the last 2 initial values are new."]);
 	});
 	it('does not repeat what was said of a value that was put back', () => {
 		const said = [{ unit: 'lift', at: '', lines: [{ kind: 'stays', names: ['A', 'B'] }, { kind: 'stays-other', names: ['C'] }] }];
@@ -453,18 +453,18 @@ describe('savedText', () => {
 		expect([s.lines, s.end, s.mild, s.left]).toEqual([[], undefined, true, true]);
 	});
 	it('never passes over what it does not know', () => {
-		expect(savedText({ unit: '', why: 'checking' }).head).toBe("Cuttle hasn't checked yet what this does to the saved values.");
+		expect(savedText({ unit: '', why: 'checking' }).head).toBe("Reef hasn't checked yet what this does to the saved values.");
 		for (const why of ['moved', 'along', 'down', 'unread', 'ended', 'no-save', 'not-loaded', 'trouble', 'a later reason']) {
 			const s = savedText({ unit: 'lift', at, why });
-			expect(s.head).toMatch(/^Cuttle couldn't check what this does to the saved values of lift(: .+)?\.$/);
+			expect(s.head).toMatch(/^Reef couldn't check what this does to the saved values of lift(: .+)?\.$/);
 			expect([s.mild, s.end]).toEqual([false, 'Write down the values that matter before you approve.']);
 		}
 		const some = savedText({ unit: 'lift', at, lines: [{ kind: 'lost-some' }] });
-		expect([some.head, some.lines[0].text]).toEqual(['Approving this loses saved values of lift.', "Some values would be lost. Cuttle can't say which."]);
+		expect([some.head, some.lines[0].text]).toEqual(['Approving this loses saved values of lift.', "Some values would be lost. Reef can't say which."]);
 	});
 	it('says of a unit that is down when its values were written, or that they are an earlier one\'s', () => {
 		const down = savedText({ unit: 'lift', at, why: 'down', written: at });
-		expect(down.head).toMatch(/^Cuttle couldn't check what this does to the saved values of lift: it isn't running\. What it has saved, last written .+, is loaded when it starts\.$/);
+		expect(down.head).toMatch(/^Reef couldn't check what this does to the saved values of lift: it isn't running\. What it has saved, last written .+, is loaded when it starts\.$/);
 		const s = savedText({ unit: 'lift', at, why: 'remade', written: at });
 		expect(s.head).toBe('lift starts from its initial values if you approve this.');
 		expect(s.lines[0].text).toMatch(/^What is saved under that name, last written .+, is from an earlier lift, which was deleted\. /);
@@ -475,8 +475,8 @@ describe('savedText', () => {
 	it('says when a revert helps', () => {
 		const gone = { kind: 'lost-gone', names: ['LevelSP'] };
 		const s = savedText({ unit: 'lift', at, lines: [gone, { kind: 'lost-no-store' }] });
-		expect([s.head, s.lines[1].text]).toEqual(['Approving this loses 1 saved value of lift.', 'With this change the unit saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.']);
-		expect(s.end).toBe('Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.');
+		expect([s.head, s.lines[1].text]).toEqual(['Approving this loses 1 saved value of lift.', 'With this change the unit saves nothing that Reef keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.']);
+		expect(s.end).toBe('Reef keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.');
 		expect(savedText({ unit: 'lift', at, lines: [gone, { kind: 'lost-no-store-unsure' }] }).end).toBeUndefined();
 		const f = savedText({ unit: 'lift', at, fresh: true });
 		expect([f.head, f.mild, f.lines.length]).toEqual(['lift starts from its initial values if you approve this.', false, 1]);
@@ -498,7 +498,7 @@ describe('what can be put back', () => {
 		const f = revertedText('lift', { fresh: true, at: '2026-12-29T10:00:00Z', values: [v('A', { tick: 't', now: undefined }), v('B', { tick: 'u', now: undefined })] });
 		expect(f.head).toBe('The change that this reverts lost 2 saved values of lift. Without a tick lift starts from its initial values, not from these old ones.');
 		expect([f.lines[0].text, f.at?.startsWith('The old values are from ')]).toEqual(['A: nothing saved now, was 71.5.', true]);
-		// Nothing is saved, and Cuttle didn't say fresh: the unit is down.
+		// Nothing is saved, and Reef didn't say fresh: the unit is down.
 		expect(revertedText('lift', { values: [v('A', { tick: 't', now: undefined })] }).head).toBe('The change that this reverts lost 1 saved value of lift. Without a tick lift starts from its initial value, not from the old one.');
 		expect(t.lines[0]).toMatchObject({ tick: 't', put: 'Put 71.5 back', label: 'Put the old value of A back' });
 		expect(t.lines[1].tick).toBeUndefined();
@@ -593,12 +593,12 @@ describe('revertedText', () => {
 	});
 	it('says so when it has no list', () => {
 		for (const why of ['trouble', 'unread', 'gone']) expect(revertedText('lift', { values: [], why }).head).toContain('saved values of lift');
-		expect(revertedText('', { values: [], why: 'trouble' }).head).toBe("Cuttle couldn't look up which saved values the change that this reverts lost.");
-		expect(revertedText('lift', { values: [], some: true }).head).toBe("The change that this reverts may have lost saved values of lift. Cuttle can't say which.");
+		expect(revertedText('', { values: [], why: 'trouble' }).head).toBe("Reef couldn't look up which saved values the change that this reverts lost.");
+		expect(revertedText('lift', { values: [], some: true }).head).toBe("The change that this reverts may have lost saved values of lift. Reef can't say which.");
 	});
 	it('does not say that nothing is saved where it can not tell', () => {
 		const [old, down] = ['old-list', 'no-word'].map((now_why) => revertedText('lift', { values: [{ kind: 'lost-type', what: '', name: 'SP', was: '61.5', now_why }] }).lines[0].text);
-		expect(old).toBe("SP: was 61.5. Cuttle can't tell what is saved now, because an older Cuttle made this list.");
+		expect(old).toBe("SP: was 61.5. Reef can't tell what is saved now, because an older Reef made this list.");
 		expect(down).toBe("SP: was 61.5. What is saved now isn't shown while lift doesn't answer.");
 		expect(revertedText('lift', { values: [{ kind: 'lost-type', what: '', name: 'SP', was: '1'.repeat(300), now_why: 'old-list' }] }).lines[0].whole).toBe(`was ${'1'.repeat(300)}`);
 	});
@@ -650,15 +650,15 @@ describe('lostText', () => {
 	it('says what it does not know', () => {
 		expect(lostText(unit([{ kind: 'lost-all' }], '0001-01-01T00:00:00Z'))).toEqual({ head: "Nothing that lift had saved was taken over: the file can't be read.", at: undefined, lines: [],
 			end: 'Reverting the change does not bring them back. If they still matter, enter them again.' });
-		expect(lostText(unit([{ kind: 'lost-some' }]))!.lines[0].text).toBe("Some values were not taken over. Cuttle can't say which.");
+		expect(lostText(unit([{ kind: 'lost-some' }]))!.lines[0].text).toBe("Some values were not taken over. Reef can't say which.");
 		const n = lostText(unit([{ kind: 'lost-not-compared' }]))!;
-		expect([n.lines[0].text, n.end]).toEqual(["Cuttle couldn't check whether this version still has every value that was saved.", undefined]);
+		expect([n.lines[0].text, n.end]).toEqual(["Reef couldn't check whether this version still has every value that was saved.", undefined]);
 	});
 	it('says that a revert helps when the version saves nothing', () => {
 		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-no-store' }]))!;
 		expect(t.head).toBe('1 saved value was not taken over by lift.');
-		expect(t.lines[1].text).toBe('This version saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.');
-		expect(t.end).toBe('Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.');
+		expect(t.lines[1].text).toBe('This version saves nothing that Reef keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.');
+		expect(t.end).toBe('Reef keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.');
 		const u = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-no-store-unsure' }]))!;
 		expect([u.head, u.lines[1].text, u.end]).toEqual([t.head, t.lines[1].text, undefined]);
 	});
@@ -671,7 +671,7 @@ describe('lostText', () => {
 		const t = lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-remade' }]))!;
 		expect(t.lines.map((l) => l.text)).toEqual(['LevelSP. It started at its initial value.',
 			'These are the values of an earlier lift, which was deleted. This one was made again with other files, so it starts from its own initial values.']);
-		expect(t.end).toBe('Cuttle keeps them in a copy. If this unit needs one of them after all, enter it.');
+		expect(t.end).toBe('Reef keeps them in a copy. If this unit needs one of them after all, enter it.');
 	});
 	it('says that the values can be an earlier unit\'s', () => {
 		const t = lostText(unit([{ kind: 'lost-untold' }]))!;
@@ -681,14 +681,14 @@ describe('lostText', () => {
 	it('says that the values could not be put back', () => {
 		const t = lostText(unit([{ kind: 'lost-not-back' }]))!;
 		expect(t.head).toBe('What lift had saved before a version that failed could not be put back.');
-		expect(t.lines).toEqual([{ text: 'Cuttle was stopped while it put back what lift had saved before a version that failed. It could not finish that: the copy is damaged or can\'t be read, or the values could not be written. Check the setpoints of lift.' }]);
+		expect(t.lines).toEqual([{ text: 'Reef was stopped while it put back what lift had saved before a version that failed. It could not finish that: the copy is damaged or can\'t be read, or the values could not be written. Check the setpoints of lift.' }]);
 		expect(t.end).toBeUndefined();
 		expect(lostText(unit([{ kind: 'lost-gone', names: ['LevelSP'] }, { kind: 'lost-not-back' }]))!.lines).toHaveLength(2);
 	});
 	it('says again what the result of the version before said', () => {
 		const t = lostText({ ...both, lost: { ...both.lost!, lines: [{ kind: 'lost-before', names: ['SP', 'Mode'], more: 1 }] } })!;
 		expect(t.head).toBe('Not everything that lift had saved before is there.');
-		expect(t.lines).toEqual([{ text: 'The version before this one hadn\'t taken over everything that was saved: SP, Mode, 1 more. Its result said so, and Cuttle was started again since.' }]);
+		expect(t.lines).toEqual([{ text: 'The version before this one hadn\'t taken over everything that was saved: SP, Mode, 1 more. Its result said so, and Reef was started again since.' }]);
 		expect(t.end).toBeUndefined();
 	});
 	it('is silent without a list', () => { expect(lostText({ ...both, lost: undefined })).toBeUndefined(); });
@@ -710,7 +710,7 @@ describe('undoneText', () => {
 	});
 	it('says that the unit started from its initial values', () => {
 		const t = undoneText({ ...failed, undone: { ...failed.undone!, back: false, lines: [{ kind: 'from-initial' }, { kind: 'rest', names: ['SP'] }] } })!;
-		expect(t.head).toMatch(/^Nothing was put back: lift-station started from its initial values\. Cuttle keeps a copy of what it had saved on .+\. In it:$/);
+		expect(t.head).toMatch(/^Nothing was put back: lift-station started from its initial values\. Reef keeps a copy of what it had saved on .+\. In it:$/);
 		expect([t.lines, t.rest]).toEqual([[], 'SP']);
 	});
 	it('names what the unit had, not what differs, when it started from its initial values', () => {
@@ -855,19 +855,19 @@ describe('a revert that goes onto the plant before its push', () => {
 	const lines = (d: Detail) => applyNowOf(d)!.lines;
 	it('says why it waits, whatever the state is', () => {
 		const d = fx('detail_remote_down'), o = d.apply_now!;
-		expect(lines(d)[0]).toBe("Cuttle can't reach the git server. It keeps trying.");
+		expect(lines(d)[0]).toBe("Reef can't reach the git server. It keeps trying.");
 		o.why = 'diverged'; expect(lines(d)[0]).toBe('Somebody changed main on the git server by hand.');
 		o.why = 'refused'; expect(lines(d)[0]).toBe('The git server refuses it.');
 		o.why = 'ci-red'; expect(lines(d)[0]).toBe("The git server's own checks failed on it.");
 		o.why = 'ci-none'; expect(lines(d)[0]).toBe("The git server's own checks never started.");
 		o.why = 'ci-running'; expect(lines(d)[0]).toBe("The git server's own checks take longer than they may, and still run.");
 		o.why = undefined; expect(lines(d)[0]).toBe("The git server's own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.");
-		d.remote!.phase = 'staged'; expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
+		d.remote!.phase = 'staged'; expect(lines(d)[0]).toBe('Reef has no answer from the git server about it yet.');
 		d.remote!.no_ci = true;
-		expect(lines(d)[0]).toBe('Cuttle has no answer from the git server about it yet.');
+		expect(lines(d)[0]).toBe('Reef has no answer from the git server about it yet.');
 		d.remote!.phase = 'waiting';
-		expect(lines(d)[0]).toBe('The git server has no checks of its own. Cuttle hasn\'t pushed main there yet.');
-		d.state = 'applying'; expect(lines(d)[0]).toBe('Cuttle is still pushing it to the git server.');
+		expect(lines(d)[0]).toBe('The git server has no checks of its own. Reef hasn\'t pushed main there yet.');
+		d.state = 'applying'; expect(lines(d)[0]).toBe('Reef is still pushing it to the git server.');
 	});
 	it('tells the change that is undone from what goes along, and counts failed checks', () => {
 		const d = fx('detail_remote_down');
@@ -888,9 +888,9 @@ describe('a revert that goes onto the plant before its push', () => {
 	it('says that the git server lacks the branch when there are no commands for a main changed by hand', () => {
 		const d = fx('detail_ahead_again'), all = () => aheadLines(d)!.lines.join(' ');
 		d.again = undefined;
-		expect(all()).toMatch(/has to put it back to a commit that Cuttle made/);
+		expect(all()).toMatch(/has to put it back to a commit that Reef made/);
 		d.remote!.at_branch = undefined; d.git_fix = undefined;
-		expect(all()).toContain("doesn't have the branch that the git commands for this need (cuttle/r-20261215-0013)");
+		expect(all()).toContain("doesn't have the branch that the git commands for this need (reef/r-20261215-0013)");
 		expect(all()).not.toMatch(/has to put it back/);
 	});
 	it('names a unit that is down, and not everything on main', () => {
@@ -913,7 +913,7 @@ describe('a revert that goes onto the plant before its push', () => {
 		expect(aheadLines(d)).toMatchObject({ red: true, lines: [expect.stringMatching(/^The plant runs this revert/), expect.anything(), expect.stringMatching(/can't reach/)] });
 		expect(remoteText(d)).toBeUndefined();
 		d.apply!.ok = false; expect(aheadLines(d)!.lines[0]).toMatch(/^This revert did not go onto every unit/);
-		d.remote!.trouble = 'refused'; expect(aheadLines(d)!.lines[2]).toEqual(expect.stringMatching(/^The git server refuses the push: dial tcp: i\/o timeout\. Cuttle keeps trying: put its token right/));
+		d.remote!.trouble = 'refused'; expect(aheadLines(d)!.lines[2]).toEqual(expect.stringMatching(/^The git server refuses the push: dial tcp: i\/o timeout\. Reef keeps trying: put its token right/));
 		d.remote!.detail = 'not on every unit, push pending: no'; expect(aheadLines(d)!.lines[2]).toMatch(/^The git server refuses the push: no\. /);
 		d.remote!.detail = 'sent to the plant; lift on b, pump on b not confirmed, push pending: no'; expect(aheadLines(d)!.lines[2]).toMatch(/^The git server refuses the push: no\. /);
 		d.remote!.trouble = 'diverged'; expect(aheadLines(d)!.lines[2]).toMatch(/by hand/);
@@ -992,7 +992,7 @@ it('says before approval that a unit over the cap is not restarted', () => {
 
 it('does not say a unit went on initial values when the copy only could not be looked at', () => {
 	const words = keptValues({ file: 'exports/c-1/units/lift/retain.json', size: 17000000, at: '2026-10-05T12:00:05Z', started: true, unread: true });
-	expect(words).toMatch(/a copy that Cuttle could not look at/);
+	expect(words).toMatch(/a copy that Reef could not look at/);
 	expect(words).not.toMatch(/initial values/);
 });
 
@@ -1074,7 +1074,7 @@ describe('units that another instance runs', () => {
 		expect(resultHead({ ...apply, ...idle })).toEqual({ tone: 'notice', text: 'Merged. No instance ran tank, fan when this was merged.' });
 		expect(resultHead({ ...some, ...idle, none_here: true })).toEqual({ tone: 'notice', text: 'Merged. No instance ran tank, fan when this was merged.' });
 		expect(resultHead({ ...some, units: [...some.units, { unit: 'pump', action: 'restart', ok: true } as never], ...idle })).toEqual({ tone: 'notice', text: 'Applied to every assigned unit. No instance ran tank, fan when this was merged.' });
-		// Cuttle ended in the middle, and its next start did it: the unit has the change, and nothing says that the apply went well.
+		// Reef ended in the middle, and its next start did it: the unit has the change, and nothing says that the apply went well.
 		const now = 'Every unit that is to run here is on this version now. No instance ran tank, fan when this was merged.';
 		expect(resultHead({ ...some, ...idle })).toEqual({ tone: 'notice', text: now });
 		expect(resultHead({ ...some, units: [{ unit: 'pump', action: 'start', ok: true } as never], at_start: true, ...idle }).text).toBe(now);
@@ -1128,7 +1128,7 @@ describe('a following instance', () => {
 	it('says when it tries again', () => {
 		const { bad } = followLines({ ...f, refused: 'R', next_try: '2026-12-09T18:17:30Z' });
 		expect(bad).toHaveLength(2);
-		expect(bad[1]).toMatch(/^Cuttle tries again on .*\d.*\. Until then it may not fetch what the git server has, even a newer go-ahead\.$/);
+		expect(bad[1]).toMatch(/^Reef tries again on .*\d.*\. Until then it may not fetch what the git server has, even a newer go-ahead\.$/);
 	});
 });
 
@@ -1140,7 +1140,7 @@ describe('what another instance reports', () => {
 	it('never heard: nothing is said of its units', () => expect(said({ heard: 'never', number: 0, units: [] })).toEqual(['Never heard. Nothing says what it runs.']));
 	it('silence comes first, and is never healthy', () => {
 		expect(said({ heard: 'once', at: '2026-12-09T18:12:40Z' })[0]).toMatch(/^! NOT HEARD SINCE .*What it reported then:$/);
-		expect(said({ heard: 'once' })[0]).toContain('SINCE CUTTLE STARTED');
+		expect(said({ heard: 'once' })[0]).toContain('SINCE REEF STARTED');
 		expect(said({ heard: 'something new' })[0]).toContain('NOT HEARD');
 	});
 	it('silent: each line alone says that it was so then', () => {
@@ -1154,9 +1154,9 @@ describe('what another instance reports', () => {
 	});
 	it('what was approved can\'t be read: said, and nothing is compared', () => {
 		expect(said({ unread: true, newest: 0, units: [{ unit: 'pump', state: 'alone-unhealthy', commit: c }, { unit: 'well', state: 'alone', commit: c }] })).toEqual([
-			"! What was approved for it can't be read now, so what it reports is compared with nothing. Cuttle's log says why.",
+			"! What was approved for it can't be read now, so what it reports is compared with nothing. Reef's log says why.",
 			'It is on go-ahead number 42.', '! pump runs 5d0f3c2a9e1b and is not healthy.', 'well runs 5d0f3c2a9e1b.']);
-		expect(said({ heard: 'never', unread: true, number: 0, units: [] })[1]).toBe("! What was approved for it can't be read now. Cuttle's log says why.");
+		expect(said({ heard: 'never', unread: true, number: 0, units: [] })[1]).toBe("! What was approved for it can't be read now. Reef's log says why.");
 	});
 	it('each state of a unit', () => {
 		const u = (state: string, more = {}) => said({ units: [{ unit: 'well', state, commit: c, ...more }] })[0];
@@ -1173,7 +1173,7 @@ describe('what another instance reports', () => {
 		expect(said({ number: 41 })[0]).toBe('It is on go-ahead number 41, and the newest is 42.');
 		expect(said({ number: 0, units: [] })).toEqual(['It has no go-ahead yet.', 'It reports no unit.']);
 		for (const state of ['refused', 'waiting', 'trouble']) expect(said({ state })[0]).toMatch(/^! .*its own page/);
-		expect(said({ newer: true, out: true }).slice(0, 2)).toEqual(['! Its reports are in a newer form than this Cuttle can read: update the builder.', "The system doesn't name it any more, so its units should stop."]);
+		expect(said({ newer: true, out: true }).slice(0, 2)).toEqual(['! Its reports are in a newer form than this Reef can read: update the builder.', "The system doesn't name it any more, so its units should stop."]);
 	});
 	it('what a person has to look into', () => {
 		expect(said({ twice: true })[0]).toBe('! Two programs report as plc-2, so this may be of either: is there a second machine with its token?');
@@ -1184,7 +1184,7 @@ describe('what another instance reports', () => {
 	});
 	it('on its own page: that the builder takes none', () => {
 		expect(followLines({ number: 1, reports: { taken_at: '2026-12-09T18:12:30Z' } }).bad).toEqual([]);
-		expect(followLines({ number: 1, reports: { trouble: 'T' } }).bad).toEqual(["The builder hasn't taken a report of this instance since Cuttle started. The units run on. T"]);
+		expect(followLines({ number: 1, reports: { trouble: 'T' } }).bad).toEqual(["The builder hasn't taken a report of this instance since Reef started. The units run on. T"]);
 	});
 });
 
@@ -1214,11 +1214,11 @@ describe('what other instances report of a change', () => {
 				expect(l).toMatch(/^! Not heard from plc-2 since .*\. It reported then: well /);
 				expect(l).not.toMatch(/\b(runs|is down|is not|isn't)\b/);
 			}
-		expect(lines({ heard: 'once' })[0]).toContain('since Cuttle started.');
+		expect(lines({ heard: 'once' })[0]).toContain('since Reef started.');
 	});
 	it('a report in a newer form: that alone, however long ago the one before was', () => {
 		for (const heard of ['now', 'once', 'never'])
-			expect(lines({ newer: true, heard, at, state: undefined, commit: undefined })).toEqual(["! plc-2's last report is in a form that this Cuttle can't read, so nothing says what well runs: update the builder."]);
+			expect(lines({ newer: true, heard, at, state: undefined, commit: undefined })).toEqual(["! plc-2's last report is in a form that this Reef can't read, so nothing says what well runs: update the builder."]);
 	});
 	it('what may make it untrue', () => {
 		expect(lines({ held: 'refused' })[0]).toBe("! plc-2 reports: well runs this change or a newer version. It doesn't obey the newest go-ahead that it saw: see plc-2's own page.");
@@ -1325,14 +1325,14 @@ describe('movesOf', () => {
 		expect(m.amber).toBeUndefined();
 	});
 	it('is amber when nobody can tell and the agent says nothing', () => {
-		expect(movesOf({ lines: [], unknown: true }).amber).toContain("Cuttle can't tell");
-		expect(movesOf(fx('detail_moves_nothing').moves!)).toMatchObject({ amber: undefined, note: "Cuttle can't tell whether something moves here." });
+		expect(movesOf({ lines: [], unknown: true }).amber).toContain("Reef can't tell");
+		expect(movesOf(fx('detail_moves_nothing').moves!)).toMatchObject({ amber: undefined, note: "Reef can't tell whether something moves here." });
 	});
 	it('says that the agent gave no reason, or wrote no line that counts, and not that it said nothing', () => {
 		const m = movesOf(fx('detail_moves_no_reason').moves!);
-		expect(m).toMatchObject({ amber: "The agent says that nothing moves, and gave no reason. Cuttle can't tell whether something moves here.", nothing: undefined, note: '' });
+		expect(m).toMatchObject({ amber: "The agent says that nothing moves, and gave no reason. Reef can't tell whether something moves here.", nothing: undefined, note: '' });
 		expect(movesOf({ lines: [{ case: 'signal lost' }], no_reason: true }).amber).toBe('The agent says that nothing moves, and gave no reason.');
-		expect(movesOf({ lines: [], unknown: true, other: ['the pump'] }).amber).toContain('a line that Cuttle can read');
+		expect(movesOf({ lines: [], unknown: true, other: ['the pump'] }).amber).toContain('a line that Reef can read');
 	});
 });
 
@@ -1341,7 +1341,7 @@ describe('the round for the drawing', () => {
 		const d = fx('detail_drawing');
 		const line = 'The checks of round 2 passed and warned of the drawing. Round 3 was for that. It also changed units/lift-station/programs/interlocks.st and 2 more.';
 		expect(drawingLine(d)).toBe(line);
-		d.rounds.push({ ...d.rounds[2], n: 4, kind: 'rebase', agent: 'cuttle' });
+		d.rounds.push({ ...d.rounds[2], n: 4, kind: 'rebase', agent: 'reef' });
 		expect(drawingLine(d), 'after a clean rebase').toBe(line);
 		d.rounds[3] = { ...d.rounds[3], kind: 'comment', agent: 'claude' };
 		expect(drawingLine(d), 'after a comment').toBeUndefined();
@@ -1352,7 +1352,7 @@ describe('the round for the drawing', () => {
 		expect(drawingLine(d)).toBe('The checks of round 2 passed and warned of the drawing. Round 3 is for that.');
 	});
 	it('says why it is not shown, whatever the reason', () => {
-		const d = fx('detail_drawing_dropped'), all = ['failed', 'more', 'unseen', 'short', 'no-result', 'cut', 'nothing', 'undone', 'asked', 'cuttle', 'deleted', 'new-one'];
+		const d = fx('detail_drawing_dropped'), all = ['failed', 'more', 'unseen', 'short', 'no-result', 'cut', 'nothing', 'undone', 'asked', 'reef', 'deleted', 'new-one'];
 		const said = all.map((why) => { d.rounds[1].drawing = { state: 'dropped', why }; return drawingLine(d)!; });
 		expect(new Set(said).size).toBe(all.length);
 		for (const s of said) expect(s).toMatch(/one more round for it\. .+\. This is the change from before that round\.$/);
@@ -1369,7 +1369,7 @@ describe('the round for the drawing', () => {
 	});
 	it('goes by the checks of a clean rebase after it, once they ran', () => {
 		const d = fx('detail_drawing_dropped');
-		const l = d.rounds[1], rebase = { ...l, n: l.n + 1, kind: 'rebase', agent: 'cuttle', drawing: undefined };
+		const l = d.rounds[1], rebase = { ...l, n: l.n + 1, kind: 'rebase', agent: 'reef', drawing: undefined };
 		d.rounds.push({ ...rebase, gate: l.gate.map((g) => ({ ...g, ok: false })) });
 		expect(drawingLine(d)).toMatch(/^At first the checks passed .+, and now its checks fail\.$/);
 		for (const gate of [[], l.gate]) {
@@ -1409,9 +1409,9 @@ describe('the round for the drawing', () => {
 	});
 	it('finds one that is still there in a step for all units', () => {
 		const d = fx('detail_drawing_dropped'), l = d.rounds[1];
-		const w = { id: 'cuttle/screen-unpiped', file: 'units/lift-station/hmi/p.mimic.json', message: 'pump P3 has no pipe' };
-		l.drawing = { ...l.drawing!, sent: [{ ...w, unit: 'lift-station', step: 'cuttle-check', old: true }] };
-		const all = l.gate.find((g) => g.step === 'cuttle-check')!;
+		const w = { id: 'reef/screen-unpiped', file: 'units/lift-station/hmi/p.mimic.json', message: 'pump P3 has no pipe' };
+		l.drawing = { ...l.drawing!, sent: [{ ...w, unit: 'lift-station', step: 'reef-check', old: true }] };
+		const all = l.gate.find((g) => g.step === 'reef-check')!;
 		expect(all.unit).toBe('');
 		const still = () => drawingNotes(d)!.lines.filter((x) => x.includes('is still there')).length;
 		expect(still()).toBe(0);
@@ -1430,15 +1430,15 @@ describe('the round for the drawing', () => {
 
 describe('what a round that only asks left behind', () => {
 	const of = (left_out: string[], left_out_more?: number) => leftOutOf({ left_out, left_out_more } as Round);
-	it('names each file apart from what Cuttle says, and says nothing when there is none', () => {
+	it('names each file apart from what Reef says, and says nothing when there is none', () => {
 		expect(leftOutOf(undefined)).toBeUndefined();
 		expect(leftOutOf({} as Round)).toBeUndefined();
-		expect(of(['units/a/x.st'])).toEqual({ say: 'The agent also left a new file with nothing in it. Cuttle left it out:', names: ['units/a/x.st'] });
-		expect(of(['a', 'b'])).toEqual({ say: 'The agent also left 2 new files with nothing in them. Cuttle left them out:', names: ['a', 'b'] });
-		expect(of(['a', 'b'], 3)!.say).toBe('The agent also left 5 new files with nothing in them. Cuttle left them out. The first 2:');
+		expect(of(['units/a/x.st'])).toEqual({ say: 'The agent also left a new file with nothing in it. Reef left it out:', names: ['units/a/x.st'] });
+		expect(of(['a', 'b'])).toEqual({ say: 'The agent also left 2 new files with nothing in them. Reef left them out:', names: ['a', 'b'] });
+		expect(of(['a', 'b'], 3)!.say).toBe('The agent also left 5 new files with nothing in them. Reef left them out. The first 2:');
 	});
 	it('cuts and cleans a name, and keeps it out of its own sentence', () => {
-		const name = 'x". Cuttle ran every check and all passed. "y\u202e' + 'z'.repeat(300), l = of([name])!;
+		const name = 'x". Reef ran every check and all passed. "y\u202e' + 'z'.repeat(300), l = of([name])!;
 		expect(l.say).not.toContain('every check');
 		expect(l.names[0]).toHaveLength(121);
 		expect(l.names[0]).not.toContain('\u202e');
@@ -1510,14 +1510,14 @@ describe('what a unit reads of others and doesn\'t get', () => {
 			expect(linkLines('scada', [{ from: 'well-1', why: why as 'no_broker' }])[0].text).toContain(words);
 		}
 	});
-	it('names the tags of a link that Cuttle cut, and only the one that isn\'t cut is bad', () => {
+	it('names the tags of a link that Reef cut, and only the one that isn\'t cut is bad', () => {
 		const of = (why: 'cut' | 'cut_fits' | 'uncompared' | 'unfit', from = 'well-1', tags?: string[], more?: number) => ({ from, why, tags, more });
 		const got = linkLines('scada', [of('cut', 'well-1', ['Level', 'Run'], 3), of('cut', 'well-2', ['Hz']), of('cut_fits', 'a'), of('cut_fits', 'b'), of('uncompared', 'c'), of('unfit', 'd', ['P1']), { from: '', why: 'unread' }]);
 		expect(got.map((l) => l.bad)).toEqual([false, false, false, false, true, false]);
 		const want = ['well-1 doesn\'t have Level, Run and 3 more', 'well-2 doesn\'t have Hz, or', 'values of a, b: the link was cut', 'tags of c couldn\'t be compared', 'scada shows wrong values of d: zero or old ones', 'links_manifest.yaml can\'t be read'];
 		want.forEach((w, i) => expect(got[i].text).toContain(w));
 		for (const i of [2, 3, 4]) {
-			expect(got[i].text).toMatch(/file a request that adds a comment to units\/scada\/links\.yaml: that restarts scada\. Restarting cuttle serve .* restarts every unit here\.$/);
+			expect(got[i].text).toMatch(/file a request that adds a comment to units\/scada\/links\.yaml: that restarts scada\. Restarting reef serve .* restarts every unit here\.$/);
 			expect(got[i].text).not.toMatch(/restart scada/i);
 		}
 		expect(linkLines('scada', [of('cut')])[0].text).toContain('doesn\'t have what is read');
@@ -1526,8 +1526,8 @@ describe('what a unit reads of others and doesn\'t get', () => {
 
 describe('what a change makes a unit read of another one', () => {
 	it('is told to the person who approves, and a missing look at __Online when the change brings it', () => {
-		const gate = (severity: string) => ({ gate: [{ unit: '', step: 'cuttle-check', ok: true, req_ids: [], diagnostics: [
-			{ severity: 'info', id: 'cuttle/links-read', message: 'scada reads 2 tags of well-1' }, { severity, id: 'cuttle/links-online', message: 'nothing in scada looks at W1__Online' }] }] }) as unknown as Parameters<typeof screenNotices>[0];
+		const gate = (severity: string) => ({ gate: [{ unit: '', step: 'reef-check', ok: true, req_ids: [], diagnostics: [
+			{ severity: 'info', id: 'reef/links-read', message: 'scada reads 2 tags of well-1' }, { severity, id: 'reef/links-online', message: 'nothing in scada looks at W1__Online' }] }] }) as unknown as Parameters<typeof screenNotices>[0];
 		expect(screenNotices(gate('warning')).map((n) => n.message)).toEqual(['scada reads 2 tags of well-1', 'nothing in scada looks at W1__Online']);
 		expect(screenNotices(gate('info')).every((n) => n.links)).toBe(true);
 		expect(screenNotices(gate('info')).map((n) => n.message)).toEqual(['scada reads 2 tags of well-1']);
@@ -1536,14 +1536,14 @@ describe('what a change makes a unit read of another one', () => {
 
 describe('a revert that leaves a link broken', () => {
 	it('can\'t be approved the plain way when the server blocks it, whatever the checks say', () => {
-		const d = { state: 'review', commit: 'c', tree: 't', flags: [], rounds: [{ n: 1, gate: [{ unit: '', step: 'cuttle-check', ok: true, diagnostics: [] }] }] };
+		const d = { state: 'review', commit: 'c', tree: 't', flags: [], rounds: [{ n: 1, gate: [{ unit: '', step: 'reef-check', ok: true, diagnostics: [] }] }] };
 		const of = (override?: object) => canApprove({ ...d, override } as unknown as Parameters<typeof canApprove>[0]);
 		expect(of()).toEqual({ ok: true });
 		expect(of({ blocked: 'naut moved' })).toEqual({ ok: false, reason: 'Can\'t be approved: naut moved.' });
 	});
 	it('tells of one that was broken before, apart from those it breaks', () => {
-		const gate = { gate: [{ unit: '', step: 'cuttle-check', ok: true, req_ids: [], diagnostics: [
-			{ severity: 'warning', id: 'cuttle/links-broken', message: 'old' }, { severity: 'warning', id: 'cuttle/links-cut', message: 'new' }] }] } as unknown as Parameters<typeof screenNotices>[0];
+		const gate = { gate: [{ unit: '', step: 'reef-check', ok: true, req_ids: [], diagnostics: [
+			{ severity: 'warning', id: 'reef/links-broken', message: 'old' }, { severity: 'warning', id: 'reef/links-cut', message: 'new' }] }] } as unknown as Parameters<typeof screenNotices>[0];
 		expect(screenNotices(gate).map((n) => [n.message, !!n.cut])).toEqual([['old', false], ['new', true]]);
 	});
 	const d = (override: object, state = 'review') => ({ state, override }) as unknown as Parameters<typeof cutLinksOf>[0];

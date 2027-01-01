@@ -1,4 +1,4 @@
-// Package instance wires one cuttle instance: the unit listeners, the
+// Package instance wires one reef instance: the unit listeners, the
 // reconciler, the twins, /instance and run.json.
 package instance
 
@@ -18,23 +18,23 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/proxy"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/serve"
-	"github.com/joyautomation/cuttle/internal/twin"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/proxy"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/serve"
+	"github.com/joyautomation/reef/internal/twin"
 )
 
-// NautWatch says how naut differs from the one that Cuttle started with: Moved from the last
+// NautWatch says how naut differs from the one that Reef started with: Moved from the last
 // look, waiting for nothing; Now from one made for the call, and false when none came in time.
 type NautWatch interface {
 	Moved() string
 	Now(context.Context) (string, bool)
 }
 
-// Instance is the runtime of one cuttle instance.
+// Instance is the runtime of one reef instance.
 type Instance struct {
 	Name        string
 	StateDir    string
@@ -81,7 +81,7 @@ func (i *Instance) Apply(ctx context.Context, req contract.ApplyRequest) (contra
 	res, err := i.Rec.Apply(ctx, req)
 	if err == nil && res.OK && req.To == nil { // with To, no commit is what every unit runs
 		if err := i.saveLast(req.Commit); err != nil {
-			fmt.Fprintln(os.Stderr, "cuttle: noting the commit that every unit runs:", err)
+			fmt.Fprintln(os.Stderr, "reef: noting the commit that every unit runs:", err)
 		}
 	}
 	i.syncListeners()
@@ -108,7 +108,7 @@ func (i *Instance) Last() string {
 	b, err := os.ReadFile(i.lastPath())
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			fmt.Fprintln(os.Stderr, "cuttle: the commit that every unit ran last can't be read:", err)
+			fmt.Fprintln(os.Stderr, "reef: the commit that every unit ran last can't be read:", err)
 		}
 		return ""
 	}
@@ -138,7 +138,7 @@ func (i *Instance) syncListeners() {
 		}
 		l, err := i.openListener(unit)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "cuttle: listener for %s: %v\n", unit, err)
+			fmt.Fprintf(os.Stderr, "reef: listener for %s: %v\n", unit, err)
 			continue
 		}
 		i.units[unit] = l
@@ -270,7 +270,7 @@ func (i *Instance) tree(ctx context.Context, commit, unit string) string {
 	}
 	t, err := i.UnitTree(ctx, commit, unit)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cuttle: tree of %s at %s: %v\n", unit, commit, err)
+		fmt.Fprintf(os.Stderr, "reef: tree of %s at %s: %v\n", unit, commit, err)
 		return ""
 	}
 	i.treeMu.Lock()

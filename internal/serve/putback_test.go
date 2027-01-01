@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 func raw(s string) json.RawMessage {
@@ -315,7 +315,7 @@ func TestAValueThatChangedAfterTheApprovalStays(t *testing.T) {
 	if err := s.chooses("SP", "Pulses"); err != nil {
 		t.Fatal(err)
 	}
-	s.saves(`{"tags":{"SP":44}}`) // Cuttle finds it at the stop
+	s.saves(`{"tags":{"SP":44}}`) // Reef finds it at the stop
 	s.h.UsePutBack("u", "r-1", "c4", approvedAt)
 	s.reverts("c4", "c3", nil)
 	if got := s.has(); got != `{"tags":{"Pulses":9007199254740993,"SP":44}}` {
@@ -414,7 +414,7 @@ func TestAFailedRevertUndoesThePutBack(t *testing.T) {
 	}
 }
 
-// Cuttle dies on either side of the note that the values are in. The next start finishes it.
+// Reef dies on either side of the note that the values are in. The next start finishes it.
 func TestAKillAroundThePutBack(t *testing.T) {
 	for _, step := range []string{"put in", "copied"} {
 		for _, then := range []string{"c4", "c2"} {
@@ -450,7 +450,7 @@ func TestAKillAroundThePutBack(t *testing.T) {
 	}
 }
 
-// Cuttle dies while a revert that failed is undone. The next start tries the revert once more, from
+// Reef dies while a revert that failed is undone. The next start tries the revert once more, from
 // the file of before, so what the first try put in counts no more.
 func TestAPutBackAfterAKillInTheRollBack(t *testing.T) {
 	for _, step := range []string{"noted", "set aside", "put back", "copied"} { // the last: before the old version runs again
@@ -499,7 +499,7 @@ func TestAPutBackAfterAKillInTheRollBack(t *testing.T) {
 	}
 }
 
-// saved is Cuttle's own file of the unit.
+// saved is Reef's own file of the unit.
 func (s *savedHost) saved() string {
 	b, _ := os.ReadFile(s.h.retainPath("u"))
 	return string(b)

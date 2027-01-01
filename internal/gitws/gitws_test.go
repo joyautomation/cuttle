@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 var ctx = context.Background()
@@ -124,7 +124,7 @@ func write(t *testing.T, dir, p, v string) {
 	}
 }
 
-// treeFiles is commit's tree as path → content (all entries, .cuttle
+// treeFiles is commit's tree as path → content (all entries, .reef
 // included); symlinks and gitlinks show as "<mode>".
 func treeFiles(t *testing.T, r *Repo, commit string) map[string]string {
 	t.Helper()
@@ -178,7 +178,7 @@ var plant = map[string]string{
 	"AGENTS.md":                   "rules\n",
 	".gitignore":                  "*.st\nunits/*/extra/\n",
 	".gitattributes":              "* text eol=crlf filter=evil diff=evil merge=evil export-ignore export-subst\n",
-	".cuttle/requests/old.md":     "old record\n",
+	".reef/requests/old.md":       "old record\n",
 	"units/lift/nautilus.yaml":    "name: lift\nserver:\n  tls: false\n",
 	"units/lift/programs/main.st": "PROGRAM main\r\nEND_PROGRAM\n",
 	"units/lift/run.sh*":          "#!/bin/sh\necho $Format:%H$\n",
@@ -189,12 +189,12 @@ func TestExportIngestRoundTrip(t *testing.T) {
 	dir := export(t, r, main)
 	want := map[string]string{}
 	for k, v := range plant {
-		if !strings.HasPrefix(k, ".cuttle/") {
+		if !strings.HasPrefix(k, ".reef/") {
 			want[k] = v
 		}
 	}
 	// Byte for byte, with no ignore, attribute, eol or export-subst applied,
-	// and no .cuttle/.
+	// and no .reef/.
 	sameMap(t, "export", files(t, dir), want)
 
 	// An unchanged tree is no commit.
@@ -237,10 +237,10 @@ func TestExportIngestRoundTrip(t *testing.T) {
 	got := files(t, export(t, r, ing.Commit))
 	os.Remove(filepath.Join(dir, "QUESTIONS.md"))
 	sameMap(t, "re-export", got, files(t, dir))
-	// .cuttle/ is kept though the agent never saw it, and QUESTIONS.md
+	// .reef/ is kept though the agent never saw it, and QUESTIONS.md
 	// isn't committed.
 	all := treeFiles(t, r, ing.Commit)
-	if all[".cuttle/requests/old.md"] != "old record\n" || all["QUESTIONS.md"] != "" {
+	if all[".reef/requests/old.md"] != "old record\n" || all["QUESTIONS.md"] != "" {
 		t.Errorf("tree %v", all)
 	}
 	msg, _ := r.run(ctx, nil, nil, "log", "-1", "--format=%B", ing.Commit)
@@ -318,7 +318,7 @@ func TestExportRefusesNonEmptyAndSkipsLinks(t *testing.T) {
 
 func TestRebaseRevertMerge(t *testing.T) {
 	r, main := newRepo(t, map[string]string{
-		"units/a/a.st": "a1\n", "units/b/b.st": "b1\n", ".cuttle/requests/old.md": "old\n",
+		"units/a/a.st": "a1\n", "units/b/b.st": "b1\n", ".reef/requests/old.md": "old\n",
 	})
 	// Two rounds of request 1.
 	dir := export(t, r, main)
@@ -338,7 +338,7 @@ func TestRebaseRevertMerge(t *testing.T) {
 	write(t, dir, "units/b/b.st", "b2\n")
 	o, _ := r.Ingest(ctx, id2, main, dir, nil)
 	m2, err := r.Merge(ctx, builder.MergeSpec{ID: id2, Onto: main, Commit: o.Commit, Tree: o.Tree, Record: []byte("rec2\n"),
-		Message: "b2", Trailers: [][2]string{{"Cuttle-Request", id2}, {"Cuttle-Approved-By", "admin"}}})
+		Message: "b2", Trailers: [][2]string{{"Reef-Request", id2}, {"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,19 +355,19 @@ func TestRebaseRevertMerge(t *testing.T) {
 	}
 	sameMap(t, "rebased", treeFiles(t, r, rb.Commit), map[string]string{
 		"units/a/a.st": "a2\n", "units/a/new.st": "new\n", "units/b/b.st": "b2\n",
-		".cuttle/requests/old.md": "old\n", ".cuttle/requests/" + id2 + ".md": "rec2\n",
+		".reef/requests/old.md": "old\n", ".reef/requests/" + id2 + ".md": "rec2\n",
 	})
 	// The stale merge is refused; the rebased one goes on.
 	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: main, Commit: r2.Commit, Tree: r2.Tree, Record: []byte("x"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}); !errors.Is(err, ErrMoved) {
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}}); !errors.Is(err, ErrMoved) {
 		t.Errorf("merge onto a moved main: %v", err)
 	}
 	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: r2.Commit, Tree: r2.Tree, Record: []byte("x"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}); err == nil || !strings.Contains(err.Error(), "isn't on top") {
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}}); err == nil || !strings.Contains(err.Error(), "isn't on top") {
 		t.Errorf("merge of a commit not on main: %v", err)
 	}
 	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: rb.Commit, Tree: r2.Tree, Record: []byte("x"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}); err == nil || !strings.Contains(err.Error(), "gated") {
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}}); err == nil || !strings.Contains(err.Error(), "gated") {
 		t.Errorf("merge of another tree: %v", err)
 	}
 	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: rb.Commit, Tree: rb.Tree, Record: []byte("x")}); err == nil {
@@ -377,7 +377,7 @@ func TestRebaseRevertMerge(t *testing.T) {
 		t.Error("merged before the merge")
 	}
 	m1, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: m2, Commit: rb.Commit, Tree: rb.Tree, Record: []byte("rec1\n"),
-		Message: "a2 and new\n\nCuttle-Request: " + id3, Trailers: [][2]string{{"Cuttle-Request", id1}, {"Cuttle-Approved-By", "admin\nCuttle-Request: " + id3}}})
+		Message: "a2 and new\n\nReef-Request: " + id3, Trailers: [][2]string{{"Reef-Request", id1}, {"Reef-Approved-By", "admin\nReef-Request: " + id3}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestRebaseRevertMerge(t *testing.T) {
 		t.Error("a trailer smuggled through a subject or value")
 	}
 	msg, _ := r.run(ctx, nil, nil, "log", "-1", "--format=%B", m1)
-	if string(msg) != "a2 and new Cuttle-Request: "+id3+"\n\nCuttle-Request: "+id1+"\nCuttle-Approved-By: admin Cuttle-Request: "+id3+"\n\n" {
+	if string(msg) != "a2 and new Reef-Request: "+id3+"\n\nReef-Request: "+id1+"\nReef-Approved-By: admin Reef-Request: "+id3+"\n\n" {
 		t.Errorf("message %q", msg)
 	}
 
@@ -434,7 +434,7 @@ func TestRebaseRevertMerge(t *testing.T) {
 	write(t, dir, "units/b/b.st", "b4\n")
 	o4, _ := r.Ingest(ctx, "r-20261210-0004", m1, dir, nil)
 	m4, err := r.Merge(ctx, builder.MergeSpec{ID: "r-20261210-0004", Onto: m1, Commit: o4.Commit, Tree: o4.Tree, Record: []byte("r4"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}})
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,13 +461,13 @@ func TestRebaseRevertMerge(t *testing.T) {
 	}
 	sameMap(t, "reverted", treeFiles(t, r, rv.Commit), map[string]string{
 		"units/a/a.st": "a1\n", "units/b/b.st": "b4\n",
-		".cuttle/requests/old.md": "old\n", ".cuttle/requests/" + id2 + ".md": "rec2\n",
-		".cuttle/requests/" + id1 + ".md": "rec1\n", ".cuttle/requests/r-20261210-0004.md": "r4",
+		".reef/requests/old.md": "old\n", ".reef/requests/" + id2 + ".md": "rec2\n",
+		".reef/requests/" + id1 + ".md": "rec1\n", ".reef/requests/r-20261210-0004.md": "r4",
 	})
 
 	// The record of a rejection or a withdrawal is on main, but it isn't a merge.
 	rec, err := r.Record(ctx, builder.MergeSpec{ID: id3, Onto: m4, Record: []byte("rejected\n"), Message: "Withdrawn: x",
-		Trailers: [][2]string{{"Cuttle-Request", id3}, {"Cuttle-Rejected-By", "ana"}}})
+		Trailers: [][2]string{{"Reef-Request", id3}, {"Reef-Rejected-By", "ana"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,8 +481,8 @@ func TestRebaseRevertMerge(t *testing.T) {
 		t.Errorf("record onto a moved main: %v", err)
 	}
 	if _, err := r.Merge(ctx, builder.MergeSpec{ID: id3, Onto: rec, Commit: rec, Tree: rec, Record: nil,
-		Trailers: [][2]string{{"Cuttle-Request", id1}, {"Cuttle-Approved-By", "a"}}}); err == nil {
-		t.Error("a Cuttle-Request trailer for another request")
+		Trailers: [][2]string{{"Reef-Request", id1}, {"Reef-Approved-By", "a"}}}); err == nil {
+		t.Error("a Reef-Request trailer for another request")
 	}
 }
 
@@ -490,7 +490,7 @@ func TestRebaseRevertMerge(t *testing.T) {
 // commit that isn't there is an error, never "nothing changed".
 func TestChanges(t *testing.T) {
 	r, c0 := newRepo(t, map[string]string{"system.yaml": "1", "units/a/main.st": "1", "units/a/tags/x.yaml": "1", "units/b/run.sh": "1"})
-	c1 := seed(t, r, c0, map[string]string{"units/a/tags/x.yaml": "2", "units/a/main.st": "2", ".cuttle/requests/r-1.md": "x"}, nil)
+	c1 := seed(t, r, c0, map[string]string{"units/a/tags/x.yaml": "2", "units/a/main.st": "2", ".reef/requests/r-1.md": "x"}, nil)
 	c2 := seed(t, r, c1, map[string]string{"units/a/main.st": "1", "units/b/run.sh*": "1", "shared/limits.yaml": "1", "units/loose": "1"}, nil)
 	for _, c := range []struct {
 		from, to string
@@ -674,7 +674,7 @@ func TestQuestionsAtAnyDepth(t *testing.T) {
 	}
 }
 
-// A CUTTLE-PLAN.md at the top is read out and never committed. In a folder, or where the repo has
+// A REEF-PLAN.md at the top is read out and never committed. In a folder, or where the repo has
 // one of its own, it is a file like any other.
 func TestPlanFile(t *testing.T) {
 	r, main := newRepo(t, map[string]string{"units/lift/a.st": "a\n"})

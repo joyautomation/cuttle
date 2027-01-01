@@ -6,9 +6,9 @@ import (
 	"path"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // Workspace is the builder's git: the system repo, written only by the
@@ -19,7 +19,7 @@ type Workspace interface {
 	// Head returns main's HEAD.
 	Head(ctx context.Context) (string, error)
 	// Export writes commit's tree to dst (missing or empty) as plain
-	// files: no .git, no symlinks, and no .cuttle/.
+	// files: no .git, no symlinks, and no .reef/.
 	Export(ctx context.Context, commit, dst string) error
 	// Stays are commit's files in units/ that Ingest keeps although the agent's tree is without
 	// them: protected ones, the output of tools, and what Export doesn't write.
@@ -40,25 +40,25 @@ type Workspace interface {
 	// RebaseTree is the tree that Rebase makes, or the conflict, with nothing kept. Export takes it.
 	RebaseTree(ctx context.Context, commit, onto string) (Replayed, error)
 	// Revert makes the inverse of the commits' changes, one after the other in the order
-	// given, as one commit on top of onto. It keeps onto's .cuttle/, so the records of the
+	// given, as one commit on top of onto. It keeps onto's .reef/, so the records of the
 	// reverted requests stay.
 	Revert(ctx context.Context, id string, commits []string, onto string) (Replayed, error)
 	// RevertTree is the tree that Revert makes, or the conflict, with nothing kept. Export takes it.
 	RevertTree(ctx context.Context, commits []string, onto string) (Replayed, error)
 	// Merged returns the commit on main that carries the trailer
-	// Cuttle-Request: <id>, if there is one.
+	// Reef-Request: <id>, if there is one.
 	Merged(ctx context.Context, id string) (string, bool, error)
 	// Merges lists every merge of a request on main, newest first, but for those that the
 	// commit without holds ("": all of them).
 	Merges(ctx context.Context, without string) ([]Merge, error)
 	// Touching lists those of Merges that changed one of paths: files, or folders for all in them.
 	Touching(ctx context.Context, without string, paths []string) ([]Merge, error)
-	// ByHand are the commits on main's own line from one to another that change more than Cuttle's records,
+	// ByHand are the commits on main's own line from one to another that change more than Reef's records,
 	// newest first, with author and subject as they are.
 	ByHand(ctx context.Context, from, to string) ([]api.HandCommit, error)
 	// Merge puts one commit on main whose parent is onto (refused if main
 	// isn't at onto) and whose tree is commit's tree plus the request's
-	// record file at .cuttle/requests/<id>.md.
+	// record file at .reef/requests/<id>.md.
 	Merge(ctx context.Context, m MergeSpec) (string, error)
 	// Stage builds the commit Merge would put on main and keeps it, with
 	// main untouched. It makes every check Merge makes.
@@ -76,7 +76,7 @@ type Workspace interface {
 	// Record puts the record file alone in a commit on main (a rejection).
 	Record(ctx context.Context, m MergeSpec) (string, error)
 	// File reads one file at a commit, by its path from the root, for the
-	// files Cuttle itself obeys (runner-labels.yaml). fs.ErrNotExist when
+	// files Reef itself obeys (runner-labels.yaml). fs.ErrNotExist when
 	// there is none; ErrNotFile for anything but a regular file of at most
 	// max bytes. Any other error is git's, and says nothing of the file.
 	File(ctx context.Context, commit, path string, max int64) ([]byte, error)
@@ -166,8 +166,8 @@ type MergeSpec struct {
 	Onto     string // main's HEAD the commit goes on; Merge refuses if main moved
 	Commit   string // Merge: the commit whose tree goes on main; Record: ""
 	Tree     string // Merge: Commit's tree as gated; Merge refuses a commit with another tree
-	Record   []byte // .cuttle/requests/<id>.md
-	Message  string // the subject line, written by Cuttle
+	Record   []byte // .reef/requests/<id>.md
+	Message  string // the subject line, written by Reef
 	Trailers [][2]string
 }
 
@@ -201,7 +201,7 @@ type Gate interface {
 }
 
 // ContextBuilder writes context.md for a round into dir (bound at
-// /cuttle), from tree, a fresh export the agent hasn't touched yet.
+// /reef), from tree, a fresh export the agent hasn't touched yet.
 type ContextBuilder interface {
 	Build(ctx context.Context, r store.Request, tree, dir string) error
 }

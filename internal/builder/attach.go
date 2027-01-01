@@ -17,15 +17,15 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Attachment limits.
 const (
 	MaxAttachments    = 10       // uploads; the crop is one more
 	MaxAttachmentSize = 20 << 20 // bytes, each
-	filesPath         = "/_cuttle/files/"
+	filesPath         = "/_reef/files/"
 	tokenBytes        = 16 // 128 bits
 )
 
@@ -194,7 +194,7 @@ func (s *Service) Attachment(ctx context.Context, requestID, attachmentID, token
 }
 
 // openRegular opens a file that must be regular, without following a
-// symlink at its last component. The directories above it are Cuttle's own.
+// symlink at its last component. The directories above it are Reef's own.
 func openRegular(p string) (*os.File, error) {
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {

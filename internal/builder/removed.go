@@ -12,9 +12,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // A change that takes a unit away.
@@ -73,7 +73,7 @@ func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, dif
 	var out []store.Flag
 	for _, u := range units {
 		// Only what system.yaml says: what an instance does is known once it has taken the change.
-		where := "Cuttle can't tell which instance system.yaml has it on. "
+		where := "Reef can't tell which instance system.yaml has it on. "
 		if prev != nil {
 			where = "system.yaml has it on no instance. "
 			if on := prev.On(u); on != "" {
@@ -81,16 +81,16 @@ func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, dif
 			}
 		}
 		say := "This takes the unit " + inQuotes(u) + " away. " + where +
-			"Whether another instance, or one that is cut off, still runs it is something that Cuttle can't see from here. " +
-			"What it has saved is kept: a revert of this starts it with that again, if Cuttle can still read it and no other unit of that name has run since. "
+			"Whether another instance, or one that is cut off, still runs it is something that Reef can't see from here. " +
+			"What it has saved is kept: a revert of this starts it with that again, if Reef can still read it and no other unit of that name has run since. "
 		readers, sure := readersOf(was, u)
 		if len(readers) > 0 {
 			say += "Its tags are read by " + few(readers) + ". "
 		}
 		if !sure {
-			say += "Cuttle couldn't read every unit, so others may read its tags. "
+			say += "Reef couldn't read every unit, so others may read its tags. "
 		}
-		say += "Cuttle sees only units that read them by a Sparkplug import."
+		say += "Reef sees only units that read them by a Sparkplug import."
 		if len(others) > 0 {
 			say += " This also changes " + few(others) + "."
 		}
@@ -104,7 +104,7 @@ func (b *Builder) removedFlags(ctx context.Context, id, base, commit string, dif
 func goneFrom(dir string, units []string) (gone []string) {
 	defer func() { // the files are an agent's
 		if x := recover(); x != nil {
-			log.Printf("cuttle: looking for units that are gone: %v", x)
+			log.Printf("reef: looking for units that are gone: %v", x)
 			gone = nil // the gate meets the same, and fails
 		}
 	}()
@@ -124,7 +124,7 @@ func goneFrom(dir string, units []string) (gone []string) {
 func readersOf(dir, unit string) (readers []string, sure bool) {
 	defer func() { // the files are an agent's, from earlier on
 		if x := recover(); x != nil {
-			log.Printf("cuttle: looking for units that read %s: %v", unit, x)
+			log.Printf("reef: looking for units that read %s: %v", unit, x)
 			readers, sure = nil, false
 		}
 	}()

@@ -68,13 +68,13 @@ func TestRefusesNilEnvAndPassesAllowlist(t *testing.T) {
 		st := s.Statuses()
 		return len(st) == 1 && strings.Contains(st[0].LastExit, "Env is nil")
 	})
-	t.Setenv("CUTTLE_CANARY_SECRET", "hunter2")
+	t.Setenv("REEF_CANARY_SECRET", "hunter2")
 	t.Setenv("NAUTILUS_ADDR_X", "no")
 	env := Env([]string{"PATH"}, map[string]string{"NAUTILUS_ADDR": "127.0.0.1:1"})
 	var addr, canary bool
 	for _, e := range env {
 		addr = addr || e == "NAUTILUS_ADDR=127.0.0.1:1"
-		canary = canary || strings.HasPrefix(e, "CUTTLE_CANARY")
+		canary = canary || strings.HasPrefix(e, "REEF_CANARY")
 	}
 	if !addr || canary {
 		t.Fatalf("env: %v", env)

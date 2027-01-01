@@ -45,7 +45,7 @@ if (!existsSync(join(built, 'fbd-flow.js')) || !existsSync(list)) {
 	execFileSync('tar', ['-x', '-C', tree], { input: tar });
 	sh('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: ui });
 	// Nautilus's own build, with one plugin more.
-	writeFileSync(join(ui, 'vite.cuttle.config.ts'), `import base from './vite.config';
+	writeFileSync(join(ui, 'vite.reef.config.ts'), `import base from './vite.config';
 import { bundledList } from ${JSON.stringify(join(root, 'bundledList.ts'))};
 const list = ${JSON.stringify(list)};
 export default {
@@ -54,7 +54,7 @@ export default {
 	worker: { ...base.worker, plugins: () => [...(base.worker?.plugins?.() ?? []), bundledList(list)] },
 };
 `);
-	sh('npx', ['vite', 'build', '--config', 'vite.cuttle.config.ts'], { cwd: ui });
+	sh('npx', ['vite', 'build', '--config', 'vite.reef.config.ts'], { cwd: ui });
 }
 
 mkdirSync(join(root, '.bundled'), { recursive: true });

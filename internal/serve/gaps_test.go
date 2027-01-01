@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/reef/internal/gitws"
 )
 
 // unitFiles are the versions of the unit's own files; "|" is main without it.

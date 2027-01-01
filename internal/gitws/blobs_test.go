@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // The tree of a change with every sort of entry. The id was made with one

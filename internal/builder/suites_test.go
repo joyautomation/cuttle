@@ -6,10 +6,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // The files that naut test takes as suites: any depth, no folder that starts with a dot.
@@ -189,7 +189,7 @@ func TestAUnitTakenOffItsInstance(t *testing.T) {
 }
 
 // Which units the change reaches comes from it and from system.yaml, not from what was done to
-// them: after a Cuttle that ended in the middle, the unit is there already.
+// them: after a Reef that ended in the middle, the unit is there already.
 func TestNoneHereIsNotReadFromTheActions(t *testing.T) {
 	const far = "units/far/nautilus.yaml"
 	parse := func(assign string) *system.System {
@@ -201,7 +201,7 @@ func TestNoneHereIsNotReadFromTheActions(t *testing.T) {
 	}
 	with, without := "{unit: lift, on: a}, {unit: far, on: b}", "{unit: far, on: b}"
 	for what, c := range map[string]struct {
-		prev, next string // "": a system.yaml that this Cuttle refuses
+		prev, next string // "": a system.yaml that this Reef refuses
 		files      map[string]string
 		none       bool
 		idle       []string
@@ -257,7 +257,7 @@ func TestNoneHereIsNotReadFromTheActions(t *testing.T) {
 func TestAnApplyThatMovedAUnitHereIsNotOnlyMerged(t *testing.T) {
 	for what, c := range map[string]struct {
 		action contract.Action
-		at     bool // Cuttle's next start did it
+		at     bool // Reef's next start did it
 		sys    string
 		shown  store.State
 	}{
@@ -299,7 +299,7 @@ func TestAnApplyThatMovedAUnitHereIsNotOnlyMerged(t *testing.T) {
 	}
 }
 
-// A service is told that Cuttle has finished with such a change, as before, and which units
+// A service is told that Reef has finished with such a change, as before, and which units
 // nothing runs.
 func TestAServiceGetsTheUnitsThatNobodyRuns(t *testing.T) {
 	e, s := svcSetup(t, editLift)

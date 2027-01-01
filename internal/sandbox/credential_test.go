@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/treetar"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/treetar"
 )
 
 // credPath is where subscription mode's option 1 would bind the owner's
@@ -67,7 +67,7 @@ const nautFolders = "NAUT_HMI_SHARED"
 // diagnostics, and the packer must send none in the upload. The agent is
 // assumed able to plant links.
 //
-// Needs naut (CUTTLE_TEST_NAUT). The two HMI cases pass only while no browser
+// Needs naut (REEF_TEST_NAUT). The two HMI cases pass only while no browser
 // runs in the agent sandbox: NAUT_BROWSER=none keeps naut from looking for one
 // (browser_test.go). naut's HMI build copies static/ through links
 // and inlines an import from outside the project, and `naut check` prints
@@ -77,16 +77,16 @@ const nautFolders = "NAUT_HMI_SHARED"
 // sandbox is no_new_privs and naut doesn't pass --no-sandbox. The log line
 // says whether a browser was found.
 func TestBwrapNautCredentialWithChrome(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
-		skipOrFail(t, "CUTTLE_TEST_NAUT is not set")
+		skipOrFail(t, "REEF_TEST_NAUT is not set")
 	}
 	b := newTB(t)
 	b.Tools["naut"] = naut
 	if src := headlessShell(); src != "" { // as on a machine that can render
 		b.Browser = installBrowser(t, src)
 	} else if os.Getenv("CI") != "" {
-		t.Fatal("in CI this test must run with the browser: CUTTLE_TEST_SHELL is not set")
+		t.Fatal("in CI this test must run with the browser: REEF_TEST_SHELL is not set")
 	}
 	cred, tokens := dummyCred(t)
 	credFile := filepath.Join(b.dir(t, "cred"), ".credentials.json")
@@ -294,7 +294,7 @@ func firstHMILine(out string) string {
 // setup-token arrives on a pipe at fd 4 (Spec.TokenPipe, through the
 // helper), and like the CLI it reads the pipe to EOF and keeps fd 4 open,
 // close-on-exec. It keeps the token in memory. With
-// CUTTLE_TOKEN_DIAL set to a port, it then makes one request through that
+// REEF_TOKEN_DIAL set to a port, it then makes one request through that
 // Out forward, as the CLI's first request does, which is when the helper
 // checks the pipe. Then it runs script in bash, as the CLI's Bash tool
 // runs a command, and returns bash's exit code. The other modes are the
@@ -327,7 +327,7 @@ func tokenHolder(mode, script string) int {
 	}
 	var st unix.Stat_t
 	fmt.Printf("== holder fd3 open: %v\n", unix.Fstat(3, &st) == nil)
-	if port := os.Getenv("CUTTLE_TOKEN_DIAL"); port != "" {
+	if port := os.Getenv("REEF_TOKEN_DIAL"); port != "" {
 		resp, err := http.Get("http://127.0.0.1:" + port + "/v1/messages")
 		if err != nil {
 			fmt.Println("== forward: error")
@@ -387,7 +387,7 @@ func tokenRunCode(t *testing.T, b tb, tree, mode, script string, token []byte, c
 	t.Helper()
 	env["HOME"] = SandboxHome
 	env["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"] = "4"
-	env["CUTTLE_CANARY"] = canary
+	env["REEF_CANARY"] = canary
 	pipe := tokenPipe(t, token)
 	defer pipe.Close()
 	var out bytes.Buffer
@@ -479,7 +479,7 @@ echo "== bash environ"; tr '\0' '\n' < /proc/$$/environ
 	// limit, and ends the run for each mistake.
 	t.Run("the helper's check passes", func(t *testing.T) {
 		code, out := tokenRunCode(t, b, b.dir(t, "treep"), "token-holder", listBashFDs,
-			token, canary, map[string]string{"CUTTLE_TOKEN_DIAL": "18443"})
+			token, canary, map[string]string{"REEF_TOKEN_DIAL": "18443"})
 		if code != 0 || !strings.Contains(out, "== forward: ok\n") {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
@@ -496,7 +496,7 @@ echo "== bash environ"; tr '\0' '\n' < /proc/$$/environ
 	} {
 		t.Run("control: the helper's check refuses "+c.mode, func(t *testing.T) {
 			code, out := tokenRunCode(t, b, b.dir(t, "tree-"+c.mode), c.mode, `echo "== bash ran"`,
-				token, canary, map[string]string{"CUTTLE_TOKEN_DIAL": "18443"})
+				token, canary, map[string]string{"REEF_TOKEN_DIAL": "18443"})
 			if code != PrecheckFailed || !strings.Contains(out, c.why) || strings.Contains(out, "== forward: ok") || strings.Contains(out, "== bash ran") {
 				t.Errorf("exit %d, want %d and %q:\n%s", code, PrecheckFailed, c.why, out)
 			}
@@ -506,7 +506,7 @@ echo "== bash environ"; tr '\0' '\n' < /proc/$$/environ
 	// helper that sets the wrong limit itself: soft and hard each.
 	t.Run("the holder can't lower its own core limit", func(t *testing.T) {
 		code, out := tokenRunCode(t, b, b.dir(t, "tree-core0"), "token-holder-core0", `echo "== bash ran"`,
-			token, canary, map[string]string{"CUTTLE_TOKEN_DIAL": "18443"})
+			token, canary, map[string]string{"REEF_TOKEN_DIAL": "18443"})
 		if code != 0 || !strings.Contains(out, "== lower own core limit: operation not permitted\n") || !strings.Contains(out, "== forward: ok\n") {
 			t.Errorf("exit %d:\n%s", code, out)
 		}
@@ -516,7 +516,7 @@ echo "== bash environ"; tr '\0' '\n' < /proc/$$/environ
 			b0 := newTB(t)
 			b0.coreLimitForTests = limit
 			code, out := tokenRunCode(t, b0, b0.dir(t, "tree-limit"), "token-holder", `echo "== bash ran"`,
-				token, canary, map[string]string{"CUTTLE_TOKEN_DIAL": "18443"})
+				token, canary, map[string]string{"REEF_TOKEN_DIAL": "18443"})
 			if code != PrecheckFailed || !strings.Contains(out, "core limit is ") || strings.Contains(out, "== forward: ok") || strings.Contains(out, "== bash ran") {
 				t.Errorf("exit %d, want %d and the core limit refused:\n%s", code, PrecheckFailed, out)
 			}
@@ -543,9 +543,9 @@ echo "== bash environ"; tr '\0' '\n' < /proc/$$/environ
 // static/ build copies the holder's environ whole (the canary is in it).
 // The test checks all three, so a naut that read nothing would fail it.
 func TestBwrapNautTokenFD(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
-		skipOrFail(t, "CUTTLE_TEST_NAUT is not set")
+		skipOrFail(t, "REEF_TEST_NAUT is not set")
 	}
 	b := newTB(t)
 	b.Tools["naut"] = naut
@@ -691,6 +691,6 @@ func bashFDs(out string) (map[int]string, bool) {
 
 // withProbe marks env for the test binary's probe mode.
 func withProbe(env map[string]string) map[string]string {
-	env["CUTTLE_SBX_PROBE"] = "1"
+	env["REEF_SBX_PROBE"] = "1"
 	return env
 }

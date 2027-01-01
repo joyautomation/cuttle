@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A unit's tests may go with the whole unit, and in no other way.
@@ -58,10 +58,10 @@ func TestTestsGoOnlyWithTheirUnit(t *testing.T) {
 		said, n := false, 0
 		for _, s := range st {
 			for _, d := range s.Diagnostics {
-				if d.ID == "cuttle/tests-removed" {
+				if d.ID == "reef/tests-removed" {
 					n++
 				}
-				said = said || !s.OK && s.Step == store.StepTest && d.ID == "cuttle/tests-removed" && strings.Contains(d.Message, c.why)
+				said = said || !s.OK && s.Step == store.StepTest && d.ID == "reef/tests-removed" && strings.Contains(d.Message, c.why)
 			}
 		}
 		if allOK(st) || !said || n != 1 {

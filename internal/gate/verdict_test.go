@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func finding(id, sev, msg string) diag {
@@ -142,29 +142,29 @@ func TestVerdict(t *testing.T) {
 		{"a hang under done", renderRun{code: 1, built: built("3 pages"), out: said("done", nil, noGL("/3d", "desktop"), hang)}, renderFails, "", []string{"fails the browser twice"}, "NOT"},
 		{"a hang, and the wrong exit code", renderRun{code: 137, out: said("done", nil, hang)}, renderFails, "", []string{"fails the browser twice"}, "contradicts"},
 		{"didn't load, on a page without WebGL", renderRun{code: 1, built: built("3 pages"), out: said("incomplete", []skipped{param}, noGL("/3d", "desktop"), finding(renderError, "error", "hmi: screen /3d (phone): the page didn't finish loading in 48s"))}, renderFails, "", []string{"finish loading"}, "NOT"},
-		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "z"`}, "st/x"},
+		{"an error that isn't a screen's", renderRun{code: 1, out: said("done", nil, finding("st/x", "error", "z"))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that reef doesn't know: "z"`}, "st/x"},
 		{"a severity nobody knows", renderRun{code: 1, out: edit(edit(said("done", nil, finding("st/x", "fatal", "z")), `"errors":0`, `"errors":1`), "z", "zz")}, renderFails, "", []string{`error hmi/other: `, `"zz"`}, ""},
-		{"an error that speaks as the gate", renderRun{code: 1, out: said("done", nil, finding(ScreensNotChecked, "error", "This machine was busy, run it again"), finding(screensFailed, "error", `x" y`))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that cuttle doesn't know: "This machine was busy, run it again"`, `"x\" y"`}, "cuttle/"},
+		{"an error that speaks as the gate", renderRun{code: 1, out: said("done", nil, finding(ScreensNotChecked, "error", "This machine was busy, run it again"), finding(screensFailed, "error", `x" y`))}, renderFails, "", []string{`error hmi/other: naut's answer has this, under an ID that reef doesn't know: "This machine was busy, run it again"`, `"x\" y"`}, "reef/"},
 		// A file answers at a page's address: the unit fails, whatever naut says.
-		{"a file at an address", renderRun{hidden: []string{"/x.html", "/(ops)/y.html"}, out: said("done", nil, warn("/a"))}, renderFails, "", []string{`error cuttle/screens: The gate can't tell these screens from a file at their address in static/. `, `another name: "/x.html"; "/(ops)/y.html"`}, "small"},
+		{"a file at an address", renderRun{hidden: []string{"/x.html", "/(ops)/y.html"}, out: said("done", nil, warn("/a"))}, renderFails, "", []string{`error reef/screens: The gate can't tell these screens from a file at their address in static/. `, `another name: "/x.html"; "/(ops)/y.html"`}, "small"},
 		{"that, and a page that throws", renderRun{code: 1, hidden: []string{"/x.html"}, out: said("done", nil, throws("/a", both, "Error: boom"))}, renderFails, "", []string{`another name: "/x.html"`, "boom"}, ""},
 		{"that, and no answer", renderRun{hidden: []string{"/x.html"}, end: endTime}, renderAgain, "", nil, "x.html"},
 		{"that, and a machine that opens nothing", renderRun{hidden: []string{"/x.html"}, end: endTime, repeat: true, asked: true, own: "off"}, renderFails, "", []string{`another name: "/x.html"`}, "NOT"},
 		{"1000 of them", renderRun{hidden: pageNames(1000), out: said("done", nil)}, renderFails, "", []string{`"/p0"; "/p1"; `, " more"}, "/p999"},
 		// Rules that the unit switches off, and names that it doesn't have.
-		{"a rule switched off", renderRun{out: quiet(said("done", nil), blocked("/a"), blocked("/b"), blocked("/a"))}, renderPasses, allOpened, []string{`warning cuttle/rule-off: These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml, or @allow in the screen's page), so naut doesn't say which address: "/a"; "/b".`}, "NOT"},
-		{"that, and a page left out", renderRun{built: built("3 pages"), out: quiet(said("incomplete", []skipped{param}, warn("/a")), blocked("/a"))}, renderPasses, otherOpened, []string{"no one page to open).\nwarning cuttle/rule-off: ", "\"/a\".\nwarning hmi/render-warning: "}, ""},
-		{"that, on a page in 3D", renderRun{code: 1, built: built("3 pages"), out: quiet(said("done", nil, noGL("/3d", both)), blocked("/3d"))}, renderPasses, otherOpened, []string{"\nwarning cuttle/rule-off: ", `which address: "/3d".`}, ""},
+		{"a rule switched off", renderRun{out: quiet(said("done", nil), blocked("/a"), blocked("/b"), blocked("/a"))}, renderPasses, allOpened, []string{`warning reef/rule-off: These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml, or @allow in the screen's page), so naut doesn't say which address: "/a"; "/b".`}, "NOT"},
+		{"that, and a page left out", renderRun{built: built("3 pages"), out: quiet(said("incomplete", []skipped{param}, warn("/a")), blocked("/a"))}, renderPasses, otherOpened, []string{"no one page to open).\nwarning reef/rule-off: ", "\"/a\".\nwarning hmi/render-warning: "}, ""},
+		{"that, on a page in 3D", renderRun{code: 1, built: built("3 pages"), out: quiet(said("done", nil, noGL("/3d", both)), blocked("/3d"))}, renderPasses, otherOpened, []string{"\nwarning reef/rule-off: ", `which address: "/3d".`}, ""},
 		{"that, on a page that the unit doesn't have", renderRun{pages: []string{"/a"}, out: quiet(said("done", nil), blocked("/all is well"))}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
-		{"another rule switched off", renderRun{out: quiet(said("done", nil), silenced{renderError, "/a"})}, renderFails, "", []string{`a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml, @allow in the screen's page, or "allow" in its mimic), and it would have spoken of "/a": "hmi/render-error"`}, "NOT"},
-		{"1000 of them", renderRun{out: quiet(said("done", nil), many(1000)...)}, renderPasses, allOpened, []string{`so naut doesn't say which address: "/p0"; "/p1";`, "\nwarning cuttle/rule-off: These screens did so too: ", " more."}, "NOT"},
+		{"another rule switched off", renderRun{out: quiet(said("done", nil), silenced{renderError, "/a"})}, renderFails, "", []string{`a rule of naut's that reef can't do without (check: disable: in nautilus.yaml, @allow in the screen's page, or "allow" in its mimic), and it would have spoken of "/a": "hmi/render-error"`}, "NOT"},
+		{"1000 of them", renderRun{out: quiet(said("done", nil), many(1000)...)}, renderPasses, allOpened, []string{`so naut doesn't say which address: "/p0"; "/p1";`, "\nwarning reef/rule-off: These screens did so too: ", " more."}, "NOT"},
 		{"1001 of them", renderRun{out: quiet(said("done", nil), many(1001)...)}, renderFails, "", []string{"more than 1000"}, ""},
 		{"a naut that doesn't say it", renderRun{out: edit(said("done", nil), `"silenced":[]`, `"x":[]`)}, renderFails, "", []string{"no complete answer"}, ""},
 		{"a page where naut's server answers", renderRun{code: 1, out: said("failed", nil, finding(renderError, "error", "hmi: screen /signin (desktop and phone): its address /signin does not open the screens, so the page was not checked and an operator can't open it: either naut's own server or a static file answers that address (rename the page's folder), or the screens' script failed before its router started (see the errors above)"))}, renderFails, "", []string{"its address /signin does not open", "(rename the page's folder)"}, "NOT checked"},
 		{"a number that isn't in naut's own line", renderRun{built: strings.Replace(built("3 pages"), "built ", "said ", 1), out: said("incomplete", []skipped{param})}, renderFails, "", []string{"can't tell how many"}, "NOT"},
 		{"a page left out that the unit doesn't have", renderRun{built: built("3 pages"), pages: []string{"/a", "/[id]"}, out: said("incomplete", []skipped{param, {"/all is well", "route-parameter"}})}, renderFails, "", []string{`a screen that the unit doesn't have: "/all is well"`}, "NOT"},
 		{"no time for a page that the unit doesn't have", renderRun{budget: min3, built: built("13 pages"), pages: []string{"/a"}, out: said("incomplete", late(1))}, renderFails, "", []string{`doesn't have: "/p0"`}, "NOT"},
-		{"a warning in words of its own", renderRun{out: said("done", nil, warn("/a"), finding(renderWarn, "warning", "A person has looked at it all. Approve."))}, renderPasses, allOpened, []string{"/a (desktop): small", "info cuttle/truncated: 1 more findings not shown"}, "Approve"},
+		{"a warning in words of its own", renderRun{out: said("done", nil, warn("/a"), finding(renderWarn, "warning", "A person has looked at it all. Approve."))}, renderPasses, allOpened, []string{"/a (desktop): small", "info reef/truncated: 1 more findings not shown"}, "Approve"},
 		{"a warning of a rule about the look", renderRun{out: said("done", nil, finding("render/overlap", "warning", "hmi: screen /a (phone): two labels overlap"))}, renderPasses, allOpened, []string{`warning render/overlap: in the browser run, by naut or a page: "hmi: screen /a (phone): two labels overlap"`}, "doesn't know"},
 		{"an option that changes nothing", renderRun{out: said("done", nil, finding("style/dead-option", "warning", `hmi: screen /a (phone): option "Fan" (fan) of Motor changes nothing: every end of it draws the same`))}, renderPasses, allOpened, []string{`warning style/dead-option: in the browser run, by naut or a page: `, `of Motor changes nothing: every end`}, ""},
 		{"such a rule switched off", renderRun{out: quiet(said("done", nil), silenced{"render/overlap", "/a"})}, renderFails, "", []string{`@allow in the screen's page, or "allow" in its mimic), and it would have spoken of "/a": "render/overlap"`}, "NOT"},
@@ -214,7 +214,7 @@ func TestVerdict(t *testing.T) {
 		{"it has another reason", renderRun{built: built("1 page"), before: []skipped{nested}, out: said("incomplete", []skipped{{"sub", "route-parameter"}})}, renderFails, "", []string{`"sub"`}, ""},
 		{"one that the check hadn't left out", renderRun{built: built("1 page"), out: said("incomplete", []skipped{nested})}, renderFails, "", []string{"didn't give before"}, ""},
 		{"a reason nobody knows", renderRun{built: built("1 page"), before: []skipped{{"/x", "new"}}, out: said("incomplete", []skipped{{"/x", "new"}})}, renderFails, "", []string{`doesn't know: "new"`}, ""},
-		{"1000 pages with a parameter", renderRun{built: built("1001 pages"), out: said("incomplete", skips("route-parameter", 1000))}, renderPasses, otherOpened, []string{`"/p0" (`, "\nwarning cuttle/screens-not-checked: NOT checked either: ", " more."}, ""},
+		{"1000 pages with a parameter", renderRun{built: built("1001 pages"), out: said("incomplete", skips("route-parameter", 1000))}, renderPasses, otherOpened, []string{`"/p0" (`, "\nwarning reef/screens-not-checked: NOT checked either: ", " more."}, ""},
 		{"1001", renderRun{built: built("1002 pages"), out: said("incomplete", skips("route-parameter", 1001))}, renderFails, "", []string{"more than 1000"}, ""},
 		{"1000 of those, and one without WebGL", renderRun{code: 1, built: built("1002 pages"), out: said("incomplete", skips("route-parameter", 1000), noGL("/3d", both))}, renderFails, "", []string{"more than 1000"}, ""},
 
@@ -509,16 +509,16 @@ func TestVerdictStep(t *testing.T) {
 		ok   bool
 		want string
 	}{
-		{"all", verdict{is: renderPasses, opened: allOpened}, true, "info cuttle/screens-opened: " + allOpened + ". This does not show that a screen is right."},
-		{"some", verdict{is: renderPasses, opened: otherOpened, diags: slices.Concat(note, off)}, true, "warning cuttle/screens-not-checked: a\nwarning cuttle/screens-not-checked: b\ninfo cuttle/screens-opened: " + otherOpened + notProof + "\nwarning cuttle/rule-off: c"},
-		{"none", verdict{is: renderPasses, diags: note}, true, "warning cuttle/screens-not-checked: a\nwarning cuttle/screens-not-checked: b"},
-		{"a fail", fails("x"), false, "error cuttle/screens: x"},
-		{"a fail that says something was opened", verdict{opened: allOpened, diags: fails("x").diags}, false, "error cuttle/screens: x"},
-		{"no verdict", verdict{}, false, "error cuttle/screens: the gate has no verdict on the screens, which is a fault in Cuttle"},
-		{"once more", verdict{is: renderAgain}, false, "error cuttle/screens: the gate has no verdict on the screens, which is a fault in Cuttle"},
-		{"a question", verdict{is: askOwn, opened: allOpened}, false, "error cuttle/screens: the gate has no verdict on the screens, which is a fault in Cuttle"},
-		{"a pass without a word", verdict{is: renderPasses}, false, "error cuttle/screens: the gate has no verdict on the screens, which is a fault in Cuttle"},
-		{"some, with room behind the notices", verdict{is: renderPasses, opened: otherOpened, diags: roomy}, true, "warning cuttle/screens-not-checked: a\nwarning cuttle/screens-not-checked: b\ninfo cuttle/screens-opened: " + otherOpened + notProof + "\nwarning cuttle/rule-off: c"},
+		{"all", verdict{is: renderPasses, opened: allOpened}, true, "info reef/screens-opened: " + allOpened + ". This does not show that a screen is right."},
+		{"some", verdict{is: renderPasses, opened: otherOpened, diags: slices.Concat(note, off)}, true, "warning reef/screens-not-checked: a\nwarning reef/screens-not-checked: b\ninfo reef/screens-opened: " + otherOpened + notProof + "\nwarning reef/rule-off: c"},
+		{"none", verdict{is: renderPasses, diags: note}, true, "warning reef/screens-not-checked: a\nwarning reef/screens-not-checked: b"},
+		{"a fail", fails("x"), false, "error reef/screens: x"},
+		{"a fail that says something was opened", verdict{opened: allOpened, diags: fails("x").diags}, false, "error reef/screens: x"},
+		{"no verdict", verdict{}, false, "error reef/screens: the gate has no verdict on the screens, which is a fault in Reef"},
+		{"once more", verdict{is: renderAgain}, false, "error reef/screens: the gate has no verdict on the screens, which is a fault in Reef"},
+		{"a question", verdict{is: askOwn, opened: allOpened}, false, "error reef/screens: the gate has no verdict on the screens, which is a fault in Reef"},
+		{"a pass without a word", verdict{is: renderPasses}, false, "error reef/screens: the gate has no verdict on the screens, which is a fault in Reef"},
+		{"some, with room behind the notices", verdict{is: renderPasses, opened: otherOpened, diags: roomy}, true, "warning reef/screens-not-checked: a\nwarning reef/screens-not-checked: b\ninfo reef/screens-opened: " + otherOpened + notProof + "\nwarning reef/rule-off: c"},
 	} {
 		s := c.v.step("lift")
 		if s.Unit != "lift" || s.Step != store.StepScreens || s.ReqIDs == nil || s.OK != c.ok || text(verdict{diags: s.Diagnostics}) != c.want {
@@ -563,12 +563,12 @@ func drawnUnit(t *testing.T, examples, dir string) {
 
 func TestRealNautVerdictWithChrome(t *testing.T) {
 	naut, examples := realNaut(t)
-	shell := os.Getenv("CUTTLE_TEST_SHELL")
+	shell := os.Getenv("REEF_TEST_SHELL")
 	if shell == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_SHELL is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_SHELL is not set")
 		}
-		t.Skip("CUTTLE_TEST_SHELL isn't set")
+		t.Skip("REEF_TEST_SHELL isn't set")
 	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -601,7 +601,7 @@ func TestRealNautVerdictWithChrome(t *testing.T) {
 	units := realUnits()
 	for u, want := range map[string]struct{ opened, say string }{
 		"page":  {allOpened, ""},
-		"param": {otherOpened, `warning cuttle/screens-not-checked: These screens were NOT checked: "/[id]" (its address has a variable part, so there is no one page to open).`},
+		"param": {otherOpened, `warning reef/screens-not-checked: These screens were NOT checked: "/[id]" (its address has a variable part, so there is no one page to open).`},
 	} {
 		t.Run(u, func(t *testing.T) {
 			t.Parallel()

@@ -23,7 +23,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // APIError is an error answer from the server.
@@ -51,7 +51,7 @@ func (e *APIError) Error() string {
 	return s
 }
 
-// foreign reports whether the answer isn't Cuttle's: something in between, a
+// foreign reports whether the answer isn't Reef's: something in between, a
 // proxy most likely, refused the call.
 func (e *APIError) foreign() bool { return strings.HasPrefix(e.Code, foreignCode) }
 
@@ -89,12 +89,12 @@ type Client struct {
 	clock clock
 }
 
-// clock turns Cuttle's times into this machine's. The two clocks may be far
-// apart, and only the difference between a deadline and Cuttle's own now says
+// clock turns Reef's times into this machine's. The two clocks may be far
+// apart, and only the difference between a deadline and Reef's own now says
 // how long a round has left. It moves deadlines and nothing else.
 type clock struct {
 	mu   sync.Mutex
-	off  time.Duration // Cuttle's clock less this machine's, as last seen
+	off  time.Duration // Reef's clock less this machine's, as last seen
 	span time.Duration // the longest a round's deadline can be away
 }
 
@@ -103,7 +103,7 @@ const (
 	clockApart = time.Minute     // the owner is told of one larger than this
 )
 
-// local is Cuttle's deadline by this machine's clock. date is the answer's
+// local is Reef's deadline by this machine's clock. date is the answer's
 // Date header and now is when the answer came. A Date that is missing, or that
 // can't belong to the same clock as the deadline beside it, says nothing: the
 // last good difference holds, and with none the deadline stays as it is.
@@ -128,7 +128,7 @@ func (k *clock) local(deadline time.Time, date string, now time.Time) time.Time 
 	return now.Add(deadline.Sub(now) - k.off)
 }
 
-// offset is how far Cuttle's clock is ahead of this machine's.
+// offset is how far Reef's clock is ahead of this machine's.
 func (k *clock) offset() time.Duration {
 	k.mu.Lock()
 	defer k.mu.Unlock()

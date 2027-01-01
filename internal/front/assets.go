@@ -21,7 +21,7 @@ func isHashed(name string) bool {
 	return m != nil && strings.ContainsAny(m[1], "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
 }
 
-// AssetHandler serves the files of fsys under /_cuttle/. Files with a hash
+// AssetHandler serves the files of fsys under /_reef/. Files with a hash
 // in the name are immutable and cached for a year; the rest are revalidated.
 // It lists no directories and serves no dotfiles.
 func AssetHandler(fsys fs.FS) http.Handler {
@@ -30,11 +30,11 @@ func AssetHandler(fsys fs.FS) http.Handler {
 		// path, and the file served. A path that isn't already clean (a "." or
 		// ".." segment, a "//", reached by an encoded slash that no browser
 		// or mux cleans) is refused, never cleaned into another file.
-		if !strings.HasPrefix(r.URL.Path, "/_cuttle/") || path.Clean(r.URL.Path) != r.URL.Path {
+		if !strings.HasPrefix(r.URL.Path, "/_reef/") || path.Clean(r.URL.Path) != r.URL.Path {
 			http.NotFound(w, r)
 			return
 		}
-		name := strings.TrimPrefix(r.URL.Path, "/_cuttle/")
+		name := strings.TrimPrefix(r.URL.Path, "/_reef/")
 		if name == "" || strings.HasPrefix(name, ".") || strings.Contains(name, "/.") {
 			http.NotFound(w, r)
 			return

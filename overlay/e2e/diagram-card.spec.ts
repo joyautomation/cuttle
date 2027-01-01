@@ -19,15 +19,15 @@ let original: any, origDiagrams: any;
 test.beforeAll(() => { original = structuredClone(fake.details['r-diagram']); origDiagrams = structuredClone(fake.state.diagrams); });
 test.afterAll(() => fake.close());
 
-// CUTTLE_REQUIRE_VIEWER (set in CI): a viewer that is not served is a FAILURE, never a skip.
+// REEF_REQUIRE_VIEWER (set in CI): a viewer that is not served is a FAILURE, never a skip.
 // The diagrams of a card are drawn without a tap, when they come near the screen: wait for the first to begin.
 const shown = async (card: import('@playwright/test').Locator) => { await card.locator('.dg').first().scrollIntoViewIfNeeded(); await expect(card.getByRole('button', { name: 'Hide diagram' }).first()).toBeVisible(); };
-const required = !!process.env.CUTTLE_REQUIRE_VIEWER;
+const required = !!process.env.REEF_REQUIRE_VIEWER;
 const open = async (page: import('@playwright/test').Page) => {
-	const r = await page.request.get(fake.front + '/_cuttle/diagram/host.html');
+	const r = await page.request.get(fake.front + '/_reef/diagram/host.html');
 	if (required) expect(r.status(), 'the viewer must be served (npm run build && npm run build:diagram)').toBe(200);
 	else test.skip(r.status() !== 200, 'the viewer is not built (npm run build:diagram)');
-	await page.goto(fake.front + '/_cuttle/#/requests/r-diagram');
+	await page.goto(fake.front + '/_reef/#/requests/r-diagram');
 	await expect(page.locator('article.card')).toBeVisible();
 	// The changed-file panels start folded; these tests are about what is inside them.
 	await expandFiles(page);
@@ -565,7 +565,7 @@ test('a diagram that shows the whole change folds the code change, when it is ou
 });
 
 test('the changed-file panels start folded and open on a tap', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-diagram');
+	await page.goto(fake.front + '/_reef/#/requests/r-diagram');
 	const card = page.locator('article.card');
 	await expect(card).toBeVisible();
 	const files = card.locator('details.file');

@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // memWS is an in-memory git for the builder's tests: commits are path →
@@ -331,7 +331,7 @@ func (w *memWS) undo(commits []string, onto string) (Replayed, map[string]string
 	for i, commit := range commits {
 		c := w.commits[commit]
 		after := clone(c.files)
-		delete(after, ".cuttle/requests/"+trailer(c, "Cuttle-Request")+".md")
+		delete(after, ".reef/requests/"+trailer(c, "Reef-Request")+".md")
 		before := w.commits[c.parent].files
 		var conflict string
 		if files, conflict = w.replay(after, before, files); conflict != "" {
@@ -354,8 +354,8 @@ func (w *memWS) Merged(ctx context.Context, id string) (string, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for c := w.main; c != ""; c = w.commits[c].parent {
-		if trailer(w.commits[c], "Cuttle-Request") == id {
-			if trailer(w.commits[c], "Cuttle-Approved-By") != "" {
+		if trailer(w.commits[c], "Reef-Request") == id {
+			if trailer(w.commits[c], "Reef-Approved-By") != "" {
 				return c, true, nil
 			}
 		}
@@ -375,7 +375,7 @@ func (w *memWS) Merges(ctx context.Context, without string) ([]Merge, error) {
 	}
 	var out []Merge
 	for c := w.main; c != "" && !held[c]; c = w.commits[c].parent {
-		if id := trailer(w.commits[c], "Cuttle-Request"); id != "" && trailer(w.commits[c], "Cuttle-Approved-By") != "" {
+		if id := trailer(w.commits[c], "Reef-Request"); id != "" && trailer(w.commits[c], "Reef-Approved-By") != "" {
 			out = append(out, Merge{ID: id, Commit: c})
 		}
 	}
@@ -402,7 +402,7 @@ func (w *memWS) ByHand(_ context.Context, from, to string) (out []api.HandCommit
 	}
 	for at := to; at != from; at = w.commits[at].parent {
 		c := w.commits[at]
-		if slices.ContainsFunc(diffPaths(w.commits[c.parent].files, c.files), func(p string) bool { return !strings.HasPrefix(p, ".cuttle/") }) {
+		if slices.ContainsFunc(diffPaths(w.commits[c.parent].files, c.files), func(p string) bool { return !strings.HasPrefix(p, ".reef/") }) {
 			out = append(out, api.HandCommit{Commit: at, Author: "Ana", Subject: c.message})
 		}
 	}
@@ -441,7 +441,7 @@ func (w *memWS) Merge(ctx context.Context, m MergeSpec) (string, error) {
 		return "", errors.New("tree mismatch")
 	}
 	files := clone(w.commits[m.Commit].files)
-	files[".cuttle/requests/"+m.ID+".md"] = string(m.Record)
+	files[".reef/requests/"+m.ID+".md"] = string(m.Record)
 	w.main = w.put(m.Onto, files, m.Message, m.Trailers)
 	w.merges++
 	return w.main, nil
@@ -458,7 +458,7 @@ func (w *memWS) Stage(ctx context.Context, m MergeSpec) (string, error) {
 		return "", errors.New("tree mismatch")
 	}
 	files := clone(w.commits[m.Commit].files)
-	files[".cuttle/requests/"+m.ID+".md"] = string(m.Record)
+	files[".reef/requests/"+m.ID+".md"] = string(m.Record)
 	w.stages++
 	return w.put(m.Onto, files, m.Message, m.Trailers), nil
 }
@@ -498,7 +498,7 @@ func (w *memWS) Record(ctx context.Context, m MergeSpec) (string, error) {
 		return "", errors.New("main moved")
 	}
 	files := clone(w.commits[w.main].files)
-	files[".cuttle/requests/"+m.ID+".md"] = string(m.Record)
+	files[".reef/requests/"+m.ID+".md"] = string(m.Record)
 	w.main = w.put(m.Onto, files, m.Message, m.Trailers)
 	return w.main, nil
 }

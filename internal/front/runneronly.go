@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/report"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/report"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // RunnerOnly is the handler of the runners' own loopback listener: the runner API routes,
@@ -29,7 +29,7 @@ func RunnerOnly(runner, instances http.Handler, hostport, origin string) http.Ha
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != hostport && !strings.EqualFold(r.Host, local) && (outside == "" || httpsHost(r.Host) != outside) {
-			wrongPlace(w, http.StatusMisdirectedRequest, "the runners' address doesn't go by this name: cuttle serve's --runner-origin gives the one other machines use")
+			wrongPlace(w, http.StatusMisdirectedRequest, "the runners' address doesn't go by this name: reef serve's --runner-origin gives the one other machines use")
 			return
 		}
 		if r.Header.Get("Origin") != "" {
@@ -72,7 +72,7 @@ func httpsHost(h string) string {
 func RunnerLocal(runner http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !loopbackHost(r.Host) || forwarded(r) {
-			wrongPlace(w, http.StatusMisdirectedRequest, "the runner API is only for this machine here: for other machines start cuttle serve with --runner-addr and --runner-origin")
+			wrongPlace(w, http.StatusMisdirectedRequest, "the runner API is only for this machine here: for other machines start reef serve with --runner-addr and --runner-origin")
 			return
 		}
 		runner.ServeHTTP(w, r)
@@ -107,7 +107,7 @@ func loopbackHost(h string) bool {
 // it: 404, and where it is.
 func RunnerElsewhere() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		wrongPlace(w, http.StatusNotFound, "the runner API isn't on this address: runners use cuttle serve's --runner-addr, or --runner-origin from other machines")
+		wrongPlace(w, http.StatusNotFound, "the runner API isn't on this address: runners use reef serve's --runner-addr, or --runner-origin from other machines")
 	})
 }
 

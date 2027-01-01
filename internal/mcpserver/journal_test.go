@@ -8,7 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 // journalOf puts n events at each of the given milliseconds after start, each

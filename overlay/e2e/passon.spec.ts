@@ -14,10 +14,10 @@ const state: { list: object | No; create: object | No; lists: number; bodies: st
 
 async function open(page: Page, url: string) {
 	Object.assign(state, { list, create: { id: 'r-20261231-0009' }, lists: 0, bodies: [] });
-	const cors = { 'access-control-allow-origin': fake.unit, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'X-Cuttle-Req, Content-Type' };
+	const cors = { 'access-control-allow-origin': fake.unit, 'access-control-allow-credentials': 'true', 'access-control-allow-headers': 'X-Reef-Req, Content-Type' };
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.route('**/_cuttle/api/instance', (r) => r.fulfill({ json: { instance: 'plc-2', runners: [], units: [], follows: { builder: 'plc-1', number: 42, made: '2026-12-09T18:10:00Z', commit: '5d0f3c2a9e1b7c4d', requests: true } } }));
-	await page.route('**/_cuttle/api/requests*', (r) => {
+	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-2', runners: [], units: [], follows: { builder: 'plc-1', number: 42, made: '2026-12-09T18:10:00Z', commit: '5d0f3c2a9e1b7c4d', requests: true } } }));
+	await page.route('**/_reef/api/requests*', (r) => {
 		if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
 		const post = r.request().method() === 'POST', a = (post ? state.create : state.list) as No;
 		if (post) state.bodies.push(r.request().postDataBuffer()!.toString()); else state.lists++;
@@ -28,17 +28,17 @@ async function open(page: Page, url: string) {
 const narrow = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
 test('the front lists what was filed here, and links to the builder by its host', async ({ page }) => {
-	await open(page, fake.front + '/_cuttle/');
-	await expect(page.getByText('on the builder, cuttle.example. These were filed here:')).toBeVisible();
+	await open(page, fake.front + '/_reef/');
+	await expect(page.getByText('on the builder, reef.example. These were filed here:')).toBeVisible();
 	const row = page.getByRole('link', { name: /Show the run hours/ });
-	await expect(row).toHaveAttribute('href', 'https://cuttle.example/_cuttle/#/requests/r-20261231-0004');
+	await expect(row).toHaveAttribute('href', 'https://reef.example/_reef/#/requests/r-20261231-0004');
 	await expect(row).toContainText('waits for a pool runner, or for a person on the builder');
 	await expect(row).not.toContainText('round');
 	await narrow(page);
 });
 
 test('without an address that other machines can open there is no link', async ({ page }) => {
-	await open(page, fake.front + '/_cuttle/');
+	await open(page, fake.front + '/_reef/');
 	for (const front of [undefined, 'javascript:alert(1)']) {
 		state.list = { ...list, builder: { front } };
 		await page.reload();
@@ -49,7 +49,7 @@ test('without an address that other machines can open there is no link', async (
 });
 
 test('a request is sent from the front, and the list is shown', async ({ page }) => {
-	await open(page, fake.front + '/_cuttle/');
+	await open(page, fake.front + '/_reef/');
 	await page.getByRole('link', { name: 'Request', exact: true }).click();
 	await page.getByLabel('Request text').fill('Show the hours');
 	state.create = { id: 'r-20261231-0009', before: true };
@@ -61,7 +61,7 @@ test('a request is sent from the front, and the list is shown', async ({ page })
 });
 
 test('the builder is gone: the text and the files stay, and go out when it is back', async ({ page }) => {
-	await open(page, fake.front + '/_cuttle/#/new');
+	await open(page, fake.front + '/_reef/#/new');
 	await page.getByLabel('Request text').fill('Show the hours');
 	await page.locator('input[type=file]').setInputFiles({ name: 'hours.csv', mimeType: 'text/csv', buffer: Buffer.from('1,2') });
 	state.create = gone; state.list = gone;
@@ -69,8 +69,8 @@ test('the builder is gone: the text and the files stay, and go out when it is ba
 	await expect(page.getByText(gone.message, { exact: true })).toBeVisible();
 	await expect(page.getByLabel('Request text')).toHaveValue('Show the hours');
 	await expect(page.getByText('hours.csv')).toBeVisible();
-	await page.goto(fake.front + '/_cuttle/#/');
-	await page.goto(fake.front + '/_cuttle/#/new'); // back and forth in the page
+	await page.goto(fake.front + '/_reef/#/');
+	await page.goto(fake.front + '/_reef/#/new'); // back and forth in the page
 	await expect(page.getByLabel('Request text')).toHaveValue('Show the hours');
 	await narrow(page);
 	state.create = { id: 'r-20261231-0009' }; state.list = list;
@@ -80,7 +80,7 @@ test('the builder is gone: the text and the files stay, and go out when it is ba
 });
 
 test('no answer: the newest are shown before it can be sent again', async ({ page }) => {
-	await open(page, fake.front + '/_cuttle/#/new');
+	await open(page, fake.front + '/_reef/#/new');
 	await page.getByLabel('Request text').fill('Show the hours');
 	state.create = { status: 504, code: 'no_answer', message: 'x' };
 	const why = "The builder can't be reached, so its answer to requests from here can't be shown";
@@ -115,8 +115,8 @@ test('a unit page sends and lists too', async ({ page }) => {
 	await expect(page.getByText('Request r-20261231-0009 sent')).toBeVisible();
 	await page.getByRole('button', { name: 'Requests', exact: true }).click();
 	const panel = page.getByLabel('Requests', { exact: true });
-	await expect(panel).toContainText('Filed on this instance. They are read and approved on the builder, cuttle.example');
-	await expect(panel.getByRole('link', { name: 'Show the run hours' })).toHaveAttribute('href', 'https://cuttle.example/_cuttle/#/requests/r-20261231-0004');
+	await expect(panel).toContainText('Filed on this instance. They are read and approved on the builder, reef.example');
+	await expect(panel.getByRole('link', { name: 'Show the run hours' })).toHaveAttribute('href', 'https://reef.example/_reef/#/requests/r-20261231-0004');
 	await expect(panel).not.toContainText('$');
 	await narrow(page);
 	state.list = { status: 409, code: 'not_taken', message: 'The builder takes no request from this instance: why' };
@@ -128,7 +128,7 @@ test('a unit page sends and lists too', async ({ page }) => {
 
 test('a token that is only for reports: the page is as it was before, and a form that is open stays', async ({ page }) => {
 	const no = { status: 409, code: 'no_right', message: "Requests are made and approved on the builder: this instance's token is only for reports" };
-	await open(page, fake.front + '/_cuttle/');
+	await open(page, fake.front + '/_reef/');
 	await page.getByRole('link', { name: 'Request', exact: true }).click();
 	const text = page.getByRole('textbox').first();
 	await text.fill('A longer run');
@@ -139,7 +139,7 @@ test('a token that is only for reports: the page is as it was before, and a form
 	await expect(page.getByText('token is only for reports')).toBeVisible();
 	await expect(text).toHaveValue('A longer run');
 	await page.reload();
-	await page.goto(fake.front + '/_cuttle/#/');
+	await page.goto(fake.front + '/_reef/#/');
 	await expect(page.getByText('Requests are made and approved on the builder.', { exact: true })).toBeVisible();
 	await expect(page.getByRole('link', { name: 'Request', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('link', { name: /Show the run hours/ })).toHaveCount(0);

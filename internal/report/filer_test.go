@@ -18,8 +18,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func filerTo(url string) *Filer {
@@ -48,7 +48,7 @@ func TestAFilersForm(t *testing.T) {
 	var length int64
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got, length = nil, r.ContentLength
-		if r.Method != "POST" || r.RequestURI != "/_cuttle/instance/v1/requests" || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("Origin") != "" {
+		if r.Method != "POST" || r.RequestURI != "/_reef/instance/v1/requests" || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("Origin") != "" {
 			t.Errorf("%s %s %v", r.Method, r.URL, r.Header)
 		}
 		mr, err := r.MultipartReader()
@@ -70,7 +70,7 @@ func TestAFilersForm(t *testing.T) {
 			got = append(got, part{p.FormName(), p.FileName(), ct, string(b)})
 		}
 		w.WriteHeader(201)
-		io.WriteString(w, `{"id":"r-20261231-0004","front":"https://cuttle.example"}`)
+		io.WriteString(w, `{"id":"r-20261231-0004","front":"https://reef.example"}`)
 	}))
 	defer s.Close()
 	in := func(second io.Reader) api.CreateInput {
@@ -85,7 +85,7 @@ func TestAFilersForm(t *testing.T) {
 		sized bool
 	}{"files": {strings.NewReader("\x89PNG"), true}, "no size": {io.MultiReader(strings.NewReader("\x89PNG")), false}} {
 		out, err := filerTo(s.URL).Create(t.Context(), "well", in(c.r))
-		if err != nil || out.ID != "r-20261231-0004" || out.Front != "https://cuttle.example" || out.Already {
+		if err != nil || out.ID != "r-20261231-0004" || out.Front != "https://reef.example" || out.Already {
 			t.Errorf("%s: %+v %v", name, out, err)
 		}
 		if fmt.Sprint(got) != fmt.Sprint(want) || (length > 0) != c.sized {
@@ -142,7 +142,7 @@ func TestAFilersAnswers(t *testing.T) {
 		{403, said(api.CodeForbidden), api.CodeNoRight, api.CodeNoRight, "made and approved on the builder"},
 		{409, said(api.CodeNoGoAhead), api.CodeNotTaken, api.CodeNotTaken, "no go-ahead"},
 		{403, said(api.CodeWrongInstance), api.CodeNotTaken, api.CodeNotTaken, "doesn't name it"},
-		{404, "SECRET", api.CodeNotTaken, api.CodeNotTaken, "older Cuttle"},
+		{404, "SECRET", api.CodeNotTaken, api.CodeNotTaken, "older Reef"},
 		{302, "SECRET", api.CodeNotTaken, api.CodeNotTaken, "not the builder"},
 	} {
 		mu.Lock()

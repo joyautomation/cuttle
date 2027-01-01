@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gatebrowser"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gatebrowser"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // The second pass over a change's units: their screens are opened in the browser.
@@ -36,7 +36,7 @@ type firstRun struct {
 const (
 	whyRevert = "this request takes a change out, and that isn't held up for them. The screens as they are without it were not opened either"
 	whyNone   = "the gate has no browser that can open them"
-	whyBroken = "the gate's browser can't be used. The log of cuttle serve says why"
+	whyBroken = "the gate's browser can't be used. The log of reef serve says why"
 )
 
 // openAll gives one step for each unit, in their order: the units that the change
@@ -127,7 +127,7 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 	case errors.As(err, &cantCopy{}):
 		return f.unopened("the gate can't copy the unit for its browser: " + cut(err.Error())), nil
 	case err != nil:
-		return f.unopened(g.whyNot(f.unit, "the gate couldn't copy the unit for its browser. The log of cuttle serve says why", err)), nil
+		return f.unopened(g.whyNot(f.unit, "the gate couldn't copy the unit for its browser. The log of reef serve says why", err)), nil
 	}
 	defer c.remove()
 	dir := c.dir
@@ -166,10 +166,10 @@ func (g *Gate) opened(ctx context.Context, f firstRun, changed []string, spent *
 			r.asked = true
 			r.own, err = g.ownWord(ctx)
 		default:
-			return fails("the gate has no verdict on the screens, which is a fault in Cuttle"), nil
+			return fails("the gate has no verdict on the screens, which is a fault in Reef"), nil
 		}
 	}
-	return fails("the gate came to no verdict on the screens, which is a fault in Cuttle"), nil
+	return fails("the gate came to no verdict on the screens, which is a fault in Reef"), nil
 }
 
 // changedPages are the pages in whose own folder the change touches a file.

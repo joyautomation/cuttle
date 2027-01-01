@@ -1,6 +1,6 @@
 # AGENTS.md (system root)
 
-This is a Cuttle system repo: units live under units/<name>/ and each is its own Nautilus project.
+This is a Reef system repo: units live under units/<name>/ and each is its own Nautilus project.
 It may have no unit yet: then the first request makes one.
 
 - When a decision is needed, write QUESTIONS.md at the root of the repo and stop.

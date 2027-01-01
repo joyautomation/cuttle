@@ -1,15 +1,15 @@
 #!/bin/bash
-# CI's job "ubuntu-limit": Cuttle on an Ubuntu 24.04 whose limit on user
+# CI's job "ubuntu-limit": Reef on an Ubuntu 24.04 whose limit on user
 # namespaces is on, before and after the setup. It uses sudo and changes the
 # machine's /opt and AppArmor profiles: for a throwaway CI machine only.
 set -euo pipefail
 [ "${CI:-}" = true ] || { echo "for CI only" >&2; exit 1; }
-cuttle=$1 naut=$2
+reef=$1 naut=$2
 limit=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-copy=/opt/cuttle/libexec/cuttle-bwrap
+copy=/opt/reef/libexec/reef-bwrap
 T=$(mktemp -d)
 group=$(id -gn)
-export CUTTLE_INSTANCE=ci CUTTLE_TOKEN=not-a-secret-only-for-ci
+export REEF_INSTANCE=ci REEF_TOKEN=not-a-secret-only-for-ci
 
 die() { echo "FAIL: $*" >&2; exit 1; }
 step() { echo; echo "== $*"; }
@@ -25,11 +25,11 @@ ends() {
   cut -c1-400 "$T/out"
 }
 # There is no repo: a serve whose sandbox works gets as far as saying so.
-serve() { ends 1 "$cuttle" serve --repo "$T/none.git" --state "$T/state" --naut "$naut"; }
+serve() { ends 1 "$reef" serve --repo "$T/none.git" --state "$T/state" --naut "$naut"; }
 # A runner whose sandbox works goes on to ask for rounds, until timeout stops it.
 runner() {
   local code=$1
-  ends "$code" timeout 8 "$cuttle" runner --server http://127.0.0.1:9 --token-file "$T/token" \
+  ends "$code" timeout 8 "$reef" runner --server http://127.0.0.1:9 --token-file "$T/token" \
     --state "$T/runner" --naut "$naut" --fake-agent "$T/agent"
 }
 refused() { # both refuse, with TEXT
@@ -43,63 +43,63 @@ works() { # both work; with TEXT both warn of it, else neither warns
 warns() { if [ $# = 0 ]; then hasnt "$T/out" "WARNING"; else has "$T/out" "WARNING"; has "$T/out" "$1"; has "$T/out" "$fix"; fi; }
 # As docs/Ubuntu-setup.md has it: the script goes into a file, and root runs that file.
 setup() {
-  sudo -u "$USER" "$cuttle" sandbox-setup | cat > ~/cuttle-sandbox-setup.sh
-  sudo sh ~/cuttle-sandbox-setup.sh "$@"
+  sudo -u "$USER" "$reef" sandbox-setup | cat > ~/reef-sandbox-setup.sh
+  sudo sh ~/reef-sandbox-setup.sh "$@"
 }
 setup_refuses() { # with TEXT, and leaves nothing
   ! setup "$group" >"$T/out" 2>&1 || die "the setup ran"
   has "$T/out" "$1"
-  [ ! -e $copy ] && [ ! -e /etc/apparmor.d/cuttle-bwrap ] || die "it left something"
+  [ ! -e $copy ] && [ ! -e /etc/apparmor.d/reef-bwrap ] || die "it left something"
 }
 
 mkdir -m 700 "$T/state"
-"$cuttle" runner-token add --state "$T/state" --name ci --out "$T/token"
+"$reef" runner-token add --state "$T/state" --name ci --out "$T/token"
 printf '#!/bin/sh\nexit 0\n' >"$T/agent"; chmod 755 "$T/agent"
 sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=1
 limit_on
 ubuntus=$(sha256sum /usr/bin/bwrap)
 
 step "stock: a plain message, and no sandbox"
-steps="sudo -u $USER $cuttle sandbox-setup | cat > ~/cuttle-sandbox-setup.sh"
+steps="sudo -u $USER $reef sandbox-setup | cat > ~/reef-sandbox-setup.sh"
 stock="Ubuntu's limit on user namespaces stops bubblewrap. A one-time setup fixes this"
 refused "$stock"
 has "$T/out" "$steps"
-has "$T/out" "sudo sh ~/cuttle-sandbox-setup.sh GROUP" # it can't know the group
-fix="sudo sh ~/cuttle-sandbox-setup.sh $group"         # from here on the copy names it
+has "$T/out" "sudo sh ~/reef-sandbox-setup.sh GROUP" # it can't know the group
+fix="sudo sh ~/reef-sandbox-setup.sh $group"         # from here on the copy names it
 
 step "the setup refuses directories and a bubblewrap that others could change"
 sudo chmod 0777 /opt # as GitHub's image has it; Ubuntu's own is 0755
 setup_refuses "/opt must be a directory that only root can write to"
 sudo chmod 0755 /opt
-sudo install -d -o "$USER" /opt/cuttle
-setup_refuses "/opt/cuttle must be a directory that only root can write to"
-sudo rmdir /opt/cuttle
+sudo install -d -o "$USER" /opt/reef
+setup_refuses "/opt/reef must be a directory that only root can write to"
+sudo rmdir /opt/reef
 sudo chmod 0757 /usr/bin/bwrap
 setup_refuses "/usr/bin/bwrap must be a file that only root can write to"
 sudo chmod 0755 /usr/bin/bwrap
-[ ! -e /opt/cuttle ] || die "it left /opt/cuttle"
-echo x | sudo tee /opt/cuttle >/dev/null
-setup_refuses "/opt/cuttle must be a directory that only root can write to"
+[ ! -e /opt/reef ] || die "it left /opt/reef"
+echo x | sudo tee /opt/reef >/dev/null
+setup_refuses "/opt/reef must be a directory that only root can write to"
 refused "one of them is a file"
-sudo rm /opt/cuttle
+sudo rm /opt/reef
 
 step "the setup, twice"
 setup "$group"
 setup "$group" | tee "$T/out"
 has "$T/out" "the group $group (gid $(id -g)) can now make user namespaces"
-grep -q '^cuttle-bwrap (unconfined)$' <(sudo cat /sys/kernel/security/apparmor/profiles) || die "the profile isn't loaded"
+grep -q '^reef-bwrap (unconfined)$' <(sudo cat /sys/kernel/security/apparmor/profiles) || die "the profile isn't loaded"
 [ "$(stat -c '%U %G %a' $copy)" = "root $group 750" ] || die "$(stat $copy)"
 works
 
 # A runner in a guest has to run so. The copy's exemption must survive it.
 step "with no_new_privs, as NoNewPrivileges=yes in a unit sets it"
-ends 124 timeout 8 setpriv --no-new-privs "$cuttle" runner --server http://127.0.0.1:9 --token-file "$T/token" \
+ends 124 timeout 8 setpriv --no-new-privs "$reef" runner --server http://127.0.0.1:9 --token-file "$T/token" \
   --state "$T/runner" --naut "$naut" --fake-agent "$T/agent"
 has "$T/out" "taking from"; hasnt "$T/out" "WARNING"; hasnt "$T/out" "unsandboxed"
 
 # A cloud machine is no guest that a runner has to declare, whatever it runs on.
 step "what this machine is: $(uname -r), $(systemd-detect-virt --vm || true), $(cat /sys/class/dmi/id/sys_vendor || true)"
-ends 5 "$cuttle" runner --server http://127.0.0.1:9 --token-file "$T/token" --state "$T/runner" --naut "$naut" --fake-agent "$T/agent" --guest=lima
+ends 5 "$reef" runner --server http://127.0.0.1:9 --token-file "$T/token" --state "$T/runner" --naut "$naut" --fake-agent "$T/agent" --guest=lima
 has "$T/out" "--guest=lima: "; hasnt "$T/out" "taking from"
 
 step "the limit still holds for everything else"
@@ -112,7 +112,7 @@ limit_on
 # With the browser: the page renders through the copy with Chrome's own sandbox
 # on, and every kind of its processes has its walls.
 step "the gate runs a unit, and the escape tests pass"
-CUTTLE_TEST_UBUNTU_LIMIT=1 go test -count=1 -v ./internal/ubuntutest | tee "$T/gate"
+REEF_TEST_UBUNTU_LIMIT=1 go test -count=1 -v ./internal/ubuntutest | tee "$T/gate"
 has "$T/gate" "--- PASS: TestGateRunsAUnitWithTheLimitOn"
 bash "$(dirname "$0")/test-skips.sh" "$T/gate"
 bash "$(dirname "$0")/escape-tests.sh" "$T/escape" go test -count=1 -race -v ./internal/sandbox
@@ -125,7 +125,7 @@ step "inside the copy's sandbox only --disable-userns stops user namespaces"
 ! unshare -Ur true || die "the limit doesn't stop this command outside"
 label=$($copy --unshare-user --ro-bind / / cat /proc/self/attr/current)
 echo "the label inside: $label"
-[ "$label" = "cuttle-bwrap (unconfined)" ] || die "that isn't the copy's"
+[ "$label" = "reef-bwrap (unconfined)" ] || die "that isn't the copy's"
 inside=(--unshare-user --unshare-pid --ro-bind / / --proc /proc unshare -Ur true)
 ends 0 $copy "${inside[@]}"
 ends 1 $copy --disable-userns "${inside[@]}"
@@ -150,23 +150,23 @@ sudo chown "$USER" $copy; refused "doesn't belong to root"
 setup "$group"
 sudo chmod 0777 $copy; refused "must be a file with the mode 0750"
 setup "$group"
-sudo chmod 0777 /opt/cuttle/libexec; refused "must be a directory that only root can write to"
-sudo chmod 0755 /opt/cuttle/libexec
+sudo chmod 0777 /opt/reef/libexec; refused "must be a directory that only root can write to"
+sudo chmod 0755 /opt/reef/libexec
 
 step "a copy that this user can't run"
 sudo chgrp root $copy; refused "this user can't run $copy: only the group root can"
 setup "$group"
 
 step "a copy whose profile isn't loaded"
-sudo apparmor_parser -R /etc/apparmor.d/cuttle-bwrap
+sudo apparmor_parser -R /etc/apparmor.d/reef-bwrap
 refused "its AppArmor profile isn't loaded"
 setup "$group"
 works
 
 step "undo"
 setup --undo
-! sudo grep '^cuttle-bwrap ' /sys/kernel/security/apparmor/profiles || die "the profile is still loaded"
-[ ! -e /opt/cuttle ] && [ ! -e /etc/apparmor.d/cuttle-bwrap ] || die "something is left"
+! sudo grep '^reef-bwrap ' /sys/kernel/security/apparmor/profiles || die "the profile is still loaded"
+[ ! -e /opt/reef ] && [ ! -e /etc/apparmor.d/reef-bwrap ] || die "something is left"
 refused "$stock"
 limit_on
 echo; echo "all passed"

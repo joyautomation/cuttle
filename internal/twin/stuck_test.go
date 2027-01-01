@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // stuckRunner's runs don't end before release is closed, whoever stops them.

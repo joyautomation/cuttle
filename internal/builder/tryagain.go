@@ -6,10 +6,10 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A merge that some unit didn't take can go onto the plant once more, at a person's word: one
@@ -126,7 +126,7 @@ func (b *Builder) mayTryAgain(ctx context.Context, r store.Request) (*api.AgainO
 		return nil, no("it isn't a change that some unit didn't take")
 	}
 	if b.Remote == nil && r.Ahead() {
-		return nil, no("Cuttle runs without a git server")
+		return nil, no("Reef runs without a git server")
 	}
 	why, err := b.overtaken(ctx, r)
 	if err != nil {

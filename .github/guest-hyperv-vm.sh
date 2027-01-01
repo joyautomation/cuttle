@@ -1,13 +1,13 @@
 #!/bin/bash
-# CI's workflow "guest": `cuttle guest-setup` for Hyper-V, in a virtual machine
-# that has the name of one there. guest-hyperv-vm.sh CUTTLE GUEST_TEST
+# CI's workflow "guest": `reef guest-setup` for Hyper-V, in a virtual machine
+# that has the name of one there. guest-hyperv-vm.sh REEF GUEST_TEST
 #
-# KVM is no Hyper-V: there is no VMBus and no UEFI, so `cuttle runner
+# KVM is no Hyper-V: there is no VMBus and no UEFI, so `reef runner
 # --guest=hyperv` refuses this machine. What this shows is the script, over
 # several restarts, and the guest's firewall by the runner's own look at it.
 set -euo pipefail
 [ "${CI:-}" = true ] || { echo "for CI only" >&2; exit 1; }
-cuttle=$1 guest_test=$2
+reef=$1 guest_test=$2
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/guest-vm-lib.sh"
 
@@ -83,7 +83,7 @@ answers() {
     *:version:*) want="its version" ;;
     *18082) want="from joe" ;;
     noinput:*1808[13]) want=nothing ;;
-    *) want="from cuttle" ;;
+    *) want="from reef" ;;
     esac
     [ "$got" = "$want" ] || bad+=" $p gave \"$got\", not \"$want\";"
   done
@@ -94,7 +94,7 @@ answers() {
 # signs_in: does ssh let the account in from here, which is the PC for the guest? It has no shell, so it asks for none and stays: 124 is the end of our time.
 signs_in() {
   local code=0
-  timeout 10 ssh "${opts[@]}" -o BatchMode=yes -N -p 2222 cuttle@127.0.0.1 || code=$?
+  timeout 10 ssh "${opts[@]}" -o BatchMode=yes -N -p 2222 reef@127.0.0.1 || code=$?
   case $code in 124) echo yes ;; 255) echo no ;; *) echo "exit code $code" ;; esac
 }
 
@@ -109,15 +109,15 @@ users:
     lock_passwd: true
     ssh_authorized_keys: ["$(cat key.pub)"]
 write_files:
-  - {path: /etc/cuttle-ci-vm, content: "a machine to throw away"}
+  - {path: /etc/reef-ci-vm, content: "a machine to throw away"}
 U
 cloud-localds seed.img user-data
-# What stands for Cuttle: only a connect is made to it.
+# What stands for Reef: only a connect is made to it.
 python3 -m http.server --bind 127.0.0.1 8443 >/dev/null 2>&1 &
 
 boot
-tar -C "$(dirname "$cuttle")" -cf - "$(basename "$cuttle")" | vm tar -xf -
-vm './cuttle guest-setup | cat > ~/guest-setup.sh'
+tar -C "$(dirname "$reef")" -cf - "$(basename "$reef")" | vm tar -xf -
+vm './reef guest-setup | cat > ~/guest-setup.sh'
 in_vm hv_refusals
 in_vm hv_purge
 in_vm hv_restart_first

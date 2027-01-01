@@ -4,16 +4,16 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // checkPersonal is a subscription runner's own check of a lease, before
 // any agent starts. It is a
 // consistency check, not an independent one: every field comes from
-// Cuttle, which refuses such a lease first.
+// Reef, which refuses such a lease first.
 //
 //   - The lease must be a personal runner's: a subscription is never a
-//     pool runner. An empty scope (a Cuttle that doesn't send it) is
+//     pool runner. An empty scope (a Reef that doesn't send it) is
 //     refused too.
 //   - The token must have an owner, and the request must be the owner's
 //     own, or one the owner picked up.

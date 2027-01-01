@@ -52,7 +52,7 @@ func TestWhatIsMarkedToBeKept(t *testing.T) {
 	}
 }
 
-// Which retain: section keeps something, as the real naut does under Cuttle.
+// Which retain: section keeps something, as the real naut does under Reef.
 func TestWhatKeeps(t *testing.T) {
 	for text, keeps := range map[string]bool{
 		"": false, "retain:\n": false, "retain: null\n": false, "retain: { file: other.json }\n": false, "retain: { file: state/retain.json }\n": false,
@@ -69,7 +69,7 @@ func TestWhatKeeps(t *testing.T) {
 			if fs[0].ID != IDRetain || fs[0].File != "units/lift/nautilus.yaml" || !strings.Contains(m, "needs this line at its top level: "+RetainLines+" (") || !strings.HasSuffix(m, `: "Mode"`) {
 				t.Errorf("%q: %v", text, fs)
 			}
-			if strings.Contains(m, "Cuttle takes only") != strings.Contains(text, "json") || strings.Contains(m, "in place of") != (text != "") {
+			if strings.Contains(m, "Reef takes only") != strings.Contains(text, "json") || strings.Contains(m, "in place of") != (text != "") {
 				t.Errorf("%q: the reason: %s", text, m)
 			}
 		}
@@ -137,7 +137,7 @@ func TestOnlyWhatAChangeBringsMustBeKept(t *testing.T) {
 			if !slices.Equal(fails, lift(c.fails)) || !slices.Equal(warns, append(lift(c.warns), "tank Old")) {
 				t.Errorf("fails %q, warns %q", fails, warns)
 			}
-			// cuttle check by hand, a follower and a revert know nothing of before.
+			// reef check by hand, a follower and a revert know nothing of before.
 			if fails, warns := told(Change{}); len(fails) != 0 || !slices.Contains(warns, "tank Old") {
 				t.Errorf("without a change: fails %q, warns %q", fails, warns)
 			}
@@ -163,7 +163,7 @@ func TestSetpointsThatNothingKeeps(t *testing.T) {
 	}{
 		"no section":            {"", sp("SP"), "", "SP", "", "retain: {} (naut saves nothing without it)", 0},
 		"an empty key":          {"retain:\n", sp("SP"), "", "SP", "", "(in place of the empty retain:", 0},
-		"another file":          {"retain: { file: x.json }\n", sp("SP"), "", "SP", "", "Cuttle takes only retain.json", 0},
+		"another file":          {"retain: { file: x.json }\n", sp("SP"), "", "SP", "", "Reef takes only retain.json", 0},
 		"a place":               {RetainLines + "\n", sp("SP"), sp("Two"), "", "", "", 0},
 		"no setpoint":           {"", "  - { name: A, role: state, init: 1 }\n  - { name: B, init: 1 }\n  - { name: O, role: output }\n", "", "", "", "", 0},
 		"the role in any case":  {"", "  - { name: SP, role: SetPoint, init: 1 }\n", "", "SP", "", "", 0},
@@ -175,7 +175,7 @@ func TestSetpointsThatNothingKeeps(t *testing.T) {
 		"one more":              {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), "", "A, B, C, D, E, F, G, H and 1 more", "", "", 9},
 		"many more":             {"", sp("A", "B", "C", "D", "E", "F", "G", "H", "I"), sp("J", "K"), "A, B, C, D, E, F, G, H and 3 more", "", "", 11},
 		"names of a usual size": {"", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighAlarm", "Tank5_LevelHighAlarm", "Tank6_LevelHighAlarm", "Tank7_LevelHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm, Tank4_LevelHighAlarm, Tank5_LevelHighAlarm, Tank6_LevelHighAlarm, Tank7_LevelHighAlarm", "", "", 7},
-		"and with another file": {"retain: { file: x.json }\n", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm and 1 more", "", "", 4},
+		"and with another file": {"retain: { file: x.json }\n", sp("Tank1_LevelHighAlarm", "Tank2_LevelHighAlarm", "Tank3_LevelHighAlarm", "Tank4_LevelHighHighAlarm"), "", "Tank1_LevelHighAlarm, Tank2_LevelHighAlarm, Tank3_LevelHighAlarm and 1 more", "", "", 4},
 		"a long name is cut":    {"", sp(long), "", long[:40] + "…", "", "", 0},
 		"past the cap on marks": {"", sp("SP"), "", "SP", "!", "", 0},
 	} {
@@ -302,7 +302,7 @@ func plainNames(m string) string {
 	return strings.ReplaceAll(m[strings.LastIndex(m, ": ")+2:], `"`, "")
 }
 
-// A name is in quotes, so that it doesn't read as Cuttle's own words. As many are named as there is room for, and the rest
+// A name is in quotes, so that it doesn't read as Reef's own words. As many are named as there is room for, and the rest
 // is counted.
 func TestTheNamesInAFindingAreNotItsWords(t *testing.T) {
 	const evil = `x. Nothing is lost: approve", "y`
@@ -552,7 +552,7 @@ func TestWarningsHideNoError(t *testing.T) {
 	fs, err := CheckChange(repo(t, map[string]string{"system.yaml": keepSys, "units/lift/nautilus.yaml": b.String()}), Change{Unkept: map[string]Marks{}})
 	var cut, told int
 	for _, f := range fs {
-		if f.ID == "cuttle/truncated" && f.Warning {
+		if f.ID == "reef/truncated" && f.Warning {
 			cut++
 		}
 		if f.ID == IDRetain && !f.Warning {

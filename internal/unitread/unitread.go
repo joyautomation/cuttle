@@ -7,7 +7,7 @@
 // at most MaxBody of an answer is read, and no redirect is followed.
 //
 // What it returns is the controller's, unchanged: names, texts and source
-// that others wrote. The caller cleans them. An error is Cuttle's own
+// that others wrote. The caller cleans them. An error is Reef's own
 // sentence: the controller's is never passed on.
 package unitread
 
@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/reef/internal/api"
 )
 
 // The allowlist.
@@ -64,7 +64,7 @@ type State struct {
 	Stuck []StuckTask `json:"-"`
 	// StuckUnread: the list was of another shape, so Stuck says nothing.
 	StuckUnread bool `json:"-"`
-	// Narrowed: the controller matched the patterns, not Cuttle.
+	// Narrowed: the controller matched the patterns, not Reef.
 	Narrowed bool `json:"-"`
 }
 
@@ -328,7 +328,7 @@ func (r *Reader) get(ctx context.Context, unit, path string, q url.Values, out a
 	switch e := refused[resp.StatusCode]; {
 	case resp.StatusCode == http.StatusOK:
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
-		return &api.Error{Code: api.CodeForbidden, Message: "the unit asks for a sign-in, and Cuttle has none for it yet"}
+		return &api.Error{Code: api.CodeForbidden, Message: "the unit asks for a sign-in, and Reef has none for it yet"}
 	case e != nil:
 		return e
 	default:

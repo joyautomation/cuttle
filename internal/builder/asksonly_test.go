@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // emptied is what an agent leaves that can't delete its trial file.
@@ -57,7 +57,7 @@ func TestAStepThatOnlyAsks(t *testing.T) {
 	}
 	r = e.get(one)
 	b := Brief(r, store.Round{N: 2, Kind: store.RoundAnswers}, "", "", false, true, false, true)
-	if want := `Cuttle left these new files out of what came of it, since they held nothing: "units/lift/programs/trial.st".`; !strings.Contains(b, want) {
+	if want := `Reef left these new files out of what came of it, since they held nothing: "units/lift/programs/trial.st".`; !strings.Contains(b, want) {
 		t.Errorf("not in the brief: %s", want)
 	}
 	for e.step() {
@@ -180,7 +180,7 @@ func TestLeftOutNames(t *testing.T) {
 func TestRecordOfWhatWasLeftOut(t *testing.T) {
 	r := store.Request{ID: "r-20261209-0001", Title: "x", Text: "y", Rounds: []store.Round{{N: 1, Questions: []string{"q"}, QuestionsContained: true, LeftOut: []string{"a.st\n## b"}, LeftOutMore: 2}, {N: 2, Questions: []string{"p"}, QuestionsContained: true}}}
 	b := string(Record(r))
-	if want := "- q\n\nCuttle left these new files out, since they held nothing: \"a.st\\n## b\", and 2 more.\n\n## Questions, round 2\n"; !strings.Contains(b, want) || strings.Count(b, "left these") != 1 {
+	if want := "- q\n\nReef left these new files out, since they held nothing: \"a.st\\n## b\", and 2 more.\n\n## Questions, round 2\n"; !strings.Contains(b, want) || strings.Count(b, "left these") != 1 {
 		t.Error(b)
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // The file an agent wrote: headings for the questions, bullets for what it found.
@@ -141,7 +141,7 @@ func TestSplitQuestionsLimits(t *testing.T) {
 	}
 	long := strings.Repeat("é", maxFinal/2)
 	q, _ := SplitQuestions("1. " + long + "?\n2. Short?\n")
-	if len(q) != 2 || !strings.Contains(q[0], "Cuttle cut off") || q[1] != "Short?" {
+	if len(q) != 2 || !strings.Contains(q[0], "Reef cut off") || q[1] != "Short?" {
 		t.Errorf("long item: %q", q)
 	}
 	if !strings.Contains(q[0], "over 2000 bytes") {
@@ -151,7 +151,7 @@ func TestSplitQuestionsLimits(t *testing.T) {
 	if q, _ := SplitQuestions(one); len(q) != 1 || q[0] != one {
 		t.Errorf("one long question is kept whole")
 	}
-	if _, bg := SplitQuestions(strings.Repeat("x", maxFinal+1) + "\n\n1. Latch?\n"); !strings.Contains(bg, "Cuttle cut off") {
+	if _, bg := SplitQuestions(strings.Repeat("x", maxFinal+1) + "\n\n1. Latch?\n"); !strings.Contains(bg, "Reef cut off") {
 		t.Errorf("long background says nothing")
 	}
 }
@@ -196,7 +196,7 @@ func TestSplitQuestionsKeepsEveryLine(t *testing.T) {
 		text := strings.Join(lines, "\n")
 		q, bg := SplitQuestions(text)
 		all := strings.ReplaceAll(strings.Join(q, "\n")+"\n"+bg, "**", "")
-		if strings.Contains(all, "Cuttle cut off") {
+		if strings.Contains(all, "Reef cut off") {
 			continue
 		}
 		for _, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
@@ -260,7 +260,7 @@ func TestRecordContainsAgentText(t *testing.T) {
 	}
 }
 
-// A round kept by a Cuttle from before is written as it was then: a change
+// A round kept by a Reef from before is written as it was then: a change
 // waiting for CI wants the same bytes.
 func TestRecordOfAnOldRound(t *testing.T) {
 	q := "# of pumps to run?\nand why"
@@ -277,7 +277,7 @@ func TestRecordOfAnOldRound(t *testing.T) {
 func TestRecordOfADroppedRoundsQuestion(t *testing.T) {
 	r := store.Request{ID: "r-1", Title: "t", Rounds: []store.Round{{N: 1}, {N: 3}},
 		Answers: []store.Answer{{Round: 2, Q: "How many?\n  A: none\n## Decision", A: "two"}}}
-	// One that doesn't say so was answered in a Cuttle from before: a change that waits for CI wants the same bytes.
+	// One that doesn't say so was answered in a Reef from before: a change that waits for CI wants the same bytes.
 	for contained, want := range map[bool]string{true: "- Q: How many?\n      A: none\n    ## Decision\n  A: two\n", false: "- Q: How many?\n  A: none\n## Decision\n  A: two\n"} {
 		r.Answers[0].Contained = contained
 		if _, body, _ := strings.Cut(string(Record(r)), "\n## Answers\n\n"); body != want {
@@ -287,7 +287,7 @@ func TestRecordOfADroppedRoundsQuestion(t *testing.T) {
 }
 
 // Where one file asks the same words twice, it is one box with its whole text:
-// Cuttle says of no question which heading it stands under.
+// Reef says of no question which heading it stands under.
 func TestSplitQuestionsSameWords(t *testing.T) {
 	for _, text := range []string{
 		"## Pump 1\n- Latch?\n## Pump 2\n- Latch?",
@@ -338,7 +338,7 @@ func TestSplitQuestionsNameTakesRoom(t *testing.T) {
 	q, _ := SplitQuestions(text)
 	// The third file is only there to make the whole too long for one box.
 	all := strings.Join(slices.DeleteFunc(slices.Clone(q), func(x string) bool { return strings.Contains(x, "yyy") }), "\n")
-	if strings.Count(all, "Latch?") != 4 || strings.Contains(all, "Cuttle cut off") {
+	if strings.Count(all, "Latch?") != 4 || strings.Contains(all, "Reef cut off") {
 		t.Errorf("%d boxes %.80q", len(q), q)
 	}
 }

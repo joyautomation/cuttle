@@ -24,7 +24,7 @@ import (
 
 // The forward helper runs inside every bwrap sandbox as the parent of the
 // sandboxed process. Any binary that imports this package can be it: the
-// Runner binds its own executable at /.cuttle/cuttle-sandbox-init and runs
+// Runner binds its own executable at /.reef/reef-sandbox-init and runs
 // it under that name, which init recognises. It
 //
 //   - makes itself non-dumpable, so the sandboxed process (same uid) can't
@@ -48,11 +48,11 @@ import (
 //     exits with the command's code (128+signal when it was killed, after
 //     a line on stderr saying whether the kernel dumped its core);
 //   - ends all that runs in the sandbox, at once, when the --ctl pipe closes.
-//     Only Cuttle holds the other end, so it closes when Cuttle dies, however
+//     Only Reef holds the other end, so it closes when Reef dies, however
 //     it dies. bubblewrap's --die-with-parent isn't enough: it is in force
 //     only some time after the start.
 //
-// Run as "cuttle-sandbox-init --crash-for-check", it is instead the dummy
+// Run as "reef-sandbox-init --crash-for-check", it is instead the dummy
 // that CoreCheck crashes: it stays dumpable and dies of SIGABRT. render_watch.go
 // has more such modes, for looking at a browser.
 func init() {
@@ -71,7 +71,7 @@ func parseLimit(v string) (uint64, error) {
 
 func helperMain(args []string) int {
 	fail := func(err error) int {
-		fmt.Fprintln(os.Stderr, "cuttle-sandbox-init:", err)
+		fmt.Fprintln(os.Stderr, "reef-sandbox-init:", err)
 		return 125
 	}
 	if len(args) == 1 && args[0] == crashArg {
@@ -163,7 +163,7 @@ func helperMain(args []string) int {
 	// Nothing but stdin, stdout and stderr reaches the command: every other
 	// fd is marked close-on-exec. That covers what the Runner passed (the
 	// seccomp program, the control pipe, the listeners, which are dup'd
-	// below) and any fd the cuttle process itself inherited without
+	// below) and any fd the reef process itself inherited without
 	// close-on-exec, which bwrap passes on.
 	closeOnExecFrom3()
 	if err := unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{Cur: coreSoft, Max: coreHard}); err != nil {
@@ -209,7 +209,7 @@ func helperMain(args []string) int {
 		cmd.ExtraFiles = []*os.File{nil, token}
 	}
 	if ctlFD >= 0 && hungUp(ctlFD) {
-		return fail(errors.New("Cuttle ended before the command started"))
+		return fail(errors.New("Reef ended before the command started"))
 	}
 	if err := cmd.Start(); err != nil {
 		return fail(err)
@@ -222,7 +222,7 @@ func helperMain(args []string) int {
 			err := precheck(token, pid)
 			token.Close()
 			if err != nil {
-				fmt.Fprintln(os.Stderr, "cuttle-sandbox-init: the token check failed, ending the run:", err)
+				fmt.Fprintln(os.Stderr, "reef-sandbox-init: the token check failed, ending the run:", err)
 				precheckFailed.Store(true)
 				syscall.Kill(-pid, syscall.SIGKILL)
 				return false
@@ -357,7 +357,7 @@ func closeOnExecFrom3() {
 
 // killedLine starts the helper's stderr line for a command killed by a
 // signal: "<killedLine> <signal>, core dumped: yes|no".
-const killedLine = "cuttle-sandbox-init: the command was killed by signal"
+const killedLine = "reef-sandbox-init: the command was killed by signal"
 
 func yesNo(b bool) string {
 	if b {
@@ -432,7 +432,7 @@ const crashArg = "--crash-for-check"
 // non-dumpable, which would make the check pass for the wrong reason.
 // dummyDumpableLine is how the core check's dummy reports its dumpable
 // flag, before it dies.
-const dummyDumpableLine = "cuttle-sandbox-init: the core check's dummy is dumpable:"
+const dummyDumpableLine = "reef-sandbox-init: the core check's dummy is dumpable:"
 
 func crashForCheck() int {
 	marker, _ := io.ReadAll(io.LimitReader(os.Stdin, 4096))

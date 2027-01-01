@@ -8,7 +8,7 @@ test.beforeEach(async () => { fake = await start(18093, 18113); });
 test.afterEach(() => fake.close());
 const open = async (page: import('@playwright/test').Page, id: string) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+	await page.goto(fake.front + '/_reef/#/requests/' + id);
 	return page.locator('article.card');
 };
 const fits = async (page: import('@playwright/test').Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -19,7 +19,7 @@ test('the second step warns, and only it sends what the card got', async ({ page
 	await first.click();
 	const warn = box.getByRole('alert');
 	await expect(warn).toContainText('Put this revert on the plant before the git server has it?');
-	await expect(warn).toContainText("Cuttle can't reach the git server. It keeps trying.");
+	await expect(warn).toContainText("Reef can't reach the git server. It keeps trying.");
 	await expect(warn).toContainText('r-20261212-0003 goes along.');
 	await expect(warn).toContainText("r-20261209-0007, which this undoes, doesn't run on every unit now. It doesn't come back.");
 	await fits(page);
@@ -40,7 +40,7 @@ test('the second step warns, and only it sends what the card got', async ({ page
 	await expect(box).toHaveCount(0);
 	fake.state.onPlant('r-now');
 	await expect(red).toContainText("The plant runs this revert, and the git server isn't known to have it.");
-	await expect(red).toContainText('If it is gone for good, start Cuttle with another one, or with none.');
+	await expect(red).toContainText('If it is gone for good, start Reef with another one, or with none.');
 	await fits(page);
 });
 
@@ -98,7 +98,7 @@ test('a main that was changed by hand comes with the commands that put it back',
 
 test('a unit that the start left on its older version is on the card before the push', async ({ page }) => {
 	const card = await open(page, 'r-ahead');
-	await expect(card.getByLabel('Result')).toContainText("overview runs 0c9e8d7f6a5b, as before, but isn't healthy, and still has the change r-20261209-0003, which was undone. It didn't take this change, and Cuttle didn't try it again at its start.");
+	await expect(card.getByLabel('Result')).toContainText("overview runs 0c9e8d7f6a5b, as before, but isn't healthy, and still has the change r-20261209-0003, which was undone. It didn't take this change, and Reef didn't try it again at its start.");
 	await expect(card.getByLabel('Result')).not.toContainText('A revert files a new request');
 	await expect(card.getByRole('button', { name: 'Stop the push' })).toHaveCount(0);
 });
@@ -157,30 +157,30 @@ test('a change that a unit did not take goes there once more, and the card says 
 
 test('the list says which units run an older version since the start', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/');
-	const line = page.getByLabel('Requests').getByLabel("Since Cuttle's start").filter({ hasText: 'r-ahead' });
-	await expect(line).toContainText("overview runs an older version, 0c9e8d7f6a5b, without the change r-ahead. It didn't take that change, and Cuttle didn't try it again at its start.");
+	await page.goto(fake.front + '/_reef/');
+	const line = page.getByLabel('Requests').getByLabel("Since Reef's start").filter({ hasText: 'r-ahead' });
+	await expect(line).toContainText("overview runs an older version, 0c9e8d7f6a5b, without the change r-ahead. It didn't take that change, and Reef didn't try it again at its start.");
 	await fits(page);
 	await line.getByRole('link', { name: 'r-ahead' }).click();
 	await expect(page).toHaveURL(/#\/requests\/r-ahead$/);
 });
 
 test('the list has no link when the commit of the start has no request', async ({ page }) => {
-	await page.route('**/_cuttle/api/instance', async (route) => {
+	await page.route('**/_reef/api/instance', async (route) => {
 		const res = await route.fetch(), i = await res.json();
 		await route.fulfill({ response: res, json: { ...i, start_failed: [{ unit: 'overview', commit: '', request: '' }] } });
 	});
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/');
-	const line = page.getByLabel('Requests').getByLabel("Since Cuttle's start");
-	await expect(line).toHaveText("overview is down. It couldn't run the commit that Cuttle started on.");
+	await page.goto(fake.front + '/_reef/');
+	const line = page.getByLabel('Requests').getByLabel("Since Reef's start");
+	await expect(line).toHaveText("overview is down. It couldn't run the commit that Reef started on.");
 	await expect(line.getByRole('link')).toHaveCount(0);
 	await fits(page);
 });
 
 test('the list says it to everybody, until the push', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/');
+	await page.goto(fake.front + '/_reef/');
 	const top = page.getByLabel('Requests').getByLabel('Ahead of the git server');
 	await expect(top).toHaveCount(0);
 	fake.state.ahead = [{ request: 'r-ahead', by: 'admin', at: '2026-12-15T16:10:00Z' }];

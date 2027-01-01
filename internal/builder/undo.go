@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // What a revert takes out, what stays, and whether it can be done at all, for the card of the
@@ -136,7 +136,7 @@ func (b *Builder) undo(ctx context.Context, targets []store.Request, by map[stri
 		for _, x := range targets { // what isn't theirs is between them
 			var ps []string
 			ps, unread = b.pathsBetween(half, x.Merge, to)
-			u.Mixed = u.Mixed || slices.ContainsFunc(ps, func(p string) bool { return !strings.HasPrefix(p, ".cuttle/") })
+			u.Mixed = u.Mixed || slices.ContainsFunc(ps, func(p string) bool { return !strings.HasPrefix(p, ".reef/") })
 			if to = x.Base; unread != nil || u.Mixed {
 				break
 			}

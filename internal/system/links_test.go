@@ -29,7 +29,7 @@ const (
 func linked(more map[string]string) map[string]string {
 	fs := map[string]string{
 		"system.yaml": linkSys, "units/well/nautilus.yaml": linkWell, "units/scada/nautilus.yaml": linkScada,
-		"units/scada/links.yaml": linkFile, "units/scada/main.st": linkProg, "units/scada/links_manifest.yaml": "group: cuttle\n",
+		"units/scada/links.yaml": linkFile, "units/scada/main.st": linkProg, "units/scada/links_manifest.yaml": "group: reef\n",
 		"units/scada/tags/links.yaml": "- { name: W_Level, role: input }\n- { name: W__Online, role: input }\n",
 	}
 	maps.Copy(fs, more)
@@ -52,14 +52,14 @@ func TestLinks(t *testing.T) {
 		"neither runs":       {map[string]string{"system.yaml": "version: 1\ninstances: [{ name: a }]\nassign: []\n"}, nil},
 		"a node of its own":  {map[string]string{"units/well/nautilus.yaml": linkWell + "sparkplug: { broker: \"tcp://127.0.0.1:1883\", group-id: g }\n"}, []string{IDLinks + ": it reads well, whose nautilus.yaml has a sparkplug: section"}},
 		"that of the field":  {map[string]string{"units/well/field.yaml": linkWell + "sparkplug: { broker: \"tcp://10.0.0.1:1883\", group-id: g }\n"}, nil},
-		"as another unit":    {map[string]string{"units/tank/nautilus.yaml": "name: tank\nsparkplug: { broker: \"tcp://127.0.0.1:9\", group_id: cuttle, edge-node: well }\n"}, []string{IDLinks + ": its sparkplug: section has the group-id cuttle"}},
-		"and in the field":   {map[string]string{"units/tank/nautilus.yaml": "name: tank\n", "units/tank/field.yaml": "name: tank\nsparkplug: { broker: \"tcp://10.0.0.1:1883\", group-id: cuttle }\n"}, []string{IDLinks + ": its sparkplug: section has the group-id cuttle"}},
-		"in another group":   {map[string]string{"units/tank/nautilus.yaml": "name: tank\nsparkplug: { broker: \"tcp://127.0.0.1:9\", group-id: Cuttle }\n"}, nil},
+		"as another unit":    {map[string]string{"units/tank/nautilus.yaml": "name: tank\nsparkplug: { broker: \"tcp://127.0.0.1:9\", group_id: reef, edge-node: well }\n"}, []string{IDLinks + ": its sparkplug: section has the group-id reef"}},
+		"and in the field":   {map[string]string{"units/tank/nautilus.yaml": "name: tank\n", "units/tank/field.yaml": "name: tank\nsparkplug: { broker: \"tcp://10.0.0.1:1883\", group-id: reef }\n"}, []string{IDLinks + ": its sparkplug: section has the group-id reef"}},
+		"in another group":   {map[string]string{"units/tank/nautilus.yaml": "name: tank\nsparkplug: { broker: \"tcp://127.0.0.1:9\", group-id: Reef }\n"}, nil},
 		"no such tag":        {map[string]string{"units/scada/links.yaml": strings.Replace(linkFile, "Level,", "level,", 1)}, []string{IDLinks + `: neither nautilus.yaml nor a tag file of well declares these tags: "level"`}},
 		"declared again":     {map[string]string{"units/scada/nautilus.yaml": strings.Replace(linkScada, "name: Shown", "name: w_level", 1)}, []string{IDLinks + `: these come over the link from well, so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: "W_Level"`}},
 		"kept":               {map[string]string{"units/scada/nautilus.yaml": linkScada + "retain: {}\n", "units/scada/tags/links.yaml": "- { name: W_Level, role: state, retain: true }\n- { name: W__Online, role: input }\n"}, []string{IDLinks + `: a value that comes over a link is never kept over a restart. Take the mark away from: "W_Level"`}},
 		"not listed":         {map[string]string{"units/scada/nautilus.yaml": strings.Replace(linkScada, "tag-files: [tags/links.yaml]\n", "", 1)}, []string{IDLinks + ": nautilus.yaml has to list tags/links.yaml"}},
-		"not made":           {map[string]string{"units/scada/links_manifest.yaml": ""}, []string{IDLinks + ": links_manifest.yaml isn't there: `cuttle links` makes it"}},
+		"not made":           {map[string]string{"units/scada/links_manifest.yaml": ""}, []string{IDLinks + ": links_manifest.yaml isn't there: `reef links` makes it"}},
 		"its types not made": {map[string]string{"units/scada/links.yaml": typed}, []string{IDLinks + ": links_types.st isn't there"}},
 		"with types":         {map[string]string{"units/scada/links.yaml": typed, "units/scada/links_types.st": "TYPE Pump : STRUCT Run : BOOL; END_STRUCT END_TYPE\n"}, nil},
 
@@ -181,7 +181,7 @@ func TestALinkedTagIsReadWhereItIs(t *testing.T) {
 		"system.yaml":               linkSys + "  - { unit: far, on: a }\n",
 		"units/far/nautilus.yaml":   "name: far\ntag-files: [tags/links.yaml]\n",
 		"units/far/links.yaml":      strings.NewReplacer("from: well", "from: scada", "prefix: W", "prefix: S", "Level,", "W_Level,").Replace(linkFile),
-		"units/far/tags/links.yaml": "[]\n", "units/far/links_manifest.yaml": "group: cuttle\n", "units/far/a.mimic.json": `{"canvas":{"width":160,"height":90},"tag":"S__Online"}`,
+		"units/far/tags/links.yaml": "[]\n", "units/far/links_manifest.yaml": "group: reef\n", "units/far/a.mimic.json": `{"canvas":{"width":160,"height":90},"tag":"S__Online"}`,
 	}))
 	fs, err := CheckChange(dir, Change{Unkept: map[string]Marks{}})
 	if err != nil {
@@ -243,7 +243,7 @@ func TestLinksOnTheCard(t *testing.T) {
 	}
 }
 
-// The agent's `cuttle check` goes by the same facts as the gate.
+// The agent's `reef check` goes by the same facts as the gate.
 func TestGivenHasTheLinks(t *testing.T) {
 	dir := repo(t, linked(nil))
 	g, err := GivenOf(dir, "v1")
@@ -320,7 +320,7 @@ func TestABrokenLinkHoldsUpNoRevert(t *testing.T) {
 	look(both, Change{Links: was, Revert: true}, old("Level"), cut("Pump1"))
 	moved := maps.Clone(two)
 	moved["units/well/nautilus.yaml"] = ""
-	look(repo(t, linked(moved)), Change{Links: was, Revert: true}, IDLinksCut+": units/scada: it reads well, and there is no such unit", "cuttle/unit-missing: ")
+	look(repo(t, linked(moved)), Change{Links: was, Revert: true}, IDLinksCut+": units/scada: it reads well, and there is no such unit", "reef/unit-missing: ")
 	look(repo(t, linked(two)), Change{Links: was}) // the well has it again: that mends it
 	look(repo(t, linked(without(two, "Level", "Pump1"))), Change{Links: was}, old("Level"), IDLinksLater+": the unit scada reads tags of well that this change takes away")
 	if was, err = LinksOf(repo(t, linked(without(two, "Level", "Pump1")))); err != nil {
@@ -361,7 +361,7 @@ func TestAnUnreadableLinksFileIsTheOldFaultOnlyUntouched(t *testing.T) {
 		"nothing":       {"units/scada/links.yaml", bad, true},
 		"another unit":  {"units/well/nautilus.yaml", linkWell + "  - { name: More, role: state }\n", true},
 		"the links":     {"units/scada/links.yaml", strings.Replace(bad, "prefix: W", "prefix: V", 1), false},
-		"the manifest":  {"units/scada/links_manifest.yaml", "group: cuttle\nnodes: []\n", false},
+		"the manifest":  {"units/scada/links_manifest.yaml", "group: reef\nnodes: []\n", false},
 		"none any more": {"units/scada/links_manifest.yaml", "", false},
 		"the tags":      {"units/scada/tags/links.yaml", "- { name: W_Level, role: input }\n", false},
 		"new types":     {"units/scada/links_types.st", "TYPE\nEND_TYPE\n", false},

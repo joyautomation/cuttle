@@ -7,10 +7,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // What a person's own agent files, answers and comments on. It acts as its person: By is theirs, and every rule that compares
@@ -124,7 +124,7 @@ func byVia(by, via string) string {
 	return fmt.Sprintf("%s, via agent (%s)", by, via)
 }
 
-// withVia adds a Cuttle-Via-Agent trailer for each kind of act and token:
+// withVia adds a Reef-Via-Agent trailer for each kind of act and token:
 // "filed laptop", "answered laptop". The order is the request's own, since
 // Land builds the message again and wants the same one. A token's name is
 // checked where it was made, and again here, where it becomes commit text.
@@ -154,7 +154,7 @@ func withVia(t [][2]string, r store.Request) ([][2]string, error) {
 		}
 	}
 	for _, a := range acts {
-		t = append(t, [2]string{"Cuttle-Via-Agent", a})
+		t = append(t, [2]string{"Reef-Via-Agent", a})
 	}
 	return t, nil
 }

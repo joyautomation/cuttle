@@ -4,17 +4,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // The IDs of what the gate says of a unit's screens, which the person who approves
 // must know. The gate gives them; approved compares them.
 const (
-	ScreensNotChecked = "cuttle/screens-not-checked"
-	ScreensOpened     = "cuttle/screens-opened"
-	RuleOff           = "cuttle/rule-off"
-	ProjectNotChecked = "cuttle/project-not-checked" // a project in a folder of the unit, which naut left out
-	ScreenLostTag     = "cuttle/screen-lost-tag"     // on a revert: a screen uses a tag that the unit doesn't have with it
+	ScreensNotChecked = "reef/screens-not-checked"
+	ScreensOpened     = "reef/screens-opened"
+	RuleOff           = "reef/rule-off"
+	ProjectNotChecked = "reef/project-not-checked" // a project in a folder of the unit, which naut left out
+	ScreenLostTag     = "reef/screen-lost-tag"     // on a revert: a screen uses a tag that the unit doesn't have with it
 )
 
 // unseenNotices are the units of which now, the gate of a rebased round, has a

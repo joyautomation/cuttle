@@ -19,9 +19,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // entry is one blob in a tree.
@@ -31,10 +31,10 @@ type entry struct {
 }
 
 // exported reports whether Export writes this entry: a regular file with
-// a name Cuttle accepts, outside .cuttle/. Ingest leaves every entry that
+// a name Reef accepts, outside .reef/. Ingest leaves every entry that
 // isn't exported as it is, since the agent never saw it.
 func exported(p string, e entry) bool {
-	return (e.mode == modeFile || e.mode == modeExec) && !inCuttle(p) && badPath(p) == ""
+	return (e.mode == modeFile || e.mode == modeExec) && !inReef(p) && badPath(p) == ""
 }
 
 // lsTree lists every blob in commit's tree, recursively.
@@ -149,7 +149,7 @@ func (r *Repo) writeTree(ctx context.Context, base string, changes map[string]en
 }
 
 // commitTree makes a commit of tree with one parent (or none) and
-// Cuttle's own message.
+// Reef's own message.
 func (r *Repo) commitTree(ctx context.Context, tree, parent, msg string) (string, error) {
 	args := []string{"commit-tree", tree}
 	if parent != "" {
@@ -581,7 +581,7 @@ func whyUnitYAML(err error, k keys) string {
 //     or .gitmodules component, bad names and files over the size limit are
 //     refused;
 //   - a change to a protected path (builder.Protected) or anything under
-//     .cuttle/ is refused;
+//     .reef/ is refused;
 //   - whatever is refused keeps the parent's version, so a refusal never
 //     reads as a deletion; neither does anything Export never wrote;
 //   - a QUESTIONS.md at any depth is read out, never committed, and so is a
@@ -659,7 +659,7 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 			refused = append(refused, builder.Refusal{Path: p, Why: "a name that a Mac or Windows disk takes for retain.json, a unit's saved values"})
 			continue
 		}
-		if builder.Protected(p) || inCuttle(p) {
+		if builder.Protected(p) || inReef(p) {
 			refused = append(refused, builder.Refusal{Path: p, Why: "a protected path"})
 			continue
 		}
@@ -813,9 +813,9 @@ func (r *Repo) Stays(ctx context.Context, commit string) ([]string, error) {
 
 // Export implements builder.Workspace. It writes commit's regular files
 // to dst, which must be missing or empty, as plain files (0644 or 0755)
-// with no .git. Symlinks, submodules, names Cuttle refuses and .cuttle/
+// with no .git. Symlinks, submodules, names Reef refuses and .reef/
 // are left out: the agent, the gate, the twin and the units never see
-// Cuttle's records.
+// Reef's records.
 func (r *Repo) Export(ctx context.Context, commit, dst string) error {
 	if err := checkOID("commit", commit); err != nil {
 		return err

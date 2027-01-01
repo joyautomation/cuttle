@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/links"
+	"github.com/joyautomation/reef/internal/links"
 )
 
 // The rules for tag links (internal/links). They go by names; that a tag has the type that its
@@ -20,22 +20,22 @@ import (
 
 const (
 	// IDLinks is a links.yaml that can't work: it doesn't parse, or reads what isn't there.
-	IDLinks = "cuttle/links"
+	IDLinks = "reef/links"
 	// IDLinksLater is a change to both ends of a link at once. The units of a request restart one
 	// after another, and one of them can be rolled back, so each end has to fit the other as it
 	// was before the request too.
-	IDLinksLater = "cuttle/links-later"
+	IDLinksLater = "reef/links-later"
 	// IDLinksOnline is a warning: nothing in the reader looks whether the owner answers.
-	IDLinksOnline = "cuttle/links-online"
+	IDLinksOnline = "reef/links-online"
 	// IDLinksRead is a note for the person who approves: what the change makes a unit read.
-	IDLinksRead = "cuttle/links-read"
+	IDLinksRead = "reef/links-read"
 	// IDLinksCut is a warning in place of IDLinks and IDLinksLater: a revert breaks a
 	// link, which must not hold it up, and which the person who approves it accepts
 	// (store.Request.CutLinks).
-	IDLinksCut = "cuttle/links-cut"
+	IDLinksCut = "reef/links-cut"
 	// IDLinksBroken is a warning in place of all of these: the link was broken in the same way
 	// before the change, which doesn't have to mend it.
-	IDLinksBroken = "cuttle/links-broken"
+	IDLinksBroken = "reef/links-broken"
 )
 
 // LinksBefore is what the units of a repo read of each other, and the tags that they have.
@@ -209,7 +209,7 @@ func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, 
 	file := dir + "/" + links.Name
 	for _, m := range links.Made {
 		if _, err := c.root.Lstat(dir + "/" + m); errors.Is(err, fs.ErrNotExist) && (m != links.TypesFile || len(info.links.Types) > 0) {
-			c.addLink(u, dir+"/"+m, IDLinks, "%s isn't there: `cuttle links` makes it from %s", m, links.Name)
+			c.addLink(u, dir+"/"+m, IDLinks, "%s isn't there: `reef links` makes it from %s", m, links.Name)
 		}
 	}
 	if !info.listsLinks {
@@ -278,7 +278,7 @@ func (c *checker) linkedUnit(u, file string, r links.Read, units map[string]*uni
 	case on[u] != "" && on[u] != on[r.From]:
 		c.addLink(u, file, IDLinks, "it reads %s, which runs on the instance %s, and %s runs on %s: a link goes only between units of one instance", r.From, on[r.From], u, on[u])
 	case o.publishes && path.Base(o.pubFile) == "nautilus.yaml":
-		c.addLink(u, file, IDLinks, "it reads %s, whose nautilus.yaml has a sparkplug: section of its own. Cuttle keeps that one, so %s doesn't publish where links are read. Take the section out", r.From, r.From)
+		c.addLink(u, file, IDLinks, "it reads %s, whose nautilus.yaml has a sparkplug: section of its own. Reef keeps that one, so %s doesn't publish where links are read. Take the section out", r.From, r.From)
 	}
 }
 

@@ -1,0 +1,61 @@
+package remote
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/olddata"
+)
+
+// A server with a go-ahead of the old name is refused by everyone who looks, and nothing is pushed to it: read by the
+// new name alone it looks like one that never had any.
+func TestServerWithOldGoAhead(t *testing.T) {
+	refused := func(what string, err error) {
+		t.Helper()
+		var ref *builder.RefusedError
+		if !errors.As(err, &ref) || ref.Diverged || !strings.Contains(err.Error(), olddata.Server()) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+
+	g := newGoFixture(t, twoInstances)
+	g.main = git(t, g.sys, "rev-parse", "main")
+	g.server("fetch", "-q", g.sys, g.main+":refs/heads/main")
+	g.server("update-ref", olddata.Refs+"go", g.main)
+	before := g.server("for-each-ref")
+	_, err := g.r.HeldHead(ctx, g.main)
+	refused("the builder's look at the start", err)
+	refused("the builder's check", g.r.CheckMain(ctx, g.main))
+	refused("the builder's push", g.r.PushMain(ctx, g.main))
+
+	dir := filepath.Join(t.TempDir(), "follow.git")
+	if err := gitws.Init(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewReader(g.r.cfg.URL, g.r.cfg.TokenFile, dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip, err := d.Tip(ctx)
+	refused("an instance that follows", err)
+	if now := g.server("for-each-ref"); now != before || tip != "" {
+		t.Errorf("tip %q, the server has %s, it had %s", tip, now, before)
+	}
+
+	// A builder without a key, whose look at the start may have failed.
+	f := newFixture(t, nil)
+	c := f.commit(t, "", "a", "a")
+	git(t, f.remote, "fetch", "-q", f.sys, c+":"+olddata.Refs+"go")
+	before = git(t, f.remote, "for-each-ref")
+	refused("a request's branch", f.r.PushBranch(ctx, id1, c))
+	refused("main", f.r.PushMain(ctx, c))
+	_, err = f.r.MainHolds(ctx, c)
+	refused("whether main holds it", err)
+	if now := git(t, f.remote, "for-each-ref"); now != before {
+		t.Errorf("the server has %s, it had %s", now, before)
+	}
+}

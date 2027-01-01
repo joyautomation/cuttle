@@ -148,7 +148,7 @@ func (s *Supervisor) Start(parent context.Context, spec Spec) error {
 			if time.Since(started) >= spec.StableAfter {
 				backoff = spec.MinBackoff
 			}
-			log.Printf("cuttle: %s: %s; restarting in %s", spec.Name, exit, backoff)
+			log.Printf("reef: %s: %s; restarting in %s", spec.Name, exit, backoff)
 			t := time.NewTimer(backoff)
 			select {
 			case <-ctx.Done():

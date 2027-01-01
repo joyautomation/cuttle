@@ -3,7 +3,7 @@ package gitws
 import (
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/testns"
+	"github.com/joyautomation/reef/internal/testns"
 )
 
 // Some tests here start a git whose child stays, and kill it by its number: they run in a

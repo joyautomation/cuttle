@@ -179,7 +179,7 @@ func (h *Host) running(names []string) (string, error) {
 // checkVsock: sockets to services on the Windows host. That one call fails
 // proves little, so the module must be absent too, and not a part of the kernel.
 func (h *Host) checkVsock() error {
-	const block = "the setup of this guest blocks them: run `cuttle guest-setup`'s script again and restart the guest"
+	const block = "the setup of this guest blocks them: run `reef guest-setup`'s script again and restart the guest"
 	switch err := h.Socket(unix.AF_VSOCK, unix.SOCK_STREAM, 0); {
 	case err == nil:
 		return errors.New("a program here can open sockets to the Windows host (AF_VSOCK): " + block)
@@ -226,7 +226,7 @@ func (h *Host) checkVsock() error {
 // that the firewall refuses a connect says nothing about the block. A family that
 // is built in gives a socket too, so the try is enough.
 func (h *Host) checkFamilies() error {
-	const fix = "run `cuttle guest-setup`'s script again, then restart the guest"
+	const fix = "run `reef guest-setup`'s script again, then restart the guest"
 	for _, f := range []struct {
 		name                string
 		family, kind, proto int

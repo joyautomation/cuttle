@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 const mb = 1 << 20

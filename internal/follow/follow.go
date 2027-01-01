@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/gitws"
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 const (
@@ -132,10 +132,10 @@ func (f *Follower) Name() string { return f.id.instance }
 func (f *Follower) Open() error {
 	id, err := f.Dir.identity()
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("this instance hasn't joined yet: make a file on the builder with cuttle instance add, carry it here, and run cuttle instance join")
+		return errors.New("this instance hasn't joined yet: make a file on the builder with reef instance add, carry it here, and run reef instance join")
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w. Run cuttle instance join again", f.Dir.file(identityFile), err)
+		return fmt.Errorf("%s: %w. Run reef instance join again", f.Dir.file(identityFile), err)
 	}
 	f.id, f.clicks = id, make(chan click)
 	return nil
@@ -183,7 +183,7 @@ func (f *Follower) tell(change func(n *api.Follows)) {
 func (f *Follower) Start(ctx context.Context) {
 	f.Dir.each(trialPrefix, func(name string) { os.RemoveAll(f.Dir.file(name)) })
 	if err := f.Repo.SweepFetch(ctx); err != nil {
-		f.Logf("cuttle serve: what an earlier fetch left can't all be removed: %v", err)
+		f.Logf("reef serve: what an earlier fetch left can't all be removed: %v", err)
 	}
 	st, err := f.Dir.load(f.id)
 	if err != nil {
@@ -191,19 +191,19 @@ func (f *Follower) Start(ctx context.Context) {
 		if errors.Is(err, os.ErrNotExist) {
 			why = "it is gone"
 		}
-		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop cuttle serve, make a new file on the builder with cuttle instance add, run cuttle instance join here, and start it again.")
+		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop reef serve, make a new file on the builder with reef instance add, run reef instance join here, and start it again.")
 		return
 	}
 	f.setState(st)
 	f.openWay()
 	f.showWay(ctx)
 	if st.Marker.blind() || f.Dir.look(f.Dir.file(st.Marker.Name)).blind() {
-		f.Logf("cuttle serve: WARNING: this file system doesn't show whether the state folder was put back from a copy. Before you put one back, read \"Put an instance back from a copy\" in docs/Git-server.md")
+		f.Logf("reef serve: WARNING: this file system doesn't show whether the state folder was put back from a copy. Before you put one back, read \"Put an instance back from a copy\" in docs/Git-server.md")
 	}
 	word := f.Dir.isConfirmed(st)
 	why := f.Dir.restored(st)
 	if why != "" && !word {
-		f.holds(copyHold, "The state folder is from a copy: "+why+". If no other copy of "+f.id.instance+" runs, confirm it on this machine: cuttle instance confirm --state "+quote(f.Dir))
+		f.holds(copyHold, "The state folder is from a copy: "+why+". If no other copy of "+f.id.instance+" runs, confirm it on this machine: reef instance confirm --state "+quote(f.Dir))
 		return
 	}
 	if word && !f.confirmed() {
@@ -219,7 +219,7 @@ func quote(d *Dir) string { return strings.TrimSuffix(d.path, "/follow") }
 
 func (f *Follower) holds(h hold, text string) {
 	if f.hold != h {
-		f.Logf("cuttle serve: NO UNIT IS STARTED. %s", text)
+		f.Logf("reef serve: NO UNIT IS STARTED. %s", text)
 	}
 	f.hold = h
 	f.tell(func(n *api.Follows) { n.Waiting = text })
@@ -234,7 +234,7 @@ func (f *Follower) confirmed() bool {
 	}
 	f.setState(s)
 	f.Dir.dropConfirm()
-	f.Logf("cuttle serve: confirmed by a person: no other copy of %s runs", f.id.instance)
+	f.Logf("reef serve: confirmed by a person: no other copy of %s runs", f.id.instance)
 	return true
 }
 
@@ -252,11 +252,11 @@ func (f *Follower) begin(ctx context.Context, word bool) {
 		f.due = time.Time{}
 		f.tell(func(n *api.Follows) { n.NextTry = nil })
 		if !word && !startsWithoutServer() {
-			f.holds(hearHold, "The git server doesn't answer, and this instance waits for it. To start the units on the saved version without it: cuttle instance confirm --state "+quote(f.Dir))
+			f.holds(hearHold, "The git server doesn't answer, and this instance waits for it. To start the units on the saved version without it: reef instance confirm --state "+quote(f.Dir))
 			return
 		}
 		if f.st.obeys() {
-			f.Logf("cuttle serve: starting on the saved go-ahead number %d of %s: the git server has given nothing newer", f.st.rec.Number, f.st.rec.At)
+			f.Logf("reef serve: starting on the saved go-ahead number %d of %s: the git server has given nothing newer", f.st.rec.Number, f.st.rec.At)
 			f.tell(func(n *api.Follows) { n.WithoutServer = true })
 		}
 	}
@@ -308,7 +308,7 @@ func (f *Follower) trouble(err error) {
 	f.tell(func(n *api.Follows) { n.Trouble = err.Error() })
 	if f.said != err.Error() {
 		f.said = err.Error()
-		f.Logf("cuttle serve: following: %v", err)
+		f.Logf("reef serve: following: %v", err)
 	}
 }
 
@@ -353,7 +353,7 @@ func (f *Follower) ask(ctx context.Context) (heard bool) {
 		f.wary = true
 		f.again(tip)
 		if f.News().Refused != err.Error() {
-			f.Logf("cuttle serve: WARNING: the git server's go-ahead is not obeyed, and the units run on: %v", err)
+			f.Logf("reef serve: WARNING: the git server's go-ahead is not obeyed, and the units run on: %v", err)
 		}
 		f.heard(err.Error())
 		return true
@@ -427,7 +427,7 @@ func (f *Follower) take(ctx context.Context, tip string) (err error) {
 		// At once, and also when ctx has ended: until the next try it would lie there. The version that is obeyed
 		// has its place by now.
 		if err := f.Repo.SweepFetch(context.WithoutCancel(ctx)); err != nil {
-			f.Logf("cuttle serve: what was fetched and isn't needed can't all be removed: %v", err)
+			f.Logf("reef serve: what was fetched and isn't needed can't all be removed: %v", err)
 		}
 	}()
 	if err := f.Server.Fetch(ctx); err != nil {
@@ -559,7 +559,7 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 			// A fault in a drawing keeps no unit off anything, so it stops no version here.
 			for _, x := range found {
 				if !x.Warning && x.ID != system.IDScreenCanvas && x.ID != system.IDScreenPort {
-					return refuse("cuttle check refuses the version %s: %s", c, x)
+					return refuse("reef check refuses the version %s: %s", c, x)
 				}
 			}
 			return f.moves(ctx, c, sys)
@@ -625,7 +625,7 @@ func (f *Follower) moves(ctx context.Context, c string, sys *system.System) erro
 	}
 	for _, m := range system.Moves(nil, sys, homes) {
 		if m.To == me {
-			return refuse("it moves the unit %s here, which was on %s: that one may run it still, so Cuttle can't move a unit yet. Give the unit another name on %s", m.Unit, strings.Join(m.From, " and "), me)
+			return refuse("it moves the unit %s here, which was on %s: that one may run it still, so Reef can't move a unit yet. Give the unit another name on %s", m.Unit, strings.Join(m.From, " and "), me)
 		}
 	}
 	return nil
@@ -671,7 +671,7 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 		f.applied = false
 	}
 	f.setState(s)
-	f.Logf("cuttle serve: obeying the go-ahead number %d of %s, by %s: version %s", r.Number, r.At, r.Builder, c)
+	f.Logf("reef serve: obeying the go-ahead number %d of %s, by %s: version %s", r.Number, r.At, r.Builder, c)
 	f.showWay(ctx)
 	return nil
 }
@@ -794,7 +794,7 @@ func (f *Follower) took(ctx context.Context, res contract.ApplyResult, now signe
 			x.Refused = c
 		}
 		if !u.OK {
-			f.Logf("cuttle serve: %s didn't take the version %s: %s", u.Unit, want, u.Error)
+			f.Logf("reef serve: %s didn't take the version %s: %s", u.Unit, want, u.Error)
 		}
 		s.Units[u.Unit] = x
 	}

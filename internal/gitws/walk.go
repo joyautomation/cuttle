@@ -21,8 +21,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/treetar"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/treetar"
 )
 
 type hasher = hash.Hash
@@ -38,7 +38,7 @@ func (r *Repo) blobID(data []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Git file modes Cuttle writes. Anything else on main (a symlink, a
+// Git file modes Reef writes. Anything else on main (a symlink, a
 // submodule) is never exported and never touched by ingest.
 const (
 	modeFile = "100644"
@@ -88,9 +88,9 @@ func badPath(p string) string {
 	return ""
 }
 
-// inCuttle reports whether p is under .cuttle/: Cuttle's own records,
+// inReef reports whether p is under .reef/: Reef's own records,
 // never exported to anyone and never taken from an agent.
-func inCuttle(p string) bool { return p == ".cuttle" || strings.HasPrefix(p, ".cuttle/") }
+func inReef(p string) bool { return p == ".reef" || strings.HasPrefix(p, ".reef/") }
 
 // walked is one regular file ingest read.
 type walked struct {

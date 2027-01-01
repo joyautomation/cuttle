@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // writeUnit writes files into dir, "-> x" as a link to x, and each page as one that
@@ -244,12 +244,12 @@ func TestStockPages(t *testing.T) {
 // renderReal opens a unit's screens with the real naut and browser.
 func renderReal(t *testing.T) func(t *testing.T, name string, files map[string]string, pages ...string) (*checkOut, verdict) {
 	naut, _ := realNaut(t)
-	shell := os.Getenv("CUTTLE_TEST_SHELL")
+	shell := os.Getenv("REEF_TEST_SHELL")
 	if shell == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_SHELL is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_SHELL is not set")
 		}
-		t.Skip("CUTTLE_TEST_SHELL isn't set")
+		t.Skip("REEF_TEST_SHELL isn't set")
 	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

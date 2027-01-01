@@ -10,20 +10,20 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // frail is a host whose lift isn't healthy on a commit with a sick program. As on the real
 // host, no unit takes a program while it runs.
 type frail struct {
 	*units
-	dies bool // Cuttle ends the first time that it finds the lift sick
+	dies bool // Reef ends the first time that it finds the lift sick
 	well bool // it isn't sick any more
 	dead bool // the lift doesn't start, on any commit
-	ends bool // Cuttle is told to stop while it finds the lift sick
+	ends bool // Reef is told to stop while it finds the lift sick
 	over bool
 }
 
@@ -52,19 +52,19 @@ func (f *frail) Health(_ context.Context, unit string) error {
 	return nil
 }
 
-// crashEnv is one Cuttle after another on the same store, main and saved values.
+// crashEnv is one Reef after another on the same store, main and saved values.
 type crashEnv struct {
 	*orderEnv
 	h    *frail
 	last string // instance.Instance notes this one after an apply that is OK everywhere
 	say  []string
-	// wrote is the version that each unit was started on last, which outlives a Cuttle.
+	// wrote is the version that each unit was started on last, which outlives a Reef.
 	wrote map[string]string
 }
 
 func (e *crashEnv) hasWritten(unit, commit string) bool { return e.wrote[unit] == commit }
 
-// serve is a new Cuttle, on a machine where nothing runs.
+// serve is a new Reef, on a machine where nothing runs.
 func (e *crashEnv) serve(dies bool) {
 	old := e.b
 	if e.wrote == nil {
@@ -95,7 +95,7 @@ func (e *crashEnv) changes(ctx context.Context, from, to string) (map[string][]s
 	return ChangedByUnit(ps), err
 }
 
-// starts is the start apply; tell is what cmd/cuttle does with it.
+// starts is the start apply; tell is what cmd/reef does with it.
 func (e *crashEnv) starts() (tell func()) {
 	e.t.Helper()
 	head, err := e.ws.Head(e.ctx)
@@ -142,7 +142,7 @@ func (e *crashEnv) tries(unit string) (n int) {
 
 var both = map[string]string{"units/lift/programs/main.st": "sick", "units/tank/programs/x.st": "x"}
 
-// crashed is a plant that ran good everywhere when Cuttle ended in the health wait of id,
+// crashed is a plant that ran good everywhere when Reef ended in the health wait of id,
 // which changes both units, and which the lift can't run.
 func crashed(t *testing.T, change map[string]string) (e *crashEnv, good, id string) {
 	e = &crashEnv{orderEnv: orderSetup(t)}
@@ -161,8 +161,8 @@ func crashed(t *testing.T, change map[string]string) (e *crashEnv, good, id stri
 	return e, good, id
 }
 
-// Cuttle dies while it waits for a changed unit to become healthy, and the unit never does.
-// The next start puts the unit back on what it ran before, as Cuttle would have done, and that
+// Reef dies while it waits for a changed unit to become healthy, and the unit never does.
+// The next start puts the unit back on what it ran before, as Reef would have done, and that
 // is the change's result: the unit isn't stopped for one more try.
 func TestADeathInTheHealthWaitLeavesNoUnitDown(t *testing.T) {
 	e, good, id := crashed(t, both)
@@ -239,7 +239,7 @@ func TestAStartThatLeftAUnitDownIsNoResult(t *testing.T) {
 	}
 }
 
-// What was decided before Cuttle ended goes on after the start: a second change is applied on
+// What was decided before Reef ended goes on after the start: a second change is applied on
 // what the start left, and brings the lift forward; a withdrawn one leaves its record on main,
 // above the merge, so the start isn't that merge's apply. The unit still finds its way back.
 func TestOthersGoOnAfterACutApply(t *testing.T) {
@@ -390,7 +390,7 @@ func TestNoWayBackIsLogged(t *testing.T) {
 	}
 }
 
-// Cuttle is told to stop in the health wait. That is no result: the request stays applying,
+// Reef is told to stop in the health wait. That is no result: the request stays applying,
 // and the next start goes back and ends it.
 func TestAStopInTheHealthWaitIsNoResult(t *testing.T) {
 	e := &crashEnv{orderEnv: orderSetup(t)}
@@ -412,7 +412,7 @@ func TestAStopInTheHealthWaitIsNoResult(t *testing.T) {
 	e.runs("after the next start", good, e.get(id).Merge)
 }
 
-// Cuttle is told to stop when the apply has only begun: no unit was touched yet. That is no
+// Reef is told to stop when the apply has only begun: no unit was touched yet. That is no
 // result either, whatever error comes of it, and whichever comes first, the error or the stop.
 func TestAStopBeforeTheFirstUnitIsNoResult(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -459,7 +459,7 @@ func TestAStopBeforeTheFirstUnitIsNoResult(t *testing.T) {
 	}
 }
 
-// endedHost reads system.yaml as the real one does: not any more once Cuttle ends.
+// endedHost reads system.yaml as the real one does: not any more once Reef ends.
 type endedHost struct{ *frail }
 
 func (h endedHost) System(c string) (*system.System, error) {

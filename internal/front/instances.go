@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/report"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/report"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnertoken"
 )
 
 // Reports is the instance API's whole reach: report.Book has it.
@@ -22,7 +22,7 @@ type Reports interface {
 	Take(ctx context.Context, from string, body io.Reader) error
 }
 
-// Instances serves the instance API, /_cuttle/instance/v1/, for the instances that follow this
+// Instances serves the instance API, /_reef/instance/v1/, for the instances that follow this
 // builder. An instance says there what it runs. With a token that was given the right to it, it
 // also files requests for the people at its pages and lists those that it filed. It holds a
 // Reports and an api.FollowerIntake, and no api.Service, so an instance token reaches no card
@@ -100,7 +100,7 @@ func (h *Instances) token(w http.ResponseWriter, r *http.Request) (t runnertoken
 	t, err := h.Lookup(tok)
 	switch {
 	case errors.Is(err, ErrTokenFile): // not the token's fault, as far as anybody knows
-		instanceErr(w, http.StatusInternalServerError, runnerapi.CodeInternal, "Cuttle can't check instance tokens now; its log says why")
+		instanceErr(w, http.StatusInternalServerError, runnerapi.CodeInternal, "Reef can't check instance tokens now; its log says why")
 		return t, false
 	case err != nil || t.Name == "":
 		instanceErr(w, http.StatusUnauthorized, runnerapi.CodeUnauthenticated, "unknown or revoked instance token")
@@ -130,7 +130,7 @@ func (h *Instances) report(w http.ResponseWriter, r *http.Request) {
 // fail answers with err as the API says it. The text of one that is our own trouble goes to the log.
 func (h *Instances) fail(w http.ResponseWriter, err error) {
 	if api.AsError(err).Code == api.CodeInternal && h.logs() {
-		h.Logf("cuttle instance api: %v", err)
+		h.Logf("reef instance api: %v", err)
 	}
 	writeErr(w, err)
 }
@@ -142,7 +142,7 @@ func (h *Instances) caller(w http.ResponseWriter, r *http.Request, a authz.Actio
 		return c, false
 	}
 	if !t.Requests || h.Requests == nil {
-		writeErr(w, &api.Error{Code: api.CodeForbidden, Message: "this token reports, and has no right to requests: cuttle instance-token add --requests makes one that has it"})
+		writeErr(w, &api.Error{Code: api.CodeForbidden, Message: "this token reports, and has no right to requests: reef instance-token add --requests makes one that has it"})
 		return c, false
 	}
 	g, err := authz.Check(authz.Req{Action: a, Method: r.Method, Origin: r.Header.Get("Origin"),

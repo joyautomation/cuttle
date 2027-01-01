@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gatebrowser"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gatebrowser"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const page = "hmi/src/routes/+page.svelte"
@@ -421,12 +421,12 @@ func TestNautsTime(t *testing.T) {
 // the unit that uses it up is in internal/scopetest.
 func TestRealNautGateOpensScreensWithChrome(t *testing.T) {
 	naut, examples := realNaut(t)
-	shell := os.Getenv("CUTTLE_TEST_SHELL")
+	shell := os.Getenv("REEF_TEST_SHELL")
 	if shell == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_SHELL is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_SHELL is not set")
 		}
-		t.Skip("CUTTLE_TEST_SHELL isn't set")
+		t.Skip("REEF_TEST_SHELL isn't set")
 	}
 	root, exp := realExport(t, examples)
 	var err error

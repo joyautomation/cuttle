@@ -9,7 +9,7 @@ import (
 // RevertList is what a request takes out: the ids of the requests that it reverts, newest first
 // on main, with one space between two. It is "" on a request that is no revert.
 //
-// It is one text and not a list in the file, so that a Cuttle from before it could have more than
+// It is one text and not a list in the file, so that a Reef from before it could have more than
 // one id can't do a part of such a revert: that one finds no request of this name. The text is
 // kept as it was read, whatever it is. Only IDs says what to take out.
 type RevertList string

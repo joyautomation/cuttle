@@ -1,18 +1,18 @@
 // Package runnertoken keeps the runner tokens: the file
-// <state>/runners.json, which `cuttle runner-token` alone writes, and
+// <state>/runners.json, which `reef runner-token` alone writes, and
 // the Registry serve checks a bearer against on every runner call.
 //
 // It keeps the service tokens the same way, in a file of
-// their own, <state>/services.json, written by `cuttle service-token`
+// their own, <state>/services.json, written by `reef service-token`
 // alone. A service token has its own prefix and file, so it is never a
 // runner token, or the reverse.
 //
 // And the personal access tokens, in
-// <state>/pats.json, written by `cuttle pat` alone. Each has an owner, who
+// <state>/pats.json, written by `reef pat` alone. Each has an owner, who
 // its holder's agent acts as, and always an expiry.
 //
 // And the instance tokens, in <state>/instances.json, written by
-// `cuttle instance-token` alone. Each is named after the instance that reports with it.
+// `reef instance-token` alone. Each is named after the instance that reports with it.
 //
 // The file holds each token's SHA-256, never the token. It is mode 0600,
 // written atomically (temp file, fsync, rename, fsync of the directory)
@@ -37,7 +37,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // FileName is the token file's name in the state dir.
@@ -47,19 +47,19 @@ const FileName = "runners.json"
 const ServiceFileName = "services.json"
 
 // ServiceTokenPrefix starts every service token.
-const ServiceTokenPrefix = "cuttle_svc_"
+const ServiceTokenPrefix = "reef_svc_"
 
 // PATFileName is the personal access token file's name in the state dir.
 const PATFileName = "pats.json"
 
 // PATPrefix starts every personal access token.
-const PATPrefix = "cuttle_pat_"
+const PATPrefix = "reef_pat_"
 
 // InstanceFileName is the instance token file's name in the state dir.
 const InstanceFileName = "instances.json"
 
 // InstancePrefix starts every instance token.
-const InstancePrefix = "cuttle_inst_"
+const InstancePrefix = "reef_inst_"
 
 // How long a personal access token lives, in days. There is no token
 // without an expiry.
@@ -99,7 +99,7 @@ func instanceEntry(t Token) bool {
 }
 
 // patEntry: a personal access token has an owner and an expiry, at most
-// MaxPATDays after it was made, and nothing of a runner's. An owner Cuttle
+// MaxPATDays after it was made, and nothing of a runner's. An owner Reef
 // no longer knows is Lookup's to refuse: it is one token's, not the file's.
 func patEntry(t Token) bool {
 	return ValidName(t.Owner) && bare(t) && t.ExpiresAt != nil && t.ExpiresAt.After(t.CreatedAt) &&
@@ -112,7 +112,7 @@ func bare(t Token) bool { return t.Auth == "" && t.Scope == "" && len(t.Labels) 
 // add names none.
 const Owner = "admin"
 
-// knownUser reports whether name is a user Cuttle knows, so a token may
+// knownUser reports whether name is a user Reef knows, so a token may
 // be issued for them (the
 // owner must be an existing user). Today the one login user; users.yaml
 // replaces this. A test seam.
@@ -134,7 +134,7 @@ type Token struct {
 	// from before scopes, read as its mode had it (runnerapi.ScopeOf).
 	Scope runnerapi.Scope `json:"scope,omitempty"`
 	// Labels are what the admin says of the runner, matched against the system repo's
-	// runner-labels.yaml. Left out when there are none: a cuttle from
+	// runner-labels.yaml. Left out when there are none: a reef from
 	// before them reads this file strictly, and refuses it all for one
 	// labelled token.
 	Labels    []string   `json:"labels,omitempty"`
@@ -144,7 +144,7 @@ type Token struct {
 	// ExpiresAt is a personal access token's, and no other's.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	// Requests is an instance token's right to file requests and list its own, and no other
-	// token's. Left out when it isn't given: a cuttle from before it refuses the whole file for it.
+	// token's. Left out when it isn't given: a reef from before it refuses the whole file for it.
 	Requests bool `json:"requests,omitempty"`
 }
 
@@ -331,7 +331,7 @@ type Spec struct {
 // nowhere. out is created before runners.json changes, and removed
 // again if the entry can't be saved, so neither is left without the
 // other. A pool token on a subscription is refused, as is an owner
-// Cuttle doesn't know.
+// Reef doesn't know.
 func Add(state string, s Spec, out string, now time.Time) (Token, error) {
 	if !s.Auth.Valid() {
 		return Token{}, fmt.Errorf("--auth must be %s or %s", runnerapi.AuthAPIKey, runnerapi.AuthSubscription)
@@ -347,7 +347,7 @@ func Add(state string, s Spec, out string, now time.Time) (Token, error) {
 		s.Owner = Owner
 	}
 	if !ValidName(s.Owner) || !knownUser(s.Owner) {
-		return Token{}, fmt.Errorf("--owner %q is no user Cuttle knows", s.Owner)
+		return Token{}, fmt.Errorf("--owner %q is no user Reef knows", s.Owner)
 	}
 	if err := checkLabels(s.Labels); err != nil {
 		return Token{}, fmt.Errorf("--label: %w", err)
@@ -370,7 +370,7 @@ func AddPAT(state, name, owner string, days int, out string, now time.Time) (Tok
 		owner = Owner
 	}
 	if !ValidName(owner) || !knownUser(owner) {
-		return Token{}, fmt.Errorf("--owner %q is no user Cuttle knows", owner)
+		return Token{}, fmt.Errorf("--owner %q is no user Reef knows", owner)
 	}
 	if days < 1 || days > MaxPATDays {
 		return Token{}, fmt.Errorf("--days must be 1 to %d: every personal access token expires", MaxPATDays)
@@ -548,7 +548,7 @@ func OpenServiceRegistry(state string) *Registry { return openRegistry(services,
 
 // OpenPATRegistry opens serve's view of pats.json, as OpenRegistry does
 // runners.json. Its Lookup accepts only a personal access token that hasn't
-// expired and whose owner Cuttle knows.
+// expired and whose owner Reef knows.
 func OpenPATRegistry(state string) *Registry { return openRegistry(pats, state) }
 
 // OpenInstanceRegistry opens serve's view of instances.json, as OpenRegistry does

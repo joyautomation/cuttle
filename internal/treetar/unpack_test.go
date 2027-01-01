@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // ent is one entry of a test archive.

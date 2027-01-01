@@ -24,7 +24,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 const top = "chrome-headless-shell-linux64/"
@@ -141,15 +141,15 @@ func TestInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := h + "/.local/share/cuttle/browser/1.2.3.4"; dir != want {
+	if want := h + "/.local/share/reef/browser/1.2.3.4"; dir != want {
 		t.Errorf("installed in %s, want %s", dir, want)
 	}
 	want := []string{
-		"drwxr-xr-x .", "drwxr-xr-x .local", "drwxr-xr-x .local/share", "drwxr-xr-x .local/share/cuttle",
-		"drwxr-xr-x .local/share/cuttle/browser", "drwxr-xr-x .local/share/cuttle/browser/1.2.3.4"}
+		"drwxr-xr-x .", "drwxr-xr-x .local", "drwxr-xr-x .local/share", "drwxr-xr-x .local/share/reef",
+		"drwxr-xr-x .local/share/reef/browser", "drwxr-xr-x .local/share/reef/browser/1.2.3.4"}
 	for _, f := range []string{"-rwxr-xr-x chrome-headless-shell", "-rw-r--r-- files.sha256", "-rwxr-xr-x launch", "-rw-r--r-- libEGL.so", "drwxr-xr-x locales", "-rw-r--r-- locales/en-US.pak"} {
 		mode, name, _ := strings.Cut(f, " ")
-		want = append(want, mode+" .local/share/cuttle/browser/1.2.3.4/"+name)
+		want = append(want, mode+" .local/share/reef/browser/1.2.3.4/"+name)
 	}
 	if got := tree(t, h); !slices.Equal(got, want) {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -205,8 +205,8 @@ func TestInstallRefusesTheZip(t *testing.T) {
 		{"a backslash", "not a plain path", with(entry{name: top + `..\x`})},
 		{"a line break", "not a plain path", with(entry{name: top + "a\nb"})},
 		{"the same file twice", "twice", with(entry{name: top + "libEGL.so"})},
-		{"a launcher of its own", "which Cuttle writes itself", with(entry{name: top + "launch"})},
-		{"a list of its own", "which Cuttle writes itself", with(entry{name: top + "files.sha256"})},
+		{"a launcher of its own", "which Reef writes itself", with(entry{name: top + "launch"})},
+		{"a list of its own", "which Reef writes itself", with(entry{name: top + "files.sha256"})},
 		{"too many files", "more than 6 files", many},
 		{"too large a file", "larger than 100 bytes", with(entry{name: top + "x", body: big})},
 		{"too much together", "larger than 150 bytes together", with(entry{name: top + "x", body: big[:90]}, entry{name: top + "y", body: big[:90]})},
@@ -326,7 +326,7 @@ func TestInstallRefusesFirst(t *testing.T) {
 // Every folder at fault is named before anything is fetched, and stays as it is.
 func TestInstallWantsFoldersOfItsOwn(t *testing.T) {
 	h := home(t)
-	const root = "/.local/share/cuttle/browser"
+	const root = "/.local/share/reef/browser"
 	os.MkdirAll(h+root, 0o755)
 	for _, d := range []string{"/.local", "/.local/share", root} {
 		os.Chmod(h+d, 0o775)
@@ -459,7 +459,7 @@ func TestFetchKeepsItsCopy(t *testing.T) {
 
 func TestDefaultRoot(t *testing.T) {
 	h := home(t)
-	if root, err := DefaultRoot(); err != nil || root != h+"/.local/share/cuttle/browser" {
+	if root, err := DefaultRoot(); err != nil || root != h+"/.local/share/reef/browser" {
 		t.Errorf("%q %v", root, err)
 	}
 	t.Chdir(h)
@@ -610,17 +610,17 @@ func TestSwapPutsTheOldOneBack(t *testing.T) {
 func TestInstallInAnOddHome(t *testing.T) {
 	h := home(t)
 	for _, d := range []string{"/a[b]*", "/ab"} {
-		os.MkdirAll(h+d+"/.local/share/cuttle/browser/.new-1", 0o755)
+		os.MkdirAll(h+d+"/.local/share/reef/browser/.new-1", 0o755)
 	}
 	t.Setenv("HOME", h+"/a[b]*")
 	z := makeZip(t, good...)
 	if _, err := installer(t, z).Install(context.Background(), zipFile(t, z)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(h + "/a[b]*/.local/share/cuttle/browser/.new-1"); err == nil {
+	if _, err := os.Stat(h + "/a[b]*/.local/share/reef/browser/.new-1"); err == nil {
 		t.Error("the leftover is still there")
 	}
-	if _, err := os.Stat(h + "/ab/.local/share/cuttle/browser/.new-1"); err != nil {
+	if _, err := os.Stat(h + "/ab/.local/share/reef/browser/.new-1"); err != nil {
 		t.Errorf("another folder was touched: %v", err)
 	}
 }
@@ -660,7 +660,7 @@ func TestInstallReplacesWhatARenderRefuses(t *testing.T) {
 	}
 }
 
-// The browser of a Cuttle with another launcher gets this one's, in place and
+// The browser of a Reef with another launcher gets this one's, in place and
 // without the zip. With a fault beside it, it is installed anew.
 func TestInstallRepairsTheLauncher(t *testing.T) {
 	home(t)

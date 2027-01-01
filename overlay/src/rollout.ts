@@ -7,7 +7,7 @@ import type { Detail, KnownHold, PlanHold, Rollout, RolloutBox, RolloutBrief, Ro
 const names = (ns: string[]) => (ns.length < 2 ? ns.join('') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
 const touched = (b: RolloutBox) => !!(b.runs?.length || b.stops?.length);
 
-const LET_GO = 'cuttle instance let-go --state <its state folder> --by <your name>';
+const LET_GO = 'reef instance let-go --state <its state folder> --by <your name>';
 const UNREAD = (n: string) => `${n} can't read whether somebody holds its units on an older version, so it runs nothing new. Press Let go on ${n}'s own front page. If nobody can reach that page, run ${LET_GO} on that machine.`;
 
 /** What a click that ends holds sends along: those that the card said it ends. */
@@ -80,11 +80,11 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 		const at = boxes.find((b) => b.name === s.box), on = clean(s.box ?? '');
 		const stays = (s.why === 'silent' || s.why === 'no-token') && at?.stops?.length ? names(at.stops.map(clean)) : '';
 		if (stays) notes.push(`This takes ${stays} away from ${on}, which may still run it, so the change can't go on without ${on}. ${s.why === 'silent' ? `It goes on once ${on} is heard again and you press Try again.`
-			: `Give ${on} a token, put it on that machine, and press Try again. On the builder: cuttle instance-token add --state <state folder> --name ${on} --out ${on}.token.`} Until then nothing else lands.`);
+			: `Give ${on} a token, put it on that machine, and press Try again. On the builder: reef instance-token add --state <state folder> --name ${on} --out ${on}.token.`} Until then nothing else lands.`);
 		else notes.push('Nothing else lands until this is tried again or reverted.');
 	} else if (next.length) notes.push('The next instance gets it once the one before has run it well for a while. Until the last one has it, nothing else lands but a revert of this.');
 	const o = d.rollout_offer, can: RolloutView['can'] = {};
-	if (!o) notes.push('Cuttle can\'t move it now: it runs without its git server or its signing key. Start it with both, and this goes on.');
+	if (!o) notes.push('Reef can\'t move it now: it runs without its git server or its signing key. Start it with both, and this goes on.');
 	if (o?.not_again) notes.push(`It can't be tried again: ${clean(o.not_again)}.`);
 	if (o?.can?.includes('stop')) can.stop = next.length ? `No other instance gets it. ${clean(next[0].name)} may still get it if it is on its way there just now. Those that have it keep it.` : 'Those that have it keep it.';
 	if (o?.can?.includes('without') && s?.box) can.without = `The others get the change without anybody knowing how ${clean(s.box)} does with it. ${clean(s.box)} gets it as soon as it is back.`;
@@ -153,8 +153,8 @@ export function rolloutPlanOf(d: Detail): RolloutPlanView | undefined {
 	}
 	const troubles = others.filter((b) => b.trouble).map((b) => {
 		const n = clean(b.name);
-		if (b.trouble === 'no-token') return { text: `The change will stop at ${n}: it has no token to report with, so nobody would know how it does there. Make one on the builder with this command, take the file to ${n}, and start Cuttle there with --report and --report-token-file.`,
-			command: `cuttle instance-token add --state <the builder's state folder> --name ${n} --out ${n}.token` };
+		if (b.trouble === 'no-token') return { text: `The change will stop at ${n}: it has no token to report with, so nobody would know how it does there. Make one on the builder with this command, take the file to ${n}, and start Reef there with --report and --report-token-file.`,
+			command: `reef instance-token add --state <the builder's state folder> --name ${n} --out ${n}.token` };
 		if (b.trouble === 'hold-unread') return { text: `The change will stop at ${n}: it can't read whether somebody holds its units on an older version, so it runs nothing new. Press Let go on ${n}'s own front page. If nobody can reach that page, run this on that machine:`, command: LET_GO };
 		if (b.trouble === 'twice') return { text: `The change will stop at ${n} as things are: two programs report under that name.` };
 		return { text: `${n} isn't heard from now. If that lasts, the change stops there.` };

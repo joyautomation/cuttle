@@ -9,7 +9,7 @@ test.afterEach(() => fake.close());
 type Page = import('@playwright/test').Page;
 const open = async (page: Page, id: string) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+	await page.goto(fake.front + '/_reef/#/requests/' + id);
 	return page.locator('article.card');
 };
 const NOTE = 'What a revert takes out';

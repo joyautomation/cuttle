@@ -4,7 +4,7 @@
 	import { few, foldText, kindOf, mayKeep, nameOf, openRows, setLines, sourceLine, standsHead, unitsOpen } from './stands';
 	import type { StandsOn, StandsValue } from './types';
 
-	// The values that the change sets, as Cuttle read them. What it couldn't read stands above the list, and in the fold only when there are many units.
+	// The values that the change sets, as Reef read them. What it couldn't read stands above the list, and in the fold only when there are many units.
 	let { units, more = 0, other = [], cut = false }: { units: StandsOn[]; more?: number; other?: string[]; cut?: boolean } = $props();
 	const sourced = $derived(other.length > 0 || units.some((u) => u.values?.some((v) => v.sources)));
 	const many = $derived(units.length > few);
@@ -46,22 +46,22 @@
 
 <section aria-label="What this stands on">
 	<h3>What this stands on</h3>
-	<p>Cuttle read these values from the change itself. It can't tell whether they are right for the plant.{#if mayKeep(units)}{' '}A unit that ran before can keep a value it has saved instead of a new start value.{/if}</p>
+	<p>Reef read these values from the change itself. It can't tell whether they are right for the plant.{#if mayKeep(units)}{' '}A unit that ran before can keep a value it has saved instead of a new start value.{/if}</p>
 	{#each units.slice(0, unitsOpen) as u, at (u.unit)}{@render unit(u, open[at])}{/each}
 	{#if units.length > unitsOpen}
 		<details><summary><Icon name="chevron-right" size={18} />{units.length === unitsOpen + 1 ? '1 more unit' : `${units.length - unitsOpen} more units`}</summary>
 			{#each units.slice(unitsOpen) as u (u.unit)}{@render unit(u, 0)}{/each}
 		</details>
 	{/if}
-	{#if more}<p class="amber">The change touches {more === 1 ? 'one more unit' : `${more} more units`}, and Cuttle didn't read {more === 1 ? 'its' : 'their'} values: see the change below.</p>{/if}
+	{#if more}<p class="amber">The change touches {more === 1 ? 'one more unit' : `${more} more units`}, and Reef didn't read {more === 1 ? 'its' : 'their'} values: see the change below.</p>{/if}
 	{#if other.length}
 		<div role="group" aria-label="Sources that fit no value">
 			<p>The agent also gave a source for these, which aren't in the list{units.some((u) => u.more) || more ? ' or are among those that don\'t fit' : ''}:</p>
 			<ul>{#each other as o}<li>{clean(o)}</li>{/each}</ul>
 		</div>
 	{/if}
-	{#if cut}<p class="amber">The agent's message was longer than Cuttle keeps, so a value with no source given can have had one.</p>{/if}
-	{#if sourced}<p><small>Cuttle looked for each quote in what people wrote on the request, whatever the spacing and the capitals. What a person wrote stands with a few of their words around the quote, which is bold. That it is there doesn't show that it is about this value: read the words.</small></p>{/if}
+	{#if cut}<p class="amber">The agent's message was longer than Reef keeps, so a value with no source given can have had one.</p>{/if}
+	{#if sourced}<p><small>Reef looked for each quote in what people wrote on the request, whatever the spacing and the capitals. What a person wrote stands with a few of their words around the quote, which is bold. That it is there doesn't show that it is about this value: read the words.</small></p>{/if}
 	<p><small>Not in this list: numbers inside programs, types and screens, scan times, and settings of drivers, of alarm handling and of what the unit sends to others. Read those in the change below.</small></p>
 </section>
 

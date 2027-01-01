@@ -2,7 +2,7 @@
 //
 // The interface, plus Job.Context:
 // context.md and the request's attachments, which the agent sees read-only
-// at /cuttle. An adapter runs its CLI in the agent sandbox itself
+// at /reef. An adapter runs its CLI in the agent sandbox itself
 // (sandbox.Spec with the Agent profile) and opens its own model proxy
 // session for the run.
 package adapter
@@ -32,7 +32,7 @@ type Adapter interface {
 // Job is one round's work.
 type Job struct {
 	Dir     string // the agent's plain tree (no .git), the only writable path
-	Context string // a host dir bound read-only at /cuttle: context.md, naut-*.md and attachments/
+	Context string // a host dir bound read-only at /reef: context.md, naut-*.md and attachments/
 	Brief   string
 	Model   string
 	// BudgetUSD is the round's budget, above 0: the builder sets it to the

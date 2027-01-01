@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A known Nautilus limitation: an HMI build imports files by absolute path or by `../`, and
-// `naut check`'s render prints the error with the file's content. Cuttle's
+// `naut check`'s render prints the error with the file's content. Reef's
 // answer is that the gate's sandbox can't read the file, so the content has
 // nothing to print. This test builds that attack end to end: a unit's
 // +page.svelte imports a canary (a fake token-shaped value, in a temp dir
@@ -24,20 +24,20 @@ import (
 // relative path, goes through the real gate in the real bwrap sandbox, and
 // the canary's content must appear in no step, diagnostic or error.
 //
-// Needs a real naut and a unit with an hmi/ app: CUTTLE_TEST_NAUT (or `naut`
-// on PATH) and CUTTLE_TEST_HMI_UNIT (e.g. nautilus examples/lift-station).
+// Needs a real naut and a unit with an hmi/ app: REEF_TEST_NAUT (or `naut`
+// on PATH) and REEF_TEST_HMI_UNIT (e.g. nautilus examples/lift-station).
 // Without them it is skipped, and fails in CI.
 func TestGateDoesNotPrintFilesOutsideTheExport(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		naut, _ = exec.LookPath("naut")
 	}
-	src := os.Getenv("CUTTLE_TEST_HMI_UNIT")
+	src := os.Getenv("REEF_TEST_HMI_UNIT")
 	if naut == "" || src == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT and CUTTLE_TEST_HMI_UNIT are not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT and REEF_TEST_HMI_UNIT are not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_HMI_UNIT to run the gate against a real naut")
+		t.Skip("set REEF_TEST_NAUT and REEF_TEST_HMI_UNIT to run the gate against a real naut")
 	}
 	if err := exec.Command("bwrap", "--version").Run(); err != nil {
 		if os.Getenv("CI") != "" {

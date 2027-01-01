@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 const (
@@ -20,7 +20,7 @@ const (
 	putSP = `{"paramBases":{},"paramEdits":{},"tags":{"SP":71.5}}`
 )
 
-// diedInARevert is a unit that had hadSP, whose Cuttle died in the start of a revert, commit, with
+// diedInARevert is a unit that had hadSP, whose Reef died in the start of a revert, commit, with
 // names put in, and is back after age.
 func diedInARevert(t *testing.T, commit string, age time.Duration, names ...string) *savedHost {
 	t.Helper()
@@ -49,7 +49,7 @@ func (s *savedHost) copiesAge(age time.Duration) {
 	}
 }
 
-// diesAt ends Cuttle at step of f, and starts the next one.
+// diesAt ends Reef at step of f, and starts the next one.
 func (s *savedHost) diesAt(step string, f func()) {
 	s.t.Helper()
 	old, died := testHookStep, false
@@ -93,7 +93,7 @@ func (s *savedHost) wantsPut(has, became string) {
 const late = 11 * time.Minute
 
 // Too late for the copy, the version before the revert starts on what the revert left, but for what
-// Cuttle put there itself.
+// Reef put there itself.
 func TestALateRollBackTakesThePutBackOut(t *testing.T) {
 	s := diedInARevert(t, "c2", late, "SP", "Pulses")
 	ua := s.fails()
@@ -102,7 +102,7 @@ func TestALateRollBackTakesThePutBackOut(t *testing.T) {
 		t.Errorf("the roll-back's list has them as lost: %s", b)
 	}
 	if s.saved() != hadSP {
-		t.Errorf("Cuttle's file has %s", s.saved())
+		t.Errorf("Reef's file has %s", s.saved())
 	}
 	if fi, err := os.Stat(s.h.putPath("u", "r-1")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("the file: %v %v", fi, err)
@@ -131,7 +131,7 @@ func TestALateRollBackLeavesWhatThePutBackIsNot(t *testing.T) {
 	})
 }
 
-// Cuttle dies between the note and the file, or after the file and before Done.
+// Reef dies between the note and the file, or after the file and before Done.
 func TestALateRollBackAfterADeathInThePutBack(t *testing.T) {
 	for _, step := range []string{"put noted", "put in"} {
 		t.Run(step, func(t *testing.T) {
@@ -196,7 +196,7 @@ func TestAnotherTryAfterThePutBackWasTakenOut(t *testing.T) {
 	}
 }
 
-// diesAtBack ends Cuttle at step of the roll-back of c2, and starts the next one.
+// diesAtBack ends Reef at step of the roll-back of c2, and starts the next one.
 func (s *savedHost) diesAtBack(step string, back *bool) {
 	s.t.Helper()
 	old, died := testHookStep, false
@@ -329,9 +329,9 @@ func TestAPutBackOfARevertThatNeverStarted(t *testing.T) {
 	}
 }
 
-// The version before the revert can't start either, and this same Cuttle tries the revert once more.
+// The version before the revert can't start either, and this same Reef tries the revert once more.
 // The undo was written, or it wasn't.
-func TestAnotherTryOfAPutBackBySameCuttle(t *testing.T) {
+func TestAnotherTryOfAPutBackBySameReef(t *testing.T) {
 	for _, noted := range []bool{true, false} {
 		t.Run(fmt.Sprint(noted), func(t *testing.T) {
 			s := diedInARevert(t, "c2", late, "SP")
@@ -390,7 +390,7 @@ func TestAPutBackFoundThereIsNotPutInAgain(t *testing.T) {
 	s.wantsPut(hadSP, contract.PutDone+" SP")
 }
 
-// No copy could be made, and Cuttle died before it noted that. The next start doesn't put in either.
+// No copy could be made, and Reef died before it noted that. The next start doesn't put in either.
 func TestAPutBackWithoutACopyAfterADeath(t *testing.T) {
 	s := lostBoth(t)
 	if err := s.chooses("SP"); err != nil {
@@ -510,7 +510,7 @@ func TestTheNewestNoteOfAPutBackCounts(t *testing.T) {
 	s.wantsPut(since, contract.PutUndone+" SP")
 }
 
-// Cuttle died before it noted what the start did, and nobody ties the next one: the value is still
+// Reef died before it noted what the start did, and nobody ties the next one: the value is still
 // that version's.
 func TestAPutBackStaysAfterADeathBeforeDone(t *testing.T) {
 	s := lostBoth(t)
@@ -540,7 +540,7 @@ func TestAFollowedPutBackThatCannotBeNoted(t *testing.T) {
 	s.wantsPut(putSP, contract.PutDone+" SP")
 }
 
-// Known limit: the revert was well, Cuttle died before it had the result, and the next start of it,
+// Known limit: the revert was well, Reef died before it had the result, and the next start of it,
 // late, fails. A version that was well keeps its values, so the old one stays, and the result says so.
 func TestAPutBackThatWasWellOnceStaysAfterALateFailure(t *testing.T) {
 	s := diedInARevert(t, "c2", 0, "SP")
@@ -559,7 +559,7 @@ func TestAPutBackThatWasWellOnceStaysAfterALateFailure(t *testing.T) {
 	}
 }
 
-// The revert ran well, and Cuttle died before it had the result. The next start is on a later commit
+// The revert ran well, and Reef died before it had the result. The next start is on a later commit
 // that holds the revert: what a person entered meanwhile stays, also the very value from before.
 func TestAPutBackIsNotDoneAgainOnALaterCommit(t *testing.T) {
 	s := diedInARevert(t, "c4", 0, "SP")
@@ -596,7 +596,7 @@ func TestASecondTryOfAPutBackWithNothingSaved(t *testing.T) {
 
 // Known limit: the revert was well, but that its notes end couldn't be written. A start on another commit
 // takes the value out then. The builder drops the choice before any other apply, and that is enough. So it
-// takes a Cuttle that dies before it has the result as well, or a file that can't be removed either.
+// takes a Reef that dies before it has the result as well, or a file that can't be removed either.
 func TestAPutBackWhoseNotesCannotEnd(t *testing.T) {
 	for _, then := range []string{"another commit", "another commit after a death", "its own commit", "dropped"} {
 		t.Run(then, func(t *testing.T) {
@@ -674,7 +674,7 @@ func TestAPutBackOnALaterCommitWithoutACopy(t *testing.T) {
 	s.wantsPut(hadSP, contract.PutNoCopy+" SP")
 }
 
-// Cuttle dies between the undo's two writes, so the next try's copy from before has the value that Cuttle
+// Reef dies between the undo's two writes, so the next try's copy from before has the value that Reef
 // put in. The roll-back's list doesn't say of it that a person wrote another one since.
 func TestTheListAfterADeathInTheUndo(t *testing.T) {
 	s := diedInARevert(t, "c2", late, "SP")
@@ -692,8 +692,8 @@ func TestTheListAfterADeathInTheUndo(t *testing.T) {
 	}
 }
 
-// A person entered the very value that Cuttle put in, after it did: naut notes an entry on a setpoint, and
-// Cuttle's put-in leaves none. So that one stays, whatever starts next.
+// A person entered the very value that Reef put in, after it did: naut notes an entry on a setpoint, and
+// Reef's put-in leaves none. So that one stays, whatever starts next.
 func TestAnUndoLeavesWhatAPersonEntered(t *testing.T) {
 	const theirs = `{"paramEdits":{"SP":{"by":"q","atMs":9,"val":71.5}},"tags":{"SP":71.5}}`
 	t.Run("alone", func(t *testing.T) {

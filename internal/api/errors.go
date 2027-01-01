@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Error codes: stable strings the overlay switches on.

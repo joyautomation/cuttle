@@ -12,8 +12,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // Head implements builder.Workspace.
@@ -161,7 +161,7 @@ type conflict struct {
 // the base's, and a path one side deleted and the other changed is a
 // conflict. A merge that moved a change to another path, another unit
 // even, fails here and goes back as a conflict. Attributes can't sway it
-// either. .cuttle/ is left to keepCuttle.
+// either. .reef/ is left to keepReef.
 func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) (conflict, error) {
 	var t [4]map[string]entry
 	for i, c := range []string{base, ours, theirs, merged} {
@@ -175,7 +175,7 @@ func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) 
 	all := map[string]bool{}
 	for _, x := range t {
 		for p := range x {
-			if !inCuttle(p) {
+			if !inReef(p) {
 				all[p] = true
 			}
 		}
@@ -222,9 +222,9 @@ func (r *Repo) pathwise(ctx context.Context, base, ours, theirs, merged string) 
 	return conflict{"CONFLICT (the merge moved changes between paths, or lost one): " + strings.Join(said, ", "), paths}, nil
 }
 
-// keepCuttle gives tree the .cuttle/ of commit from: a replay never adds,
+// keepReef gives tree the .reef/ of commit from: a replay never adds,
 // changes or deletes a record file.
-func (r *Repo) keepCuttle(ctx context.Context, tree, from string) (string, error) {
+func (r *Repo) keepReef(ctx context.Context, tree, from string) (string, error) {
 	have, err := r.lsTree(ctx, tree)
 	if err != nil {
 		return "", err
@@ -235,7 +235,7 @@ func (r *Repo) keepCuttle(ctx context.Context, tree, from string) (string, error
 	}
 	changes := map[string]entry{}
 	for p, e := range have {
-		if inCuttle(p) {
+		if inReef(p) {
 			if w, ok := want[p]; !ok {
 				changes[p] = entry{}
 			} else if w != e {
@@ -244,7 +244,7 @@ func (r *Repo) keepCuttle(ctx context.Context, tree, from string) (string, error
 		}
 	}
 	for p, e := range want {
-		if _, ok := have[p]; inCuttle(p) && !ok {
+		if _, ok := have[p]; inReef(p) && !ok {
 			changes[p] = e
 		}
 	}
@@ -409,14 +409,14 @@ func (r *Repo) replayTree(ctx context.Context, base, onto, theirs string) (build
 	if c, err = r.pathwise(ctx, base, onto, theirs, tree); err != nil || c.text != "" {
 		return builder.Replayed{Conflict: c.text, Paths: c.paths}, err
 	}
-	if tree, err = r.keepCuttle(ctx, tree, onto); err != nil {
+	if tree, err = r.keepReef(ctx, tree, onto); err != nil {
 		return builder.Replayed{}, err
 	}
 	return builder.Replayed{Tree: tree}, nil
 }
 
 // Merged implements builder.Workspace: the commit on main's first-parent
-// line whose trailers (Cuttle's own: no agent text is ever in a message)
+// line whose trailers (Reef's own: no agent text is ever in a message)
 // name the request and its approver.
 func (r *Repo) Merged(ctx context.Context, id string) (string, bool, error) {
 	if err := checkID(id); err != nil {
@@ -464,7 +464,7 @@ func (r *Repo) ByHand(ctx context.Context, from, to string) ([]api.HandCommit, e
 			if err != nil {
 				return nil, err
 			}
-			if !slices.ContainsFunc(paths, func(p changedPath) bool { return !strings.HasPrefix(p.path, ".cuttle/") }) {
+			if !slices.ContainsFunc(paths, func(p changedPath) bool { return !strings.HasPrefix(p.path, ".reef/") }) {
 				continue
 			}
 		}
@@ -490,7 +490,7 @@ func (r *Repo) merges(ctx context.Context, without string, specs []string) ([]bu
 		revs = append(revs, "^"+without)
 	}
 	out, err := r.run(ctx, nil, nil, append([]string{"log", "--first-parent", "--no-show-signature",
-		"--format=%H%x00%(trailers:key=Cuttle-Request,valueonly,separator=%x01)%x00%(trailers:key=Cuttle-Approved-By,valueonly,separator=%x01)%x1e"}, append(revs, specs...)...)...)
+		"--format=%H%x00%(trailers:key=Reef-Request,valueonly,separator=%x01)%x00%(trailers:key=Reef-Approved-By,valueonly,separator=%x01)%x1e"}, append(revs, specs...)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -523,23 +523,23 @@ func clean(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// message is Cuttle's commit message: one subject line and the trailers,
-// with Cuttle-Request: <id> first.
+// message is Reef's commit message: one subject line and the trailers,
+// with Reef-Request: <id> first.
 func message(id, subject string, trailers [][2]string) (string, error) {
 	var b strings.Builder
 	subject = clean(subject)
 	if subject == "" {
 		subject = "Request " + id
 	}
-	b.WriteString(subject + "\n\nCuttle-Request: " + id + "\n")
+	b.WriteString(subject + "\n\nReef-Request: " + id + "\n")
 	for _, t := range trailers {
 		k, v := t[0], clean(t[1])
 		if !trailerKey.MatchString(k) {
 			return "", fmt.Errorf("gitws: trailer key %q", k)
 		}
-		if k == "Cuttle-Request" {
+		if k == "Reef-Request" {
 			if v != id {
-				return "", fmt.Errorf("gitws: trailer Cuttle-Request %q for request %s", v, id)
+				return "", fmt.Errorf("gitws: trailer Reef-Request %q for request %s", v, id)
 			}
 			continue
 		}
@@ -557,7 +557,7 @@ var ErrMoved = errors.New("gitws: main moved")
 // Merge implements builder.Workspace. It refuses unless main is at Onto,
 // Commit's tree is the gated Tree, and Commit descends from Onto (so the
 // change gated is the change merged). The new commit's tree is Commit's,
-// with main's .cuttle/ plus the record file.
+// with main's .reef/ plus the record file.
 func (r *Repo) Merge(ctx context.Context, m builder.MergeSpec) (string, error) {
 	tree, err := r.mergeInputs(ctx, m)
 	if err != nil {
@@ -581,10 +581,10 @@ func (r *Repo) mergeInputs(ctx context.Context, m builder.MergeSpec) (string, er
 	for _, t := range m.Trailers {
 		// The name as it will be written: one that cleans to nothing
 		// would leave the merge without the trailer.
-		approved = approved || t[0] == "Cuttle-Approved-By" && clean(t[1]) != ""
+		approved = approved || t[0] == "Reef-Approved-By" && clean(t[1]) != ""
 	}
 	if !approved {
-		return "", errors.New("gitws: merge without Cuttle-Approved-By")
+		return "", errors.New("gitws: merge without Reef-Approved-By")
 	}
 	tree, err := r.treeOf(ctx, m.Commit)
 	if err != nil {
@@ -599,11 +599,11 @@ func (r *Repo) mergeInputs(ctx context.Context, m builder.MergeSpec) (string, er
 		}
 		return "", err
 	}
-	return r.keepCuttle(ctx, tree, m.Onto)
+	return r.keepReef(ctx, tree, m.Onto)
 }
 
 // Stage implements builder.Workspace: the commit Merge would put on main,
-// built and kept at refs/heads/cuttle-stage/<id>, with main left alone.
+// built and kept at refs/heads/reef-stage/<id>, with main left alone.
 func (r *Repo) Stage(ctx context.Context, m builder.MergeSpec) (string, error) {
 	tree, err := r.mergeInputs(ctx, m)
 	if err != nil {
@@ -629,7 +629,7 @@ func (r *Repo) Stage(ctx context.Context, m builder.MergeSpec) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := r.setRef(ctx, "cuttle-stage/"+m.ID, c, m.Onto, ""); err != nil {
+	if err := r.setRef(ctx, "reef-stage/"+m.ID, c, m.Onto, ""); err != nil {
 		return "", err
 	}
 	return c, nil
@@ -688,7 +688,7 @@ func (r *Repo) DropStage(ctx context.Context, id string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, err := r.run(ctx, nil, nil, "update-ref", "-d", "refs/heads/cuttle-stage/"+id)
+	_, err := r.run(ctx, nil, nil, "update-ref", "-d", "refs/heads/reef-stage/"+id)
 	return err
 }
 
@@ -768,7 +768,7 @@ func (r *Repo) withRecord(ctx context.Context, m builder.MergeSpec, tree string)
 	if err := r.writeBlob(ctx, m.Record, oid); err != nil {
 		return "", err
 	}
-	return r.writeTree(ctx, tree, map[string]entry{".cuttle/requests/" + m.ID + ".md": {mode: modeFile, oid: oid}})
+	return r.writeTree(ctx, tree, map[string]entry{".reef/requests/" + m.ID + ".md": {mode: modeFile, oid: oid}})
 }
 
 // onMain commits tree plus the record file on Onto, and moves main there

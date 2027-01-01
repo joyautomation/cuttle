@@ -40,7 +40,7 @@ import (
 )
 
 // ErrStateInUse is a second serve on one state directory.
-var ErrStateInUse = errors.New("another cuttle serve already uses this state directory")
+var ErrStateInUse = errors.New("another reef serve already uses this state directory")
 
 // LockState takes the state directory for this process's life: before
 // anything else touches it, since opening the repo clears scratch that a
@@ -225,7 +225,7 @@ func lockRun(ctx context.Context, l RunLock, grace time.Duration) (*os.File, err
 		f, err = openLock(path)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the unit is NOT started: %w. Without %s nothing says whether a controller is left over: one may be running unseen. What to do: let the user that runs cuttle serve read and write that file and its folder, then restart cuttle serve.", err, path)
+		return nil, fmt.Errorf("the unit is NOT started: %w. Without %s nothing says whether a controller is left over: one may be running unseen. What to do: let the user that runs reef serve read and write that file and its folder, then restart reef serve.", err, path)
 	}
 	ok, err := waitLock(ctx, f, lockSettle)
 	for _, step := range []struct {
@@ -241,14 +241,14 @@ func lockRun(ctx context.Context, l RunLock, grace time.Duration) (*os.File, err
 			break
 		}
 		for _, pid := range sent {
-			log.Printf("cuttle: %s: process %d is left over from an earlier run: sent %s", filepath.Base(path), pid, unix.SignalName(step.sig))
+			log.Printf("reef: %s: process %d is left over from an earlier run: sent %s", filepath.Base(path), pid, unix.SignalName(step.sig))
 		}
 		ok, err = waitLock(ctx, f, step.wait)
 	}
 	if err == nil && !ok {
-		who := fmt.Sprintf("\nThis user can't see which process it is.\nWhat to do: run \"sudo fuser -v %s\" to find it, end it, then restart cuttle serve.", path)
+		who := fmt.Sprintf("\nThis user can't see which process it is.\nWhat to do: run \"sudo fuser -v %s\" to find it, end it, then restart reef serve.", path)
 		if pids := holders(f); len(pids) > 0 {
-			who = listed(pids, "What to do: look at what it is (\"ps -fp %[2]s\"), end it (\"kill %[1]s\", and \"kill -9 %[1]s\" if it stays), then restart cuttle serve.")
+			who = listed(pids, "What to do: look at what it is (\"ps -fp %[2]s\"), end it (\"kill %[1]s\", and \"kill -9 %[1]s\" if it stays), then restart reef serve.")
 		}
 		err = fmt.Errorf("the unit is NOT started: a process left over from an earlier run still holds %s and could not be ended, so a second controller might run beside it.%s", path, who)
 	}
@@ -264,8 +264,8 @@ func lockRun(ctx context.Context, l RunLock, grace time.Duration) (*os.File, err
 func endHolders(f *os.File, l RunLock, sig unix.Signal) ([]int, error) {
 	found := holders(f)
 	if len(found) > maxHolders {
-		return nil, fmt.Errorf("the unit is NOT started: %d processes hold %s, more than one unit has, so Cuttle stopped none of them.%s", len(found), l.Path,
-			listed(found, "What to do: look at what they are (\"ps -fp %[2]s\"), end them (\"kill %[1]s\"), then restart cuttle serve."))
+		return nil, fmt.Errorf("the unit is NOT started: %d processes hold %s, more than one unit has, so Reef stopped none of them.%s", len(found), l.Path,
+			listed(found, "What to do: look at what they are (\"ps -fp %[2]s\"), end them (\"kill %[1]s\"), then restart reef serve."))
 	}
 	var sent []int
 	for _, pid := range found {
@@ -378,7 +378,7 @@ func controllers(exports string) map[string][]int {
 }
 
 // strangers are controllers that run in l's unit while we hold its lock: one
-// an older cuttle left (it took no lock), or one a person started there.
+// an older reef left (it took no lock), or one a person started there.
 // Only one of the two proofs holds, so they are never stopped, and the unit
 // doesn't start beside them. found says that the first look saw any; pids are
 // those that were seen twice, the ones to name.

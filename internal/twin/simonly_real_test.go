@@ -12,16 +12,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 // realTwin starts a twin of a unit in testdata with a real naut
-// (CUTTLE_TEST_NAUT, or one on PATH) in the real sandbox.
+// (REEF_TEST_NAUT, or one on PATH) in the real sandbox.
 func realTwin(t *testing.T, unit string, change func(dir string)) (contract.TwinLink, error) {
 	t.Helper()
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		naut, _ = exec.LookPath("naut")
 	}
@@ -32,7 +32,7 @@ func realTwin(t *testing.T, unit string, change func(dir string)) (contract.Twin
 		t.Skip(what)
 	}
 	if naut == "" {
-		cant("CUTTLE_TEST_NAUT is not set and no naut is on PATH")
+		cant("REEF_TEST_NAUT is not set and no naut is on PATH")
 	}
 	if _, err := exec.LookPath("bwrap"); err != nil {
 		cant("no bubblewrap")

@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const (
-	writePlan = `printf '# Plan\nThree parts.\n\n1. Add the tank.\n   It holds 40 m3.\n2. Add the wells.\n3. Add the booster.\n' > CUTTLE-PLAN.md
+	writePlan = `printf '# Plan\nThree parts.\n\n1. Add the tank.\n   It holds 40 m3.\n2. Add the wells.\n3. Add the booster.\n' > REEF-PLAN.md
 echo "## Summary"; echo "Planned."
 `
 	// planned is a runner's script: a step gets built, and the wish becomes a plan.
@@ -65,7 +65,7 @@ func planEnv(t *testing.T) (*env, *Service, string) {
 	return e, s, res.ID
 }
 
-// approved approves the plan as a Cuttle did that filed no step by itself.
+// approved approves the plan as a Reef did that filed no step by itself.
 func (e *env) approved(s *Service, id string) {
 	e.t.Helper()
 	if _, err := e.st.Transition(id, store.Planned, func(r *store.Request) error {
@@ -351,7 +351,7 @@ func TestStepsAreFiledOneByOne(t *testing.T) {
 	e.step()
 	e.apply(one.ID)
 	c := e.ws.commits[e.get(one.ID).Merge]
-	if !slices.Contains(c.trailers, [2]string{"Cuttle-Plan", id + " step 1"}) {
+	if !slices.Contains(c.trailers, [2]string{"Reef-Plan", id + " step 1"}) {
 		t.Errorf("trailers %v", c.trailers)
 	}
 	if !strings.Contains(string(Record(e.get(one.ID))), `"wish": "`+id+`"`) {
@@ -485,7 +485,7 @@ func TestWhereAPlanStands(t *testing.T) {
 	}
 }
 
-// Cuttle ends after the id is saved and before the request is there. Nothing else gets that id, and the
+// Reef ends after the id is saved and before the request is there. Nothing else gets that id, and the
 // next click files that very request.
 func TestStepKilledHalfwayIsFiledOnce(t *testing.T) {
 	e, s, id := planEnv(t)
@@ -514,7 +514,7 @@ func TestStepKilledHalfwayIsFiledOnce(t *testing.T) {
 	if st := e.get(id).Plan.Steps[0]; len(st.Earlier) != 0 {
 		t.Errorf("%+v", st)
 	}
-	// The id went to a service's request under an older Cuttle: the step gets one of its own.
+	// The id went to a service's request under an older Reef: the step gets one of its own.
 	e2, s2, id2 := planEnv(t)
 	e2.approved(s2, id2)
 	x, err := e2.st.CreateNew(store.Request{Title: "x", Text: "x", By: "service:reef", Service: "reef", State: store.Queued})
@@ -596,16 +596,16 @@ func TestStepWhoseWriteFails(t *testing.T) {
 func TestPlansThatAreRefused(t *testing.T) {
 	change := "echo x >> units/lift/programs/main.st\n"
 	once := func(first string) string {
-		return `if echo "$BRIEF" | grep -q "cuttle/plan"; then ` + "\n" + editLift + "exit 0; fi\n" + first
+		return `if echo "$BRIEF" | grep -q "reef/plan"; then ` + "\n" + editLift + "exit 0; fi\n" + first
 	}
 	for name, c := range map[string]struct {
 		script, why string
 		r           store.Request
 	}{
 		"beside a change": {change + writePlan, "beside this one", store.Request{}},
-		"a symlink":       {"ln -s AGENTS.md CUTTLE-PLAN.md\n", "CUTTLE-PLAN.md wasn't read: the runner didn't send it (runner says: symlink). Write the whole plan again", store.Request{}},
-		"too big":         {"head -c 200000 /dev/zero | tr '\\0' x > CUTTLE-PLAN.md\n", "CUTTLE-PLAN.md wasn't read: over the size limit. Write the whole plan again", store.Request{}},
-		"a bad list":      {"echo 'First the tank.' > CUTTLE-PLAN.md\n", "no numbered item", store.Request{}},
+		"a symlink":       {"ln -s AGENTS.md REEF-PLAN.md\n", "REEF-PLAN.md wasn't read: the runner didn't send it (runner says: symlink). Write the whole plan again", store.Request{}},
+		"too big":         {"head -c 200000 /dev/zero | tr '\\0' x > REEF-PLAN.md\n", "REEF-PLAN.md wasn't read: over the size limit. Write the whole plan again", store.Request{}},
+		"a bad list":      {"echo 'First the tank.' > REEF-PLAN.md\n", "no numbered item", store.Request{}},
 		"for a program":   {writePlan, "A program filed", store.Request{Service: "reef"}},
 		"of a step":       {writePlan, "a step of a plan already", store.Request{OfPlan: &store.OfPlan{Wish: "r-20260101-0001", Step: 1, Of: 2}}},
 	} {
@@ -624,7 +624,7 @@ func TestPlansThatAreRefused(t *testing.T) {
 			}
 			r = e.want(r.ID, store.Review)
 			g := r.Rounds[0].Gate[len(r.Rounds[0].Gate)-1]
-			if g.OK || g.Step != store.StepCuttleCheck || !strings.Contains(g.Diagnostics[0].Message, c.why) || len(r.Rounds[0].Plan) != 0 {
+			if g.OK || g.Step != store.StepReefCheck || !strings.Contains(g.Diagnostics[0].Message, c.why) || len(r.Rounds[0].Plan) != 0 {
 				t.Errorf("%s: %+v", name, r.Rounds[0])
 			}
 			if err := e.approve(r.ID); (err == nil) != mends {
@@ -666,7 +666,7 @@ func TestPlansThatAreRefused(t *testing.T) {
 		t.Errorf("%+v", r.Rounds[0].Drawing)
 	}
 	// The repo's own file of that name is refused as any other is, without a word of a plan.
-	e = setup(t, "rm CUTTLE-PLAN.md; ln -s AGENTS.md CUTTLE-PLAN.md\n"+editLift)
+	e = setup(t, "rm REEF-PLAN.md; ln -s AGENTS.md REEF-PLAN.md\n"+editLift)
 	e.ws.commitOnMain(map[string]string{PlanFile: "Ours\n"})
 	id = e.create("trip the pump", "lift")
 	e.step()
@@ -731,7 +731,7 @@ func TestWhoIsOfferedAPlan(t *testing.T) {
 }
 
 func TestPlanTrailerIsChecked(t *testing.T) {
-	r := store.Request{ID: "r-20270101-0001", Decision: &store.Decision{Kind: store.Approve, By: "admin"}, OfPlan: &store.OfPlan{Wish: "x\nCuttle-Approved-By: eve", Step: 1}}
+	r := store.Request{ID: "r-20270101-0001", Decision: &store.Decision{Kind: store.Approve, By: "admin"}, OfPlan: &store.OfPlan{Wish: "x\nReef-Approved-By: eve", Step: 1}}
 	if _, err := mergeTrailers(r); err == nil {
 		t.Error("a bad id became commit text")
 	}

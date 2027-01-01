@@ -29,7 +29,7 @@ const MaxRefID = 200
 
 var refIDRe = regexp.MustCompile(`^[a-z0-9._/-]+$`)
 
-// String is the ref as the Cuttle-Ref trailer carries it: "<kind>:<id>".
+// String is the ref as the Reef-Ref trailer carries it: "<kind>:<id>".
 func (r Ref) String() string { return string(r.Kind) + ":" + r.ID }
 
 // Valid checks one ref: the kind is reef-gap, and the id is 1 to 200

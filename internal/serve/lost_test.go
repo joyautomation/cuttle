@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 func refusedLine(attrs string) string {
@@ -208,7 +208,7 @@ func TestTheWaitForTheFirstSave(t *testing.T) {
 	}
 }
 
-// A look that was cut short is no answer: the next start of Cuttle looks again, in the lines
+// A look that was cut short is no answer: the next start of Reef looks again, in the lines
 // that the first load left in the log.
 func TestAfterADeathTheNextStartSaysWhatWasLost(t *testing.T) {
 	s := newSavedHost(t)
@@ -367,7 +367,7 @@ func TestALookThatWasCutShortIsNotKept(t *testing.T) {
 	if l, _, err := s.h.Lost(over, "u", "c3", k); err != nil || !reflect.DeepEqual(kindsOf(l), map[string]string{contract.LostNotCompared: ""}) {
 		t.Errorf("the apply was cancelled: %+v %v", l, err)
 	}
-	// The save is there, the unit doesn't answer, and Cuttle ends right after the save was read.
+	// The save is there, the unit doesn't answer, and Reef ends right after the save was read.
 	s.saves(stateB + " ")
 	s.h.mu.Lock()
 	os.WriteFile(filepath.Join(s.h.roots["u"], "answer"), []byte("500"), 0o600)
@@ -377,7 +377,7 @@ func TestALookThatWasCutShortIsNotKept(t *testing.T) {
 	l, _, err := s.h.Lost(ctx, "u", "c3", k)
 	s.h.Ctx = ctx
 	if l != nil || !errors.Is(err, contract.ErrCutOff) {
-		t.Errorf("Cuttle ended: %+v %v", l, err)
+		t.Errorf("Reef ended: %+v %v", l, err)
 	}
 	if all, _ := filepath.Glob(filepath.Join(s.h.beforeDir("u"), "*.lost")); len(all) != 0 {
 		t.Errorf("kept: %q", all)

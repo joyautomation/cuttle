@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/reef/internal/budget"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/adapter/fake"
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/adapter/fake"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 type env struct {
@@ -181,7 +181,7 @@ echo "## Summary"; echo "Added a trip."; echo "## Units changed"; echo "- lift"
 `
 
 func TestHappyPath(t *testing.T) {
-	e := setup(t, `grep -q "context for" "$CUTTLE_CONTEXT/context.md" || exit 7
+	e := setup(t, `grep -q "context for" "$REEF_CONTEXT/context.md" || exit 7
 `+editLift)
 	id := e.create("trip the pump", "lift")
 	if !e.step() {
@@ -213,10 +213,10 @@ func TestHappyPath(t *testing.T) {
 		t.Errorf("merge %q apply %+v", r.Merge, r.Apply)
 	}
 	c := e.ws.commits[r.Merge]
-	if trailer(c, "Cuttle-Request") != id || trailer(c, "Cuttle-Approved-By") != "admin" || strings.Contains(c.message, "Added a trip") {
+	if trailer(c, "Reef-Request") != id || trailer(c, "Reef-Approved-By") != "admin" || strings.Contains(c.message, "Added a trip") {
 		t.Errorf("commit %q %v", c.message, c.trailers)
 	}
-	if rec := c.files[".cuttle/requests/"+id+".md"]; !strings.Contains(rec, "trip the pump") || !strings.HasPrefix(rec, "---\n{") {
+	if rec := c.files[".reef/requests/"+id+".md"]; !strings.Contains(rec, "trip the pump") || !strings.HasPrefix(rec, "---\n{") {
 		t.Errorf("record %q", rec)
 	}
 	if !strings.Contains(c.files["units/lift/programs/main.st"], "trip") {
@@ -261,7 +261,7 @@ fi
 	}
 }
 
-// A round kept by a Cuttle from before can ask the same words twice: each box
+// A round kept by a Reef from before can ask the same words twice: each box
 // keeps its own answer, and fewer or more than all of them are refused.
 func TestTheSameWordsAskedTwice(t *testing.T) {
 	e := setup(t, `printf -- '- Latch the trip?\n' > QUESTIONS.md
@@ -452,7 +452,7 @@ func TestRebaseClean(t *testing.T) {
 	e.step()
 	r := e.want(id, store.Applied)
 	l := r.Latest()
-	if len(r.Rounds) != 2 || l.Kind != store.RoundRebase || l.Agent != CuttleAgent || l.Commit == "" || len(l.Gate) == 0 {
+	if len(r.Rounds) != 2 || l.Kind != store.RoundRebase || l.Agent != ReefAgent || l.Commit == "" || len(l.Gate) == 0 {
 		t.Fatalf("rounds %+v", r.Rounds)
 	}
 	if e.ws.file(r.Merge, "units/overview/hmi/src/page.svelte") != "<div>new</div>\n" || !strings.Contains(e.ws.file(r.Merge, "units/lift/programs/main.st"), "trip") {
@@ -508,7 +508,7 @@ func TestRebaseMovedGoesBackToReview(t *testing.T) {
 
 // A moved verdict survives main moving again before the send-back: the
 // second rebase compares against a round nobody approved. Only a store of an older
-// Cuttle has such a round.
+// Reef has such a round.
 func TestRebaseMovedSurvivesASecondRebase(t *testing.T) {
 	e := setup(t, editLift)
 	id := e.create("x", "lift")
@@ -538,7 +538,7 @@ func TestRebaseMovedSurvivesASecondRebase(t *testing.T) {
 	e.want(id, store.Applied)
 }
 
-// halfRebased leaves an approved request as an older Cuttle did when a restart or a
+// halfRebased leaves an approved request as an older Reef did when a restart or a
 // fault came between the rebase and its gate run: its round is saved, with no result.
 func (e *env) halfRebased(id string) store.Request {
 	e.t.Helper()
@@ -549,7 +549,7 @@ func (e *env) halfRebased(id string) store.Request {
 	seen, _ := e.b.changedSince(e.ctx, r.Base, r.Latest().Commit)
 	r, err := e.st.Update(id, func(x *store.Request) error {
 		x.Base = head
-		round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: CuttleAgent, Commit: rp.Commit, Tree: rp.Tree,
+		round := store.Round{N: len(x.Rounds) + 1, Kind: store.RoundRebase, Agent: ReefAgent, Commit: rp.Commit, Tree: rp.Tree,
 			Final: &store.FinalMessage{UnitsChanged: Units(pathsOf(diffs))}}
 		x.Rounds = append(x.Rounds, round)
 		x.Flags = rebaseFlags(*x, pathsOf(diffs), diffs, nil, nil, nil, "", nil, round, seen)
@@ -692,7 +692,7 @@ func TestRevertRunsNoAgent(t *testing.T) {
 	e.step()
 	r := e.want(rv.ID, store.Review)
 	l := r.Latest()
-	if l.Kind != store.RoundRevert || l.Agent != CuttleAgent || len(l.Gate) == 0 {
+	if l.Kind != store.RoundRevert || l.Agent != ReefAgent || len(l.Gate) == 0 {
 		t.Fatalf("round %+v", l)
 	}
 	e.ws.commitOnMain(map[string]string{"units/overview/hmi/src/page.svelte": "<div>new</div>\n"})
@@ -710,7 +710,7 @@ func TestRevertRunsNoAgent(t *testing.T) {
 	if got := e.ws.file(r.Merge, "units/lift/programs/main.st"); got != baseRepo["units/lift/programs/main.st"] {
 		t.Errorf("main.st after revert: %q", got)
 	}
-	if e.ws.file(r.Merge, ".cuttle/requests/"+target.ID+".md") == "" {
+	if e.ws.file(r.Merge, ".reef/requests/"+target.ID+".md") == "" {
 		t.Error("the reverted request's record was removed")
 	}
 }
@@ -734,7 +734,7 @@ func TestRejectionIsRecorded(t *testing.T) {
 	e.step()
 	r := e.want(id, store.Rejected)
 	head, _ := e.ws.Head(e.ctx)
-	if r.Record != head || e.ws.file(head, ".cuttle/requests/"+id+".md") == "" || e.ws.file(head, "units/lift/programs/main.st") != baseRepo["units/lift/programs/main.st"] {
+	if r.Record != head || e.ws.file(head, ".reef/requests/"+id+".md") == "" || e.ws.file(head, "units/lift/programs/main.st") != baseRepo["units/lift/programs/main.st"] {
 		t.Fatal("rejection not recorded alone")
 	}
 	if e.step() {
@@ -776,7 +776,7 @@ func TestMergeIsIdempotent(t *testing.T) {
 	head, _ := e.ws.Head(e.ctx)
 	l := r.Latest()
 	if _, err := e.ws.Merge(e.ctx, MergeSpec{ID: id, Onto: head, Commit: l.Commit, Tree: l.Tree, Record: Record(r), Message: "m",
-		Trailers: [][2]string{{"Cuttle-Request", id}, {"Cuttle-Approved-By", "admin"}}}); err != nil {
+		Trailers: [][2]string{{"Reef-Request", id}, {"Reef-Approved-By", "admin"}}}); err != nil {
 		t.Fatal(err)
 	}
 	e.step()
@@ -827,7 +827,7 @@ func TestEventsDrained(t *testing.T) {
 }
 
 func TestAttachmentsReachTheAgent(t *testing.T) {
-	e := setup(t, `test "$(cat "$CUTTLE_CONTEXT/attachments/a1-drawing.pdf")" = "PDF" || exit 9
+	e := setup(t, `test "$(cat "$REEF_CONTEXT/attachments/a1-drawing.pdf")" = "PDF" || exit 9
 `+editLift)
 	r, err := e.st.CreateNew(store.Request{Title: "x", Text: "x", By: "admin", State: store.Queued,
 		Attachments: []store.Attachment{{ID: "a1", Name: "drawing.pdf", Mime: "application/pdf", Kind: store.Upload}}})
@@ -839,7 +839,7 @@ func TestAttachmentsReachTheAgent(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "a1"), []byte("PDF"), 0o600)
 	e.step()
 	got := e.want(r.ID, store.Review)
-	if !strings.Contains(Brief(got, got.Rounds[0], "", "", false, false, false, true), "/cuttle/attachments/") {
+	if !strings.Contains(Brief(got, got.Rounds[0], "", "", false, false, false, true), "/reef/attachments/") {
 		t.Error("brief doesn't name the attachments")
 	}
 }
@@ -930,7 +930,7 @@ func TestUngatedRebaseIsNeverMerged(t *testing.T) {
 	rp, _ := e.ws.Rebase(e.ctx, id, r.Latest().Commit, head)
 	e.st.Update(id, func(x *store.Request) error {
 		x.Base = head
-		x.Rounds = append(x.Rounds, store.Round{N: 2, Kind: store.RoundRebase, Agent: CuttleAgent, Commit: rp.Commit, Tree: rp.Tree})
+		x.Rounds = append(x.Rounds, store.Round{N: 2, Kind: store.RoundRebase, Agent: ReefAgent, Commit: rp.Commit, Tree: rp.Tree})
 		return nil
 	})
 	e.step()

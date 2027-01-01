@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
-const endedBy = "Cuttle ended this push: git may write 64 MB in all"
+const endedBy = "Reef ended this push: git may write 64 MB in all"
 
 // A git that writes more than a push may in all is ended, however small its files are, and whatever the server said
 // until then is no answer.
@@ -32,7 +32,8 @@ func TestAPushThatFillsTheDiskIsEnded(t *testing.T) {
 			f.r.pushLook = 50 * time.Millisecond
 			f.r.cfg.GitTimeout = time.Minute
 			f.r.git = filepath.Join(t.TempDir(), "git")
-			wait, mark := "sleep 1", "CUTTLE_MARK="+t.TempDir()
+			f.r.looked.Store(true) // the stand-in is for what comes after the look
+			wait, mark := "sleep 1", "REEF_MARK="+t.TempDir()
 			if c.most {
 				wait = "sleep 300"
 			}

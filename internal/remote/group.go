@@ -40,7 +40,7 @@ func (g *group) send(sig syscall.Signal) error {
 	return kill(-g.pid, sig)
 }
 
-// another says whether pid can be a group that isn't own, Cuttle's: a signal to 0 is one to that, and one to -1 is to
+// another says whether pid can be a group that isn't own, Reef's: a signal to 0 is one to that, and one to -1 is to
 // every process there is.
 func another(pid, own int) bool { return pid > 1 && pid != own }
 
@@ -99,7 +99,7 @@ func runGroup(cmd *exec.Cmd) (told bool, err error) {
 	return told, cmd.Wait()
 }
 
-// ended waits for the end of pid, a child of Cuttle's, and leaves it to be waited for. It says no when that can't be
+// ended waits for the end of pid, a child of Reef's, and leaves it to be waited for. It says no when that can't be
 // known.
 func ended(pid int) bool {
 	for {

@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 // liftSystem is a system tree with one unit, a copy of the example at src.
@@ -47,19 +47,19 @@ func copyExport(src string) ExportFunc {
 	}
 }
 
-// The real-naut test needs a naut binary (CUTTLE_TEST_NAUT) and a system tree
-// with units/lift-station and system.yaml: CUTTLE_TEST_SYSTEM, or one made of
-// the example in CUTTLE_TEST_NAUT_SRC.
+// The real-naut test needs a naut binary (REEF_TEST_NAUT) and a system tree
+// with units/lift-station and system.yaml: REEF_TEST_SYSTEM, or one made of
+// the example in REEF_TEST_NAUT_SRC.
 func TestNautHostRestartKeepsRetainAndTracksPort(t *testing.T) {
-	naut, sys := os.Getenv("CUTTLE_TEST_NAUT"), os.Getenv("CUTTLE_TEST_SYSTEM")
-	if src := os.Getenv("CUTTLE_TEST_NAUT_SRC"); sys == "" && src != "" {
+	naut, sys := os.Getenv("REEF_TEST_NAUT"), os.Getenv("REEF_TEST_SYSTEM")
+	if src := os.Getenv("REEF_TEST_NAUT_SRC"); sys == "" && src != "" {
 		sys = liftSystem(t, filepath.Join(src, "examples", "lift-station"))
 	}
 	if naut == "" || sys == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT or CUTTLE_TEST_NAUT_SRC is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT or REEF_TEST_NAUT_SRC is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC to run against a real naut")
+		t.Skip("set REEF_TEST_NAUT and REEF_TEST_NAUT_SRC to run against a real naut")
 	}
 	pool, _ := NewPool(18400, 18450)
 	sup := NewSupervisor(pool)

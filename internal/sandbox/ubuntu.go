@@ -23,7 +23,7 @@ import (
 // Ubuntu 24.04 lets only a program with an AppArmor profile make user
 // namespaces (kernel.apparmor_restrict_unprivileged_userns), so its own
 // bubblewrap can't start a sandbox. The owner runs UbuntuSetup once: it
-// installs a copy of bubblewrap for Cuttle, with a profile for that path.
+// installs a copy of bubblewrap for Reef, with a profile for that path.
 // docs/Ubuntu-setup.md is the owner's page.
 
 // UbuntuSetup is the setup, a shell script run with sudo.
@@ -34,7 +34,7 @@ var UbuntuSetup string
 const (
 	// CopyPath is the copy. Its AppArmor profile goes by this path, so it
 	// is run by this path and no other.
-	CopyPath = "/opt/cuttle/libexec/cuttle-bwrap"
+	CopyPath = "/opt/reef/libexec/reef-bwrap"
 	// installedPath is what the setup copies.
 	installedPath = "/usr/bin/bwrap"
 	limitFile     = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
@@ -64,11 +64,11 @@ func lookError(err error) error {
 	dir := filepath.Dir(CopyPath)
 	switch {
 	case errors.Is(err, syscall.ENOTDIR):
-		return fmt.Errorf("%s and the directory above it must be directories, and one of them is a file. Cuttle looks there for its copy of bubblewrap: move that file away (%w)", dir, err)
+		return fmt.Errorf("%s and the directory above it must be directories, and one of them is a file. Reef looks there for its copy of bubblewrap: move that file away (%w)", dir, err)
 	case errors.Is(err, fs.ErrPermission):
-		return fmt.Errorf("this user can't look into %s, where Cuttle's copy of bubblewrap would be. Let everyone enter it and the directory above it (mode 0755) (%w)", dir, err)
+		return fmt.Errorf("this user can't look into %s, where Reef's copy of bubblewrap would be. Let everyone enter it and the directory above it (mode 0755) (%w)", dir, err)
 	}
-	return fmt.Errorf("can't look for Cuttle's copy of bubblewrap: %w", err)
+	return fmt.Errorf("can't look for Reef's copy of bubblewrap: %w", err)
 }
 
 // checkCopy says whether path is a file that only owner can have put there:
@@ -98,7 +98,7 @@ func checkCopy(path string, owner uint32, top string) error {
 		}
 	}
 	if unix.Access(path, unix.X_OK) != nil {
-		return fmt.Errorf("this user can't run %s: only the group %s can, and only if /opt isn't mounted noexec. Add the user to that group and sign in again. If it is the wrong group, set up one for every account that runs Cuttle (%s)", path, groupOf(path), setupPage)
+		return fmt.Errorf("this user can't run %s: only the group %s can, and only if /opt isn't mounted noexec. Add the user to that group and sign in again. If it is the wrong group, set up one for every account that runs Reef (%s)", path, groupOf(path), setupPage)
 	}
 	return nil
 }
@@ -107,7 +107,7 @@ func checkCopy(path string, owner uint32, top string) error {
 // namespace root's files never do, so there it says nothing about anybody.
 func ownerError(p string, userns bool) error {
 	if userns {
-		return fmt.Errorf("%s doesn't look like root's from inside this user namespace (a rootless container, most likely), so Cuttle can't check its copy of bubblewrap. Run Cuttle outside it, or keep the machine's /opt/cuttle out of the container", p)
+		return fmt.Errorf("%s doesn't look like root's from inside this user namespace (a rootless container, most likely), so Reef can't check its copy of bubblewrap. Run Reef outside it, or keep the machine's /opt/reef out of the container", p)
 	}
 	return fmt.Errorf("%s doesn't belong to root, so it can't be trusted: find out who changed it, then run the setup again: %s", p, setupSteps())
 }
@@ -129,7 +129,7 @@ const (
 )
 
 // CompareCopy compares the copy with Ubuntu's bubblewrap. It reads both
-// files on every call, since an update can come while Cuttle runs. The state
+// files on every call, since an update can come while Reef runs. The state
 // means nothing when there is an error: a file that can't be read is never
 // "the same".
 func CompareCopy() (CopyState, error) { return compareCopy(CopyPath, installedPath) }
@@ -160,9 +160,9 @@ func CopyWarning() string { return copyWarning(CopyPath, installedPath) }
 func copyWarning(cp, installed string) string {
 	switch st, err := compareCopy(cp, installed); {
 	case err != nil:
-		return fmt.Sprintf("can't tell whether Cuttle's copy of bubblewrap is up to date: %v", err)
+		return fmt.Sprintf("can't tell whether Reef's copy of bubblewrap is up to date: %v", err)
 	case st == CopyDiffers:
-		return fmt.Sprintf("Cuttle's copy of bubblewrap (%s) differs from the installed %s, so it may miss a security update. To refresh it, run the setup again: %s", cp, installed, setupSteps())
+		return fmt.Sprintf("Reef's copy of bubblewrap (%s) differs from the installed %s, so it may miss a security update. To refresh it, run the setup again: %s", cp, installed, setupSteps())
 	}
 	return ""
 }
@@ -230,14 +230,14 @@ func limitError(bwrap, said string, cause error) error {
 	case !sign:
 		return fmt.Errorf("bubblewrap can't start here. Ubuntu's limit on user namespaces is on and may be why, but its error isn't the usual one for that: %q. Inside a container the setup for Ubuntu doesn't help. See %s (%w)", said, setupPage, cause)
 	case bwrap == CopyPath:
-		return fmt.Errorf("Ubuntu's limit on user namespaces stops Cuttle's copy of bubblewrap too, so its AppArmor profile isn't loaded. Run the setup again: %s (%w)", setupSteps(), cause)
+		return fmt.Errorf("Ubuntu's limit on user namespaces stops Reef's copy of bubblewrap too, so its AppArmor profile isn't loaded. Run the setup again: %s (%w)", setupSteps(), cause)
 	}
 	return fmt.Errorf("Ubuntu's limit on user namespaces stops bubblewrap. A one-time setup fixes this: %s (%w)", setupSteps(), cause)
 }
 
 // setupFile is where the person with sudo keeps the script. It is theirs, in
 // their home, so what they read is what they run.
-const setupFile = "~/cuttle-sandbox-setup.sh"
+const setupFile = "~/reef-sandbox-setup.sh"
 
 // setupSteps is how the person with sudo installs the copy or refreshes it.
 func setupSteps() string {
@@ -247,20 +247,20 @@ func setupSteps() string {
 	}
 	exe, err := os.Executable()
 	if err != nil {
-		exe = "cuttle"
+		exe = "reef"
 	}
 	return stepsFor(name, exe, setupGroup(CopyPath, 0))
 }
 
 // stepsFor never has the person with sudo run exe with rights of their own:
-// the account that runs Cuttle can usually change it. Their own cat writes
+// the account that runs Reef can usually change it. Their own cat writes
 // the file, since a program that gets the file as its output could change it
 // after it was read.
 func stepsFor(account, exe, group string) string {
 	s := fmt.Sprintf("someone with sudo runs `sudo -u %s %s sandbox-setup | cat > %s`, reads that file with `less %s`, and then runs `sudo sh %s ",
 		shellQuote(account), shellQuote(exe), setupFile, setupFile, setupFile)
 	if group == "" {
-		return s + "GROUP`, where GROUP is a group that holds only the accounts that run Cuttle (" + setupPage + ")"
+		return s + "GROUP`, where GROUP is a group that holds only the accounts that run Reef (" + setupPage + ")"
 	}
 	return s + shellQuote(group) + "` (" + setupPage + ")"
 }

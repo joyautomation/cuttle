@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // ciClient reads GitHub's check runs for one commit. The token goes to the

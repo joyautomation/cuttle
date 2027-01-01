@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // What a person does about a change that goes from one instance to the next: stop it, have it go on without
@@ -73,7 +73,7 @@ func (b *Builder) mayRollout(ctx context.Context, all []store.Request, r store.R
 	case !o.Open():
 		return "it isn't on its way to the instances any more", nil
 	case !b.leads():
-		return "Cuttle runs without a git server or a signing key", nil
+		return "Reef runs without a git server or a signing key", nil
 	case goingOut(all, r):
 		return "a revert is taking it out", nil
 	}
@@ -123,7 +123,7 @@ func (b *Builder) newTry(r store.Request) bool {
 	return !neverApplied(r) && (len(t.Boxes) == 0 || refusedBy(r.Rollout.Stop.Stop, b.Instance))
 }
 
-// above says why nothing with r's files alone can go out, "" when it can: main has other files by now. Cuttle's own
+// above says why nothing with r's files alone can go out, "" when it can: main has other files by now. Reef's own
 // records don't count, as no instance gets them.
 func (b *Builder) above(ctx context.Context, r store.Request) (string, error) {
 	head, err := b.WS.Head(ctx)
@@ -134,7 +134,7 @@ func (b *Builder) above(ctx context.Context, r store.Request) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if slices.ContainsFunc(paths, func(p string) bool { return !strings.HasPrefix(p, ".cuttle/") }) {
+	if slices.ContainsFunc(paths, func(p string) bool { return !strings.HasPrefix(p, ".reef/") }) {
 		return "somebody put a commit of their own on main after it, and that would go out with it. Revert this change instead: it can be filed again then, and goes out with that commit", nil
 	}
 	return "", nil
@@ -201,8 +201,8 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 	}
 	now, commit, known := b.now().UTC(), "", b.knownHolds(body.Holds)
 	if fresh {
-		trailers := [][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Tried-Again-By", oneLine(by)}}
-		// It is refused if main has moved since head. Nothing goes out by it: a Cuttle that ends right here leaves
+		trailers := [][2]string{{"Reef-Request", r.ID}, {"Reef-Tried-Again-By", oneLine(by)}}
+		// It is refused if main has moved since head. Nothing goes out by it: a Reef that ends right here leaves
 		// one more record on main, and the stop as it is.
 		commit, err = b.WS.Record(ctx, MergeSpec{ID: r.ID, Onto: head, Record: Record(r),
 			Message: fmt.Sprintf("Tried again: %s (request %s)", oneLine(r.Title), r.ID), Trailers: trailers})

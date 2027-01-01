@@ -17,7 +17,7 @@
 
 	// On a twin: a way back to the review. A twin's origin may not call the API (it is a copy that must not act), so
 	// this is a plain link to the front's list, not a lookup of the request.
-	const back = `${FRONT}/_cuttle/`;
+	const back = `${FRONT}/_reef/`;
 	// The banner is fixed, so the page below it is pushed down by its height: none of the page's own header is covered.
 	let bannerH = $state(0);
 	$effect(() => {

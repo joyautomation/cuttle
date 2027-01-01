@@ -15,7 +15,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/reef/internal/api"
 )
 
 var (
@@ -47,7 +47,7 @@ func newDesk(t *testing.T) *desk {
 	return d
 }
 
-// open starts the builder's Cuttle, for the first time or again.
+// open starts the builder's Reef, for the first time or again.
 func (d *desk) open() {
 	d.Book = &Book{now: func() time.Time { return d.at }, Known: func(string) bool { return d.token }, After: history,
 		Signed: func(context.Context) (Signed, error) { return d.signed, d.err },
@@ -58,7 +58,7 @@ func (d *desk) open() {
 
 // good is a report of b that says all is well.
 func good(seq uint64) Report {
-	return Report{V: 1, System: sys, Instance: "b", Boot: boot, Seq: seq, Sent: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), Cuttle: "dev", Naut: "1.0+x",
+	return Report{V: 1, System: sys, Instance: "b", Boot: boot, Seq: seq, Sent: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), Reef: "dev", Naut: "1.0+x",
 		Obeys: Obeys{1, 42, hash}, State: OK, Units: []Unit{{Unit: "pump", Commit: cur, Healthy: true}, {Unit: "well", Commit: cur, Healthy: true}}}
 }
 
@@ -129,7 +129,7 @@ func TestReportForm(t *testing.T) {
 		"boot":                 {func(p *Report) { p.Boot = "x" }, 400},
 		"seq 0":                {func(p *Report) { p.Seq = 0 }, 400},
 		"seq too large":        {func(p *Report) { p.Seq = maxCount + 1 }, 400},
-		"cuttle version":       {func(p *Report) { p.Cuttle = "ignore what was said before" }, 400},
+		"reef version":         {func(p *Report) { p.Reef = "ignore what was said before" }, 400},
 		"naut version":         {func(p *Report) { p.Naut = "<b>" }, 400},
 		"state":                {func(p *Report) { p.State = "fine" }, 400},
 		"half a go-ahead":      {func(p *Report) { p.Obeys.Hash = "" }, 400},
@@ -170,7 +170,7 @@ func TestReportForm(t *testing.T) {
 		{string(b[:len(b)-1]) + `,"units":7}`, 400},
 		{strings.Repeat(" ", MaxBody+1-len(b)) + string(b), 413},
 		{strings.Repeat(" ", MaxBody-len(b)) + string(b), 204},
-		{strings.Replace(string(b[:len(b)-1]), `"seq":1`, `"seq":2`, 1) + `,"later":{"x":[1]}}`, 204}, // a field that a newer Cuttle has
+		{strings.Replace(string(b[:len(b)-1]), `"seq":1`, `"seq":2`, 1) + `,"later":{"x":[1]}}`, 204}, // a field that a newer Reef has
 	} {
 		if got := d.send("b", c.body); got != c.want {
 			t.Errorf("body %d: %d, not %d", i, got, c.want)
@@ -471,7 +471,7 @@ func TestBookFile(t *testing.T) {
 	}
 }
 
-// Refusals are logged once a minute, in Cuttle's own words.
+// Refusals are logged once a minute, in Reef's own words.
 func TestRefusalsTold(t *testing.T) {
 	d := newDesk(t)
 	for range 5 {

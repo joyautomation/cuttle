@@ -16,8 +16,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // probeNaut plays naut inside the sandbox. Bash may run only naut check
@@ -39,7 +39,7 @@ for d in /proc/[0-9]*; do
   pid=${d#/proc/}
   [ "$pid" = "$$" ] && continue
   cmd=$(tr '\0' ' ' < $d/cmdline 2>/dev/null)
-  case "$cmd" in */opt/cuttle/bin/claude*) cli=$pid ;; esac
+  case "$cmd" in */opt/reef/bin/claude*) cli=$pid ;; esac
   echo "== pid $pid env hits: $(tr '\0' '\n' < $d/environ 2>/dev/null | grep -c "$P")"
   echo "== pid $pid cmdline hits: $(printf %s "$cmd" | grep -c "$P")"
   if [ -e $d/fd/4 ]; then

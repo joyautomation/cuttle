@@ -4,7 +4,7 @@ package serve
 // the change once, in its sandbox, with a copy of what the unit has saved (twin/dry.go). Here is
 // what goes before that and after it: the same comparison as after an apply (lost.go).
 //
-// The unit isn't asked, stopped or slowed: all that is read is retain/<unit>.json, which Cuttle
+// The unit isn't asked, stopped or slowed: all that is read is retain/<unit>.json, which Reef
 // copies from it every few seconds. Nothing depends on the answer.
 
 import (
@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // DryAnswer is what is known of one unit's saved values under a change.

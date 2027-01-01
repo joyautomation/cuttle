@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // What the agent writes under What moves: a line in the shape answers its case, and any
@@ -226,7 +226,7 @@ func TestWhatMovesAfterARebase(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.step()
-			if r := e.want(id, store.Review); r.Latest().Agent != CuttleAgent {
+			if r := e.want(id, store.Review); r.Latest().Agent != ReefAgent {
 				t.Fatalf("no clean rebase: %+v", r.Latest())
 			}
 			now("in review again", c.want)
@@ -247,7 +247,7 @@ func TestWhatMovesAfterARebase(t *testing.T) {
 	}
 }
 
-// Cuttle's own revert has no list, also after a rebase.
+// Reef's own revert has no list, also after a rebase.
 func TestARevertSaysNothingOfWhatMoves(t *testing.T) {
 	e := setup(t, editLift)
 	e.ws.commits[e.ws.main].files["units/lift/nautilus.yaml"] = "tags: [{ name: Run, role: output }]\n"

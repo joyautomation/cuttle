@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // marked are the processes with mark in their environment that haven't ended. Each test has a mark of its own.
@@ -85,14 +85,14 @@ func hangs(t *testing.T) (f *fixture, mark string, told chan struct{}) {
 	t.Helper()
 	url, told := silent(t)
 	f = newFixture(t, func(c *Config) { c.URL = url; c.NoCI, c.Checks, c.APIBase, c.Repo = true, nil, "", "" })
-	mark = "CUTTLE_MARK=" + t.TempDir()
+	mark = "REEF_MARK=" + t.TempDir()
 	wrap := filepath.Join(t.TempDir(), "git")
 	writeScript(t, wrap, "export "+mark+"\nexec "+f.r.git+" -c http.sslVerify=false \"$@\"\n")
 	f.r.git = wrap
 	return f, mark, told
 }
 
-// A server that keeps git waiting gets no process that stays, when its time is up and when Cuttle stops.
+// A server that keeps git waiting gets no process that stays, when its time is up and when Reef stops.
 func TestNoHelperOfGitStays(t *testing.T) {
 	t.Parallel()
 	f, mark, told := hangs(t)
@@ -177,7 +177,7 @@ func TestRunGroup(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			mark := "CUTTLE_MARK=" + t.TempDir()
+			mark := "REEF_MARK=" + t.TempDir()
 			ctx, cancel := context.WithTimeout(ctx, c.limit)
 			defer cancel()
 			start := time.Now()
@@ -201,7 +201,7 @@ func TestRunGroup(t *testing.T) {
 	}
 }
 
-// Cuttle's own group, and one that a command isn't the first of, get no signal: nor does a number that was given back.
+// Reef's own group, and one that a command isn't the first of, get no signal: nor does a number that was given back.
 // The test sends none itself: were the code wrong, it would end whatever runs here.
 func TestAGroupIsSignalledOnlyWhileItIsGits(t *testing.T) {
 	type sent struct {
@@ -266,6 +266,7 @@ func TestTheExitCodeOfAGitThatWasEnded(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, nil)
 			f.r.git = filepath.Join(t.TempDir(), "git")
+			f.r.looked.Store(true) // the stand-in is for what comes after the look
 			writeScript(t, f.r.git, "trap 'exit "+code+"' TERM\necho '! [remote rejected] main' >&2\nwhile :; do sleep 0.05; done\n")
 			f.r.cfg.GitTimeout = time.Second
 			_, err := f.r.run(ctx, "merge-base", "--is-ancestor", "a", "b")
@@ -283,7 +284,7 @@ func TestTheExitCodeOfAGitThatWasEnded(t *testing.T) {
 
 // A context that ends as the command starts, or as it ends, finds the group or nobody.
 func TestATimeThatIsUpAtOnce(t *testing.T) {
-	mark := "CUTTLE_MARK=" + t.TempDir()
+	mark := "REEF_MARK=" + t.TempDir()
 	for i := range 200 {
 		ctx, cancel := context.WithTimeout(ctx, time.Duration(i)*20*time.Microsecond)
 		scripted(ctx, mark, "sleep 0.001 & :") //nolint:errcheck // any of the ends will do

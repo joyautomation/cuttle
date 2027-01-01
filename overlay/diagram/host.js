@@ -16,13 +16,13 @@
 	window.addEventListener('message', function (ev) {
 		if (ev.source !== card || card === window) ev.stopImmediatePropagation();
 	}, true);
-	// The card asks for a readable zoom ({type:'cuttleZoom', target}, from the card only: the
+	// The card asks for a readable zoom ({type:'reefZoom', target}, from the card only: the
 	// listener above has already dropped the rest). The viewer fits the picture once, and on a
 	// phone that is a small zoom; this presses the viewer's own zoom-in button until the readout
 	// reaches the target, so the viewer's pan, + / - and fit all keep working afterwards.
 	window.addEventListener('message', function (ev) {
 		var d = ev.data;
-		if (ev.source !== card || card === window || !d || d.type !== 'cuttleZoom' || typeof d.target !== 'number') return;
+		if (ev.source !== card || card === window || !d || d.type !== 'reefZoom' || typeof d.target !== 'number') return;
 		var last = '', same = 0, tries = 0;
 		var t = setInterval(function () {
 			var pct = document.querySelector('.zpct');
@@ -81,26 +81,26 @@
 					var r = n.getBoundingClientRect();
 					return r.right > pane.right || r.bottom > pane.bottom || r.left < pane.left || r.top < pane.top;
 				});
-				if (outside) document.documentElement.classList.add('cuttle-big');
+				if (outside) document.documentElement.classList.add('reef-big');
 				return;
 			}
 			var fit = document.querySelector('.svelte-flow__controls-fitview');
 			if (!touched && fit) fit.click();
 		});
 	});
-	// Show logic asks for the live, read-only look ({type:'cuttleReadOnly'}, from the card only):
+	// Show logic asks for the live, read-only look ({type:'reefReadOnly'}, from the card only):
 	// the viewer's own marks that belong to editing or to a diff (the "added/removed/changed"
 	// legend that SFC shows in its diff mode, the "read-only · Logix export" pill) are hidden by
 	// a class that host.html styles. The card's diff keeps them.
 	window.addEventListener('message', function (ev) {
 		var d = ev.data;
-		if (ev.source !== card || card === window || !d || d.type !== 'cuttleReadOnly') return;
-		document.documentElement.classList.add('cuttle-ro');
+		if (ev.source !== card || card === window || !d || d.type !== 'reefReadOnly') return;
+		document.documentElement.classList.add('reef-ro');
 	});
 	// In that look the viewer's right-click menu (find references, and in FBD the live writes) is not
 	// offered either: the event is stopped before the viewer sees it.
 	window.addEventListener('contextmenu', function (ev) {
-		if (document.documentElement.classList.contains('cuttle-ro')) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+		if (document.documentElement.classList.contains('reef-ro')) { ev.preventDefault(); ev.stopImmediatePropagation(); }
 	}, true);
 	// A viewer that throws (a model it cannot draw) must not leave an empty canvas under a caption:
 	// one fixed message to the card, which shows the text with a plain line.

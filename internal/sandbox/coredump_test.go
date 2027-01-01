@@ -20,7 +20,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/joyautomation/cuttle/internal/crashlock"
+	"github.com/joyautomation/reef/internal/crashlock"
 	"golang.org/x/sys/unix"
 )
 
@@ -383,7 +383,7 @@ func TestCoreLimit(t *testing.T) {
 	t.Run("control: the same calls work without the filters", func(t *testing.T) {
 		self, _ := os.Executable()
 		cmd := exec.Command(self, "core-limits")
-		cmd.Env = append(os.Environ(), "CUTTLE_SBX_PROBE=1")
+		cmd.Env = append(os.Environ(), "REEF_SBX_PROBE=1")
 		out, _ := cmd.CombinedOutput()
 		for _, want := range []string{"== prlimit other: <nil>\n", "== other now 0 0\n", "== prlimit self: <nil>\n",
 			"== setrlimit self: <nil>\n", "== prlimit high pointer: <nil>\n"} {
@@ -468,7 +468,7 @@ func apportLog(n int) ([]string, int, error) {
 func TestCoreDumpHandler(t *testing.T) {
 	pat, _ := os.ReadFile("/proc/sys/kernel/core_pattern")
 	if !strings.HasPrefix(string(pat), "|/usr/share/apport/apport ") {
-		if os.Getenv("CUTTLE_REQUIRE_APPORT") != "" {
+		if os.Getenv("REEF_REQUIRE_APPORT") != "" {
 			t.Fatalf("this job must run this test, not skip it: core_pattern doesn't pipe to apport: %q", pat)
 		}
 		t.Skipf("core_pattern doesn't pipe to apport: %q", pat)
@@ -613,7 +613,7 @@ func nondumpable(mode, root string) int {
 	case "start":
 		b := testBwrap(root)
 		var out bytes.Buffer
-		h, err := b.Start(context.Background(), Spec{Profile: Agent, Argv: probeArgv("environ"), Env: map[string]string{"CUTTLE_SBX_PROBE": "1"}, Stdout: &out, Stderr: &out})
+		h, err := b.Start(context.Background(), Spec{Profile: Agent, Argv: probeArgv("environ"), Env: map[string]string{"REEF_SBX_PROBE": "1"}, Stdout: &out, Stderr: &out})
 		if err != nil {
 			fmt.Println("== start:", err)
 			return 1
@@ -634,13 +634,13 @@ func TestNonDumpableRunner(t *testing.T) {
 	self, _ := os.Executable()
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	cmd := exec.Command(self, "nondumpable", "start", root)
-	cmd.Env = append(os.Environ(), "CUTTLE_SBX_PROBE=1")
+	cmd.Env = append(os.Environ(), "REEF_SBX_PROBE=1")
 	out, _ := cmd.CombinedOutput()
 	if !strings.Contains(string(out), "== sandbox exit 0 <nil>\n") || !strings.Contains(string(out), "== core check: <nil>\n") {
 		t.Errorf("a non-dumpable runner:\n%s", out)
 	}
 	cmd = exec.Command(self, "nondumpable", "crash", root)
-	cmd.Env = append(os.Environ(), "CUTTLE_SBX_PROBE=1")
+	cmd.Env = append(os.Environ(), "REEF_SBX_PROBE=1")
 	err := cmd.Run()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) {
@@ -675,7 +675,7 @@ func cliPID(marker string) int {
 func TestRealCLICrash(t *testing.T) {
 	cli, err := exec.LookPath("claude")
 	if err != nil {
-		if os.Getenv("CUTTLE_REQUIRE_CLAUDE") != "" {
+		if os.Getenv("REEF_REQUIRE_CLAUDE") != "" {
 			t.Fatal("this job must run this test, not skip it: no claude CLI")
 		}
 		t.Skip("no claude CLI")

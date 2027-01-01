@@ -11,18 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
-// killed is Cuttle's end at one of its steps.
+// killed is Reef's end at one of its steps.
 type killed struct{}
 
 // world is the builder a with b and c, which do what the go-ahead says at once, but for what a test changes. What
-// it holds outlives a start of Cuttle.
+// it holds outlives a start of Reef.
 type world struct {
 	*orderEnv
 	fr     *fakeRemote
@@ -36,7 +36,7 @@ type world struct {
 	failed bool                           // the units here take nothing
 	unread func() bool                    // the last go-ahead can't be read now, nil: it can
 	steps  int                            // done so far: each write and each push is two
-	die    int                            // the one that Cuttle ends at, 0: none
+	die    int                            // the one that Reef ends at, 0: none
 }
 
 const every = "shared/limits.yaml" // a file that each unit reads
@@ -78,7 +78,7 @@ func (w *world) step1() {
 	}
 }
 
-// dying is the store of a Cuttle that can end before and after each write.
+// dying is the store of a Reef that can end before and after each write.
 type dying struct {
 	store.Store
 	w *world
@@ -192,7 +192,7 @@ func (w *world) refuses(name string, commit func() string) {
 
 func silent(s *rollout.Seen) { s.Heard = false }
 
-// turn is what Cuttle does in one look: the loop's steps, and the look at the instances.
+// turn is what Reef does in one look: the loop's steps, and the look at the instances.
 func (w *world) turn() {
 	w.t.Helper()
 	for range 20 {
@@ -218,7 +218,7 @@ func (w *world) turns(d time.Duration) {
 	}
 }
 
-// again is a new start of Cuttle, on what the last one saved.
+// again is a new start of Reef, on what the last one saved.
 func (w *world) again() {
 	w.t.Helper()
 	old := w.b
@@ -304,7 +304,7 @@ func TestAChangeGoesFromOneInstanceToTheNext(t *testing.T) {
 	}
 }
 
-// Cuttle ends before or after any write and any push of a change, and starts again. Nobody gets it before its turn, and
+// Reef ends before or after any write and any push of a change, and starts again. Nobody gets it before its turn, and
 // all get it, and what is on its way touches no unit here once those have it.
 func TestAKillAtEachStepOfARollout(t *testing.T) {
 	run := func(t *testing.T, die int) (steps int) {

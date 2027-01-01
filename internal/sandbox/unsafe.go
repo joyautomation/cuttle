@@ -17,7 +17,7 @@ import (
 )
 
 // UnsafeEnv must be "1" for the Unsafe runner to start anything.
-const UnsafeEnv = "CUTTLE_DEV_UNSAFE"
+const UnsafeEnv = "REEF_DEV_UNSAFE"
 
 // ErrUnsafeOff is returned when the Unsafe runner is used without UnsafeEnv.
 var ErrUnsafeOff = errors.New("sandbox: the unsafe runner needs " + UnsafeEnv + "=1")
@@ -67,7 +67,7 @@ func (u *Unsafe) Start(ctx context.Context, spec Spec) (Handle, error) {
 		return nil, fmt.Errorf("sandbox: %s can only be %q, not %q", browserEnv, noBrowser, v)
 	}
 	binds := append(append([]Bind{}, spec.ReadOnly...), spec.ReadWrite...)
-	// Longest Dst first, so /cuttle/attachments maps before /cuttle.
+	// Longest Dst first, so /reef/attachments maps before /reef.
 	sort.Slice(binds, func(i, j int) bool { return len(binds[i].Dst) > len(binds[j].Dst) })
 	host := func(p string) string {
 		for _, b := range binds {

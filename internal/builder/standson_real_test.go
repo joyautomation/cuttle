@@ -20,17 +20,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The list of a change's values against the real naut at the pin (CUTTLE_TEST_NAUT, CUTTLE_TEST_NAUT_SRC): when the pin
+// The list of a change's values against the real naut at the pin (REEF_TEST_NAUT, REEF_TEST_NAUT_SRC): when the pin
 // moves and naut reads a manifest another way, these fail, and the list isn't wrong unnoticed.
 
 func standsNaut(t *testing.T) (naut, src string) {
 	t.Helper()
-	naut, src = os.Getenv("CUTTLE_TEST_NAUT"), os.Getenv("CUTTLE_TEST_NAUT_SRC")
+	naut, src = os.Getenv("REEF_TEST_NAUT"), os.Getenv("REEF_TEST_NAUT_SRC")
 	if naut == "" || src == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC are not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT and REEF_TEST_NAUT_SRC are not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC to hold the list against a real naut")
+		t.Skip("set REEF_TEST_NAUT and REEF_TEST_NAUT_SRC to hold the list against a real naut")
 	}
 	return naut, src
 }

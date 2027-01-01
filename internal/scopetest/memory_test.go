@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gate"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gate"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A page that uses up the memory fails its unit, and the words say so. A page
@@ -95,7 +95,7 @@ func TestRealNautMemoryWithChrome(t *testing.T) {
 func watchScopes() (limits func() map[string]string) {
 	stop, done := make(chan struct{}), make(chan map[string]string)
 	uid := os.Getuid()
-	scopes := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/cuttle-%s-*.scope", uid, uid, sandbox.Render)
+	scopes := fmt.Sprintf("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/reef-%s-*.scope", uid, uid, sandbox.Render)
 	go func() {
 		seen := map[string]string{}
 		for {
@@ -152,8 +152,8 @@ func writeUnit(t *testing.T, root, unit, script string) {
 // realGate has the real naut and browser, and works in scratch. A name in the
 // environment that leads nowhere fails its first run.
 func realGate(root, scratch string, scope bool) *gate.Gate {
-	naut, _ := filepath.EvalSymlinks(os.Getenv("CUTTLE_TEST_NAUT"))
-	shell, _ := filepath.EvalSymlinks(os.Getenv("CUTTLE_TEST_SHELL"))
+	naut, _ := filepath.EvalSymlinks(os.Getenv("REEF_TEST_NAUT"))
+	shell, _ := filepath.EvalSymlinks(os.Getenv("REEF_TEST_SHELL"))
 	tools := map[string]string{"naut": naut}
 	return &gate.Gate{Naut: naut, Scratch: scratch,
 		Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: tools, Scope: scope, UnscopedForTests: !scope},

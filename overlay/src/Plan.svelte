@@ -19,7 +19,7 @@
 	let sure = $state(false); // to end the plan
 	let leave = $state(''); // the step to leave out that the second step is about
 	const leaves = (n: number, s: { request?: string }) => `${n}/${s.request ?? ''}`;
-	let refusal = $state<Record<number, string>>({}); // why Cuttle didn't take a step's new text
+	let refusal = $state<Record<number, string>>({}); // why Reef didn't take a step's new text
 	async function reword(i: number, last: string) {
 		delete refusal[i];
 		const r = await steer({ do: 'reword', step: i + 1, last, text: toSend([draft.reword[i]])[0] });
@@ -48,7 +48,7 @@
 		</ol>
 		{#if stepsEdited(draft)}<button disabled={wait} onclick={() => (draft.steps = steps.slice())}>Back to the agent's list</button>{/if}
 		<div class="actions">
-			<p>Approving the list approves no change: each step's change waits for your approval. Cuttle files step 1 at once, and each next one by itself when the one before it is applied. You can stop that at any time. A step's agent gets only the text of that step{d.attachments.length ? ', without the files of this request' : ''}.</p>
+			<p>Approving the list approves no change: each step's change waits for your approval. Reef files step 1 at once, and each next one by itself when the one before it is applied. You can stop that at any time. A step's agent gets only the text of that step{d.attachments.length ? ', without the files of this request' : ''}.</p>
 			{#if stepsAreYours(d)}<p class="notice" aria-label="Whose the steps are">{stepsAreYours(d)}</p>{/if}
 			<button class="primary" disabled={wait || !!problem} onclick={() => approve(toSend(draft.steps))}>{approveLabel(draft.steps.length, view)}</button>
 			{#if problem}<span class="why" role="status">{problem}</span>{/if}
@@ -65,7 +65,7 @@
 		{#if d.plan.now === 'runs'}
 			<div class="actions">
 				<button disabled={wait} onclick={() => steer({ do: 'stop' })}>Stop the plan</button>
-				<small>Cuttle then files no further step.{#if open}{' '}Step {open} goes on: withdraw or reject it on its own card if you don't want it.{/if}</small>
+				<small>Reef then files no further step.{#if open}{' '}Step {open} goes on: withdraw or reject it on its own card if you don't want it.{/if}</small>
 			</div>
 		{/if}
 		<ol>

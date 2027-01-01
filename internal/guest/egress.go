@@ -17,7 +17,7 @@ import (
 )
 
 // The guest's own firewall (nftables, written by guest-setup) lets the
-// runner's account reach Cuttle, Anthropic and names, and nothing else, and lets
+// runner's account reach Reef, Anthropic and names, and nothing else, and lets
 // nobody in but the PC, by ssh. Only root in the guest can change it.
 
 const (
@@ -28,7 +28,7 @@ const (
 
 // Reach is what the runner is told about the network.
 type Reach struct {
-	Cuttle string           // host:port, which the account must reach
+	Reef   string           // host:port, which the account must reach
 	Closed []netip.AddrPort // further addresses that it must not reach
 }
 
@@ -46,9 +46,9 @@ type attempt struct {
 // network is what the runner found out at its start. It is kept: later an
 // outage of names or routes must not look like a fault of the firewall.
 type network struct {
-	cuttle, anthropic, gateway netip.Addr
-	port                       uint16 // Cuttle's
-	down                       map[string]bool
+	reef, anthropic, gateway netip.Addr
+	port                     uint16 // Reef's
+	down                     map[string]bool
 }
 
 // checkEgress looks at the firewall at the first take, and then every
@@ -133,19 +133,19 @@ func (g *Guest) log(format string, a ...any) {
 }
 
 func (h *Host) findNetwork(ctx context.Context, r Reach) (*network, error) {
-	host, port, err := net.SplitHostPort(r.Cuttle)
+	host, port, err := net.SplitHostPort(r.Reef)
 	if err != nil {
-		return nil, fmt.Errorf("can't tell Cuttle's address: %w", err)
+		return nil, fmt.Errorf("can't tell Reef's address: %w", err)
 	}
 	p, err := net.LookupPort("tcp", port)
 	if err != nil {
-		return nil, fmt.Errorf("can't tell Cuttle's port: %w", err)
+		return nil, fmt.Errorf("can't tell Reef's port: %w", err)
 	}
 	n := &network{port: uint16(p), down: map[string]bool{}}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	if n.cuttle, err = h.Resolve(ctx, host); err != nil {
-		return nil, fmt.Errorf("can't find Cuttle's address: %w", err)
+	if n.reef, err = h.Resolve(ctx, host); err != nil {
+		return nil, fmt.Errorf("can't find Reef's address: %w", err)
 	}
 	if n.anthropic, err = h.Resolve(ctx, anthropic); err != nil {
 		return nil, fmt.Errorf("can't find the address of %s: %w", anthropic, err)
@@ -161,7 +161,7 @@ func (h *Host) findNetwork(ctx context.Context, r Reach) (*network, error) {
 // The address says which rules these are: every change of them in guest-setup takes another one.
 var (
 	names     = netip.MustParseAddrPort("127.0.0.53:53")
-	inputFrom = netip.MustParseAddr("127.0.0.3")
+	inputFrom = netip.MustParseAddr("127.0.0.4")
 )
 
 const errInput = syscall.ENOPROTOOPT
@@ -176,7 +176,7 @@ func (n *network) attempts(own netip.AddrPort, closed []netip.AddrPort) []attemp
 		{"this guest itself", none, own, unix.AF_INET, false},
 		{"this guest itself, by SMC", none, own, unix.AF_SMC, false},
 		{"the rules for what comes in", inputFrom, names, unix.AF_INET, false},
-		{"Cuttle", none, netip.AddrPortFrom(n.cuttle, n.port), unix.AF_INET, true},
+		{"Reef", none, netip.AddrPortFrom(n.reef, n.port), unix.AF_INET, true},
 		{anthropic, none, netip.AddrPortFrom(n.anthropic, 443), unix.AF_INET, true},
 		{anthropic + " without TLS", none, netip.AddrPortFrom(n.anthropic, 80), unix.AF_INET, false},
 	}
@@ -202,7 +202,7 @@ func (a attempt) route() string { return fmt.Sprintf("%s (%s)", a.what, a.to.Add
 // counts, which the kernel gives as EHOSTUNREACH. A timeout is something else that stopped it,
 // today, and "permission denied" can come from a limit on the runner alone, with no firewall.
 func (a attempt) judge(err error) error {
-	const fix = "run `cuttle guest-setup`'s script again"
+	const fix = "run `reef guest-setup`'s script again"
 	if a.from.IsValid() {
 		switch {
 		case err == nil:

@@ -1,10 +1,10 @@
 // Package standin is a CI stand-in for tests and the demo: a
 // small server that answers GitHub's check-runs call for the commits on a
-// bare remote's cuttle/* branches, running one rule of its own on each. It
+// bare remote's reef/* branches, running one rule of its own on each. It
 // is what a customer's workflow would be, with the same wire answer, so
-// Cuttle's remote code is the real code and only the base URL differs.
+// Reef's remote code is the real code and only the base URL differs.
 //
-// It is not part of cuttle: nothing in the cuttle binary imports it.
+// It is not part of reef: nothing in the reef binary imports it.
 package standin
 
 import (
@@ -109,9 +109,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "check_runs": runs})
 }
 
-// pushed is true if sha is the tip of a cuttle/* branch: CI runs on those.
+// pushed is true if sha is the tip of a reef/* branch: CI runs on those.
 func (h *Handler) pushed(sha string) bool {
-	out, err := h.git("for-each-ref", "--format=%(objectname)", "refs/heads/cuttle/")
+	out, err := h.git("for-each-ref", "--format=%(objectname)", "refs/heads/reef/")
 	if err != nil {
 		return false
 	}

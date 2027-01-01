@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gate"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gate"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // childRoot, when set, makes this test binary the gate that TestRealNautStopWithChrome
 // kills: its folder.
-const childRoot = "CUTTLE_TEST_STOP_ROOT"
+const childRoot = "REEF_TEST_STOP_ROOT"
 
 // A unit's render that ends in the middle, because the gate is told to stop or is
 // killed, leaves no process and no scope, and one that is told to stop leaves no
@@ -89,7 +89,7 @@ func TestRealNautStopWithChrome(t *testing.T) {
 			run = below(from)
 			scopes := map[string]bool{}
 			for _, p := range run {
-				if strings.Contains(p.cgroup, "/cuttle-"+string(sandbox.Render)+"-") {
+				if strings.Contains(p.cgroup, "/reef-"+string(sandbox.Render)+"-") {
 					scopes["/sys/fs/cgroup"+p.cgroup] = true
 				}
 			}

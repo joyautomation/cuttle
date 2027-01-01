@@ -61,7 +61,7 @@ type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("broken") }
 
-// raw makes a commit of a tree as git mktree takes it, which holds what no Cuttle makes.
+// raw makes a commit of a tree as git mktree takes it, which holds what no Reef makes.
 func raw(t *testing.T, r *Repo, tree string, message string) string {
 	t.Helper()
 	id, err := r.run(ctx, nil, []byte(tree), "mktree", "--missing")
@@ -256,11 +256,11 @@ func TestLimitsHold(t *testing.T) {
 	over, cancel := context.WithCancel(ctx)
 	cancel()
 	if !LimitsHold(over, git) {
-		t.Error("the end of Cuttle is taken for a machine without limits")
+		t.Error("the end of Reef is taken for a machine without limits")
 	}
 }
 
-// A git under limits is the process that Cuttle started, and not a child of it: so it leads the group that is ended with it.
+// A git under limits is the process that Reef started, and not a child of it: so it leads the group that is ended with it.
 func TestAGitUnderLimitsIsTheProcessItself(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "git")
 	if err := os.WriteFile(script, []byte("echo $$ $1\n"), 0o700); err != nil {

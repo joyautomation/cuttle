@@ -3,9 +3,9 @@ package builder
 import (
 	"context"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // The service API (api.Intake). A service files requests
@@ -69,7 +69,7 @@ func applyView(r store.Request) *api.ApplyView {
 }
 
 // Lifecycle implements api.Intake: the request's life from its record, in
-// order. Cuttle's own facts only: no agent text, no diagnostics, no
+// order. Reef's own facts only: no agent text, no diagnostics, no
 // comment, answer or rejection reason; the approver's name is the one
 // person's word in it.
 func (s *Service) Lifecycle(ctx context.Context, c api.Caller, id string) (api.LifecycleResponse, error) {
@@ -115,7 +115,7 @@ func (s *Service) Lifecycle(ctx context.Context, c api.Caller, id string) (api.L
 	return api.LifecycleResponse{ID: r.ID, State: r.ShownV1(), Events: ev}, nil
 }
 
-// InstanceV1 implements api.Intake: cuttle.instance/v1 with the caller's
+// InstanceV1 implements api.Intake: reef.instance/v1 with the caller's
 // own requests only, newest first.
 func (s *Service) InstanceV1(ctx context.Context, c api.Caller) (api.InstanceV1, error) {
 	if err := only(c, authz.Service); err != nil {

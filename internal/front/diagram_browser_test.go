@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
 )
 
 // The page the card stands in for: it frames the viewer the way the overlay
@@ -20,7 +20,7 @@ import (
 // handshake with a model, and has a second sandboxed frame that tries to
 // send the viewer a model of its own.
 const parentPage = `<!doctype html><meta charset=utf-8><title>card</title>
-<iframe id=viewer sandbox="allow-scripts" src="/_cuttle/diagram/host.html" style="width:600px;height:400px"></iframe>
+<iframe id=viewer sandbox="allow-scripts" src="/_reef/diagram/host.html" style="width:600px;height:400px"></iframe>
 <iframe id=evil sandbox="allow-scripts" style="width:10px;height:10px" srcdoc="<script>addEventListener('message',function(e){if(e.source===parent&&e.data==='fire')parent.frames[0].postMessage({type:'model',model:{name:'EVIL',nodes:[],edges:[]},title:'EVIL-TITLE'},'*')})</script>"></iframe>
 <script>
 var v=document.getElementById('viewer'), e=document.getElementById('evil');
@@ -40,11 +40,11 @@ window.attack=function(){ e.contentWindow.postMessage('fire','*'); };
 // headers must let an opaque origin load it, the page may make no request,
 // and a message from any window but the card is dropped. It needs the
 // viewer built (npm run build:diagram in overlay/) and Playwright; without
-// them it skips, unless CUTTLE_TEST_BROWSER=1, when it fails.
+// them it skips, unless REEF_TEST_BROWSER=1, when it fails.
 func TestDiagramFrameInBrowser(t *testing.T) {
 	need := func(format string, a ...any) {
 		t.Helper()
-		if os.Getenv("CUTTLE_TEST_BROWSER") == "1" {
+		if os.Getenv("REEF_TEST_BROWSER") == "1" {
 			t.Fatalf(format, a...)
 		}
 		t.Skipf(format, a...)

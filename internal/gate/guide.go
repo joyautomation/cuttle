@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const (
@@ -54,10 +54,10 @@ func (g *Gate) guide(ctx context.Context) (string, error) {
 	args := []string{"agents", "."}
 	o, bad, err := g.finish(cctx, g.Runner, sandbox.Spec{
 		Profile:   sandbox.Gate,
-		Argv:      append([]string{"/cuttle-bin/naut"}, args...),
+		Argv:      append([]string{"/reef-bin/naut"}, args...),
 		Dir:       "/scratch",
 		Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch"},
-		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/cuttle-bin/naut"}},
+		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/reef-bin/naut"}},
 		ReadWrite: []sandbox.Bind{{Src: dir, Dst: "/scratch"}},
 	}, "", store.StepCheck, args)
 	switch {

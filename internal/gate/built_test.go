@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // aNaut fails at everything, and changes its own file if there is one beside it that asks.

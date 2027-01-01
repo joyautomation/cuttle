@@ -27,12 +27,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/nautdocs"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
-	"github.com/joyautomation/cuttle/internal/treetar"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/nautdocs"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
+	"github.com/joyautomation/reef/internal/treetar"
 )
 
 var _ runnerapi.Server = (*Builder)(nil)
@@ -76,7 +76,7 @@ type waiter struct {
 	done    chan *runnerapi.Lease // buffered: the loop never blocks on it
 	claimed bool                  // the loop is starting a round for it
 	gone    bool                  // the poll ended: a lease made for it is rolled back
-	left    bool                  // gone because the runner hung up, not because Cuttle was slow
+	left    bool                  // gone because the runner hung up, not because Reef was slow
 	retired bool                  // gone because its process took again
 	again   chan struct{}         // closed when it is retired
 	yielded map[string]bool       // requests the loop matched again for, as a personal poll had come
@@ -123,7 +123,7 @@ type leases struct {
 	dropped   map[string]int          // "<request>/<round>" → events dropped
 	holding   map[string]bool         // token id → it held a lease at the loop's last step
 	holds     map[string]time.Time    // request id → when its one hold ends, or ended (hold)
-	noCheck   map[string]bool         // runner and version → why its agents don't get cuttle check was logged
+	noCheck   map[string]bool         // runner and version → why its agents don't get reef check was logged
 }
 
 func (b *Builder) linit() {
@@ -153,7 +153,7 @@ func lost(r runnerapi.Reason) *runnerapi.Error {
 	return &runnerapi.Error{Code: runnerapi.CodeLeaseLost, Message: "the lease has ended: " + string(r), Reason: r}
 }
 
-var errStarting = apiErr(runnerapi.CodeInternal, "cuttle is starting; try again")
+var errStarting = apiErr(runnerapi.CodeInternal, "reef is starting; try again")
 
 // expiry is when l lapses without another heartbeat.
 func (b *Builder) expiry(l *store.Lease) time.Time {
@@ -330,10 +330,10 @@ func undoTake(x *store.Request) {
 	}
 }
 
-// dropTake undoes a take Cuttle couldn't finish (the poll ended before the
-// round was ready, or Cuttle crashed before context.tar): the round
+// dropTake undoes a take Reef couldn't finish (the poll ended before the
+// round was ready, or Reef crashed before context.tar): the round
 // appended at the take is dropped and neither cut count goes up. It is
-// Cuttle's failure, not the runner's.
+// Reef's failure, not the runner's.
 func (b *Builder) dropTake(id, leaseID string) error {
 	if r, err := b.Store.Get(id); err == nil && openDrawing(&r) != nil {
 		return b.endLease(id, leaseID, runnerapi.ReasonReleased, nil)
@@ -471,7 +471,7 @@ func (b *Builder) noteRunner(c runnerapi.Caller, take *runnerapi.TakeBody, budge
 			s.swapped = now
 			if s.swapLog.IsZero() || now.Sub(s.swapLog) >= time.Minute {
 				s.swapLog = now
-				b.Logf("builder: two programs use runner %s's token, or it restarted; if it didn't, revoke the token (cuttle runner-token revoke)", c.Name)
+				b.Logf("builder: two programs use runner %s's token, or it restarted; if it didn't, revoke the token (reef runner-token revoke)", c.Name)
 			}
 		}
 		s.process = take.Process
@@ -512,8 +512,8 @@ func (b *Builder) Take(ctx context.Context, c runnerapi.Caller, body runnerapi.T
 	}
 	b.noteRunner(c, &body, body.Runner.Budget)
 	if body.Runner.NautVersion != b.NautVersion {
-		b.block(c, fmt.Sprintf("its naut is %s; Cuttle's is %s", body.Runner.NautVersion, b.NautVersion))
-		return nil, &runnerapi.Error{Code: runnerapi.CodeVersionMismatch, Message: "the runner's naut isn't Cuttle's version", Want: b.NautVersion}
+		b.block(c, fmt.Sprintf("its naut is %s; Reef's is %s", body.Runner.NautVersion, b.NautVersion))
+		return nil, &runnerapi.Error{Code: runnerapi.CodeVersionMismatch, Message: "the runner's naut isn't Reef's version", Want: b.NautVersion}
 	}
 	b.block(c, "")
 	// This process's older polls end first, so none of them is given a
@@ -1108,7 +1108,7 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 		x.Rounds = append(x.Rounds, store.Round{N: n, Kind: kind, Agent: w.body.Runner.Agent, Model: w.body.Runner.Model,
 			Runner: w.c.Name, StartedAt: now, Lease: leaseID})
 		x.Lease = &store.Lease{ID: leaseID, Token: w.c.TokenID, Runner: w.c.Name, Owner: w.c.Owner, Auth: string(w.c.Auth),
-			Scope: string(w.c.EffectiveScope()), Leases: w.body.Leases, Cuttle: w.body.Runner.Version, Process: w.body.Process, Round: n,
+			Scope: string(w.c.EffectiveScope()), Leases: w.body.Leases, Reef: w.body.Runner.Version, Process: w.body.Process, Round: n,
 			TakenAt: now, SeenAt: now, ExpiresAt: now.Add(b.Times.TTL), Deadline: now.Add(b.Timeout + b.Times.Slack),
 			PrevBase: prevBase}
 		return nil
@@ -1154,7 +1154,7 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 func (b *Builder) failRound(id string, err error) error {
 	if r, gerr := b.Store.Get(id); gerr == nil && openDrawing(&r) != nil {
 		b.Logf("builder: %s: writing the files of the round for the drawing: %v", id, err)
-		return b.dropDrawing(id, store.DrawingCuttle)
+		return b.dropDrawing(id, store.DrawingReef)
 	}
 	_, terr := b.Store.Transition(id, store.Failed, store.From(store.Working, func(x *store.Request) error {
 		x.FailedReason = "export failed"
@@ -1169,7 +1169,7 @@ func (b *Builder) roundDir(id string, n int) string {
 }
 
 // writeRound writes the round's dir, <state>/agent/<id>/<n>/: the
-// export, cuttle/ (context.md, naut's guide and pages, and the attachments), brief.md, job.json,
+// export, reef/ (context.md, naut's guide and pages, and the attachments), brief.md, job.json,
 // and context.tar built from them, written to a temp file, fsynced and
 // renamed, so that it existing means it is complete. Only the latest
 // round's dir is kept.
@@ -1180,7 +1180,7 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 	}
 	dir := b.roundDir(r.ID, l.Round)
 	export := filepath.Join(dir, "export")
-	cdir := filepath.Join(dir, "cuttle")
+	cdir := filepath.Join(dir, "reef")
 	for _, d := range []string{export, filepath.Join(cdir, "attachments")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -1235,7 +1235,7 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 // is served, upload dirs a crash left are removed, every saved lease gets a
 // fresh TTL and its deadline moves on by the downtime, and a lease whose
 // round dir or context.tar is missing (the crash came before the take
-// answered) is dropped as Cuttle's own failure. Then runner calls are
+// answered) is dropped as Reef's own failure. Then runner calls are
 // served.
 func (b *Builder) recoverLeases() error {
 	b.init()
@@ -1609,7 +1609,7 @@ func (b *Builder) Upload(ctx context.Context, c runnerapi.Caller, lease string, 
 		return runnerapi.UploadAnswer{}, err
 	} else if f < b.MinFree {
 		b.moveDeadline(r.ID, lease, b.Now().Sub(start))
-		return runnerapi.UploadAnswer{}, apiErr(runnerapi.CodeNoSpace, "Cuttle's disk is nearly full")
+		return runnerapi.UploadAnswer{}, apiErr(runnerapi.CodeNoSpace, "Reef's disk is nearly full")
 	}
 	body.R = b.untilIdle(body, r.Lease.Deadline)
 	dir := filepath.Join(rd, "upload-"+randHex(8))
@@ -1694,7 +1694,7 @@ func (b *Builder) Upload(ctx context.Context, c runnerapi.Caller, lease string, 
 		l.UploadSHA256, l.UploadToken = u.SHA256, c.TokenID
 		switch {
 		case x.Lease.ContextFetched != nil && now.After(x.Lease.ContextFetched.Add(b.Timeout+runnerapi.TimedOutSlack)):
-			l.TimedOut, l.TimedOutBy = true, "cuttle"
+			l.TimedOut, l.TimedOutBy = true, "reef"
 		case res.TimedOut:
 			l.TimedOut, l.TimedOutBy = true, "runner"
 		}
@@ -1833,7 +1833,7 @@ func (b *Builder) retried(c runnerapi.Caller, lease string, n int, body runnerap
 	return runnerapi.UploadAnswer{}, apiErr(runnerapi.CodeAlreadyUploaded, "round %d's end is saved", n), true
 }
 
-// moveDeadline moves a lease's deadline on by d: time lost to Cuttle's own
+// moveDeadline moves a lease's deadline on by d: time lost to Reef's own
 // fault (no space) never counts against the round.
 func (b *Builder) moveDeadline(id, lease string, d time.Duration) {
 	b.Store.Update(id, func(x *store.Request) error {

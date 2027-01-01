@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Browser is what the gate opens screens in.

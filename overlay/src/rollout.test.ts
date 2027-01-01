@@ -58,7 +58,7 @@ describe('before the approval', () => {
 		expect(v.lines.map((l) => `${l.name} ${l.text}`)).toEqual(['dev-1 (the builder) changes lift-station.', 'plc-2 changes booster and intake and stops old-pump.', 'plc-3 changes tank.', 'plc-4 has nothing to change, and is brought along with the last one.']);
 		expect(v.notes).toEqual(["Each gets it once the one before has run it well for 5 minutes. If one doesn't, it stops there, and nobody after it gets the change."]);
 		expect(v.troubles).toHaveLength(2);
-		expect(v.troubles[0].command).toBe("cuttle instance-token add --state <the builder's state folder> --name plc-2 --out plc-2.token");
+		expect(v.troubles[0].command).toBe("reef instance-token add --state <the builder's state folder> --name plc-2 --out plc-2.token");
 		expect(v.troubles[1]).toEqual({ text: "plc-3 isn't heard from now. If that lasts, the change stops there." });
 		expect(v.hand).toBeUndefined();
 	});
@@ -130,11 +130,11 @@ describe('before the approval', () => {
 	it('says what ends a stop at one that loses a unit and is not heard', () => {
 		const at = (why: string, stops?: string[]) => { const d = card({ stop: { box: 'b', why, at: '2026-12-31T10:10:00Z' } as NonNullable<Detail['rollout']>['stop'] }, { seen: 'x', can: ['again'] }); d.rollout!.tries[0].boxes![1].stops = stops; return rolloutOf(d)!.notes.join(' '); };
 		expect(at('silent', ['old'])).toMatch(/takes old away from b, which may still run it, .* It goes on once b is heard again and you press Try again\. Until then nothing else lands\./);
-		expect(at('no-token', ['old'])).toContain('cuttle instance-token add --state <state folder> --name b --out b.token. Until then nothing else lands.');
+		expect(at('no-token', ['old'])).toContain('reef instance-token add --state <state folder> --name b --out b.token. Until then nothing else lands.');
 		expect(at('silent')).toContain('Nothing else lands until this is tried again or reverted.');
 		expect(at('refused', ['old'])).not.toContain('may still run it');
 	});
-	it('says when this Cuttle can move nothing', () => {
+	it('says when this Reef can move nothing', () => {
 		expect(rolloutOf(card({}))!.notes.join()).toContain('without its git server or its signing key');
 		expect(rolloutOf(card({}, { seen: 'x', can: ['stop'] }))!.notes.join()).not.toContain('signing key');
 	});
@@ -161,7 +161,7 @@ describe('an instance that a person holds', () => {
 		expect(t['plc-4']).toMatch(/^is held by Ana since .+, and stays so: this gives it nothing new, and nobody waits for it\.$/);
 		expect(v.troubles).toHaveLength(1);
 		expect(v.troubles[0].text).toMatch(/^The change will stop at plc-5: .+ Press Let go on plc-5's own front page\./);
-		expect(v.troubles[0].command).toBe('cuttle instance let-go --state <its state folder> --by <your name>');
+		expect(v.troubles[0].command).toBe('reef instance let-go --state <its state folder> --by <your name>');
 	});
 	it('only those that the change ends go along with the click', () => {
 		const boxes = fx('detail_held_plan').rollout_plan!.boxes.flatMap((b) => (b.held ? [{ name: b.name, ...b.held }] : []));
@@ -174,7 +174,7 @@ describe('an instance that a person holds', () => {
 		const v = rolloutOf(fx('detail_held'))!;
 		expect(v.notes[0]).toMatch(/^It stopped at plc-2: Ana went back there on .+, so its units are held on what they ran before\.$/);
 		expect(v.can.again).toMatch(/^plc-2 is held by Ana since .+ This ends that, and brings "Add a low level alarm" there too\. It goes on from where it stopped/);
-		expect(stopText({ why: 'hold-unread', box: 'plc-2', at }, 'dev-1')).toMatch(/Press Let go on plc-2's own front page\. .+cuttle instance let-go --state/);
+		expect(stopText({ why: 'hold-unread', box: 'plc-2', at }, 'dev-1')).toMatch(/Press Let go on plc-2's own front page\. .+reef instance let-go --state/);
 	});
 	it('is named at the end', () => {
 		expect(unheardText(fx('detail_held_end'))).toMatch(/^It was sent to every instance, but when it ended plc-3 was held by Ana since .+ and plc-4 couldn't read whether somebody holds it\. So they don't run this\.$/);

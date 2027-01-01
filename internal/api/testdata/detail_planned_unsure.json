@@ -40,21 +40,21 @@
       "gate": [
         {
           "unit": "",
-          "step": "cuttle-check",
+          "step": "reef-check",
           "ok": false,
           "req_ids": [],
           "diagnostics": [
             {
               "severity": "error",
-              "id": "cuttle/plan",
-              "file": "CUTTLE-PLAN.md",
-              "message": "CUTTLE-PLAN.md has no numbered item. Write the whole plan again."
+              "id": "reef/plan",
+              "file": "REEF-PLAN.md",
+              "message": "REEF-PLAN.md has no numbered item. Write the whole plan again."
             }
           ],
           "finished": true
         }
       ],
-      "plan_refused": "CUTTLE-PLAN.md has no numbered item. Write the whole plan again."
+      "plan_refused": "REEF-PLAN.md has no numbered item. Write the whole plan again."
     },
     {
       "n": 2,
@@ -120,7 +120,7 @@
   },
   "plan": {
     "now": "stopped",
-    "why": "Cuttle can't tell whether request r-20261209-0013 is step 2, so it files nothing.",
+    "why": "Reef can't tell whether request r-20261209-0013 is step 2, so it files nothing.",
     "by": "admin",
     "at": "2026-12-09T18:30:00Z",
     "round": 2,

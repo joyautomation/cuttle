@@ -18,8 +18,8 @@ import (
 // pixels, its pipe runs far off the drawing.
 
 const (
-	IDScreenCanvas = "cuttle/screen-canvas"
-	IDScreenPort   = "cuttle/screen-port"
+	IDScreenCanvas = "reef/screen-canvas"
+	IDScreenPort   = "reef/screen-port"
 )
 
 // A port is a little outside its box on purpose now and then (a stub that sticks out). Further

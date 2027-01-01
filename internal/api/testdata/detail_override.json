@@ -28,7 +28,7 @@
     {
       "n": 1,
       "kind": "revert",
-      "agent": "cuttle",
+      "agent": "reef",
       "model": "",
       "started_at": "2026-12-09T18:06:02Z",
       "ended_at": "2026-12-09T18:09:12Z",
@@ -69,7 +69,7 @@
             },
             {
               "severity": "warning",
-              "id": "cuttle/screens-not-checked",
+              "id": "reef/screens-not-checked",
               "message": "The unit's own screens were NOT checked: the gate has no browser that can open them."
             }
           ],
@@ -84,22 +84,22 @@
           "diagnostics": [
             {
               "severity": "error",
-              "id": "cuttle/test-failed",
+              "id": "reef/test-failed",
               "message": "pumps_test.yaml: lead starts: failed"
             },
             {
               "severity": "error",
-              "id": "cuttle/test-failed",
+              "id": "reef/test-failed",
               "message": "pumps_test.yaml: lag starts: failed"
             },
             {
               "severity": "error",
-              "id": "cuttle/test-failed",
+              "id": "reef/test-failed",
               "message": "pumps_test.yaml: alternates: failed"
             },
             {
               "severity": "error",
-              "id": "cuttle/test-failed",
+              "id": "reef/test-failed",
               "message": "pumps_test.yaml: stops at low level: failed"
             }
           ],
@@ -115,13 +115,13 @@
         },
         {
           "unit": "",
-          "step": "cuttle-check",
+          "step": "reef-check",
           "ok": true,
           "req_ids": [],
           "diagnostics": [
             {
               "severity": "warning",
-              "id": "cuttle/links-cut",
+              "id": "reef/links-cut",
               "message": "units/overview: it reads Level of lift-station as LREAL, and there it is INT",
               "link": {"reader": "overview", "owner": "lift-station"}
             }

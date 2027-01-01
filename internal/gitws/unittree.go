@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // UnitTree is the git tree id of units/<unit> at commit: it changes only

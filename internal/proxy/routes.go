@@ -12,7 +12,7 @@ type route struct {
 	by           string // the stock screen or panel of naut's that uses it
 }
 
-// operatorWrites are the writes that need no Cuttle sign-in by default: the
+// operatorWrites are the writes that need no Reef sign-in by default: the
 // ones naut gives its operator or supervisor role and a stock screen of
 // naut's, or naut itself, uses. It is an
 // allowlist: any other write, a route a later naut adds included, needs a

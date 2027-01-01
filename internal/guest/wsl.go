@@ -14,7 +14,7 @@ func WSLWarning(root string) string {
 	if !isWSL(root) {
 		return ""
 	}
-	return "this is WSL, which Cuttle doesn't support as a wall: an agent that breaks out of the sandbox can reach your Windows files and programs. Don't use it on a PC that can reach a plant"
+	return "this is WSL, which Reef doesn't support as a wall: an agent that breaks out of the sandbox can reach your Windows files and programs. Don't use it on a PC that can reach a plant"
 }
 
 // isWSL looks for WSL's own marks. Each is enough: a kernel that the person

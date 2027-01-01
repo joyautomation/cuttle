@@ -1,7 +1,7 @@
 // Package treetar holds what both ends of a runner upload agree on about a
 // tree: which paths are tool output that neither the
-// packer (on the runner) nor ingest (on Cuttle) takes, and the path rules
-// Unpack (Cuttle's) and Pack (the runner's) share. It imports only the
+// packer (on the runner) nor ingest (on Reef) takes, and the path rules
+// Unpack (Reef's) and Pack (the runner's) share. It imports only the
 // standard library and runnerapi, so internal/runner may use it.
 package treetar
 
@@ -13,7 +13,7 @@ import (
 // Skip reports whether p is output the agent's tools leave in a tree
 // (naut's retained state, audit log and build output, an HMI's
 // dependencies and build): never taken, and never a deletion. The list is
-// Cuttle's own, in code; the tree's .gitignore means nothing to ingest.
+// Reef's own, in code; the tree's .gitignore means nothing to ingest.
 // A path under a skipped directory is skipped too, so a packer that checks
 // each file, and ingest checking main's entries, agree with a walk that
 // stops at the directory. A built binary (an ELF file, IsELF) anywhere is

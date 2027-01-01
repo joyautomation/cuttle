@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // fakeRunnerSrv records what reaches the runner API's server.
@@ -78,7 +78,7 @@ func (s *fakeRunnerSrv) Upload(_ context.Context, c runnerapi.Caller, l string, 
 	return runnerapi.UploadAnswer{Status: runnerapi.UploadAccepted}, nil
 }
 
-const testBearer = "cuttle_rt_" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+const testBearer = "reef_rt_" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 var testLease = "l-" + strings.Repeat("a", 26)
 
@@ -138,9 +138,9 @@ func TestRunnerAuth(t *testing.T) {
 	for name, hdr := range map[string]map[string]string{
 		"no bearer":      {"Authorization": ""},
 		"bad shape":      {"Authorization": "Bearer nope"},
-		"unknown":        {"Authorization": "Bearer cuttle_rt_" + strings.Repeat("B", 43)},
+		"unknown":        {"Authorization": "Bearer reef_rt_" + strings.Repeat("B", 43)},
 		"basic":          {"Authorization": "Basic " + testBearer},
-		"cookie, no tok": {"Authorization": "", "Cookie": "cuttle_session=x"},
+		"cookie, no tok": {"Authorization": "", "Cookie": "reef_session=x"},
 	} {
 		resp, b := rcall(t, s, "POST", take, strings.NewReader(takeBody()), hdr)
 		if resp.StatusCode != 401 || rErrCode(t, b) != runnerapi.CodeUnauthenticated {
@@ -170,7 +170,7 @@ func TestRunnerAuth(t *testing.T) {
 // is refused before anything else.
 func TestBearerRefusedOnTheAPI(t *testing.T) {
 	s, _, _ := runnerSetup(t)
-	for _, p := range []string{"/_cuttle/api/instance", "/_cuttle/api/requests", "/_cuttle/api/requests/r-1", "/_cuttle/api/requests/r-1/approve", "/_cuttle/login", "/_cuttle/api/nope"} {
+	for _, p := range []string{"/_reef/api/instance", "/_reef/api/requests", "/_reef/api/requests/r-1", "/_reef/api/requests/r-1/approve", "/_reef/login", "/_reef/api/nope"} {
 		resp, _ := rcall(t, s, "POST", p, strings.NewReader("{}"), map[string]string{"Origin": frontO, ReqHeader: "1"})
 		if resp.StatusCode != 401 {
 			t.Errorf("%s: %d", p, resp.StatusCode)
@@ -237,7 +237,7 @@ func TestRunnerRoutes(t *testing.T) {
 	if json.Unmarshal(b, &eb); resp.StatusCode != 400 || !eb.Error.RoundEnded || eb.Error.Detail != "d" {
 		t.Errorf("bad upload: %d %s", resp.StatusCode, b)
 	}
-	srv.err = errors.New("disk on fire at /var/lib/cuttle")
+	srv.err = errors.New("disk on fire at /var/lib/reef")
 	if resp, b := rcall(t, s, "POST", runnerapi.HeartbeatPath(testLease), strings.NewReader(`{"round":1,"phase":"running"}`), nil); resp.StatusCode != 500 || bytes.Contains(b, []byte("fire")) {
 		t.Errorf("internal: %d %s", resp.StatusCode, b)
 	}

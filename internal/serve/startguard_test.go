@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // The start goes by which version wrote a unit's saved file. After a change that failed that is

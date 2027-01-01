@@ -1,6 +1,6 @@
 package builder
 
-// What a starting Cuttle puts on the plant. Nothing runs then, so a wrong commit isn't
+// What a starting Reef puts on the plant. Nothing runs then, so a wrong commit isn't
 // noticed as a change: an undone change would come back without a word, and a unit that
 // can't run the commit would stay down although it ran before.
 
@@ -13,16 +13,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // StartProbe bounds the start's questions to the remote, all together: a black-holed
 // remote must not hold the plant back for the git timeout.
 const StartProbe = 15 * time.Second
 
-// Ending reports whether ctx is over, or is a moment later. A stop can reach git before Cuttle
+// Ending reports whether ctx is over, or is a moment later. A stop can reach git before Reef
 // (systemd and Ctrl-C signal both at once), and what git says then is no answer. It takes a
 // moment if nothing ends, so ask it once: at every start, and about an error in an apply.
 func Ending(ctx context.Context) bool {
@@ -76,7 +76,7 @@ type StartPlan struct {
 	// arrived are requests that the remote turned out to have: their records don't say so yet.
 	arrived []string
 	newest  *store.Request // of the newest merge that Commit holds
-	cut     *store.Request // whose apply Cuttle's end cut off, and whose merge Commit is, or holds as the newest when it was a click's; nil: none
+	cut     *store.Request // whose apply Reef's end cut off, and whose merge Commit is, or holds as the newest when it was a click's; nil: none
 	since   string         // what a unit's way back is from: "the restart", or "the change" that was cut off
 	undone  map[string]string
 	failed  *store.Request  // whose result says what the units in Back, Stay and untried ran; nil: none
@@ -92,7 +92,7 @@ func (p StartPlan) Request() contract.ApplyRequest {
 //   - without a remote, local main;
 //   - the newest revert that a person sent onto the plant and whose push is owed (StartOn);
 //   - else, with a revert on the plant that no push is known to have carried (it ended while
-//     Cuttle ran without a remote): the remote's commit if that holds it, the revert's merge
+//     Reef ran without a remote): the remote's commit if that holds it, the revert's merge
 //     if the remote is behind it, and otherwise the last commit that ran everywhere;
 //   - else the commit that the remote holds, or fallbackStart's when it can't be asked.
 //
@@ -104,7 +104,7 @@ func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 		if s.Remote != nil {
 			return p, fmt.Errorf("the request store can't be read (%v): not guessing which commit to start on", err)
 		}
-		s.Logf("cuttle serve: the request store can't be read (%v): a unit that can't run %s has nothing to go back to", err, s.Head)
+		s.Logf("reef serve: the request store can't be read (%v): a unit that can't run %s has nothing to go back to", err, s.Head)
 		return p, nil
 	}
 	if s.Remote != nil {
@@ -118,7 +118,7 @@ func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 }
 
 // Follow has the start on p put in the values that were chosen at the approval of a request
-// that it brings and that has no result yet: Cuttle ended before or in the middle of its apply.
+// that it brings and that has no result yet: Reef ended before or in the middle of its apply.
 func (s Start) Follow(p StartPlan) {
 	if s.PutBack == nil {
 		return
@@ -136,7 +136,7 @@ func (s Start) Follow(p StartPlan) {
 		if merge == "" { // it can be on main already
 			if ms == nil {
 				if ms, err = s.Merges(); err != nil {
-					s.Logf("cuttle serve: main can't be read (%v): a value that was ticked at an approval may not go in at this start", err)
+					s.Logf("reef serve: main can't be read (%v): a value that was ticked at an approval may not go in at this start", err)
 					return
 				}
 			}
@@ -157,7 +157,7 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 	}
 	if ahead != nil {
 		p.Commit = ahead.Merge
-		s.Logf("cuttle serve: starting on %s, the revert %s, which went onto the plant before the remote had it", p.Commit, ahead.ID)
+		s.Logf("reef serve: starting on %s, the revert %s, which went onto the plant before the remote had it", p.Commit, ahead.ID)
 		return nil
 	}
 	rv, err := s.unpushed(all)
@@ -171,11 +171,11 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 		if err != nil {
 			var why string
 			p.Commit, why = s.fallbackStart(all)
-			s.Logf("cuttle serve: the remote can't be asked (%v): starting on %s, %s; local main is %s", err, p.Commit, why, s.Head)
+			s.Logf("reef serve: the remote can't be asked (%v): starting on %s, %s; local main is %s", err, p.Commit, why, s.Head)
 			return nil
 		}
 		if p.Commit = held; held != s.Head {
-			s.Logf("cuttle serve: local main %s is ahead of the remote's: starting on the remote's %s", s.Head, held)
+			s.Logf("reef serve: local main %s is ahead of the remote's: starting on the remote's %s", s.Head, held)
 		}
 		return nil
 	}
@@ -197,7 +197,7 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 	case err == nil:
 		p.Commit, why = rv.Merge, api.UnpushedBehind
 	case errors.As(err, &ref) && ref.Diverged:
-		// Never on a commit that isn't Cuttle's, also when it has the revert.
+		// Never on a commit that isn't Reef's, also when it has the revert.
 		p.Commit, why = s.lastOr(rv.Merge), api.UnpushedDiverged
 		if ok, herr := s.Remote.MainHolds(ctx, rv.Merge); herr == nil {
 			has = ok
@@ -211,7 +211,7 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 		// main alone can be there, put by hand: then the other instances haven't heard of it, and
 		// its push stays owed.
 		if told, err := s.Remote.Announced(ctx, rv.Merge); err != nil || !told {
-			s.Logf("cuttle serve: the remote has the revert %s, and no go-ahead for it that Cuttle knows of (%v): starting on %s; local main is %s", rv.ID, err, p.Commit, s.Head)
+			s.Logf("reef serve: the remote has the revert %s, and no go-ahead for it that Reef knows of (%v): starting on %s; local main is %s", rv.ID, err, p.Commit, s.Head)
 			return nil
 		}
 		// What lies below it is there too: a record that says otherwise would take a later
@@ -221,17 +221,17 @@ func (s Start) withRemote(ctx context.Context, all []store.Request, p *StartPlan
 				p.arrived = append(p.arrived, r.ID)
 			}
 		}
-		s.Logf("cuttle serve: the remote has the revert %s: starting on %s; local main is %s", rv.ID, p.Commit, s.Head)
+		s.Logf("reef serve: the remote has the revert %s: starting on %s; local main is %s", rv.ID, p.Commit, s.Head)
 		return nil
 	}
 	p.why = map[string]string{
 		api.UnpushedBehind: "its main is behind", api.UnpushedEmpty: "it is empty", api.UnpushedDiverged: "its main was changed by hand",
-		api.UnpushedRefused: "it can't be asked: it refused Cuttle", api.UnpushedDown: "it can't be asked: no answer",
+		api.UnpushedRefused: "it can't be asked: it refused Reef", api.UnpushedDown: "it can't be asked: no answer",
 	}[why]
 	if err != nil {
-		s.Logf("cuttle serve: asking the remote: %v", err)
+		s.Logf("reef serve: asking the remote: %v", err)
 	}
-	s.Logf("cuttle serve: the remote isn't known to have the revert %s, which is on the plant (%s): starting on %s; local main is %s", rv.ID, p.why, p.Commit, s.Head)
+	s.Logf("reef serve: the remote isn't known to have the revert %s, which is on the plant (%s): starting on %s; local main is %s", rv.ID, p.why, p.Commit, s.Head)
 	p.Unpushed = &api.UnpushedRevert{Request: rv.ID, Commit: rv.Merge, Why: why, Along: []string{}, WentBack: []string{}}
 	return s.others(all, rv, held, p)
 }
@@ -364,13 +364,13 @@ func onPlant(r store.Request) bool {
 // push was refused or stopped, or its apply gave up) changed nothing on the plant, and neither
 // did one whose push still waits, so the one below it counts. A later apply that was OK everywhere makes the result old.
 //
-// The newest merge can have no result because Cuttle ended in the middle of its apply. A unit
+// The newest merge can have no result because Reef ended in the middle of its apply. A unit
 // then goes back to what it ran below that merge: Last, if that is the newer word, or what the
 // newest apply there left it on.
 func (s Start) back(all []store.Request, p *StartPlan) {
 	ms, err := s.Merges()
 	if err != nil {
-		s.Logf("cuttle serve: main can't be read (%v): a unit that can't run %s has nothing to go back to", err, p.Commit)
+		s.Logf("reef serve: main can't be read (%v): a unit that can't run %s has nothing to go back to", err, p.Commit)
 		return
 	}
 	i := slices.IndexFunc(ms, func(m Merge) bool { return s.Holds(p.Commit, m.Commit) })
@@ -415,7 +415,7 @@ func (s Start) back(all []store.Request, p *StartPlan) {
 		if s.Units != nil {
 			units, err := s.Units(s.Last)
 			if err != nil {
-				s.Logf("cuttle serve: which units ran %s, the last commit that was well everywhere, can't be read (%v): a unit that can't run %s has nothing to go back to", s.Last, err, p.Commit)
+				s.Logf("reef serve: which units ran %s, the last commit that was well everywhere, can't be read (%v): a unit that can't run %s has nothing to go back to", s.Last, err, p.Commit)
 			}
 			for _, u := range units {
 				s.goesBack(p, u, s.Last, in, by)
@@ -509,7 +509,7 @@ func (b *Builder) awayOf(id string) []contract.Elsewhere {
 	defer cancel()
 	name, err := b.elsewhere(ctx, r)
 	if err != nil {
-		b.Logf("cuttle serve: %s: %v", id, err)
+		b.Logf("reef serve: %s: %v", id, err)
 		if r.Apply != nil {
 			return r.Apply.Elsewhere
 		}
@@ -528,7 +528,7 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 	if b.Runs != nil {
 		var err error
 		if runs, err = b.Runs(p.Commit); err != nil {
-			b.Logf("cuttle serve: what the units run now isn't known: %v", err)
+			b.Logf("reef serve: what the units run now isn't known: %v", err)
 			runs = nil
 		}
 	}
@@ -557,10 +557,10 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 			}
 		}
 		if stay != "" {
-			b.Logf("cuttle serve: %s didn't take the change %s before, so this start, on %s, doesn't try it again (%s): %s", u.Unit, f.request, p.Commit, u.Error, text)
+			b.Logf("reef serve: %s didn't take the change %s before, so this start, on %s, doesn't try it again (%s): %s", u.Unit, f.request, p.Commit, u.Error, text)
 			continue
 		}
-		b.Logf("cuttle serve: %s can't run %s, the start's commit (%s): %s", u.Unit, p.Commit, u.Error, text)
+		b.Logf("reef serve: %s can't run %s, the start's commit (%s): %s", u.Unit, p.Commit, u.Error, text)
 	}
 	b.keepTried(p, res)
 	if v := p.Unpushed; v != nil {
@@ -597,7 +597,7 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 				return errNoChange
 			}
 			x.Remote.MainPushed = true
-			x.Remote.Detail = "the remote has it: it was found there when Cuttle started"
+			x.Remote.Detail = "the remote has it: it was found there when Reef started"
 			return nil
 		})
 		if err != nil && !errors.Is(err, errNoChange) {
@@ -606,7 +606,7 @@ func (b *Builder) Started(p StartPlan, res contract.ApplyResult) {
 	}
 }
 
-// startApply is the start's result, for the request whose apply it was too: Cuttle ended in
+// startApply is the start's result, for the request whose apply it was too: Reef ended in
 // the middle of that, and the start ran the same merge.
 type startApply struct {
 	id    string
@@ -661,7 +661,7 @@ func (b *Builder) keepTried(p StartPlan, res contract.ApplyResult) {
 		b.Logf("builder: %s: what the start came to can't be saved, so the next one tries it again: %v", p.failed.ID, err)
 		return
 	}
-	b.say(r, "Cuttle's start tried this on "+strings.Join(names, ", ")+", which it had not been started on before. It failed, and later starts don't try it again")
+	b.say(r, "Reef's start tried this on "+strings.Join(names, ", ")+", which it had not been started on before. It failed, and later starts don't try it again")
 }
 
 // lastRan is u with what it ran before the start, by back, when it is down now: the next start

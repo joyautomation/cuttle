@@ -12,14 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // ErrTokenFile is Lookup's error when it can't tell whether a token is good,
 // because the file with the tokens can't be read or trusted.
 var ErrTokenFile = errors.New("the token file can't be read")
 
-// Runner serves the runner API, /_cuttle/runner/v1/. It
+// Runner serves the runner API, /_reef/runner/v1/. It
 // is a handler tree of its own: its handlers hold a runnerapi.Server, with
 // exactly the six runner methods, and no api.Service, so a runner token can
 // reach no decision route. It reads no cookie, and refuses any call a
@@ -112,7 +112,7 @@ func (h *Runner) tellRefused(r *http.Request) {
 	if ip := net.ParseIP(strings.TrimSpace(fwd[strings.LastIndex(fwd, ",")+1:])); ip != nil {
 		from += " (the proxy says for " + ip.String() + ")"
 	}
-	h.logf("cuttle runner api: %d calls without a good runner token since the last line like this, the latest %s", n, from)
+	h.logf("reef runner api: %d calls without a good runner token since the last line like this, the latest %s", n, from)
 }
 
 // caller checks the bearer. A bad one gets a 401 that says nothing more.
@@ -127,7 +127,7 @@ func (h *Runner) caller(w http.ResponseWriter, r *http.Request) (runnerapi.Calle
 	c, err := h.Lookup(tok)
 	if errors.Is(err, ErrTokenFile) {
 		// Not the token's fault, as far as anybody knows: a runner tries again after this.
-		runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeInternal, Message: "Cuttle can't check runner tokens now; its log says why"}, nil)
+		runnerErr(w, &runnerapi.Error{Code: runnerapi.CodeInternal, Message: "Reef can't check runner tokens now; its log says why"}, nil)
 		return runnerapi.Caller{}, false
 	}
 	if err != nil {
@@ -332,7 +332,7 @@ func runnerErr(w http.ResponseWriter, err error, logf func(string, ...any)) {
 	var e *runnerapi.Error
 	if !errors.As(err, &e) {
 		if logf != nil {
-			logf("cuttle runner api: %v", err)
+			logf("reef runner api: %v", err)
 		}
 		e = &runnerapi.Error{Code: runnerapi.CodeInternal, Message: "internal error"}
 	}

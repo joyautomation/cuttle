@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/session"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/session"
 )
 
 // A port under guard: a front that knows one session, and a naut stand-in
@@ -167,7 +167,7 @@ func TestGuardDefault(t *testing.T) {
 	p.want("an open path, another method", "PUT", "/api/tags", hdr{"Origin": p.own}, 401)
 	p.want("OPTIONS", "OPTIONS", "/api/tags", hdr{"Origin": p.own}, 401)
 	p.want("an unknown method", "SPLINE", "/ws", hdr{"Origin": p.own}, 401)
-	for _, b := range []string{"Bearer cuttle_rt_x", "Bearer cuttle_st_x", "Bearer cuttle_pat_x", "Basic YTpi"} {
+	for _, b := range []string{"Bearer reef_rt_x", "Bearer reef_st_x", "Bearer reef_pat_x", "Basic YTpi"} {
 		p.want("the program, "+b, "PUT", "/api/program", hdr{"Origin": p.own, "Authorization": b}, 401)
 		p.want("the program, a session and "+b, "PUT", "/api/program", hdr{"Origin": p.own, "Cookie": good, "Authorization": b}, 401)
 	}
@@ -207,7 +207,7 @@ func TestGuardAll(t *testing.T) {
 	p.want("a button", "POST", "/api/tags", hdr{"Cookie": good, "Origin": p.own}, 200)
 
 	p.want("a read, signed out", "GET", "/api/state", nil, 401)
-	p.want("a read with a bearer", "GET", "/api/state", hdr{"Authorization": "Bearer cuttle_pat_x"}, 401)
+	p.want("a read with a bearer", "GET", "/api/state", hdr{"Authorization": "Bearer reef_pat_x"}, 401)
 	p.want("HEAD, signed out", "HEAD", "/api/state", nil, 401)
 	p.want("a button, signed out", "POST", "/api/tags", hdr{"Origin": p.own}, 401)
 	p.want("a button, no Origin", "POST", "/api/tags", hdr{"Cookie": good}, 403)
@@ -231,7 +231,7 @@ func TestGuardSendsAPersonToTheSignIn(t *testing.T) {
 	for _, h := range []hdr{{"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}, {"Accept": "text/html,*/*"}} {
 		resp, _ := p.do("GET", "/pumps?a=1&b=//evil", h)
 		u, err := url.Parse(resp.Header.Get("Location"))
-		if resp.StatusCode != 303 || err != nil || u.Scheme+"://"+u.Host+u.Path != frontOrigin+"/_cuttle/login" ||
+		if resp.StatusCode != 303 || err != nil || u.Scheme+"://"+u.Host+u.Path != frontOrigin+"/_reef/login" ||
 			u.Query().Get("unit") != "lift" || u.Query().Get("path") != "/pumps?a=1&b=//evil" || resp.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("%v: %d %v", h, resp.StatusCode, resp.Header)
 		}
@@ -240,7 +240,7 @@ func TestGuardSendsAPersonToTheSignIn(t *testing.T) {
 		}
 	}
 	tw := newPort(t, true, authz.Twin)
-	if resp, _ := tw.do("GET", "/", hdr{"Accept": "text/html"}); resp.Header.Get("Location") != frontOrigin+"/_cuttle/login" {
+	if resp, _ := tw.do("GET", "/", hdr{"Accept": "text/html"}); resp.Header.Get("Location") != frontOrigin+"/_reef/login" {
 		t.Errorf("a twin: %v", resp.Header)
 	}
 }
@@ -477,7 +477,7 @@ func TestAlarmTokenStaysPut(t *testing.T) {
 		"/alarm-ack/SECRET/", "/alarm-ack/SECRET/..", "/alarm-ack/SECRET/%2e%2e", "//alarm-ack/SECRET/../..",
 		"/alarm-inbound/voice/SECRET/..", "/alarm-inbound/voice/SECRET", "/alarm-inbound/voic%65/SECRET", "/alarm-inbound/voice/SECRET/y"} {
 		resp, _ := all.do("GET", path+"?x=SECRET", hdr{"Accept": "text/html"})
-		if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || loc != frontOrigin+"/_cuttle/login?unit=lift" {
+		if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || loc != frontOrigin+"/_reef/login?unit=lift" {
 			t.Errorf("%s: %d to %q", path, resp.StatusCode, loc)
 		}
 		p := newPort(t, true, authz.Unit)
@@ -493,7 +493,7 @@ func TestAlarmTokenStaysPut(t *testing.T) {
 	for _, path := range []string{"/auth/oidc/callback?code=SECRET&state=SECRET", "/auth/oidc/elevated?t=SECRET", "/%61uth/oidc/callback?code=SECRET",
 		"//auth/oidc/elevated/..?t=SECRET", "/alarm-inbound/sms?token=SECRET"} {
 		resp, _ := all.do("GET", path, hdr{"Accept": "text/html"})
-		if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || loc != frontOrigin+"/_cuttle/login?unit=lift" {
+		if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || loc != frontOrigin+"/_reef/login?unit=lift" {
 			t.Errorf("%s: %d to %q", path, resp.StatusCode, loc)
 		}
 	}
@@ -578,15 +578,15 @@ func TestFramedOnlyByItselfWhenSignedIn(t *testing.T) {
 
 func TestRefusalSaysWhereToSignIn(t *testing.T) {
 	p := newPort(t, false, authz.Unit)
-	login := frontOrigin + "/_cuttle/login?unit=lift"
+	login := frontOrigin + "/_reef/login?unit=lift"
 	resp, body := p.do("PUT", "/api/program", hdr{"Origin": p.own})
 	var j struct{ Error string }
-	if err := json.Unmarshal([]byte(body), &j); err != nil || !strings.Contains(j.Error, "Sign in to Cuttle") || !strings.HasSuffix(j.Error, login) ||
+	if err := json.Unmarshal([]byte(body), &j); err != nil || !strings.Contains(j.Error, "Sign in to Reef") || !strings.HasSuffix(j.Error, login) ||
 		resp.Header.Get("Content-Type") != "application/json" {
 		t.Errorf("under /api/: %q %v", body, resp.Header)
 	}
 	resp, body = p.do("POST", "/other", hdr{"Origin": p.own})
-	if !strings.HasPrefix(body, "Sign in to Cuttle") || !strings.HasSuffix(strings.TrimSpace(body), login) || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
+	if !strings.HasPrefix(body, "Sign in to Reef") || !strings.HasSuffix(strings.TrimSpace(body), login) || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 		t.Errorf("elsewhere: %q %v", body, resp.Header)
 	}
 	if _, body = p.do("POST", "/api/tags", hdr{"Origin": twinOrigin}); !strings.Contains(body, "open "+p.own+"/") {

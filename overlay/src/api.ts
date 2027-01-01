@@ -1,6 +1,6 @@
 import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, LostResponse, ErrorBody, InstanceEvent, KnownHold, ListResponse, Where, Steer } from './types';
 
-/** The cuttle front's origin: where this module was loaded from. A module
+/** The reef front's origin: where this module was loaded from. A module
  * script has no document.currentScript, so use import.meta.url. */
 export const originOf = (moduleUrl: string, fallback: string) => {
 	try { const o = new URL(moduleUrl).origin; return o === 'null' ? fallback : o; } catch { return fallback; }
@@ -17,7 +17,7 @@ export class ApiError extends Error {
 export const ACT_LIMIT = 15_000;
 /** A request with files: the server reads an upload for up to 5 min. */
 export const UPLOAD_LIMIT = 5 * 60_000;
-// While Cuttle pushes to the git server, which git may take 2 min for, a withdrawal or a stop waits for it.
+// While Reef pushes to the git server, which git may take 2 min for, a withdrawal or a stop waits for it.
 export const WITHDRAW_LIMIT = 150_000;
 /** Ending a wait for CI or for the push then also deletes the branch on the git server, 2 min more, before it answers. */
 export const STOP_WAIT_LIMIT = 270_000;
@@ -25,14 +25,14 @@ export const STOP_WAIT_LIMIT = 270_000;
 /** It waits for an apply that is under way. */
 export const HOLD_LIMIT = 150_000;
 
-/** The call was given up. It may or may not have reached Cuttle. */
+/** The call was given up. It may or may not have reached Reef. */
 export class NoAnswer extends Error {
-	constructor() { super('no answer from Cuttle'); }
+	constructor() { super('no answer from Reef'); }
 }
 
 /** Where to sign in again. On the front: the login page, back to where we were. */
 export const loginUrl = (base: string, here: { pathname: string; search: string; hash: string } = location) =>
-	`${base}/_cuttle/login?next=${encodeURIComponent(here.pathname + here.search + here.hash)}`;
+	`${base}/_reef/login?next=${encodeURIComponent(here.pathname + here.search + here.hash)}`;
 export const isUnauth = (e: unknown) => e instanceof ApiError && (e.status === 401 || e.body.code === 'unauthenticated');
 
 export interface Client {
@@ -81,7 +81,7 @@ export interface Client {
 }
 
 export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth?: () => void): Client {
-	const url = (p: string) => `${base}/_cuttle/api${p}`;
+	const url = (p: string) => `${base}/_reef/api${p}`;
 	// Every call that isn't a read has a limit.
 	async function act<T>(p: string, init: RequestInit, limit = ACT_LIMIT): Promise<T> {
 		const ac = new AbortController();
@@ -92,7 +92,7 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 	}
 	async function call<T>(p: string, init: RequestInit = {}): Promise<T> {
 		// A custom header makes the request non-simple, so a cross-site form or image can't forge it.
-		const headers = { ...(init.headers as Record<string, string> | undefined), 'X-Cuttle-Req': '1' };
+		const headers = { ...(init.headers as Record<string, string> | undefined), 'X-Reef-Req': '1' };
 		const r = await fetchFn(url(p), { credentials: 'include', ...init, headers });
 		if (!r.ok) {
 			let body: ErrorBody['error'] = { code: 'internal', message: `HTTP ${r.status}` };

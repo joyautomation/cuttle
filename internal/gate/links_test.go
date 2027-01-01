@@ -3,8 +3,8 @@ package gate
 import (
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // The system check of a revert knows which links main had broken: it asks about no others.

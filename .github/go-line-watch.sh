@@ -4,7 +4,7 @@
 # list holds; an older one gets no more security fixes. It keeps one issue in
 # $GITHUB_REPOSITORY, through gh: opened or updated while a line is out of
 # support, closed when none is. go.mod's go line isn't looked at: it is the
-# oldest Go that builds Cuttle, not one that anybody is given.
+# oldest Go that builds Reef, not one that anybody is given.
 #
 # The list comes from outside. If it can't be fetched or looks odd, or a version
 # here can't be read, the script fails before gh writes anything: none of that
@@ -81,7 +81,7 @@ This issue is written by a weekly job. It changes nothing: the versions are chan
 
 1. Set every \`go-version\` in \`.github/workflows\` to \`'1.$newest.x'\`.
 2. In \`README.md\` move the download to the newest 1.$newest patch: the address, the sha256 from <https://go.dev/dl/>, the \`tar\` line and the expected output.
-3. Merge it and release Cuttle soon: released programs keep the Go they were built with.
+3. Merge it and release Reef soon: released programs keep the Go they were built with.
 BODY
 if [ -n "${GITHUB_RUN_ID:-}" ]; then
   printf '\nWritten by %s/%s/actions/runs/%s\n' "${GITHUB_SERVER_URL:-https://github.com}" "$repo" "$GITHUB_RUN_ID" >>"$tmp/body"

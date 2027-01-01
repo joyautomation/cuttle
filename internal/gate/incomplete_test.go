@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A complete of false passes, and lets a revert be approved, for one reason only: a
@@ -25,7 +25,7 @@ func TestASecondProjectIsTheOneReasonLetThrough(t *testing.T) {
 		own, pinned      bool
 		ok, finished     bool
 		notice           bool
-		say              string // a part of cuttle/not-clean
+		say              string // a part of reef/not-clean
 	}{
 		{"a second project", passes, "0", "sub", true, true, true, false, true, ""},
 		{"a second project, deeper", passes, "0", "a/b", true, true, true, false, true, ""},
@@ -63,7 +63,7 @@ func TestASecondProjectIsTheOneReasonLetThrough(t *testing.T) {
 			t.Errorf("%s: the notice: %+v", c.what, d)
 		}
 		if c.say != "" && !slices.ContainsFunc(s.Diagnostics, func(d store.Diagnostic) bool {
-			return d.ID == "cuttle/not-clean" && strings.Contains(d.Message, c.say)
+			return d.ID == "reef/not-clean" && strings.Contains(d.Message, c.say)
 		}) {
 			t.Errorf("%s: no error says %q: %+v", c.what, c.say, s.Diagnostics)
 		}

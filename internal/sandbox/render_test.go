@@ -21,11 +21,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// headlessShell is the folder that CUTTLE_TEST_SHELL names: in CI the pinned
-// browser, as Cuttle's own command installed it. Without it, it is the newest
+// headlessShell is the folder that REEF_TEST_SHELL names: in CI the pinned
+// browser, as Reef's own command installed it. Without it, it is the newest
 // headless shell that Playwright installed, or "" when there is none.
 func headlessShell() string {
-	if dir := os.Getenv("CUTTLE_TEST_SHELL"); dir != "" {
+	if dir := os.Getenv("REEF_TEST_SHELL"); dir != "" {
 		return dir
 	}
 	home, _ := os.UserHomeDir()
@@ -90,14 +90,14 @@ func newRTB(t *testing.T) rtb {
 	b := newTB(t)
 	src := headlessShell()
 	if src == "" {
-		skipOrFail(t, "no headless shell: set CUTTLE_TEST_SHELL to the folder that cuttle gate-browser install names")
+		skipOrFail(t, "no headless shell: set REEF_TEST_SHELL to the folder that reef gate-browser install names")
 	}
 	t.Log("browser:", src)
 	b.Browser = installBrowser(t, src)
-	if naut := os.Getenv("CUTTLE_TEST_NAUT"); naut != "" {
+	if naut := os.Getenv("REEF_TEST_NAUT"); naut != "" {
 		b.Tools["naut"] = naut
 	} else {
-		skipOrFail(t, "CUTTLE_TEST_NAUT is not set")
+		skipOrFail(t, "REEF_TEST_NAUT is not set")
 	}
 	bin := b.dir(t, "bin")
 	if out, err := exec.Command("cp", b.Tools["probe"], filepath.Join(bin, "probe")).CombinedOutput(); err != nil {
@@ -154,7 +154,7 @@ for a; do
 	*) set -- "$@" "$a" ;;
 	esac
 done
-exec /opt/cuttle/browser/chrome-headless-shell --gpu-sandbox-start-early "$@"
+exec /opt/reef/browser/chrome-headless-shell --gpu-sandbox-start-early "$@"
 `
 	if BrowserLauncherText != want {
 		t.Errorf("the launcher is\n%s", BrowserLauncherText)
@@ -283,12 +283,12 @@ func TestRenderRefusals(t *testing.T) {
 	helperDir := filepath.Join(above, "helper")
 	os.Mkdir(helperDir, 0o755)
 	self, _ := os.Executable()
-	if err := os.Link(self, filepath.Join(helperDir, "cuttle")); err != nil {
-		if out, err := exec.Command("cp", self, filepath.Join(helperDir, "cuttle")).CombinedOutput(); err != nil {
+	if err := os.Link(self, filepath.Join(helperDir, "reef")); err != nil {
+		if out, err := exec.Command("cp", self, filepath.Join(helperDir, "reef")).CombinedOutput(); err != nil {
 			t.Fatalf("cp: %v %s", err, out)
 		}
 	}
-	refused("the helper in the browser's folder", "every sandbox gets", with(func(x *Bwrap) { x.Browser, x.Helper = helperDir, filepath.Join(helperDir, "cuttle") }), Spec{Profile: Agent})
+	refused("the helper in the browser's folder", "every sandbox gets", with(func(x *Bwrap) { x.Browser, x.Helper = helperDir, filepath.Join(helperDir, "reef") }), Spec{Profile: Agent})
 	home := filepath.Join(above, "home")
 	os.MkdirAll(filepath.Join(home, "user"), 0o755)
 	t.Setenv("HOME", filepath.Join(home, "user"))
@@ -298,9 +298,9 @@ func TestRenderRefusals(t *testing.T) {
 	t.Setenv("HOME", above)
 
 	write(BrowserLauncherText + "\n")
-	refused("a longer launcher", "isn't this Cuttle's", ok, Spec{Profile: Render})
+	refused("a longer launcher", "isn't this Reef's", ok, Spec{Profile: Render})
 	write(strings.Replace(BrowserLauncherText, "--gpu-sandbox-start-early", "--no-sandbox", 1))
-	refused("another launcher", "isn't this Cuttle's", ok, Spec{Profile: Render})
+	refused("another launcher", "isn't this Reef's", ok, Spec{Profile: Render})
 	os.Rename(launcher, filepath.Join(dir, "real"))
 	refused("no launcher", BrowserLauncher, ok, Spec{Profile: Render})
 	write(BrowserLauncherText)
@@ -570,7 +570,7 @@ func TestRenderShowsWithChrome(t *testing.T) {
 			t.Errorf("writable: %s", m)
 		}
 	}
-	const env = "CUTTLE_SBX_PROBE HOME LANG NAUT_BROWSER PATH PWD TMPDIR USER"
+	const env = "HOME LANG NAUT_BROWSER PATH PWD REEF_SBX_PROBE TMPDIR USER"
 	var names []string
 	for l := range strings.Lines(b.render(t, "", "environ")) {
 		if n, v, ok := strings.Cut(strings.TrimSpace(l), "="); ok {
@@ -762,9 +762,9 @@ func TestRenderRealNautOnlyThereWithChrome(t *testing.T) {
 
 // The walls rest on naut not asking Chrome to drop its own.
 func TestRealNautKeepsChromesSandbox(t *testing.T) {
-	src := os.Getenv("CUTTLE_TEST_NAUT_SRC")
+	src := os.Getenv("REEF_TEST_NAUT_SRC")
 	if src == "" {
-		skipOrFail(t, "CUTTLE_TEST_NAUT_SRC is not set")
+		skipOrFail(t, "REEF_TEST_NAUT_SRC is not set")
 	}
 	files := 0
 	err := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
@@ -786,9 +786,9 @@ func TestRealNautKeepsChromesSandbox(t *testing.T) {
 // A real unit with four screens. The one that draws in 3D gets no WebGL and
 // says so; the others must be clean.
 func TestRenderRealNautLiftStationWithChrome(t *testing.T) {
-	src := os.Getenv("CUTTLE_TEST_NAUT_SRC")
+	src := os.Getenv("REEF_TEST_NAUT_SRC")
 	if src == "" {
-		skipOrFail(t, "CUTTLE_TEST_NAUT_SRC is not set")
+		skipOrFail(t, "REEF_TEST_NAUT_SRC is not set")
 	}
 	b := newRTB(t)
 	unit := filepath.Join(b.root, "lift")
@@ -835,7 +835,7 @@ func TestRenderFilterText(t *testing.T) {
 }
 
 // A page can read the environment and the working directory of the sandbox's
-// first process, bubblewrap: the folder that Cuttle was started in isn't there.
+// first process, bubblewrap: the folder that Reef was started in isn't there.
 func TestTheStartersFolderIsNotShown(t *testing.T) {
 	b := newTB(t)
 	dir := filepath.Join(ourDir(t), "browser")
@@ -857,7 +857,7 @@ func TestTheStartersFolderIsNotShown(t *testing.T) {
 			t.Fatalf("%s: %d %v %s", p, code, err, out)
 		}
 		if strings.Contains(out, from) || !strings.Contains(out, "PWD=/\n") {
-			t.Errorf("%s: shows where Cuttle was started: %s", p, out)
+			t.Errorf("%s: shows where Reef was started: %s", p, out)
 		}
 	}
 }
@@ -885,7 +885,7 @@ func TestOthersCanWriteCommand(t *testing.T) {
 	}
 }
 
-// bubblewrap is started in /, and what was given relative to Cuttle's own
+// bubblewrap is started in /, and what was given relative to Reef's own
 // folder is still found.
 func TestRelativeHostPaths(t *testing.T) {
 	b := newTB(t)

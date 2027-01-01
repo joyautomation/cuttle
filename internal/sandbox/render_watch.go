@@ -124,7 +124,7 @@ func ReadWalls(out string) (said string, err error) {
 		seen[kind]++
 		switch want := chromeWalls[kind]; {
 		case want == "":
-			bad.Wrong = append(bad.Wrong, fmt.Sprintf("a kind of process that Cuttle doesn't know: %.200q", l))
+			bad.Wrong = append(bad.Wrong, fmt.Sprintf("a kind of process that Reef doesn't know: %.200q", l))
 		case walls != want && !(kind == "zygote" && walls == wallsZygoteAdmin):
 			bad.Wrong = append(bad.Wrong, fmt.Sprintf("%s has %.200q and must have %q", kind, walls, want))
 		}
@@ -348,7 +348,7 @@ func (e *MissingLibrariesError) Error() string {
 }
 
 // ErrNoNested: a process in the sandbox can't make a sandbox of its own.
-var ErrNoNested = errors.New("this machine doesn't let a program in Cuttle's sandbox make user namespaces, which Chrome's own sandbox needs")
+var ErrNoNested = errors.New("this machine doesn't let a program in Reef's sandbox make user namespaces, which Chrome's own sandbox needs")
 
 // What one run that looks for the reason may take (a variable for its test) and
 // print.
@@ -440,8 +440,8 @@ func missingLibs(out string) (libs []string) {
 	return libs
 }
 
-// NestedSetup is what to do about ErrNoNested, "" when Cuttle can't tell. Only
-// Ubuntu's own limit has a setup, and only while Cuttle's copy of bubblewrap
+// NestedSetup is what to do about ErrNoNested, "" when Reef can't tell. Only
+// Ubuntu's own limit has a setup, and only while Reef's copy of bubblewrap
 // isn't in use.
 func NestedSetup() string {
 	if _, err := os.Lstat(CopyPath); err == nil || !limitOn(limitFile) {

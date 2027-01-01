@@ -1,4 +1,4 @@
-// Two real serves on two hosts and one browser, for cmd/cuttle's TestRequestsFromAnInstancesPageInBrowser.
+// Two real serves on two hosts and one browser, for cmd/reef's TestRequestsFromAnInstancesPageInBrowser.
 // Usage: node two-hosts.mjs file|gone '<json>': {builder, instance, unit, builderToken, instanceToken, profile}.
 // file: requests from both pages of the instance, and the way to the card. It prints the ids as JSON.
 // gone: the builder is stopped. Exits 1 and prints what is wrong.
@@ -27,7 +27,7 @@ const idIn = async (l) => /r-\d{8}-\d{4}/.exec(await l.textContent())?.[0] ?? ''
 try {
 	const page = await ctx.newPage();
 	if (phase === 'file') {
-		await page.goto(at.instance + '/_cuttle/');
+		await page.goto(at.instance + '/_reef/');
 		await signIn(page, at.instanceToken);
 		await page.getByRole('link', { name: 'Request', exact: true }).click();
 		await write(page, 'Edit well from the front');
@@ -55,13 +55,13 @@ try {
 		check((await card.locator('body').innerText()).includes('Filed on b, at the page /test/page of well'), 'the card does not say where it was filed');
 
 		// The browser is signed in on both hosts now. Nothing that the instance's pages send reaches the builder's API.
-		for (const from of [at.instance + '/_cuttle/', at.unit + '/test/page']) {
+		for (const from of [at.instance + '/_reef/', at.unit + '/test/page']) {
 			await page.goto(from);
 			const got = await page.evaluate(async ([base, id]) => {
 				const out = [];
 				for (const [path, init] of [['/requests', {}], [`/requests/${id}/reject`, { method: 'POST', body: '{"reason":"x"}' }]]) {
-					for (const more of [{ headers: { 'X-Cuttle-Req': '1', 'Content-Type': 'application/json' } }, { mode: 'no-cors' }]) {
-						const r = await fetch(`${base}/_cuttle/api${path}`, { credentials: 'include', ...init, ...more }).then((r) => `${r.type} ${r.status}`, () => 'refused');
+					for (const more of [{ headers: { 'X-Reef-Req': '1', 'Content-Type': 'application/json' } }, { mode: 'no-cors' }]) {
+						const r = await fetch(`${base}/_reef/api${path}`, { credentials: 'include', ...init, ...more }).then((r) => `${r.type} ${r.status}`, () => 'refused');
 						if (r !== 'refused' && r !== 'opaque 0') out.push(`${path}: ${r}`);
 					}
 				}
@@ -70,7 +70,7 @@ try {
 			check(got.length === 0, `from ${from}: ${got}`);
 		}
 	} else {
-		await page.goto(at.instance + '/_cuttle/#/new');
+		await page.goto(at.instance + '/_reef/#/new');
 		await write(page, 'Kept while the builder is gone');
 		await page.getByText("The builder can't be reached, so nothing was sent.").waitFor();
 		check(await page.getByLabel('Request text').inputValue() === 'Kept while the builder is gone', 'the text is gone');

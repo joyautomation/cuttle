@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/reef/internal/api"
 )
 
 func shaOf(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
@@ -318,14 +318,14 @@ func TestComposeViewHoldsLibrariesManifestAndWhatItNames(t *testing.T) {
 	w("notes.txt", "T")
 	w("hmi/page.svelte", "S")
 	w("programs/x.ld", "X")
-	w("cuttle-program.ld", "a root file named like the view's program")
-	w("cuttle-program-1.ld", "and the next")
+	w("reef-program.ld", "a root file named like the view's program")
+	w("reef-program-1.ld", "and the next")
 	view := filepath.Join(t.TempDir(), "view")
 	root, name, err := composeView(udir, view, "programs/x.ld")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root != view || name != "cuttle-program-2.ld" {
+	if root != view || name != "reef-program-2.ld" {
 		t.Errorf("view %q name %q: the program's name must be free in the view", root, name)
 	}
 	var got []string
@@ -336,7 +336,7 @@ func TestComposeViewHoldsLibrariesManifestAndWhatItNames(t *testing.T) {
 		}
 		return nil
 	})
-	want := "cuttle-program-1.ld cuttle-program-2.ld cuttle-program.ld lib/a.st nautilus.yaml profiles/p.yaml root.st tags/a.yaml"
+	want := "lib/a.st nautilus.yaml profiles/p.yaml reef-program-1.ld reef-program-2.ld reef-program.ld root.st tags/a.yaml"
 	if strings.Join(got, " ") != want {
 		t.Errorf("view holds %v\nwant %s", got, want)
 	}

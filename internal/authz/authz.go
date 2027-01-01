@@ -1,18 +1,18 @@
-// Package authz decides whether a /_cuttle/api call is allowed, from the
+// Package authz decides whether a /_reef/api call is allowed, from the
 // caller's Origin, the listener it arrived on and its session.
 //
 // Agent-written page code runs in the reviewer's browser on unit and twin
 // pages, and the session cookie is not port-scoped, so the server decides by
 // origin and the UI is not trusted. The HTTP layer calls Check
-// first on every /_cuttle/api route, and takes the unit of a new request
+// first on every /_reef/api route, and takes the unit of a new request
 // from Grant.Unit, never from the browser.
 //
-// The service API (/_cuttle/service/v1/) calls Check
+// The service API (/_reef/service/v1/) calls Check
 // too, with the Service listener and a bearer the HTTP layer looked up. So
-// does every tool of the MCP server (/_cuttle/mcp), with
+// does every tool of the MCP server (/_reef/mcp), with
 // the Agent listener.
 //
-// This package imports nothing else from cuttle.
+// This package imports nothing else from reef.
 package authz
 
 import (
@@ -21,11 +21,11 @@ import (
 	"net/http"
 )
 
-// Action is one /_cuttle/api operation.
+// Action is one /_reef/api operation.
 type Action string
 
 const (
-	Login      Action = "login"       // POST /_cuttle/login
+	Login      Action = "login"       // POST /_reef/login
 	Create     Action = "create"      // POST /requests
 	List       Action = "list"        // GET  /requests
 	Get        Action = "get"         // GET  /requests/{id}
@@ -104,18 +104,18 @@ const (
 	Runner Kind = "runner"
 	// Service is a program holding a service token, such as reef's
 	// collector. It calls the service API
-	// (/_cuttle/service/v1/), never /_cuttle/api, with a bearer and no
+	// (/_reef/service/v1/), never /_reef/api, with a bearer and no
 	// browser headers. It may file a request and read its own requests
 	// and the instance, and never decide anything: a person always
 	// approves.
 	Service Kind = "service"
 	// Agent is a person's own agent holding their personal access token.
-	// It calls the MCP server (/_cuttle/mcp) and nothing else, with a bearer and no browser headers. It acts as its
+	// It calls the MCP server (/_reef/mcp) and nothing else, with a bearer and no browser headers. It acts as its
 	// person, and never decides anything: approve, reject, stop and revert
 	// stay with the person on the front page.
 	Agent Kind = "agent"
 	// Follower is an instance that follows this builder, holding an instance token that was
-	// given the right to requests. It calls the instance API (/_cuttle/instance/v1/), with a
+	// given the right to requests. It calls the instance API (/_reef/instance/v1/), with a
 	// bearer and no browser headers. It may file requests and list those that it filed, and
 	// nothing else: they are read, answered and decided on the builder's own page.
 	Follower Kind = "follower"

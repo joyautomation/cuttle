@@ -70,7 +70,7 @@ type Error struct {
 	Message string `json:"message"`
 	// Reason, for lease_lost: why the lease ended.
 	Reason Reason `json:"reason,omitempty"`
-	// Want, for version_mismatch: Cuttle's naut version.
+	// Want, for version_mismatch: Reef's naut version.
 	Want string `json:"want,omitempty"`
 	// Detail, for bad_upload and too_large: the rule the upload broke.
 	Detail string `json:"detail,omitempty"`

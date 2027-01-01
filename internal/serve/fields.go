@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/links"
+	"github.com/joyautomation/reef/internal/links"
 )
 
 // A running naut says the names of a structure's fields with its value, and not their types. naut check says
@@ -106,7 +106,7 @@ func (h *NautHost) fieldsToLearn(dir, unit string) (version string, want []links
 	}
 	version, err := filesSum(filepath.Join(dir, "units", unit))
 	if err != nil {
-		log.Printf("cuttle: WARNING: the files of %s can't be told from other versions of it, so its structures are looked at anew each time: %v", unit, h.plain(err))
+		log.Printf("reef: WARNING: the files of %s can't be told from other versions of it, so its structures are looked at anew each time: %v", unit, h.plain(err))
 		return "", want
 	}
 	return version, want
@@ -242,7 +242,7 @@ type nautFile struct {
 	sum  string
 }
 
-// askFields is job: one look for all of want, and its answers kept. It ends with Cuttle, or after a while.
+// askFields is job: one look for all of want, and its answers kept. It ends with Reef, or after a while.
 func (h *NautHost) askFields(job *fieldJob, unit string, want []links.Wanted) {
 	ctx, cancel := context.WithTimeout(h.Ctx, 2*time.Minute)
 	defer cancel()
@@ -255,7 +255,7 @@ func (h *NautHost) askFields(job *fieldJob, unit string, want []links.Wanted) {
 	fits, err := h.lookAtFields(ctx, unit, job.of, want)
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Printf("cuttle: WARNING: whether %s has the fields that are read of it can't be told: %v", unit, h.plain(err))
+			log.Printf("reef: WARNING: whether %s has the fields that are read of it can't be told: %v", unit, h.plain(err))
 		}
 		return
 	}
@@ -263,16 +263,16 @@ func (h *NautHost) askFields(job *fieldJob, unit string, want []links.Wanted) {
 	for i, f := range fits {
 		switch {
 		case f.Cant != "":
-			log.Printf("cuttle: WARNING: whether %s of %s has the fields that are read can't be told: %s", want[i].Tag, unit, f.Cant)
+			log.Printf("reef: WARNING: whether %s of %s has the fields that are read can't be told: %s", want[i].Tag, unit, f.Cant)
 			continue
 		case f.Wrong != "":
-			log.Printf("cuttle: %s of %s isn't what is read of it: %s", want[i].Tag, unit, f.Wrong)
+			log.Printf("reef: %s of %s isn't what is read of it: %s", want[i].Tag, unit, f.Wrong)
 		}
 		job.said[fieldsKey(want[i])] = f.Wrong != ""
 	}
 	if about := h.about(job.of); about != "" && len(job.said) > 0 {
 		if err := h.keepAnswers(unit, about, job.said); err != nil {
-			log.Printf("cuttle: WARNING: %v", h.plain(err))
+			log.Printf("reef: WARNING: %v", h.plain(err))
 		}
 	}
 }
@@ -325,7 +325,7 @@ func (h *NautHost) lookAtFields(ctx context.Context, unit string, of ownerRun, w
 	if of.naut.sum == "" || h.nautSum(of.naut.path) != of.naut.sum {
 		return nil, fmt.Errorf("%s isn't the file any more that the unit was started from", of.naut.path)
 	}
-	tmp, err := os.MkdirTemp("", "cuttle-fields-")
+	tmp, err := os.MkdirTemp("", "reef-fields-")
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +353,7 @@ func (h *NautHost) lookAtFields(ctx context.Context, unit string, of ownerRun, w
 // unit's controller was started from looks at the version that it runs. It gets an empty home, and ends with all that it
 // started when ctx is over.
 func (h *NautHost) checkPlainly(ctx context.Context, naut, _, dir string) ([]byte, int, error) {
-	home, err := os.MkdirTemp("", "cuttle-fields-home-")
+	home, err := os.MkdirTemp("", "reef-fields-home-")
 	if err != nil {
 		return nil, 0, err
 	}

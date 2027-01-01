@@ -13,15 +13,15 @@ import (
 	"slices"
 )
 
-// Given is what `cuttle check` gets in an agent's sandbox, so that it judges the tree as the
-// gate will: the version of the Cuttle whose gate that is, and what the gate knows of the repo
+// Given is what `reef check` gets in an agent's sandbox, so that it judges the tree as the
+// gate will: the version of the Reef whose gate that is, and what the gate knows of the repo
 // before the change. All but the version is read from that repo.
 type Given struct {
-	Cuttle string           `json:"cuttle"`
+	Reef   string           `json:"reef"`
 	Units  []string         `json:"units"`  // those with a manifest
 	Unkept map[string]Marks `json:"unkept"` // as in Change; null: not known
 	Links  *LinksBefore     `json:"links"`  // as in Change; null: not known
-	// Files are all files that the round began with, for `cuttle remove`; null: not known.
+	// Files are all files that the round began with, for `reef remove`; null: not known.
 	Files []string `json:"files"`
 	// Stays are those in units that stay on main also when the round's tree is without them,
 	// and those that the tree never had; null: not known.
@@ -47,10 +47,10 @@ const maxGiven = 32 << 20
 
 // GivenOf is what the repo at base, the one before the change, has to say.
 func GivenOf(base, version string) (g Given, err error) {
-	g = Given{Cuttle: version, Units: withManifest(base)}
+	g = Given{Reef: version, Units: withManifest(base)}
 	defer func() { // as in the gate: what was before isn't known then
 		if x := recover(); x != nil {
-			log.Printf("cuttle: looking for values that nothing keeps: %v", x)
+			log.Printf("reef: looking for values that nothing keeps: %v", x)
 			g.Unkept, g.Links, err = nil, nil, nil
 		}
 	}()
@@ -77,20 +77,20 @@ func ReadGiven(p string) (g Given, err error) {
 	}
 	// The version first: another one's file may have another shape.
 	var v struct {
-		Cuttle string `json:"cuttle"`
+		Reef string `json:"reef"`
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return g, err
 	}
-	if v.Cuttle == "" {
+	if v.Reef == "" {
 		return g, errors.New("it names no version")
 	}
-	g.Cuttle = v.Cuttle
+	g.Reef = v.Reef
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	var all Given
 	if err := d.Decode(&all); err != nil {
-		return g, fmt.Errorf("version %s: %w", v.Cuttle, err)
+		return g, fmt.Errorf("version %s: %w", v.Reef, err)
 	}
 	return all, nil
 }

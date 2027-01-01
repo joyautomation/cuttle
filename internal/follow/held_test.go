@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // host is what the real reconciler starts and stops: controllers that a test makes up.
@@ -260,7 +260,7 @@ func TestAUnitThatIsDownIsTriedAtTheNextGoAhead(t *testing.T) {
 	})
 }
 
-// Where Cuttle had no room to try the version, the unit didn't refuse it: the next go-ahead and the next
+// Where Reef had no room to try the version, the unit didn't refuse it: the next go-ahead and the next
 // start try it.
 func TestAVersionThatWasNotTriedIsNotRefused(t *testing.T) {
 	t.Parallel()
@@ -298,7 +298,7 @@ func TestTheSameVersionAgainBeforeTheUnitsHaveIt(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.start()
-	b.sign(nil) // while Cuttle is down
+	b.sign(nil) // while Reef is down
 	b.plant.runs = map[string]string{}
 	f := b.start()
 	b.runs("tank=" + b.main)

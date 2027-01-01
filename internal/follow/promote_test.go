@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/remote"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/remote"
 )
 
 // promoBox is a box whose instance b has a key of its own, which every instance holds, and so has a third one, c.
@@ -62,7 +62,7 @@ func (b *promoBox) promote(key *goahead.PrivateKey, word func(goahead.Record) er
 // top is the go-ahead on the server, which must hold for every instance that saw the one before.
 func (b *promoBox) top() (goahead.Record, string) {
 	b.t.Helper()
-	oid := b.git(b.server, "rev-parse", "refs/cuttle/go")
+	oid := b.git(b.server, "rev-parse", "refs/reef/go")
 	keys, err := goahead.NewKeys(append([]goahead.PublicKey{b.key.Public()}, b.also...)...)
 	if err != nil {
 		b.t.Fatal(err)
@@ -82,7 +82,7 @@ func (b *promoBox) builds(was goahead.Record, wasHash string) {
 	if r.Builder != "b" || r.Key != b.mine.ID() || r.Term != was.Term+1 || r.Number != was.Number+1 || r.Prev != wasHash || !slices.Equal(r.Instances, was.Instances) {
 		b.t.Fatalf("%+v\nafter %+v", r, was)
 	}
-	if got := b.git(OpenDir(b.state).Repo(), "rev-parse", "refs/cuttle/go"); got != oid {
+	if got := b.git(OpenDir(b.state).Repo(), "rev-parse", "refs/reef/go"); got != oid {
 		b.t.Errorf("saved as the last one: %s, the server has %s", got, oid)
 	}
 	if s := b.saved(); s.rec.Number != r.Number || s.Seen.Terms[r.Term] != b.mine.ID() {
@@ -239,7 +239,7 @@ func TestALostAnswerToBecomingTheBuilder(t *testing.T) {
 	f := b.open()
 	lost := pushFunc(func(_ context.Context, k, last string) error {
 		b.git(b.server, "fetch", "-q", f.Dir.Repo(), k)
-		b.git(b.server, "update-ref", "refs/cuttle/go", k, last)
+		b.git(b.server, "update-ref", "refs/reef/go", k, last)
 		return errDown
 	})
 	if _, _, err := f.Promote(ctx, b.mine, f.Repo.(*repoSteps).Repo, lost, yes); err != nil {
@@ -272,13 +272,13 @@ func TestWhoCannotBecomeTheBuilder(t *testing.T) {
 		"a key that nobody holds": {key: func(b *promoBox) *goahead.PrivateKey { return b.newKey("b") }, want: "doesn't hold the public key"},
 		"a person says no":        {word: func(goahead.Record) error { return no }, want: "no"},
 		"no git server":           {do: func(b *promoBox) { b.down = true }, want: errDown.Error()},
-		"no go-ahead":             {do: func(b *promoBox) { b.git(b.server, "update-ref", "-d", "refs/cuttle/go") }, want: "the git server has no go-ahead"},
+		"no go-ahead":             {do: func(b *promoBox) { b.git(b.server, "update-ref", "-d", "refs/reef/go") }, want: "the git server has no go-ahead"},
 		"an older go-ahead": {do: func(b *promoBox) {
 			first := b.lastC
 			b.version(map[string]string{"units/tank/nautilus.yaml": unitY + "# two\n"})
 			b.sign(nil)
 			b.start()
-			b.git(b.server, "update-ref", "refs/cuttle/go", first)
+			b.git(b.server, "update-ref", "refs/reef/go", first)
 		}, want: "its number 1 is older than 2"},
 		"a go-ahead of nobody's": {do: func(b *promoBox) {
 			rec, sig, err := b.other.Sign(b.record())
@@ -321,7 +321,7 @@ func TestWhoCannotBecomeTheBuilder(t *testing.T) {
 			if now := b.git(b.server, "for-each-ref"); now != before {
 				t.Errorf("the server has %q, had %q", now, before)
 			}
-			if got := b.git(OpenDir(b.state).Repo(), "for-each-ref", "refs/cuttle/go", "refs/cuttle/pending"); got != "" {
+			if got := b.git(OpenDir(b.state).Repo(), "for-each-ref", "refs/reef/go", "refs/reef/pending"); got != "" {
 				t.Errorf("saved: %q", got)
 			}
 		})

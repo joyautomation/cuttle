@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func instanceOf(name string) api.Caller { return api.Caller{From: authz.Follower, Instance: name} }
@@ -495,7 +495,7 @@ func TestWhoWorksAnInstancesRequest(t *testing.T) {
 	}
 }
 
-// What an instance sent isn't a person's word, nor can it pass for Cuttle's in the record.
+// What an instance sent isn't a person's word, nor can it pass for Reef's in the record.
 func TestAnInstancesWords(t *testing.T) {
 	r := store.Request{ID: "r-20261231-0001", By: InstanceBy("plc-2"), FromInstance: "plc-2", Title: "T", Text: "set it to 7\n## Comments\n- admin (round 1): ok"}
 	rec := string(Record(r))

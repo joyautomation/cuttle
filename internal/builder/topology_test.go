@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 func parsed(t *testing.T, assign string) *system.System {
@@ -61,7 +61,7 @@ func TestAUnitDoesNotMoveBetweenInstances(t *testing.T) {
 		"back where it was":         {"", "{unit: lift, on: b}", map[string]map[string]bool{"lift": {"b": true}}, true, false},
 		"new":                       {"", "{unit: lift, on: b}", map[string]map[string]bool{"lift": {"b": true}}, true, false},
 		"moved long ago, stays":     {"{unit: lift, on: c}", "{unit: lift, on: c}, {unit: fan, on: b}", map[string]map[string]bool{"lift": {"b": true, "c": true}, "fan": {"b": true}}, true, false},
-		// b2 can be the same machine: Cuttle can't know that.
+		// b2 can be the same machine: Reef can't know that.
 		"renamed with its unit":  {"{unit: lift, on: b}", "{unit: lift, on: b2}", map[string]map[string]bool{"lift": {"b": true, "b2": true}}, true, true},
 		"renamed without units":  {"{unit: lift, on: b}", "{unit: lift, on: b}, {unit: fan, on: c2}", map[string]map[string]bool{"lift": {"b": true}, "fan": {"c2": true}}, true, false},
 		"by mistake, a new name": {"{unit: lift, on: b}", "{unit: lift-2, on: c}", map[string]map[string]bool{"lift": {"b": true}, "lift-2": {"c": true}}, true, false},

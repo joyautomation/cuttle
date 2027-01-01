@@ -7,30 +7,30 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func TestCutsOf(t *testing.T) {
-	const good = "Undo\n\nCuttle-Request: r-20261231-0001\nCuttle-Approved-By: Ann\nCuttle-Cuts-Link: rd own\n"
+	const good = "Undo\n\nReef-Request: r-20261231-0001\nReef-Approved-By: Ann\nReef-Cuts-Link: rd own\n"
 	for name, c := range map[string]struct {
 		msg  string
 		want []store.LinkPair
 	}{
 		"one":                 {good, []store.LinkPair{{Reader: "rd", Owner: "own"}}},
-		"two, one said twice": {good + "Cuttle-Cuts-Link: rd two\nCuttle-Cuts-Link: rd own\n", []store.LinkPair{{Reader: "rd", Owner: "own"}, {Reader: "rd", Owner: "two"}}},
-		"none":                {strings.ReplaceAll(good, "Cuttle-Cuts-Link: rd own\n", ""), nil},
+		"two, one said twice": {good + "Reef-Cuts-Link: rd two\nReef-Cuts-Link: rd own\n", []store.LinkPair{{Reader: "rd", Owner: "own"}, {Reader: "rd", Owner: "two"}}},
+		"none":                {strings.ReplaceAll(good, "Reef-Cuts-Link: rd own\n", ""), nil},
 		"no unit":             {strings.ReplaceAll(good, "rd own", "rd ../own"), nil},
 		"no owner":            {strings.ReplaceAll(good, "rd own", "rd"), nil},
 		"three names":         {strings.ReplaceAll(good, "rd own", "rd own two"), nil},
-		"no approval":         {strings.ReplaceAll(good, "Cuttle-Approved-By: Ann\n", ""), nil},
+		"no approval":         {strings.ReplaceAll(good, "Reef-Approved-By: Ann\n", ""), nil},
 		"no request":          {strings.ReplaceAll(good, "r-20261231-0001", "x"), nil},
 		"another block":       {good + "\nmore\n", nil},
-		"a block before":      {strings.Replace(good, "Undo\n\n", "Undo\n\nCuttle-Cuts-Link: rd own\n\n", 1), nil},
+		"a block before":      {strings.Replace(good, "Undo\n\n", "Undo\n\nReef-Cuts-Link: rd own\n\n", 1), nil},
 		"a line that is text": {good + "and more\n", nil},
-		"the title is one":    {"Cuttle-Cuts-Link: rd own\n\nCuttle-Request: r-20261231-0001\nCuttle-Approved-By: Ann\n", nil},
+		"the title is one":    {"Reef-Cuts-Link: rd own\n\nReef-Request: r-20261231-0001\nReef-Approved-By: Ann\n", nil},
 		"a second line":       {strings.Replace(good, "Undo\n\n", "Undo\nmore\n", 1), nil},
-		"only a title":        {"Cuttle-Cuts-Link: rd own\n", nil},
+		"only a title":        {"Reef-Cuts-Link: rd own\n", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, got := cutsOf(c.msg); !reflect.DeepEqual(got, c.want) {
@@ -55,7 +55,7 @@ func TestLinkCuts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ts := [][2]string{{"Cuttle-Request", id}, {"Cuttle-Approved-By", "Ann"}}
+		ts := [][2]string{{"Reef-Request", id}, {"Reef-Approved-By", "Ann"}}
 		for _, x := range trailers {
 			ts = append(ts, [2]string{builder.CutsLink, x})
 		}
@@ -86,31 +86,31 @@ func TestLinkCuts(t *testing.T) {
 	says("said again, and of a unit that it didn't touch", start, map[string][]string{"rd": {"own", "two"}})
 
 	from := main
-	for _, title := range []string{"Cuttle-Cuts-Link: rd own", "Undo\n\nCuttle-Cuts-Link: rd own", "Undo\r\nCuttle-Cuts-Link: rd own\n\n", "Undo\u2028Cuttle-Cuts-Link: rd own", `Revert "Cuttle-Cuts-Link: rd own"`} {
+	for _, title := range []string{"Reef-Cuts-Link: rd own", "Undo\n\nReef-Cuts-Link: rd own", "Undo\r\nReef-Cuts-Link: rd own\n\n", "Undo\u2028Reef-Cuts-Link: rd own", `Revert "Reef-Cuts-Link: rd own"`} {
 		merge(title, "units/own/a.st")
 	}
 	says("titles", from, none)
-	merge("Undo", "units/own/a.st", "rd own\nCuttle-Cuts-Link: rd two")
+	merge("Undo", "units/own/a.st", "rd own\nReef-Cuts-Link: rd two")
 	says("a value with a line of its own", from, none)
 
-	// By hand, with the very message that Cuttle writes: by another committer, or without the record.
+	// By hand, with the very message that Reef writes: by another committer, or without the record.
 	from = main
 	tree, err := r.treeOf(ctx, merge("x", "units/own/a.st"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg := "Undo\n\nCuttle-Request: r-20261231-0999\nCuttle-Approved-By: Ann\nCuttle-Cuts-Link: rd own\n"
+	msg := "Undo\n\nReef-Request: r-20261231-0999\nReef-Approved-By: Ann\nReef-Cuts-Link: rd own\n"
 	out, err := r.run(ctx, nil, []byte(msg), "commit-tree", tree, "-p", from, "-F", "-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	main = strings.TrimSpace(string(out))
 	says("without the record", from, none)
-	tree, err = r.writeTree(ctx, tree, map[string]entry{".cuttle/requests/r-20261231-0999.md": mustBlob(t, r, "rec\n")})
+	tree, err = r.writeTree(ctx, tree, map[string]entry{".reef/requests/r-20261231-0999.md": mustBlob(t, r, "rec\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for who, want := range map[string]map[string][]string{"Ann": none, "Cuttle": {"rd": {"own"}}} {
+	for who, want := range map[string]map[string][]string{"Ann": none, "Reef": {"rd": {"own"}}} {
 		out, err := r.run(ctx, []string{"GIT_COMMITTER_NAME=" + who}, []byte(msg), "commit-tree", tree, "-p", from, "-F", "-")
 		if err != nil {
 			t.Fatal(err)
@@ -119,8 +119,8 @@ func TestLinkCuts(t *testing.T) {
 		says("by "+who, from, want)
 	}
 
-	// Cuttle never makes a merge of two.
-	out, err = r.run(ctx, []string{"GIT_COMMITTER_NAME=Cuttle"}, []byte(msg), "commit-tree", tree, "-p", from, "-p", start, "-F", "-")
+	// Reef never makes a merge of two.
+	out, err = r.run(ctx, []string{"GIT_COMMITTER_NAME=Reef"}, []byte(msg), "commit-tree", tree, "-p", from, "-p", start, "-F", "-")
 	if err != nil {
 		t.Fatal(err)
 	}

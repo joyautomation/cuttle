@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
-// savedHost is a host with a stand-in naut whose version c2 is sick, and what a cuttle
+// savedHost is a host with a stand-in naut whose version c2 is sick, and what a reef
 // serve that died leaves behind.
 type savedHost struct {
 	t *testing.T
@@ -39,7 +39,7 @@ func (s *savedHost) use(h *NautHost) {
 	s.r = &reconcile.Reconciler{Host: sickHost{h, map[string]bool{"c2": true}}, Instance: "dev-1", HealthWait: 700 * time.Millisecond}
 }
 
-// again is the next cuttle serve on the same state, after this one died: nothing was saved
+// again is the next reef serve on the same state, after this one died: nothing was saved
 // at its end, and its controller is gone or left over.
 func (s *savedHost) again() {
 	old := s.h
@@ -200,7 +200,7 @@ func TestARollBackStartsOnTheCopy(t *testing.T) {
 	}
 }
 
-// Cuttle dies at a step of a failing apply. Whatever the next start does, what the old
+// Reef dies at a step of a failing apply. Whatever the next start does, what the old
 // version had saved is there again once that version runs.
 func TestACrashDuringAFailedApplyLosesNothing(t *testing.T) {
 	type died struct{}
@@ -267,8 +267,8 @@ func TestACrashDuringAFailedApplyLosesNothing(t *testing.T) {
 	}
 }
 
-// Cuttle is told to stop while the failed version runs, which has saved already. The copy goes
-// back before Cuttle ends, so the next start's roll-back has the old version's values.
+// Reef is told to stop while the failed version runs, which has saved already. The copy goes
+// back before Reef ends, so the next start's roll-back has the old version's values.
 func TestAStopInTheHealthWaitLosesNothing(t *testing.T) {
 	for _, back := range []bool{true, false} {
 		t.Run(fmt.Sprintf("back known %v", back), func(t *testing.T) {
@@ -370,7 +370,7 @@ func TestAStopBeforeTheControllerStartsLeavesNoMark(t *testing.T) {
 	}
 }
 
-// Cuttle dies while the failed version runs, which has saved already. The next start of that
+// Reef dies while the failed version runs, which has saved already. The next start of that
 // version makes no copy. Its roll-back starts on the one from before the first try if that was
 // a moment ago; else, or if the clock can't say, on what the failed version left. People get the
 // list either way.
@@ -428,7 +428,7 @@ func TestWhatARollBackStartsOnAfterADeath(t *testing.T) {
 	}
 }
 
-// A start's list is lost when Cuttle dies again before the result is saved. The next start's
+// A start's list is lost when Reef dies again before the result is saved. The next start's
 // has it too: what people typed on the failed version is undone, and that must be said.
 func TestTheListOfALostResultComesBack(t *testing.T) {
 	const (
@@ -440,7 +440,7 @@ func TestTheListOfALostResultComesBack(t *testing.T) {
 	putBack := func(s *savedHost) { s.apply("c2", "", back) }
 	for name, tc := range map[string]struct {
 		first func(s *savedHost)
-		again bool // Cuttle died after that
+		again bool // Reef died after that
 		age   time.Duration
 		names string
 	}{
@@ -450,8 +450,8 @@ func TestTheListOfALostResultComesBack(t *testing.T) {
 			onStep(s.t, "noted", func() { panic("died") })
 			putBack(s)
 		}, true, 0, "SP Typed"},
-		"the same Cuttle, which gave the list": {putBack, false, 0, "SP"},
-		"11 minutes later":                     {putBack, true, 11 * time.Minute, "SP"},
+		"the same Reef, which gave the list": {putBack, false, 0, "SP"},
+		"11 minutes later":                   {putBack, true, 11 * time.Minute, "SP"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSavedHost(t)
@@ -491,7 +491,7 @@ func TestTheListOfALostResultComesBack(t *testing.T) {
 	}
 }
 
-// leftover is what people typed on the failed version while Cuttle was dead.
+// leftover is what people typed on the failed version while Reef was dead.
 func (s *savedHost) leftover(b string) {
 	if err := os.WriteFile(s.h.retainPath("u"), []byte(b), 0o600); err != nil {
 		s.t.Fatal(err)
@@ -499,7 +499,7 @@ func (s *savedHost) leftover(b string) {
 }
 
 // A state folder that was copied without its files' times makes no old copy new, and neither
-// does one of a Cuttle that wrote no time into the name.
+// does one of a Reef that wrote no time into the name.
 func TestAnOldCopyIsNotMadeNew(t *testing.T) {
 	for name, stamp := range map[string]string{"3 days old": fmt.Sprintf("-%d", time.Now().Add(-72*time.Hour).Unix()), "no time": ""} {
 		t.Run(name, func(t *testing.T) {
@@ -534,7 +534,7 @@ func TestNoCopyAndNoMarkPutNothingBack(t *testing.T) {
 	}
 }
 
-// dies ends Cuttle in the health wait of c2, which has saved stateB.
+// dies ends Reef in the health wait of c2, which has saved stateB.
 func (s *savedHost) dies() {
 	h := s.h
 	prev := h.Running()["u"]

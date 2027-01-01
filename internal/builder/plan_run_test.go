@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // runEnv has a plan of three steps that runs: step 1 is filed.
@@ -149,7 +149,7 @@ func TestWhereAPlanStops(t *testing.T) {
 		"nobody knows whose": {func(e *env, one string) {
 			e.ends(one, store.Applied, func(r *store.Request) { r.OfPlan, r.Text = nil, "other words" })
 		},
-			store.PlanStopped, "Cuttle can't tell whether", 0, false},
+			store.PlanStopped, "Reef can't tell whether", 0, false},
 	} {
 		e, s, id, one := runEnv(t)
 		c.do(e, one)
@@ -198,7 +198,7 @@ func TestWhereAPlanStops(t *testing.T) {
 	}
 }
 
-// A plan that was approved when Cuttle filed nothing by itself waits for its person, and runs from their click on.
+// A plan that was approved when Reef filed nothing by itself waits for its person, and runs from their click on.
 func TestAPlanFromBeforeWaitsForAClick(t *testing.T) {
 	e, s, id := planEnv(t)
 	e.approved(s, id)
@@ -220,7 +220,7 @@ func TestAPlanFromBeforeWaitsForAClick(t *testing.T) {
 	}
 }
 
-// Cuttle ends at each point of a filing, and starts again days later.
+// Reef ends at each point of a filing, and starts again days later.
 func TestAPlanOverARestart(t *testing.T) {
 	for _, at := range []string{"before the id is saved", "before the request is made", "after it"} {
 		e, s, id, one := runEnv(t)
@@ -587,7 +587,7 @@ func TestAnUnsureStep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v := d.PlanView; v.Why != why || !slices.Equal(v.Edit, edit) || !v.End || !slices.Equal(v.Unsure, []int{1}) || v.States[0] != "" || !strings.HasPrefix(d.Plan.Why, "Cuttle can't tell whether request "+one+" is step 1") {
+		if v := d.PlanView; v.Why != why || !slices.Equal(v.Edit, edit) || !v.End || !slices.Equal(v.Unsure, []int{1}) || v.States[0] != "" || !strings.HasPrefix(d.Plan.Why, "Reef can't tell whether request "+one+" is step 1") {
 			t.Errorf("%s: %+v %+v", name, d.Plan, v)
 		}
 	}
@@ -613,7 +613,7 @@ func TestAnUnsureStep(t *testing.T) {
 	if _, err := e.st.Update(id, func(r *store.Request) error { r.Plan.Why = "Stopped by admin."; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if d, _ := s.Get(e.ctx, front, id); d.PlanView.Why != "Cuttle can't tell whether request "+one+" is step 1, so it files nothing. "+settled {
+	if d, _ := s.Get(e.ctx, front, id); d.PlanView.Why != "Reef can't tell whether request "+one+" is step 1, so it files nothing. "+settled {
 		t.Errorf("stopped by a person: %q", d.PlanView.Why)
 	}
 	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanEnd}); err != nil || e.get(id).Plan.Now != store.PlanEnded {
@@ -654,7 +654,7 @@ func TestADonePlanStaysTrue(t *testing.T) {
 		t.Errorf("a done plan offers %+v", d.PlanView)
 	}
 	s.troubles.Store(id, s.Now())
-	if d, _ := s.Get(e.ctx, front, id); !strings.HasPrefix(d.PlanView.Why, "Cuttle couldn't save how the plan stands") {
+	if d, _ := s.Get(e.ctx, front, id); !strings.HasPrefix(d.PlanView.Why, "Reef couldn't save how the plan stands") {
 		t.Errorf("its stop can't be saved: %q", d.PlanView.Why)
 	}
 	s.troubles.Delete(id)
@@ -687,11 +687,11 @@ func TestWhatAPlansCardSaysBeforeAStop(t *testing.T) {
 		}
 		return d.PlanView.Why
 	}
-	if got := why(); got != "Step 1 was rejected. Cuttle is about to stop the plan." {
+	if got := why(); got != "Step 1 was rejected. Reef is about to stop the plan." {
 		t.Errorf("before the look: %q", got)
 	}
 	s.troubles.Store(id, s.Now())
-	if got := why(); !strings.HasPrefix(got, "Cuttle couldn't save how the plan stands") {
+	if got := why(); !strings.HasPrefix(got, "Reef couldn't save how the plan stands") {
 		t.Errorf("after a failed stop: %q", got)
 	}
 	e.ends(one, store.Review, nil) // nothing is left to try

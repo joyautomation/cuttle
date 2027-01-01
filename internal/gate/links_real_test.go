@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 const (
@@ -75,12 +75,12 @@ func linkedTree(t *testing.T, naut, dir string, more map[string]string) string {
 
 // The gate on links, with the real naut in the real sandbox.
 func TestRealLinksInTheGate(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT is not set")
 		}
-		t.Skip("CUTTLE_TEST_NAUT is not set")
+		t.Skip("REEF_TEST_NAUT is not set")
 	}
 	well := func(old, new string) map[string]string {
 		return map[string]string{"units/well/main.st": strings.Replace(linkWell, old, new, 1)}
@@ -130,7 +130,7 @@ func TestRealLinksInTheGate(t *testing.T) {
 		"a chain":                   {before: chain("BOOL"), after: chain("BOOL"), units: []string{"far", "scada", "well"}},
 		"a chain of another":        {before: chain("BOOL"), after: chain("INT"), units: []string{"far"}, want: []string{system.IDLinks + ": it reads Shown of scada as INT, and there it is BOOL"}},
 		"with a sign-in":            {after: map[string]string{"units/well/nautilus.yaml": "name: well\ntasks:\n  - { program: main.st, scan: 50ms }\ntags:\n  - { name: Level, role: state, init: 0.0 }\n  - { name: Count, role: state, init: 0 }\n  - { name: P1, role: state, type: Pump }\nserver: { auth: { token: { env: NOPE } } }\n"}},
-		"an edited file":            {edit: links.TagsFile, want: []string{system.IDLinks + ": tags/links.yaml in units/scada: not what `cuttle links` makes"}},
+		"an edited file":            {edit: links.TagsFile, want: []string{system.IDLinks + ": tags/links.yaml in units/scada: not what `reef links` makes"}},
 		"edited, not touched":       {edit: links.TagsFile, units: []string{"well"}},
 		"a level as a flag":         {after: reads("tag: Level, type: LREAL", "tag: Level, type: BOOL"), units: []string{"scada"}, want: []string{system.IDLinks + ": it reads Level of well as BOOL, and there it is LREAL"}},
 		"another width":             {after: reads("tag: Count, type: INT", "tag: Count, type: DINT"), units: []string{"scada"}, want: []string{system.IDLinks + ": it reads Count of well as DINT, and there it is INT"}},

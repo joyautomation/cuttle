@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // WasLost is one value of such a list that the unit doesn't have now.
@@ -42,7 +42,7 @@ type LostSince struct {
 // LostUnread: what the unit has saved now can't be read, so nothing can be held against it.
 const LostUnread = "unread"
 
-// LostOldList: an older Cuttle made the list. It doesn't say whether a name is a tag's, a
+// LostOldList: an older Reef made the list. It doesn't say whether a name is a tag's, a
 // variable's or a member's, so what is saved under it now can't be told.
 const LostOldList = "old-list"
 
@@ -108,7 +108,7 @@ func (h *NautHost) lostAt(ctx context.Context, unit string, pick func([]contract
 		return out, true, nil
 	}
 	has := flat(now)
-	// A version that saved nothing can have left the file as it was: under an older Cuttle, or when it
+	// A version that saved nothing can have left the file as it was: under an older Reef, or when it
 	// couldn't be set aside. What is still in it isn't lost.
 	kept := slices.ContainsFunc(f.Lost.Lines, func(l contract.UndoneLine) bool {
 		return l.Kind == contract.LostNoStore || l.Kind == contract.LostNoStoreUnsure

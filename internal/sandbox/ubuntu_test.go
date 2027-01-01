@@ -41,8 +41,8 @@ func TestCheckCopy(t *testing.T) {
 			change: func(t *testing.T, _, cp string) { chmod(t, cp, 0o640) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			top := filepath.Join(t.TempDir(), "cuttle")
-			cp := filepath.Join(top, "libexec", "cuttle-bwrap")
+			top := filepath.Join(t.TempDir(), "reef")
+			cp := filepath.Join(top, "libexec", "reef-bwrap")
 			if err := os.MkdirAll(filepath.Dir(cp), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -171,20 +171,20 @@ func TestLimitMessages(t *testing.T) {
 // Whoever has sudo doesn't run the account's program with rights of their
 // own, and runs the bytes that they read.
 func TestSetupSteps(t *testing.T) {
-	got := stepsFor("cuttle", "/home/a b/cuttle", "ops")
-	for _, s := range []string{"`sudo -u cuttle '/home/a b/cuttle' sandbox-setup | cat > ~/cuttle-sandbox-setup.sh`", "`less ~/cuttle-sandbox-setup.sh`", "`sudo sh ~/cuttle-sandbox-setup.sh ops`"} {
+	got := stepsFor("reef", "/home/a b/reef", "ops")
+	for _, s := range []string{"`sudo -u reef '/home/a b/reef' sandbox-setup | cat > ~/reef-sandbox-setup.sh`", "`less ~/reef-sandbox-setup.sh`", "`sudo sh ~/reef-sandbox-setup.sh ops`"} {
 		if !strings.Contains(got, s) {
 			t.Errorf("%q isn't in: %s", s, got)
 		}
 	}
-	if got := stepsFor("cuttle", "/c", ""); !strings.Contains(got, "sh GROUP`, where GROUP is a group that holds only the accounts that run Cuttle") {
+	if got := stepsFor("reef", "/c", ""); !strings.Contains(got, "sh GROUP`, where GROUP is a group that holds only the accounts that run Reef") {
 		t.Errorf("with no group known: %s", got)
 	}
 	page, err := os.ReadFile("../../" + setupPage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd, err := os.ReadFile("../../cmd/cuttle/sandbox_setup.go")
+	cmd, err := os.ReadFile("../../cmd/reef/sandbox_setup.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,8 +252,8 @@ func TestCopyPathMessages(t *testing.T) {
 // No sandbox gets the copy's directory, or one that holds it.
 func TestCopyIsRefused(t *testing.T) {
 	b := &Bwrap{homeDir: "/home/x"}
-	for p, want := range map[string]bool{"/opt": true, "/opt/cuttle": true, "/opt/cuttle/libexec": true, CopyPath: true,
-		"/opt/cuttle/bin": false, "/opt/cuttle/libexec2": false, "/opt/naut": false} {
+	for p, want := range map[string]bool{"/opt": true, "/opt/reef": true, "/opt/reef/libexec": true, CopyPath: true,
+		"/opt/reef/bin": false, "/opt/reef/libexec2": false, "/opt/naut": false} {
 		if err := b.alwaysRefused(p); (err != nil) != want {
 			t.Errorf("%s: %v", p, err)
 		}
@@ -262,8 +262,8 @@ func TestCopyIsRefused(t *testing.T) {
 
 func TestShellQuote(t *testing.T) {
 	for in, want := range map[string]string{
-		"/opt/cuttle/bin/cuttle": "/opt/cuttle/bin/cuttle", "alice": "alice",
-		"/home/a b/cuttle": "'/home/a b/cuttle'", "it's": `'it'\''s'`, "$(id)": "'$(id)'", "--undo": "'--undo'", "": "''",
+		"/opt/reef/bin/reef": "/opt/reef/bin/reef", "alice": "alice",
+		"/home/a b/reef": "'/home/a b/reef'", "it's": `'it'\''s'`, "$(id)": "'$(id)'", "--undo": "'--undo'", "": "''",
 	} {
 		if got := shellQuote(in); got != want {
 			t.Errorf("%q: %s, want %s", in, got, want)
@@ -273,7 +273,7 @@ func TestShellQuote(t *testing.T) {
 
 // The script and the Go code name the same paths.
 func TestUbuntuSetupPaths(t *testing.T) {
-	for _, s := range []string{"copy=" + CopyPath + "\n", "profile cuttle-bwrap " + CopyPath + " flags=(unconfined) {", "-m 0750 " + installedPath + " ", "limit=" + limitFile + "\n"} {
+	for _, s := range []string{"copy=" + CopyPath + "\n", "profile reef-bwrap " + CopyPath + " flags=(unconfined) {", "-m 0750 " + installedPath + " ", "limit=" + limitFile + "\n"} {
 		if !strings.Contains(UbuntuSetup, s) {
 			t.Errorf("the setup script doesn't say %q", s)
 		}

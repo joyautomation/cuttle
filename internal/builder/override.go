@@ -7,14 +7,14 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // A person can approve a revert although its checks failed (store.Request.Override). That
-// rests on the revert being one: Cuttle's own undo of a change that ran, and no more.
+// rests on the revert being one: Reef's own undo of a change that ran, and no more.
 
 // cantUndo is why what a revert is to take out can't be told, in words for its card. Trying
 // again doesn't help.
@@ -192,14 +192,14 @@ func (b *Builder) wouldStrand(ctx context.Context, commit string) (string, error
 	b.Logf("builder: reading system.yaml of %s: %v", commit, err)
 	var refused system.Refused
 	if errors.As(err, &refused) {
-		return "Cuttle could not start again after it: " + shortText(refused.Error()), nil
+		return "Reef could not start again after it: " + shortText(refused.Error()), nil
 	}
-	return "Cuttle couldn't read its system.yaml, so it can't say that it could start again after it. Approve it once more", nil
+	return "Reef couldn't read its system.yaml, so it can't say that it could start again after it. Approve it once more", nil
 }
 
 // cantMove is the refusal of a change that moves the builder or renames its instance.
 func cantMove(err error) string {
-	return "Cuttle can't move the builder or rename its instance yet, and nothing was changed. After this change it could not start again: " + err.Error()
+	return "Reef can't move the builder or rename its instance yet, and nothing was changed. After this change it could not start again: " + err.Error()
 }
 
 // overrideView is what the card offers on r: approving it although checks failed, or why
@@ -234,7 +234,7 @@ func (s *Service) overrideView(ctx context.Context, r store.Request) (*api.Overr
 	return out, nil
 }
 
-const whyNautMoved = "naut isn't as it was when Cuttle started. Restart cuttle serve, which restarts the units too, with a --naut that can be run. Then it can be approved here"
+const whyNautMoved = "naut isn't as it was when Reef started. Restart reef serve, which restarts the units too, with a --naut that can be run. Then it can be approved here"
 
 const whyNautUnseen = "couldn't check whether the naut has moved. See that the disk it is on answers, then try again"
 
@@ -258,7 +258,7 @@ func overrodeText(o *store.Overrode) string {
 	return strings.Join(parts, ", ")
 }
 
-// failedText is Cuttle's words, a unit's name and a count: it goes into a commit.
+// failedText is Reef's words, a unit's name and a count: it goes into a commit.
 func failedText(f store.FailedStep) string {
 	if f.Errors == 1 {
 		return f.What() + " (1 error)"

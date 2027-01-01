@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A request that is too big for one change becomes a list of steps. The agent writes the list
@@ -24,7 +24,7 @@ import (
 
 // PlanFile is where the agent writes the list, at the top of the tree only. It is read out as
 // QUESTIONS.md is, and never committed.
-const PlanFile = "CUTTLE-PLAN.md"
+const PlanFile = "REEF-PLAN.md"
 
 const (
 	maxPlanSteps = 12
@@ -140,8 +140,8 @@ func (b *Builder) readPlan(ctx context.Context, r store.Request, ing Ingested, a
 // planRefused is the failed check of a round whose list wasn't taken. So the agent hears of it
 // like of any other, and the round can't be approved.
 func planRefused(why string) store.GateStep {
-	return store.GateStep{Step: store.StepCuttleCheck, ReqIDs: []string{}, Finished: true,
-		Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/plan", File: PlanFile, Message: why}}}
+	return store.GateStep{Step: store.StepReefCheck, ReqIDs: []string{}, Finished: true,
+		Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "reef/plan", File: PlanFile, Message: why}}}
 }
 
 var stepLine = regexp.MustCompile(`^( {0,3})[0-9]{1,3}[.)][ \t]+(.*)$`)
@@ -181,7 +181,7 @@ func cleanStep(s string) string {
 	return cleanText(visible(s), utf8.RuneCountInString(s)+1, true)
 }
 
-// badSteps is why Cuttle doesn't take a list, "" when it does. It never repeats a key.
+// badSteps is why Reef doesn't take a list, "" when it does. It never repeats a key.
 func badSteps(steps []string, first int) string {
 	if n := len(steps); n < 1 || n > maxPlanSteps {
 		return fmt.Sprintf("The plan has %d steps: it needs 1 to %d.", n, maxPlanSteps)
@@ -204,7 +204,7 @@ func badSteps(steps []string, first int) string {
 func checkSteps(steps []string, first int) error {
 	for i, t := range steps {
 		if c := cleanStep(t); c != t {
-			why := "an emoji or a hidden character that Cuttle doesn't keep: take it out"
+			why := "an emoji or a hidden character that Reef doesn't keep: take it out"
 			if c == strings.TrimSpace(t) {
 				why = "space at an end: take it out"
 			}
@@ -327,14 +327,14 @@ func firstLeft(wish store.Request, all []store.Request) planNext {
 			return planNext{i: i, file: true}
 		}
 		x := by[st.Request]
-		if x == nil { // Cuttle ended between the saved id and the request
+		if x == nil { // Reef ended between the saved id and the request
 			return planNext{i: i, file: true}
 		}
 		switch stepIs(wish, i, *x) {
 		case notIts:
 			return planNext{i: i, file: true, renew: true}
 		case unsure:
-			return planNext{i: i, stop: true, why: fmt.Sprintf("Cuttle can't tell whether request %s is step %d, so it files nothing.", x.ID, i+1)}
+			return planNext{i: i, stop: true, why: fmt.Sprintf("Reef can't tell whether request %s is step %d, so it files nothing.", x.ID, i+1)}
 		}
 		switch {
 		case openRevert(all, x.ID) != "":
@@ -357,13 +357,13 @@ func firstLeft(wish store.Request, all []store.Request) planNext {
 	return planNext{i: len(wish.Plan.Steps), done: true, why: "Nothing is left to file."}
 }
 
-// underWay: Cuttle still does something for r by itself.
+// underWay: Reef still does something for r by itself.
 func underWay(r store.Request) bool {
 	return !r.State.Terminal() || r.State == store.Applied && r.Rollout.Open() && !r.Rollout.Stopped()
 }
 
 // onMain: main has the change of r, as far as the requests tell. A revert that was itself taken
-// out counts for nothing. deep only ends it for files that name each other, which Cuttle never writes.
+// out counts for nothing. deep only ends it for files that name each other, which Reef never writes.
 func onMain(all []store.Request, r store.Request, deep int) bool {
 	return r.Merge != "" && !slices.ContainsFunc(all, func(x store.Request) bool {
 		return deep > 0 && x.RevertOf.Names(r.ID) && onMain(all, x, deep-1)
@@ -378,7 +378,7 @@ const (
 	unsure
 )
 
-// stepIs says whether x is step i of wish. An older Cuttle drops the mark of a request that it
+// stepIs says whether x is step i of wish. An older Reef drops the mark of a request that it
 // writes; then the text and the person tell. Anything between is for a person.
 func stepIs(wish store.Request, i int, x store.Request) whose {
 	switch m := x.OfPlan; {
@@ -458,13 +458,13 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 				v.Why = notSaved
 			}
 		case r.Plan.Now == store.PlanRuns && bad && n.file && !n.again:
-			v.Why = fmt.Sprintf("Cuttle couldn't file step %d, and its log says why. It tries again every minute.", n.i+1)
+			v.Why = fmt.Sprintf("Reef couldn't file step %d, and its log says why. It tries again every minute.", n.i+1)
 		case r.Plan.Now == store.PlanRuns && bad && moves(r, all):
 			v.Why = notSaved
 		case r.Plan.Now == store.PlanRuns && n.again:
-			v.Why = endedHow(n.i, *by[r.Plan.Steps[n.i].Request]) + " Cuttle is about to stop the plan."
+			v.Why = endedHow(n.i, *by[r.Plan.Steps[n.i].Request]) + " Reef is about to stop the plan."
 		case r.Plan.Now == store.PlanRuns && n.file:
-			v.Why = fmt.Sprintf("Cuttle is about to file step %d.", n.i+1)
+			v.Why = fmt.Sprintf("Reef is about to file step %d.", n.i+1)
 		case r.Plan.Now == store.PlanRuns:
 			if waits { // as it should
 				v.Why = ""
@@ -495,7 +495,7 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 	return nil
 }
 
-const notSaved = "Cuttle couldn't save how the plan stands, and its log says why. It tries again every minute."
+const notSaved = "Reef couldn't save how the plan stands, and its log says why. It tries again every minute."
 
 // settle is what a person does about x, which may be step i or not. fixed holds the step to it.
 func settle(i int, x store.Request, all []store.Request) string {
@@ -635,11 +635,11 @@ func (s *Service) steer(c api.Caller, id string, b api.PlanSteerBody) (store.Req
 	return r, err
 }
 
-// planPause is how long Cuttle waits before it tries again to file a step that it couldn't file.
+// planPause is how long Reef waits before it tries again to file a step that it couldn't file.
 const planPause = time.Minute
 
 // runPlans moves each plan on that can move. The builder's loop calls it before every step, so what
-// happened while Cuttle was off is no special case.
+// happened while Reef was off is no special case.
 func (s *Service) runPlans(all []store.Request) (did bool) {
 	for _, r := range all {
 		if r.State == store.Planned && r.Plan != nil && moves(r, all) {

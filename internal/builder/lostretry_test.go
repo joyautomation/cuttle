@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // forgetful is a host whose lift doesn't take over a saved value of the version that it
@@ -41,7 +41,7 @@ func (h *forgetful) Lost(_ context.Context, unit, _ string, _ reconcile.Kept) (l
 	return &contract.Lost{N: 1}, nil, nil
 }
 
-// Cuttle ends in the middle of an apply, and at the next start one unit is down, so the start's
+// Reef ends in the middle of an apply, and at the next start one unit is down, so the start's
 // result isn't the change's and it is applied again. The unit that already runs it was
 // started by the start, and what that found it didn't take over belongs to the change.
 func TestTheListOfTheStartStaysWithAChangeThatIsAppliedAgain(t *testing.T) {

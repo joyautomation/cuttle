@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A person can withdraw a request that is in its checks, or that is approved and not

@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	httpfront "github.com/joyautomation/cuttle/internal/front"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	httpfront "github.com/joyautomation/reef/internal/front"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A runner that only takes, never makes a call and takes again: three takes
@@ -173,7 +173,7 @@ func TestUndoneLeaseStaysDead(t *testing.T) {
 	}
 }
 
-// After a restart Cuttle can't know that no call was made: it counts.
+// After a restart Reef can't know that no call was made: it counts.
 func TestRetakeAfterRestartIsACut(t *testing.T) {
 	e := setup(t, editLift)
 	id, l := e.lease()
@@ -372,7 +372,7 @@ func TestRetakeBeforeTheLeaseIsSaved(t *testing.T) {
 }
 
 // A runner that hangs up while its round starts uses up the same three; a
-// poll that ends because Cuttle was slow doesn't.
+// poll that ends because Reef was slow doesn't.
 func TestHangingUpIsLimited(t *testing.T) {
 	for _, hangUp := range []bool{true, false} {
 		t.Run(fmt.Sprint(hangUp), func(t *testing.T) {
@@ -593,13 +593,13 @@ func TestUploadIdleDeadline(t *testing.T) {
 }
 
 // Over a real connection: an upload goes silent half way, with the
-// connection open. Cuttle gives it up, and the same bytes are then taken.
+// connection open. Reef gives it up, and the same bytes are then taken.
 func TestSilentUploadEnds(t *testing.T) {
 	e := setup(t, editLift)
 	e.b.Times.UploadIdle = 300 * time.Millisecond
 	id, l := e.lease()
 	e.fetch(l)
-	bearer := "cuttle_rt_" + strings.Repeat("A", 43)
+	bearer := "reef_rt_" + strings.Repeat("A", 43)
 	srv := httptest.NewServer((&httpfront.Runner{Server: e.b, Logf: t.Logf, Lookup: func(b string) (runnerapi.Caller, error) {
 		if b != bearer {
 			return runnerapi.Caller{}, errors.New("unknown")

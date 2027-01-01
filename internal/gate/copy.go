@@ -44,7 +44,7 @@ func cantCopyf(format string, a ...any) error { return cantCopy{fmt.Errorf(forma
 // remove. The browser's sandbox may bind what lies in Scratch and nothing of the
 // export, where the other units are. A page can print every file of the copy, so
 // it holds nothing that a link points to: an export has none, and one is refused.
-// Not looked at are the folders above the unit's, which Cuttle makes.
+// Not looked at are the folders above the unit's, which Reef makes.
 func (g *Gate) copyUnit(ctx context.Context, udir string) (unitCopy, error) {
 	return g.copyUnitOf(ctx, udir, copyBytes, copyFiles)
 }

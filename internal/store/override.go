@@ -64,7 +64,7 @@ func (f FailedStep) What() string {
 		what = "the build of the screens"
 	case StepScreens:
 		what = "the look at the screens"
-	case StepCuttleCheck:
+	case StepReefCheck:
 		what = "the check of the system"
 	}
 	if f.Unit != "" {
@@ -120,8 +120,8 @@ func (r *Request) Override() (o *Overrode, why string) {
 // IDLinksBroken). A revert that brings the first is accepted with the approval. The second was
 // there before, and asks nobody anything.
 const (
-	LinksCut    = "cuttle/links-cut"
-	LinksBroken = "cuttle/links-broken"
+	LinksCut    = "reef/links-cut"
+	LinksBroken = "reef/links-broken"
 )
 
 // CutLinks are the links that r, a revert, breaks, as its latest checks say it. An approval
@@ -156,7 +156,7 @@ func linksWith(gate []GateStep, id string) (out []string) {
 
 // LinkPairs are the links that don't fit any more once r is applied, by its latest checks: those that it
 // breaks, and with old also those that were broken before. What the card says of them and what the merge tells
-// every instance (Cuttle-Cuts-Link) both come from here. In order, each once.
+// every instance (Reef-Cuts-Link) both come from here. In order, each once.
 func (r *Request) LinkPairs(old bool) (out []LinkPair) {
 	l := r.Latest()
 	if l == nil {
@@ -196,7 +196,7 @@ func (s GateStep) whyNot() string {
 	case !s.OnlyRules():
 		return "gave no whole result. Reject this revert and file it again"
 	}
-	return "ran with a naut that isn't known to be the right one. Build naut from Nautilus " + NautPin[:12] + " in a clean clone, restart Cuttle with it, then reject this revert and file it again"
+	return "ran with a naut that isn't known to be the right one. Build naut from Nautilus " + NautPin[:12] + " in a clean clone, restart Reef with it, then reject this revert and file it again"
 }
 
 // GateHolds says whether r's latest round may go onto main as far as its checks go:
@@ -220,11 +220,11 @@ func gatePassed(gate []GateStep) bool {
 // overridable are the findings of rules, by step. The other steps have none.
 var overridable = map[GateStepName]map[string]bool{
 	StepCheck: set(nautRules),
-	StepTest:  {"cuttle/test-failed": true},
-	StepCuttleCheck: {
-		"cuttle/remote-unresolved":  true,
-		"cuttle/remote-ambiguous":   true,
-		"cuttle/remote-unsupported": true,
+	StepTest:  {"reef/test-failed": true},
+	StepReefCheck: {
+		"reef/remote-unresolved":  true,
+		"reef/remote-ambiguous":   true,
+		"reef/remote-unsupported": true,
 	},
 }
 

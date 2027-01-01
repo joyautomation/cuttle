@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // checks is what the card of a change to commit knows of staysHost's unit.
@@ -171,7 +171,7 @@ func TestAValueThatChangedAfterItsInitialValueWasChosen(t *testing.T) {
 	}
 }
 
-// The version fails, and Cuttle was away too long for the copy.
+// The version fails, and Reef was away too long for the copy.
 func TestALateRollBackTakesTheInitialValueOut(t *testing.T) {
 	s, dir := staysHost(t)
 	if err := s.sets(checks(t, s, dir, "c2")); err != nil {

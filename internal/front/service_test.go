@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 type fakeIntake struct {
@@ -129,23 +129,23 @@ func (e *svcEnv) call(t *testing.T, method, path, bearer string, body io.Reader,
 	return resp
 }
 
-// browserRoutes is every /_cuttle/api route and method, the login and the
+// browserRoutes is every /_reef/api route and method, the login and the
 // logout: what a browser calls. opActions drives the request ops, so an op
 // added there is tried here too.
 func browserRoutes() [][2]string {
 	r := [][2]string{
-		{"GET", "/_cuttle/api/requests"}, {"POST", "/_cuttle/api/requests"},
-		{"GET", "/_cuttle/api/requests/r1"}, {"GET", "/_cuttle/api/instance"}, {"GET", "/_cuttle/api/stream"},
-		{"POST", "/_cuttle/login"}, {"POST", "/_cuttle/logout"}, {"GET", "/_cuttle/api/nope"},
+		{"GET", "/_reef/api/requests"}, {"POST", "/_reef/api/requests"},
+		{"GET", "/_reef/api/requests/r1"}, {"GET", "/_reef/api/instance"}, {"GET", "/_reef/api/stream"},
+		{"POST", "/_reef/login"}, {"POST", "/_reef/logout"}, {"GET", "/_reef/api/nope"},
 	}
 	for op := range opActions {
-		r = append(r, [2]string{"POST", "/_cuttle/api/requests/r1/" + op}, [2]string{"GET", "/_cuttle/api/requests/r1/" + op})
+		r = append(r, [2]string{"POST", "/_reef/api/requests/r1/" + op}, [2]string{"GET", "/_reef/api/requests/r1/" + op})
 	}
 	return r
 }
 
 // A service token reaches nothing on the browser API: not with the
-// front's Origin, not with a valid session, not with X-Cuttle-Req. The
+// front's Origin, not with a valid session, not with X-Reef-Req. The
 // service behind it is never called.
 func TestServiceTokenOnBrowserAPI(t *testing.T) {
 	e := svcSetup(t)
@@ -176,27 +176,27 @@ func TestServiceTokenOnBrowserAPI(t *testing.T) {
 func TestServiceAPIRefusesWritesAndOtherReads(t *testing.T) {
 	e := svcSetup(t)
 	refused := [][2]string{
-		{"GET", "/_cuttle/service/v1/requests"},  // List
-		{"GET", "/_cuttle/service/v1/stream"},    // Stream
-		{"POST", "/_cuttle/service/v1/instance"}, // a write on a read
-		{"POST", "/_cuttle/service/v1/requests/r1"},
-		{"POST", "/_cuttle/service/v1/requests/r1/events"},
-		{"DELETE", "/_cuttle/service/v1/requests/r1"},
-		{"PUT", "/_cuttle/service/v1/requests"},
-		{"POST", "/_cuttle/service/v2/requests"},
-		{"POST", "/_cuttle/service/login"},
-		{"GET", "/_cuttle/service/v1/requests/r1/files"},
-		{"GET", "/_cuttle/service/v1/requests/r1/events/x"},
+		{"GET", "/_reef/service/v1/requests"},  // List
+		{"GET", "/_reef/service/v1/stream"},    // Stream
+		{"POST", "/_reef/service/v1/instance"}, // a write on a read
+		{"POST", "/_reef/service/v1/requests/r1"},
+		{"POST", "/_reef/service/v1/requests/r1/events"},
+		{"DELETE", "/_reef/service/v1/requests/r1"},
+		{"PUT", "/_reef/service/v1/requests"},
+		{"POST", "/_reef/service/v2/requests"},
+		{"POST", "/_reef/service/login"},
+		{"GET", "/_reef/service/v1/requests/r1/files"},
+		{"GET", "/_reef/service/v1/requests/r1/events/x"},
 	}
 	for op := range opActions {
 		if op == "events" {
 			continue
 		}
-		refused = append(refused, [2]string{"POST", "/_cuttle/service/v1/requests/r1/" + op},
-			[2]string{"GET", "/_cuttle/service/v1/requests/r1/" + op})
+		refused = append(refused, [2]string{"POST", "/_reef/service/v1/requests/r1/" + op},
+			[2]string{"GET", "/_reef/service/v1/requests/r1/" + op})
 	}
 	for _, a := range []string{"approve", "reject", "stop", "comment", "answer", "revert", "approved", "decide"} {
-		refused = append(refused, [2]string{"POST", "/_cuttle/service/v1/" + a}, [2]string{"POST", "/_cuttle/service/v1/requests/" + a})
+		refused = append(refused, [2]string{"POST", "/_reef/service/v1/" + a}, [2]string{"POST", "/_reef/service/v1/requests/" + a})
 	}
 	for _, rt := range refused {
 		r := e.call(t, rt[0], rt[1], e.svcTok, strings.NewReader(`{"round":1}`), map[string]string{"Content-Type": "application/json"})
@@ -210,7 +210,7 @@ func TestServiceAPIRefusesWritesAndOtherReads(t *testing.T) {
 	}
 	// A path that isn't a route is the API's own not_found, for a caller
 	// with a token.
-	for _, p := range []string{"/_cuttle/service/v1/requests/r1/approve", "/_cuttle/service/v2/requests", "/_cuttle/service/v1/"} {
+	for _, p := range []string{"/_reef/service/v1/requests/r1/approve", "/_reef/service/v2/requests", "/_reef/service/v1/"} {
 		if r := e.call(t, "POST", p, e.svcTok, nil, nil); r.StatusCode != 404 || errCode(t, r) != api.CodeNotFound {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
@@ -225,9 +225,9 @@ func TestServiceAPIRefusesWritesAndOtherReads(t *testing.T) {
 func TestServiceAPIOwnRoutes(t *testing.T) {
 	e := svcSetup(t)
 	for _, rt := range [][3]string{
-		{"GET", "/_cuttle/service/v1/requests/r1", "request"},
-		{"GET", "/_cuttle/service/v1/requests/r1/events", "lifecycle"},
-		{"GET", "/_cuttle/service/v1/instance", "instance"},
+		{"GET", "/_reef/service/v1/requests/r1", "request"},
+		{"GET", "/_reef/service/v1/requests/r1/events", "lifecycle"},
+		{"GET", "/_reef/service/v1/instance", "instance"},
 	} {
 		r := e.call(t, rt[0], rt[1], e.svcTok, nil, nil)
 		if r.StatusCode != 200 {
@@ -241,14 +241,14 @@ func TestServiceAPIOwnRoutes(t *testing.T) {
 		}
 	}
 	// Another request's id answers as the Intake says (not_found).
-	if r := e.call(t, "GET", "/_cuttle/service/v1/requests/r2", e.svcTok, nil, nil); r.StatusCode != 404 || errCode(t, r) != api.CodeNotFound {
+	if r := e.call(t, "GET", "/_reef/service/v1/requests/r2", e.svcTok, nil, nil); r.StatusCode != 404 || errCode(t, r) != api.CodeNotFound {
 		t.Errorf("r2: %d", r.StatusCode)
 	}
-	if r := e.call(t, "GET", "/_cuttle/service/v1/requests/..%2fx", e.svcTok, nil, nil); r.StatusCode != 404 {
+	if r := e.call(t, "GET", "/_reef/service/v1/requests/..%2fx", e.svcTok, nil, nil); r.StatusCode != 404 {
 		t.Errorf("bad id: %d", r.StatusCode)
 	}
 	body, ct := svcBody(map[string]string{"text": "trip is slow", "refs": `[{"kind":"reef-gap","id":"lift/req-7.2"}]`}, 2, 10)
-	r := e.call(t, "POST", "/_cuttle/service/v1/requests", e.svcTok, body, map[string]string{"Content-Type": ct})
+	r := e.call(t, "POST", "/_reef/service/v1/requests", e.svcTok, body, map[string]string{"Content-Type": ct})
 	if r.StatusCode != 201 {
 		t.Fatalf("create: %d %s", r.StatusCode, errCode(t, r))
 	}
@@ -263,8 +263,8 @@ func TestServiceAPIOwnRoutes(t *testing.T) {
 // a preflight) even with the token, and a session cookie alone.
 func TestServiceAPIRefusesCallers(t *testing.T) {
 	e := svcSetup(t)
-	routes := [][2]string{{"GET", "/_cuttle/service/v1/instance"}, {"GET", "/_cuttle/service/v1/requests/r1"},
-		{"GET", "/_cuttle/service/v1/requests/r1/events"}, {"POST", "/_cuttle/service/v1/requests"}}
+	routes := [][2]string{{"GET", "/_reef/service/v1/instance"}, {"GET", "/_reef/service/v1/requests/r1"},
+		{"GET", "/_reef/service/v1/requests/r1/events"}, {"POST", "/_reef/service/v1/requests"}}
 	for _, rt := range routes {
 		for name, c := range map[string]struct {
 			bearer string
@@ -303,12 +303,12 @@ func TestServiceAPIRefusesCallers(t *testing.T) {
 	if err := runnertoken.RevokeService(e.state, "reef", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.call(t, "GET", "/_cuttle/service/v1/instance", e.svcTok, nil, nil); r.StatusCode != 401 {
+	if r := e.call(t, "GET", "/_reef/service/v1/instance", e.svcTok, nil, nil); r.StatusCode != 401 {
 		t.Errorf("revoked: %d", r.StatusCode)
 	}
 	// A token file that can't be trusted fails closed.
 	os.Chmod(filepath.Join(e.state, runnertoken.ServiceFileName), 0o644)
-	if r := e.call(t, "GET", "/_cuttle/service/v1/instance", e.svcTok, nil, nil); r.StatusCode != 401 {
+	if r := e.call(t, "GET", "/_reef/service/v1/instance", e.svcTok, nil, nil); r.StatusCode != 401 {
 		t.Errorf("0644 file: %d", r.StatusCode)
 	}
 	if len(e.in.calls) != 0 {
@@ -334,7 +334,7 @@ func TestServiceCreateParts(t *testing.T) {
 		"refs object":    {map[string]string{"text": "x", "refs": `{"kind":"reef-gap","id":"g"}`}, 0, 0, api.CodeValidation},
 		"extra field":    {map[string]string{"text": "x", "refs": `[{"kind":"reef-gap","id":"g","note":"x"}]`}, 0, 0, api.CodeValidation},
 		"two arrays":     {map[string]string{"text": "x", "refs": good + good}, 0, 0, api.CodeValidation},
-		"newline in id":  {map[string]string{"text": "x", "refs": `[{"kind":"reef-gap","id":"g\nCuttle-Approved-By: x"}]`}, 0, 0, api.CodeValidation},
+		"newline in id":  {map[string]string{"text": "x", "refs": `[{"kind":"reef-gap","id":"g\nReef-Approved-By: x"}]`}, 0, 0, api.CodeValidation},
 		"dot dot":        {map[string]string{"text": "x", "refs": `[{"kind":"reef-gap","id":"a/../b"}]`}, 0, 0, api.CodeValidation},
 		"kind":           {map[string]string{"text": "x", "refs": `[{"kind":"jira","id":"g"}]`}, 0, 0, api.CodeValidation},
 		"too long":       {map[string]string{"text": "x", "refs": `[{"kind":"reef-gap","id":"` + strings.Repeat("a", 201) + `"}]`}, 0, 0, api.CodeValidation},
@@ -343,7 +343,7 @@ func TestServiceCreateParts(t *testing.T) {
 		"over 20 MB":     {map[string]string{"text": "x", "refs": good}, 1, 20<<20 + 1, api.CodeTooLarge},
 	} {
 		body, ct := svcBody(c.parts, c.files, c.size)
-		r := e.call(t, "POST", "/_cuttle/service/v1/requests", e.svcTok, body, map[string]string{"Content-Type": ct})
+		r := e.call(t, "POST", "/_reef/service/v1/requests", e.svcTok, body, map[string]string{"Content-Type": ct})
 		if got := errCode(t, r); got != c.code {
 			t.Errorf("%s: %d %s, want %s", name, r.StatusCode, got, c.code)
 		}
@@ -359,12 +359,12 @@ func TestServiceCreateParts(t *testing.T) {
 	w, _ := mw.CreatePart(h)
 	w.Write(append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 64)...))
 	mw.Close()
-	if r := e.call(t, "POST", "/_cuttle/service/v1/requests", e.svcTok, &b, map[string]string{"Content-Type": mw.FormDataContentType()}); errCode(t, r) != api.CodeValidation {
+	if r := e.call(t, "POST", "/_reef/service/v1/requests", e.svcTok, &b, map[string]string{"Content-Type": mw.FormDataContentType()}); errCode(t, r) != api.CodeValidation {
 		t.Errorf("crop: %d", r.StatusCode)
 	}
 	// Exactly 10 files of exactly 20 MB pass the edge.
 	body, ct := svcBody(map[string]string{"text": "x", "refs": good}, 10, 20<<20)
-	if r := e.call(t, "POST", "/_cuttle/service/v1/requests", e.svcTok, body, map[string]string{"Content-Type": ct}); r.StatusCode != 201 {
+	if r := e.call(t, "POST", "/_reef/service/v1/requests", e.svcTok, body, map[string]string{"Content-Type": ct}); r.StatusCode != 201 {
 		t.Errorf("10 x 20 MB: %d %s", r.StatusCode, errCode(t, r))
 	}
 	if len(e.in.calls) != 1 || e.in.uploads != 10 {
@@ -372,7 +372,7 @@ func TestServiceCreateParts(t *testing.T) {
 	}
 	// The browser's create takes no refs.
 	bb, bct := multipartBody(map[string]string{"text": "x", "refs": good})
-	r := e.call(t, "POST", "/_cuttle/api/requests", "", bb, map[string]string{"Content-Type": bct, "Origin": frontO, ReqHeader: "1",
+	r := e.call(t, "POST", "/_reef/api/requests", "", bb, map[string]string{"Content-Type": bct, "Origin": frontO, ReqHeader: "1",
 		"Cookie": sessionCookie() + "=" + e.f.newSession()})
 	if errCode(t, r) != api.CodeValidation || len(e.svc.calls) != 0 {
 		t.Errorf("browser refs: %d %v", r.StatusCode, e.svc.calls)

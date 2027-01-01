@@ -99,7 +99,7 @@ stops=$(date -u -d "@$((from + stop * 86400))" +%F)
 if [ "$age" -ge "$stop" ]; then
   state="**The gate has stopped opening screens**, on $stops."
 else
-  state="The gate stops opening screens on **$stops**; \`cuttle serve\` warns from day $warn."
+  state="The gate stops opening screens on **$stops**; \`reef serve\` warns from day $warn."
 fi
 
 cat >"$tmp/body" <<BODY
@@ -120,7 +120,7 @@ This issue is written by a weekly job. It changes nothing: the pin is changed by
 $sums\`\`\`
 
 5. Run the script again: it now passes. Open the pull request. CI compares the checksums again and runs the browser's tests with the new version.
-6. Merge it and release Cuttle soon: an installed Cuttle keeps the old pin until it is updated.
+6. Merge it and release Reef soon: an installed Reef keeps the old pin until it is updated.
 BODY
 if [ -n "${GITHUB_RUN_ID:-}" ]; then
   printf '\nWritten by %s/%s/actions/runs/%s\n' "${GITHUB_SERVER_URL:-https://github.com}" "$repo" "$GITHUB_RUN_ID" >>"$tmp/body"

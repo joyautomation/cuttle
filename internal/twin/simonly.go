@@ -22,8 +22,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // simArgs are naut's arguments for a twin. The units of the plant run without
@@ -37,7 +37,7 @@ const (
 	simHeader    = "Naut-Sim-Only"
 	defaultStart = 2 * time.Minute // naut builds the unit's screens before it answers
 	bannerStart  = "nautilus · "
-	needsNaut    = "Cuttle needs one built from Nautilus 8f104cc14 or newer"
+	needsNaut    = "Reef needs one built from Nautilus 8f104cc14 or newer"
 	unknownFlag  = "flag provided but not defined"
 
 	maxLine   = 4096 // of naut's output, the rest of a line is dropped
@@ -101,7 +101,7 @@ type said struct {
 	up     bool     // its banner has come: what follows it says while it runs
 	ran    []string // the last of that
 	died   string   // Go's own line of a crash after the start, the first: the trace after it says less
-	helper []string // the last lines of Cuttle's sandbox helper: for the log, never naut's words
+	helper []string // the last lines of Reef's sandbox helper: for the log, never naut's words
 	flag   string   // the line of a naut that doesn't know one of simArgs
 	inHMI  int      // 1 the next indented line says why there are no screens, 2 in the list of pages
 	banner chan struct{}
@@ -133,7 +133,7 @@ func (s *said) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// helperLine starts what Cuttle's sandbox helper prints into naut's output.
+// helperLine starts what Reef's sandbox helper prints into naut's output.
 const helperLine = sandbox.HelperName + ": "
 
 // nauts is l without what the helper said, which is at its end when naut had not
@@ -351,7 +351,7 @@ func (s *said) last() string {
 	return clip(strings.Join(t, " / "))
 }
 
-// helperSaid is what Cuttle's sandbox helper last printed, "" when nothing.
+// helperSaid is what Reef's sandbox helper last printed, "" when nothing.
 func (s *said) helperSaid() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -483,7 +483,7 @@ func (st *simState) facts() facts {
 			f.offline = true
 		case r.Action == "offline":
 			f.addOff("channel " + strconv.Quote(r.Name))
-		case r.Action == "state-dir": // kept where Cuttle says: nothing is off
+		case r.Action == "state-dir": // kept where Reef says: nothing is off
 		case !plumbing(r.Key):
 			f.addOff(r.Key)
 		}
@@ -505,7 +505,7 @@ var offNames = map[string]string{"cameras": "cameras", "sparkplug": "Sparkplug",
 // way is shown.
 var noRetained = []string{"it has no retain: section", "the project has no "}
 
-// notes are what the card says: Cuttle's words, and naut's apart from them.
+// notes are what the card says: Reef's words, and naut's apart from them.
 func (f facts) notes() []contract.TwinNote {
 	var out []contract.TwinNote
 	note := func(text, naut string) { out = append(out, contract.TwinNote{Text: text, Naut: naut}) }

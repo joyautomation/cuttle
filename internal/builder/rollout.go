@@ -3,8 +3,8 @@ package builder
 import (
 	"errors"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A rollout holds main from its first push until it ends, also while it stands still: whatever landed

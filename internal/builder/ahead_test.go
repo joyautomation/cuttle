@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // seen is what a card shows of id now.
@@ -150,7 +150,7 @@ func (r cutRemote) MainHolds(ctx context.Context, m string) (ok bool, err error)
 type plant struct {
 	c     *cutter
 	runs  string
-	swaps map[string]int // by commit, those of the running Cuttle
+	swaps map[string]int // by commit, those of the running Reef
 	sick  bool           // the unit can't run anything new: it is put back
 }
 
@@ -203,7 +203,7 @@ func (e *cutEnv) wire(c *cutter, remote bool) {
 // that failed.
 func (e *cutEnv) behind(id string) { e.p.runs = e.ws.commits[e.get(id).Merge].parent }
 
-// restart is a new Cuttle on what is on disk: the start's commit, then Recover.
+// restart is a new Reef on what is on disk: the start's commit, then Recover.
 func (e *cutEnv) restart(remote bool) {
 	e.t.Helper()
 	old := e.b
@@ -447,10 +447,10 @@ func TestTheCommitSaysThatItWasAppliedFirst(t *testing.T) {
 		e.one()
 		r := e.want(e.rv, store.Applying)
 		c := e.ws.commits[r.Merge]
-		if got := trailer(c, "Cuttle-Sent-Before-Push"); got != "ana (at the click: "+why+")" {
+		if got := trailer(c, "Reef-Sent-Before-Push"); got != "ana (at the click: "+why+")" {
 			t.Errorf("%s: %q", where, got)
 		}
-		if rec := c.files[".cuttle/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") || strings.Contains(rec, "token is bad") {
+		if rec := c.files[".reef/requests/"+e.rv+".md"]; !strings.Contains(rec, `"apply_now"`) || strings.Contains(rec, "i/o timeout") || strings.Contains(rec, "token is bad") {
 			t.Errorf("%s: the record: %s", where, rec)
 		}
 		// The push that it owes is on its record.
@@ -739,7 +739,7 @@ func TestApplyNowWithTheGreenAnswer(t *testing.T) {
 	}
 	e.one()
 	r := e.want(rv, store.Applied)
-	if got := trailer(e.ws.commits[r.Merge], "Cuttle-Sent-Before-Push"); got != "ana (at the click: not known to be pushed)" {
+	if got := trailer(e.ws.commits[r.Merge], "Reef-Sent-Before-Push"); got != "ana (at the click: not known to be pushed)" {
 		t.Errorf("%q", got)
 	}
 }
@@ -1585,7 +1585,7 @@ func TestARevertThatCannotBeSignedWaits(t *testing.T) {
 	}
 }
 
-// Cuttle had a key, runs without it now, and holds main back: main being there already,
+// Reef had a key, runs without it now, and holds main back: main being there already,
 // let in by hand, doesn't end the wait of a revert.
 func TestARevertHeldBackWithoutAGoAheadKey(t *testing.T) {
 	e := aheadCase(t, "checkmain")
@@ -1609,7 +1609,7 @@ func TestARevertHeldBackWithoutAGoAheadKey(t *testing.T) {
 	}
 }
 
-// When Cuttle itself holds main back, the card gives nobody a command that moves main, also
+// When Reef itself holds main back, the card gives nobody a command that moves main, also
 // when a refusal of the server's had put the branch there before.
 func TestNoGitFixForAGoAheadRefusal(t *testing.T) {
 	for _, before := range []bool{false, true} {

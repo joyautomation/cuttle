@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // maxHollow bounds a file that is read to see whether it holds nothing. A larger one counts as a change.
@@ -129,7 +129,7 @@ func addLeftOut(x *store.Round, names []string, more int) {
 	}
 }
 
-// leftOutNames are the names of x's files that were left out, for a line of Cuttle's.
+// leftOutNames are the names of x's files that were left out, for a line of Reef's.
 func leftOutNames(x store.Round) string {
 	var out []string
 	for _, n := range x.LeftOut {

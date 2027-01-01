@@ -60,7 +60,7 @@ export const farTrouble = (e: unknown): string =>
 export const noRight = (e: unknown): boolean => e instanceof ApiError && e.body.code === 'no_right';
 /** Where the builder's card of a request is, and on which host: the address comes from another machine. */
 export function farCard(b: BuilderPage | undefined, id: string): string | undefined {
-	return b?.front && safeHref(b.front) ? `${new URL(b.front).origin}/_cuttle/#/requests/${encodeURIComponent(id)}` : undefined;
+	return b?.front && safeHref(b.front) ? `${new URL(b.front).origin}/_reef/#/requests/${encodeURIComponent(id)}` : undefined;
 }
 export const farHost = (b?: BuilderPage): string => (b?.front && safeHref(b.front) ? new URL(b.front).host : '');
 /** What a request that this instance filed is, in a row of its list. */

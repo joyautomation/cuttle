@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 type stateOnly struct {

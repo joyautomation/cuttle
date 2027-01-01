@@ -14,7 +14,7 @@ import (
 )
 
 // path is one for the machine, not for the job: its crash handler is too.
-var path = "/tmp/cuttle-test-crash.lock"
+var path = "/tmp/reef-test-crash.lock"
 
 // Hold waits for the lock and takes it. The kernel drops it if the process ends.
 func Hold() (release func(), err error) {

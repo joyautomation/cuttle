@@ -3,7 +3,7 @@ package gate
 import (
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/testns"
+	"github.com/joyautomation/reef/internal/testns"
 )
 
 // The tests here start and stop processes without a sandbox (sandbox.Unsafe):

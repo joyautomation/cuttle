@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // keptRunner keeps its runs, for a test to end one as a naut that dies ends.
@@ -64,9 +64,9 @@ func TestANautThatEndsIsTold(t *testing.T) {
 		"nothing": {"", ""},
 		"words":   {"one\ntwo\nthree\nlost the bus\n", "two / three / lost the bus"},
 		"half":    {"killed", "killed"},
-		// Cuttle's sandbox helper, not naut.
-		"killed":          {"cuttle-sandbox-init: the command was killed by signal 9, core dumped: no\n", ""},
-		"killed mid-line": {"one\nhalfcuttle-sandbox-init: the command was killed by signal 9, core dumped: no\n", "one / half"},
+		// Reef's sandbox helper, not naut.
+		"killed":          {"reef-sandbox-init: the command was killed by signal 9, core dumped: no\n", ""},
+		"killed mid-line": {"one\nhalfreef-sandbox-init: the command was killed by signal 9, core dumped: no\n", "one / half"},
 		"panic":           {"panic: index out of range\n\ngoroutine 1 [running]:\nmain.main()\n\t/x.go:1\n", "panic: index out of range"},
 		"fatal":           {"fatal error: concurrent map writes\ngoroutine 7:\na\nb\nc\n", "fatal error: concurrent map writes"},
 	} {
@@ -77,7 +77,7 @@ func TestANautThatEndsIsTold(t *testing.T) {
 			r.handles[0].Stop(0)
 			select {
 			case e := <-ch:
-				want := note("naut ended after this twin had started, so the twin no longer answers. Cuttle does not start it again.", c.want)
+				want := note("naut ended after this twin had started, so the twin no longer answers. Reef does not start it again.", c.want)
 				if e.unit != "lift" || e.note != want {
 					t.Errorf("%+v", e)
 				}
@@ -114,14 +114,14 @@ func TestACrashLineOfTheStartIsNotTheEnd(t *testing.T) {
 	}
 }
 
-// When Cuttle's own limit ended it, the card says which, in Cuttle's words.
+// When Reef's own limit ended it, the card says which, in Reef's words.
 func TestALimitThatEndsATwinIsNamed(t *testing.T) {
 	for limit, c := range map[string]struct {
 		err  error
 		says string
 	}{
 		"memory": {sandbox.ErrOOM, "This twin was ended after it had started, because memory ran out: it passed its limit, or the machine had too little left"},
-		"disk":   {sandbox.ErrDiskCap, "Cuttle ended this twin after it had started, because its files passed their size limit, or the disk under them ran too low on free space"},
+		"disk":   {sandbox.ErrDiskCap, "Reef ended this twin after it had started, because its files passed their size limit, or the disk under them ran too low on free space"},
 	} {
 		t.Run(limit, func(t *testing.T) {
 			r := &keptRunner{fakeRunner: fakeRunner{output: banner, waitErr: c.err}}
@@ -135,7 +135,7 @@ func TestALimitThatEndsATwinIsNamed(t *testing.T) {
 			r.handles[0].Stop(0)
 			select {
 			case e := <-ch:
-				want := note(c.says+", so the twin no longer answers. Cuttle does not start it again.", "")
+				want := note(c.says+", so the twin no longer answers. Reef does not start it again.", "")
 				if e.note != want {
 					t.Errorf("%+v", e.note)
 				}
@@ -146,8 +146,8 @@ func TestALimitThatEndsATwinIsNamed(t *testing.T) {
 	}
 }
 
-// What Cuttle ends is not a naut that ended.
-func TestATwinThatCuttleEndsIsNotTold(t *testing.T) {
+// What Reef ends is not a naut that ended.
+func TestATwinThatReefEndsIsNotTold(t *testing.T) {
 	for name, do := range map[string]func(*Manager, contract.TwinSpec){
 		"stopped":  func(m *Manager, _ contract.TwinSpec) { m.Stop("r1") },
 		"stop all": func(m *Manager, _ contract.TwinSpec) { m.StopAll() },
@@ -164,7 +164,7 @@ func TestATwinThatCuttleEndsIsNotTold(t *testing.T) {
 			quiet(t, ch, name)
 		})
 	}
-	// Cuttle stopping: the start's context ends, and the sandbox with it, before any Stop.
+	// Reef stopping: the start's context ends, and the sandbox with it, before any Stop.
 	t.Run("context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		_, r, _, ch := watched(t, ctx)

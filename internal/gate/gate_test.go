@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A fake naut: prints the JSON in $FAKE_OUT (read from a file next to the
@@ -143,7 +143,7 @@ func TestTimeoutIsAFailingStep(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"u": {"sleep": ""}})
 	g.Timeout = 300 * time.Millisecond
 	st := run(t, g, exp, "u")
-	if st[0].OK || st[0].Diagnostics[0].ID != "cuttle/timeout" {
+	if st[0].OK || st[0].Diagnostics[0].ID != "reef/timeout" {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -174,19 +174,19 @@ func runChanged(t *testing.T, g *Gate, exp string, changed []string, units ...st
 	return st
 }
 
-// system.yaml is covered by cuttle check; a removed unit is covered only
+// system.yaml is covered by reef check; a removed unit is covered only
 // when system.yaml no longer assigns it.
 func TestSystemYamlAndUnassignedRemovalPass(t *testing.T) {
 	g, exp := setup(t, nil)
 	for _, changed := range [][]string{{"system.yaml"}, {"units/gone/main.st"}, {"system.yaml", "units/gone/main.st"}} {
 		st := runChanged(t, g, exp, changed, builderUnits(changed)...)
-		if len(st) != 1 || !st[0].OK || st[0].Step != store.StepCuttleCheck {
+		if len(st) != 1 || !st[0].OK || st[0].Step != store.StepReefCheck {
 			t.Errorf("%v: %+v", changed, st)
 		}
 	}
 }
 
-// runner-labels.yaml is covered by cuttle check too: a good map or none at
+// runner-labels.yaml is covered by reef check too: a good map or none at
 // all passes, a bad one fails, and a file that only looks like it isn't
 // covered.
 func TestRunnerLabelsInTheGate(t *testing.T) {
@@ -201,12 +201,12 @@ func TestRunnerLabelsInTheGate(t *testing.T) {
 		t.Errorf("a good map: %+v", st)
 	}
 	os.WriteFile(p, []byte("version: 1\nneeds: {logic: [in-plant]}\n"), 0o644)
-	if st := run(); allOK(st) || !hasID(st, "cuttle/runner-labels") {
+	if st := run(); allOK(st) || !hasID(st, "reef/runner-labels") {
 		t.Errorf("a bad map: %+v", st)
 	}
 	os.Remove(p)
 	for _, other := range []string{"Runner-Labels.yaml", "runner-labels.yml", "units/runner-labels.yaml"} {
-		if st := runChanged(t, g, exp, []string{other}); allOK(st) || !hasID(st, "cuttle/unchecked") {
+		if st := runChanged(t, g, exp, []string{other}); allOK(st) || !hasID(st, "reef/unchecked") {
 			t.Errorf("%s: %+v", other, st)
 		}
 	}
@@ -219,12 +219,12 @@ func TestRemovedButAssignedUnitFails(t *testing.T) {
 	g, exp := setup(t, nil)
 	os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: 1\ninstances: [{name: a}]\nassign: [{unit: gone, on: a}]\n"), 0o644)
 	st := runChanged(t, g, exp, []string{"units/gone/main.st"}, "gone")
-	if allOK(st) || !hasID(st, "cuttle/unit-missing") || !hasID(st, "cuttle/unchecked") {
+	if allOK(st) || !hasID(st, "reef/unit-missing") || !hasID(st, "reef/unchecked") {
 		t.Fatalf("%+v", st)
 	}
 	os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: 1\nbogus: 1\n"), 0o644)
 	st = runChanged(t, g, exp, []string{"units/gone/main.st"}, "gone")
-	if allOK(st) || !hasID(st, "cuttle/system-schema") || !hasID(st, "cuttle/unchecked") {
+	if allOK(st) || !hasID(st, "reef/system-schema") || !hasID(st, "reef/unchecked") {
 		t.Fatalf("a system.yaml that does not parse must leave a removed unit unchecked: %+v", st)
 	}
 	os.Remove(filepath.Join(exp, "system.yaml"))
@@ -247,7 +247,7 @@ func TestBadUnitNameIsAFailingStepNotAFault(t *testing.T) {
 	g, exp := setup(t, nil)
 	for _, bad := range []string{"../x", "Big", "a b", ""} {
 		st := runChanged(t, g, exp, []string{"units/x/y"}, bad)
-		if len(st) < 1 || st[0].OK || st[0].Diagnostics[0].ID != "cuttle/bad-unit-name" {
+		if len(st) < 1 || st[0].OK || st[0].Diagnostics[0].ID != "reef/bad-unit-name" {
 			t.Errorf("%q: %+v", bad, st)
 		}
 	}
@@ -259,7 +259,7 @@ func TestMixedChangeIsNotGreen(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"ok": {"check.json": clean}})
 	st := runChanged(t, g, exp, []string{"units/ok/x.st", "system.yaml", "README.md", "units/gone/program.st"}, "ok", "gone")
 	last := st[len(st)-1]
-	if allOK(st) || last.OK || last.Diagnostics[0].ID != "cuttle/unchecked" ||
+	if allOK(st) || last.OK || last.Diagnostics[0].ID != "reef/unchecked" ||
 		!strings.Contains(last.Diagnostics[0].Message, "README.md") || strings.Contains(last.Diagnostics[0].Message, "system.yaml") || strings.Contains(last.Diagnostics[0].Message, "units/gone") ||
 		strings.Contains(last.Diagnostics[0].Message, "units/ok/x.st") {
 		t.Fatalf("%+v", st)
@@ -275,7 +275,7 @@ func TestUnitThatIsNotADirectoryFails(t *testing.T) {
 	os.MkdirAll(filepath.Join(exp, "units"), 0o755)
 	os.WriteFile(filepath.Join(exp, "units", "u"), []byte("x"), 0o644)
 	st := runChanged(t, g, exp, []string{"units/u"}, "u")
-	if len(st) < 1 || st[0].OK || st[0].Diagnostics[0].ID != "cuttle/unit-not-a-directory" {
+	if len(st) < 1 || st[0].OK || st[0].Diagnostics[0].ID != "reef/unit-not-a-directory" {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -333,14 +333,14 @@ func TestBindsAreReadOnlyForTheExport(t *testing.T) {
 	if got.Profile != sandbox.Gate || len(got.ReadWrite) != 1 || got.ReadWrite[0].Dst != "/scratch" {
 		t.Fatalf("%+v", got)
 	}
-	if len(got.ReadOnly) != 2 || got.ReadOnly[0] != (sandbox.Bind{Src: g.Naut, Dst: "/cuttle-bin/naut"}) ||
+	if len(got.ReadOnly) != 2 || got.ReadOnly[0] != (sandbox.Bind{Src: g.Naut, Dst: "/reef-bin/naut"}) ||
 		got.ReadOnly[1] != (sandbox.Bind{Src: filepath.Join(exp, "units", "u"), Dst: "/work"}) {
 		t.Fatalf("read-only binds: %+v", got.ReadOnly)
 	}
 	if len(got.Env) != 2 || got.Env["HOME"] != "/scratch" || got.Env["TMPDIR"] != "/scratch" {
 		t.Fatalf("env: %+v", got.Env)
 	}
-	if strings.Join(got.Argv, " ") != "/cuttle-bin/naut check --json ." || got.Dir != "/work" {
+	if strings.Join(got.Argv, " ") != "/reef-bin/naut check --json ." || got.Dir != "/work" {
 		t.Fatalf("argv: %v dir %s", got.Argv, got.Dir)
 	}
 }

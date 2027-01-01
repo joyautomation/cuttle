@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/session"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/session"
 	"testing"
 )
 
@@ -50,7 +50,7 @@ func TestInjectsBeforeBody(t *testing.T) {
 		io.WriteString(w, "<html><body><p>hi</p></BODY></html>")
 	})
 	body, resp := get(t, s.URL, nil)
-	want := `<p>hi</p><script type="module" src="http://127.0.0.1:8080/_cuttle/overlay.js"></script></BODY>`
+	want := `<p>hi</p><script type="module" src="http://127.0.0.1:8080/_reef/overlay.js"></script></BODY>`
 	if !strings.Contains(body, want) {
 		t.Fatalf("body: %s", body)
 	}
@@ -189,7 +189,7 @@ func TestNonASCIIBeforeBody(t *testing.T) {
 func TestInjectionIdempotent(t *testing.T) {
 	s := setup(t, false, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		io.WriteString(w, `<body><script src="/_cuttle/overlay.js"></script></body>`)
+		io.WriteString(w, `<body><script src="/_reef/overlay.js"></script></body>`)
 	})
 	body, _ := get(t, s.URL, nil)
 	if strings.Count(body, "overlay.js") != 1 {
@@ -212,9 +212,9 @@ func TestOversizedHTMLPassesThrough(t *testing.T) {
 func TestCredentialsStripped(t *testing.T) {
 	var auth, x, other string
 	s := setup(t, false, func(w http.ResponseWriter, r *http.Request) {
-		auth, x, other = r.Header.Get("Authorization"), r.Header.Get("X-Cuttle-Token"), r.Header.Get("X-Other")
+		auth, x, other = r.Header.Get("Authorization"), r.Header.Get("X-Reef-Token"), r.Header.Get("X-Other")
 	})
-	get(t, s.URL, map[string]string{"Authorization": "Bearer k", "x-cuttle-token": "t", "X-Other": "keep"})
+	get(t, s.URL, map[string]string{"Authorization": "Bearer k", "x-reef-token": "t", "X-Other": "keep"})
 	if auth != "" || x != "" || other != "keep" {
 		t.Fatalf("auth=%q x=%q other=%q", auth, x, other)
 	}
@@ -323,14 +323,14 @@ func TestRunnerRoutesNotProxied(t *testing.T) {
 	for _, twin := range []bool{false, true} {
 		reached := false
 		p := setup(t, twin, func(w http.ResponseWriter, r *http.Request) { reached = true })
-		for _, path := range []string{"/_cuttle/runner/v1/take", "/_cuttle/runner", "/x/../_cuttle/runner/v1/leases/l-a/heartbeat", "//_cuttle/runner/v1/take",
-			"/_cuttle/service/v1/instance", "/_cuttle/service", "/x/../_cuttle/service/v1/requests", "//_cuttle/service/v1/requests/r-20261214-0001",
+		for _, path := range []string{"/_reef/runner/v1/take", "/_reef/runner", "/x/../_reef/runner/v1/leases/l-a/heartbeat", "//_reef/runner/v1/take",
+			"/_reef/service/v1/instance", "/_reef/service", "/x/../_reef/service/v1/requests", "//_reef/service/v1/requests/r-20261214-0001",
 			// an encoded slash is not cleaned by a browser or the mux
-			"/_cuttle%2frunner/v1/take", "/x%2f..%2f_cuttle/runner/v1/take", "/_cuttle/%2e/runner/v1/take", "/_cuttle/runner%2fv1/take",
-			"/_cuttle/mcp", "/_cuttle/mcp/", "/_cuttle/mcp/x", "/x/../_cuttle/mcp", "//_cuttle/mcp", "/_cuttle%2fmcp", "/_cuttle/%2e/mcp", "/_cuttle/./mcp",
-			"/%2e%2e/_cuttle/service/v1/instance", "/_cuttle%2fservice%2fv1%2finstance", "/_cuttle/./service/v1/requests", "/_cuttle/service/./v1/instance",
-			"/_cuttle/instance", "/_cuttle/instance/v1/report", "//_cuttle/instance/v1/report", "/x/../_cuttle/instance/v1/report", "/_cuttle%2finstance/v1/report", "/_cuttle/%2e/instance/v1/report"} {
-			_, resp := get(t, p.URL+path, map[string]string{"Authorization": "Bearer cuttle_rt_secret"})
+			"/_reef%2frunner/v1/take", "/x%2f..%2f_reef/runner/v1/take", "/_reef/%2e/runner/v1/take", "/_reef/runner%2fv1/take",
+			"/_reef/mcp", "/_reef/mcp/", "/_reef/mcp/x", "/x/../_reef/mcp", "//_reef/mcp", "/_reef%2fmcp", "/_reef/%2e/mcp", "/_reef/./mcp",
+			"/%2e%2e/_reef/service/v1/instance", "/_reef%2fservice%2fv1%2finstance", "/_reef/./service/v1/requests", "/_reef/service/./v1/instance",
+			"/_reef/instance", "/_reef/instance/v1/report", "//_reef/instance/v1/report", "/x/../_reef/instance/v1/report", "/_reef%2finstance/v1/report", "/_reef/%2e/instance/v1/report"} {
+			_, resp := get(t, p.URL+path, map[string]string{"Authorization": "Bearer reef_rt_secret"})
 			if resp.StatusCode != http.StatusNotFound {
 				t.Errorf("twin=%v %s: %d", twin, path, resp.StatusCode)
 			}
@@ -338,7 +338,7 @@ func TestRunnerRoutesNotProxied(t *testing.T) {
 		if reached {
 			t.Errorf("twin=%v: a runner, instance, service or MCP path reached the unit", twin)
 		}
-		if get(t, p.URL+"/_cuttle/mcpx", nil); !reached {
+		if get(t, p.URL+"/_reef/mcpx", nil); !reached {
 			t.Errorf("twin=%v: the unit's own path didn't reach it", twin)
 		}
 	}

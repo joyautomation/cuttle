@@ -19,8 +19,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // FiledPath takes an instance's requests: POST files one, GET lists those that it filed.
@@ -192,7 +192,7 @@ func refusal(status int, code string) error {
 	why := "The builder takes no request from this instance"
 	switch {
 	case status == http.StatusUnauthorized:
-		why += ": it doesn't know the token. Make a new one there with cuttle instance-token add --requests, and put it into the file"
+		why += ": it doesn't know the token. Make a new one there with reef instance-token add --requests, and put it into the file"
 	case code == api.CodeNoGoAhead:
 		why += " yet: it has signed no go-ahead that says which units are whose"
 	case code == api.CodeWrongInstance:
@@ -200,7 +200,7 @@ func refusal(status int, code string) error {
 	case status == http.StatusForbidden && code == api.CodeForbidden:
 		return say(api.CodeNoRight, "Requests are made and approved on the builder: this instance's token is only for reports")
 	default:
-		why += ": what answers at the address of --report is an older Cuttle, or not the builder"
+		why += ": what answers at the address of --report is an older Reef, or not the builder"
 	}
 	return say(api.CodeNotTaken, why)
 }
@@ -210,7 +210,7 @@ func (f *Filer) call(ctx context.Context, limit time.Duration, method string, bo
 	// The file is read each time, as Sender does.
 	tok, err := f.Token()
 	if err != nil { // its words name a file of this machine: the front's page has them
-		return 0, nil, false, say(api.CodeNotTaken, "This instance can't read its token for the builder: its own Cuttle page says why")
+		return 0, nil, false, say(api.CodeNotTaken, "This instance can't read its token for the builder: its own Reef page says why")
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

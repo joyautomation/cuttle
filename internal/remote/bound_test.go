@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gitws"
 )
 
 // pipe is git on the server's repo with input.
@@ -94,7 +94,7 @@ func TestTheGitThatReadsHasALimitOnMemory(t *testing.T) {
 	if c := g.merge("f", "one"); g.r.PushMain(ctx, c) != nil {
 		t.Fatal("not pushed")
 	}
-	// Main can be one that isn't here, with Cuttle's own below it.
+	// Main can be one that isn't here, with Reef's own below it.
 	ours := g.at(mainRef)
 	g.server("update-ref", mainRef, g.pipe("theirs", "commit-tree", ours+"^{tree}", "-p", ours, "-F", "-"))
 	fetches := 0
@@ -118,7 +118,7 @@ func TestTheGitThatReadsHasALimitOnMemory(t *testing.T) {
 		t.Fatalf("or fetched: %v", err)
 	}
 	if in, err := g.r.mainReached(ctx, ours, g.at(mainRef)); err != nil || !in {
-		t.Fatalf("main holds Cuttle's own commit: %v %v", in, err)
+		t.Fatalf("main holds Reef's own commit: %v %v", in, err)
 	}
 	const memory = "ut of memory"
 	long := strings.Repeat("a", 64<<20)
@@ -166,7 +166,7 @@ func TestWhatTheServerNamesIsBounded(t *testing.T) {
 		t.Errorf("a cut answer was used: %+v %v", s, err)
 	}
 	var look *builder.LookError
-	if _, err := g.r.Reached(ctx, g.main); !errors.As(err, &look) || look.Why != "Cuttle can't read what the git server answered" {
+	if _, err := g.r.Reached(ctx, g.main); !errors.As(err, &look) || look.Why != "Reef can't read what the git server answered" {
 		t.Errorf("a look at what was reached: %+v", err)
 	}
 	if _, err := g.r.MainHolds(ctx, g.main); err == nil {
@@ -233,11 +233,11 @@ func TestAPushHasALimitOnMemory(t *testing.T) {
 	}
 	g.r.fetch = fetchMemory
 	if err := pushes["of a branch"](); err != nil {
-		t.Errorf("with the limit that Cuttle has: %v", err)
+		t.Errorf("with the limit that Reef has: %v", err)
 	}
 }
 
-// Git asks Cuttle for the token by a script, also a git under a limit that Cuttle couldn't start under.
+// Git asks Reef for the token by a script, also a git under a limit that Reef couldn't start under.
 func TestTheTokensScriptHasNoLimitOnMemory(t *testing.T) {
 	t.Parallel()
 	exe := filepath.Join(t.TempDir(), "exe")
@@ -333,6 +333,7 @@ func TestGitsErrorsAreCut(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, nil)
 	f.r.git = filepath.Join(t.TempDir(), "git")
+	f.r.looked.Store(true) // the stand-in is for what comes after the look
 	for code, want := range map[int]int{0: 0, 7: maxErrors} {
 		writeScript(t, f.r.git, fmt.Sprintf("head -c 20000000 /dev/zero | tr '\\0' e >&2 || exit 9\necho out\nexit %d\n", code))
 		out, err := f.r.run(ctx, "x")

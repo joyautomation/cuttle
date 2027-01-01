@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // A push that ends, by a person's stop or a refusal, is said to be what the git server says it
@@ -117,7 +117,7 @@ func TestTheCardOfAnEndedPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := &RefusedError{Why: "someone changed main by hand", Diverged: true, Theirs: strings.Repeat("a", 40)}
-	const back = "somebody who may change the git server's main has to put it back to a commit that Cuttle made"
+	const back = "somebody who may change the git server's main has to put it back to a commit that Reef made"
 	raw := errors.New("fatal: unable to access 'https://x/': tok-123")
 	for name, c := range map[string]struct {
 		sys    *system.System // nil: the change moves lift from a to b
@@ -152,7 +152,7 @@ func TestTheCardOfAnEndedPush(t *testing.T) {
 			"It isn't known whether the git server has the go-ahead of this change, which its main has, as that couldn't be looked at: another key. If it does, other instances can run it (lift on b not confirmed)." +
 				" Once a push gets through again, the next approval takes the change everywhere, and a revert takes it back everywhere. The push was refused: another key"},
 		"nobody says why it failed": {here, true, &RefusedError{Why: "HTTP 403"}, Reached{}, raw,
-			"merged here. It isn't known whether the git server has it, as that couldn't be looked at: something failed on this machine, and Cuttle's log says what. The push was refused: HTTP 403" + staysOnMain},
+			"merged here. It isn't known whether the git server has it, as that couldn't be looked at: something failed on this machine, and Reef's log says what. The push was refused: HTTP 403" + staysOnMain},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, fr, ck := remoteEnv(t)

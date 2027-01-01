@@ -1,6 +1,6 @@
 // Package contract holds the calls between the builder and the
 // runtime: applying a merged commit and running a twin.
-// It imports nothing else from cuttle.
+// It imports nothing else from reef.
 package contract
 
 import (
@@ -63,7 +63,7 @@ type UnitApply struct {
 	At         time.Time `json:"at"`
 	// Untouched, with RolledBack: the unit was never stopped, so it still runs Commit.
 	Untouched bool `json:"untouched,omitempty"`
-	// NotTried: the unit was down or Cuttle started, and it wasn't started on the commit of the apply. It
+	// NotTried: the unit was down or Reef started, and it wasn't started on the commit of the apply. It
 	// didn't take that before (ApplyRequest.Stay), or no copy of its saved values could be made.
 	NotTried bool `json:"not_tried,omitempty"`
 	// NoCopy: the unit was started and no copy of its saved values could be made before.
@@ -161,7 +161,7 @@ const (
 	LostSubstitute  = "lost-substitute"   // ended: the input shows its live value again
 	LostSome        = "lost-some"         // more, and nobody can say which
 	LostNotCompared = "lost-not-compared" // whether names are gone isn't known
-	LostNoStore     = "lost-no-store"     // the version saves nothing where Cuttle keeps it, the one before did: the old values stay kept, and the card of a revert says whether it starts with them
+	LostNoStore     = "lost-no-store"     // the version saves nothing where Reef keeps it, the one before did: the old values stay kept, and the card of a revert says whether it starts with them
 	// The same, but whether the version before saved can't be read: nothing is said of a revert.
 	LostNoStoreUnsure = "lost-no-store-unsure"
 	LostAll           = "lost-all" // the saved file couldn't be read: nothing was taken over
@@ -174,9 +174,9 @@ const (
 	// version started with them.
 	LostUntold = "lost-untold"
 	// LostBefore: the lines are, or have in them, what the result of the version before said, which only
-	// that Cuttle knew: it ended since.
+	// that Reef knew: it ended since.
 	LostBefore = "lost-before"
-	// LostNotBack: Cuttle was killed while it put back what was saved before a version that failed, and could
+	// LostNotBack: Reef was killed while it put back what was saved before a version that failed, and could
 	// not finish that at this start: the copy is damaged or can't be read, or the values can't be written.
 	LostNotBack = "lost-not-back"
 )
@@ -233,7 +233,7 @@ const (
 	SavedEnded     = "ended"      // naut ended with this change before it saved
 	SavedNoSave    = "no-save"    // naut saved nothing in time
 	SavedNotLoaded = "not-loaded" // naut didn't start from the unit's saved file
-	SavedTrouble   = "trouble"    // Cuttle's own
+	SavedTrouble   = "trouble"    // Reef's own
 	SavedOverCap   = "over-cap"   // the running unit's saved values are too large to copy, so it isn't restarted
 )
 
@@ -295,7 +295,7 @@ type ApplyResult struct {
 	// Error is why no unit was tried at all. Units is then what an earlier result said, if
 	// there is one.
 	Error string `json:"error,omitempty"`
-	// AtStart: Cuttle ended in the middle of the apply, and this is what its next start did
+	// AtStart: Reef ended in the middle of the apply, and this is what its next start did
 	// with the same commit. Nothing was tried after that.
 	AtStart bool `json:"at_start,omitempty"`
 	// Elsewhere are the units that the change reaches and another instance runs. Nothing
@@ -331,10 +331,10 @@ func AwayText(e []Elsewhere) string {
 	return strings.Join(parts, ", ") + " not confirmed"
 }
 
-// ErrCutOff is what an Applier returns when Cuttle ended before the apply was through. What the
+// ErrCutOff is what an Applier returns when Reef ended before the apply was through. What the
 // units came to then says nothing of the commit, so nobody keeps it as a result: the next start
 // goes on with it.
-var ErrCutOff = errors.New("Cuttle ended before the apply was through")
+var ErrCutOff = errors.New("Reef ended before the apply was through")
 
 // Applier is implemented by the reconciler. Apply returns after the
 // health checks. Apply must be idempotent: after a restart the builder
@@ -355,7 +355,7 @@ type TwinSpec struct {
 	Units     []string
 	// Ended, when not nil, is called once for each unit whose naut ends by itself
 	// after the unit has started, with what the card says of it. Never for a twin
-	// that Cuttle ends. It can be called before Start has returned.
+	// that Reef ends. It can be called before Start has returned.
 	Ended func(unit string, note TwinNote)
 }
 
@@ -394,16 +394,16 @@ const MaxLinkTags = 10
 
 // The values of LinkFault.Why.
 const (
-	LinkNoBroker     = "no_broker"     // cuttle serve has no --link-broker
+	LinkNoBroker     = "no_broker"     // reef serve has no --link-broker
 	LinkOldNaut      = "old_naut"      // naut is too old for links
 	LinkBrokerDown   = "broker_down"   // nothing listens there, or no broker that lets us in
 	LinkBrokerSilent = "broker_silent" // it takes connections and doesn't answer
 	LinkNotRunning   = "not_running"   // the owner doesn't run here
 	LinkNotHeard     = "not_heard"     // the broker answers and the owner runs, and nothing comes
 	LinkVersions     = "versions"      // values may come: the two run different versions
-	LinkCut          = "cut"           // Cuttle cut it: the owner lacks a tag that is read, or has it as another type
+	LinkCut          = "cut"           // Reef cut it: the owner lacks a tag that is read, or has it as another type
 	LinkCutFits      = "cut_fits"      // as LinkCut, and the owner that runs now fits: the reader's next start links it
-	LinkUncompared   = "uncompared"    // Cuttle cut it: the owner's tags couldn't be looked at when the reader started
+	LinkUncompared   = "uncompared"    // Reef cut it: the owner's tags couldn't be looked at when the reader started
 	LinkUnfit        = "unfit"         // it isn't cut, and the owner that runs now doesn't fit: the values are wrong
 	LinkUnread       = "unread"        // what the unit reads can't be told (From is ""), so nothing is linked
 )
@@ -435,9 +435,9 @@ type TwinLink struct {
 	Notes []TwinNote `json:"notes,omitempty"`
 }
 
-// TwinNote is one thing the card says of a twin. Text is Cuttle's own words.
+// TwinNote is one thing the card says of a twin. Text is Reef's own words.
 // Naut is what naut said, which quotes the change: untrusted text, shown apart
-// and never inside a sentence of Cuttle's.
+// and never inside a sentence of Reef's.
 type TwinNote struct {
 	Text string `json:"text"`
 	Naut string `json:"naut,omitempty"`

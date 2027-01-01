@@ -10,22 +10,23 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/nautdocs"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/nautdocs"
+	"github.com/joyautomation/reef/internal/olddata"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // Paths the agent sees.
 const (
-	ContextMount     = "/cuttle"
-	ContextFile      = "/cuttle/context.md"
-	GuideFile        = "/cuttle/naut-guide.md"
-	FunctionsFile    = "/cuttle/naut-functions.md"
-	AlarmsFile       = "/cuttle/naut-alarms.md"
-	AttachmentsMount = "/cuttle/attachments"
+	ContextMount     = "/reef"
+	ContextFile      = "/reef/context.md"
+	GuideFile        = "/reef/naut-guide.md"
+	FunctionsFile    = "/reef/naut-functions.md"
+	AlarmsFile       = "/reef/naut-alarms.md"
+	AttachmentsMount = "/reef/attachments"
 )
 
 // AgentCommands are the shell commands that the brief names, as the agent types
@@ -33,17 +34,17 @@ const (
 // may allow no other program: TestBriefNamesTheAllowedCommands holds the two together.
 var AgentCommands = []string{"naut check units/<unit>", "naut test units/<unit>"}
 
-// CheckCommand is one more, named only in a round whose runner has this very Cuttle
+// CheckCommand is one more, named only in a round whose runner has this very Reef
 // (offersCheck): another one's rules may not be the gate's.
-const CheckCommand = "cuttle check"
+const CheckCommand = "reef check"
 
 // LinksCommand makes the files of a unit's links.yaml. It is named with CheckCommand: the gate
 // makes them too and compares.
-const LinksCommand = "cuttle links"
+const LinksCommand = "reef links"
 
 // RemoveCommand takes away a file that the agent made in the same round, or a whole unit. It is named with
 // CheckCommand, whose file also says what was there before.
-const RemoveCommand = "cuttle remove"
+const RemoveCommand = "reef remove"
 
 // linkRules are for a unit that reads another one: %[1]s the command, %[2]s and %[3]s the files.
 const linkRules = `
@@ -121,7 +122,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 				}
 				failed++
 				how := "failed"
-				if len(g.Diagnostics) > 0 && !slices.ContainsFunc(g.Diagnostics, func(d store.Diagnostic) bool { return d.ID != "cuttle/skipped" }) {
+				if len(g.Diagnostics) > 0 && !slices.ContainsFunc(g.Diagnostics, func(d store.Diagnostic) bool { return d.ID != "reef/skipped" }) {
 					how = "was not run"
 				}
 				fmt.Fprintf(&b, "\n- gate %s %s %s", orNone(g.Unit), g.Step, how)
@@ -139,7 +140,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 				b.WriteString(" no gate result.")
 			}
 			if len(x.LeftOut) > 0 {
-				fmt.Fprintf(&b, " Cuttle left these new files out of what came of it, since they held nothing: %s.", leftOutNames(x))
+				fmt.Fprintf(&b, " Reef left these new files out of what came of it, since they held nothing: %s.", leftOutNames(x))
 			}
 			b.WriteString("\n")
 		}
@@ -179,7 +180,7 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 		if x.N != asked {
 			writeAsked(&b, *x)
 		}
-		fmt.Fprintf(&b, "\nCuttle can't tell which questions of round %d are answered. Do this round's work, and write each one that you still need answered in QUESTIONS.md again, with its options and your proposal: once you ask anything in this round, the card shows only what you ask now.\n", x.N)
+		fmt.Fprintf(&b, "\nReef can't tell which questions of round %d are answered. Do this round's work, and write each one that you still need answered in QUESTIONS.md again, with its options and your proposal: once you ask anything in this round, the card shows only what you ask now.\n", x.N)
 	}
 	if conflict != "" {
 		b.WriteString("\n## Rebase\n\nThe tree is main as it is now. Your earlier change no longer applies to it:\n\n")
@@ -242,12 +243,12 @@ When nothing moves, write one line instead: - nothing moves | <why>. The reviewe
 
 ## Where values come from
 
-Cuttle lists for the reviewer each value that your change sets anew or changes in a manifest, a tag file or an alarm file: start values, limits, alarm priorities, delays. Say where you have each from, one line for each, last in the message:
+Reef lists for the reviewer each value that your change sets anew or changes in a manifest, a tag file or an alarm file: start values, limits, alarm priorities, delays. Say where you have each from, one line for each, last in the message:
 - <unit> | <name> | said | <the person's own words>
 - <unit> | <name> | answered | <the answer's own words>
 - <unit> | <name> | assumed | <why this value>
 <name> is the name of the tag. For an alarm write alarm and its id, or alarm defaults, or alarm rules. A line is for all that the tag or alarm sets. When its parts come from different places, name the keys: HighSP: min, max. Names with the same source can share a line, with commas between them.
-For said and answered copy the words letter by letter, the few around the value, out of the request, an answer or a comment. One word or number alone counts only when it is the whole answer or comment. Cuttle looks for them in what a person wrote, and what it doesn't find there reads as assumed. An answer that takes your proposal says nothing of its own: that value is assumed, and the why is what your proposal rests on. In a step of a plan quote the step's text all the same: Cuttle looks whether a person wrote those words on the plan.
+For said and answered copy the words letter by letter, the few around the value, out of the request, an answer or a comment. One word or number alone counts only when it is the whole answer or comment. Reef looks for them in what a person wrote, and what it doesn't find there reads as assumed. An answer that takes your proposal says nothing of its own: that value is assumed, and the why is what your proposal rests on. In a step of a plan quote the step's text all the same: Reef looks whether a person wrote those words on the plan.
 Do this in every round, for the change as a whole. A value without a line reads "no source given". To assume is fine, to leave it unsaid is not.
 `)
 	if plan {
@@ -265,7 +266,7 @@ You may run these in the shell, and naut is installed. Run those with <unit> for
 		fmt.Fprintf(&b, "- `%s`\n", c)
 	}
 	if check {
-		fmt.Fprintf(&b, "- `%s`\n\nThe last one takes no unit and no folder: it looks at the whole tree by Cuttle's own rules, for system.yaml, for what is kept over a restart and for the drawing of a mimic. Run it last. The checks refuse what it calls an error. A warning about a drawing is worth mending now.\n", CheckCommand)
+		fmt.Fprintf(&b, "- `%s`\n\nThe last one takes no unit and no folder: it looks at the whole tree by Reef's own rules, for system.yaml, for what is kept over a restart and for the drawing of a mimic. Run it last. The checks refuse what it calls an error. A warning about a drawing is worth mending now.\n", CheckCommand)
 		if linked {
 			fmt.Fprintf(&b, linkRules, LinksCommand, links.Name, links.TagsFile)
 		}
@@ -279,7 +280,7 @@ Say that you couldn't run them only after you tried them in exactly this way, an
 	return b.String()
 }
 
-// nautPages names what the agent can look up. A page is of the naut that Cuttle is built for: a newer one can do more.
+// nautPages names what the agent can look up. A page is of the naut that Reef is built for: a newer one can do more.
 const nautPages = `To look up what naut can do (read-only, long: search them):
 - %s: every function and function block (also the clock and time), with its inputs, outputs and types.
 - %s: naut's own alarms, for alarms: in nautilus.yaml. The alarm banner (AlarmBanner) of a page shows these.
@@ -317,7 +318,7 @@ func AskedBeside(r store.Request, n int) *store.Round {
 }
 
 // writeAsked writes what round x asked, numbered as on the card. The agent's
-// text is quoted or indented, so that no line of it reads as one of Cuttle's.
+// text is quoted or indented, so that no line of it reads as one of Reef's.
 func writeAsked(b *strings.Builder, x store.Round) {
 	fmt.Fprintf(b, "\nWhat you asked in round %d beside your change. The reviewer saw it with these numbers:\n", x.N)
 	if x.QuestionsBackground != "" {
@@ -332,7 +333,7 @@ func writeAsked(b *strings.Builder, x store.Round) {
 // and context.md are all built from it. A picked-up request is worked
 // from its picker's own words: the pickup
 // text, no attachments (not even their names), and of where only
-// Cuttle's own instance and unit. The requester's page, element, file
+// Reef's own instance and unit. The requester's page, element, file
 // and query came from their browser, and element and file are free text.
 func forRound(r store.Request) store.Request {
 	if r.PickedBy == "" {
@@ -350,7 +351,7 @@ func orNone(s string) string {
 	return s
 }
 
-// AttachmentName is an attachment's file name under /cuttle/attachments:
+// AttachmentName is an attachment's file name under /reef/attachments:
 // its id, then its name with anything but [A-Za-z0-9._-] replaced.
 func AttachmentName(a store.Attachment) string {
 	name := strings.Map(func(r rune) rune {
@@ -499,7 +500,7 @@ func TestsChanged(diffs []api.FileDiff) *store.Flag {
 }
 
 // AddedUnits are the units that the change adds: those whose manifest is new. A folder
-// without one is no unit, and cuttle check refuses it.
+// without one is no unit, and reef check refuses it.
 func AddedUnits(diffs []api.FileDiff) []string {
 	var out []string
 	for _, d := range diffs {
@@ -516,7 +517,7 @@ func AddedUnits(diffs []api.FileDiff) []string {
 func ChangedByUnit(paths []string) map[string][]string {
 	out := map[string][]string{}
 	for _, p := range paths {
-		if strings.HasPrefix(p, ".cuttle/") {
+		if strings.HasPrefix(p, ".reef/") {
 			continue
 		}
 		u := UnitOf(p)
@@ -557,7 +558,7 @@ func Protected(p string) bool {
 		strings.HasPrefix(base, ".env"):
 		return true
 	}
-	for _, d := range []string{".claude", ".cuttle", ".git", ".github", ".gitea", ".forgejo"} {
+	for _, d := range []string{".claude", ".reef", olddata.Dir, ".git", ".github", ".gitea", ".forgejo"} {
 		if strings.HasPrefix(low+"/", d+"/") || strings.Contains("/"+low+"/", "/"+d+"/") {
 			return true
 		}
@@ -738,7 +739,7 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 		add(store.FlagSystem, store.Red, "system.yaml changed: a topology change", system)
 	}
 	if round.TimedOut {
-		// Cuttle's own clock, or the runner's word.
+		// Reef's own clock, or the runner's word.
 		f := store.Flag{Kind: store.FlagTimedOut, Severity: store.Red, Detail: "the agent timed out; its tree was gated as it was"}
 		if round.TimedOutBy == "runner" {
 			f.Source = store.SourceRunner
@@ -751,7 +752,7 @@ func Flags(r store.Request, changed []string, ing Ingested, round store.Round, k
 	return flags
 }
 
-// Record is .cuttle/requests/<id>.md: front matter (JSON, which
+// Record is .reef/requests/<id>.md: front matter (JSON, which
 // is YAML), then the request text, the questions and answers, and the
 // comments. The agent's text in it is data in a file, never a commit
 // message.
@@ -759,7 +760,7 @@ func Record(r store.Request) []byte {
 	type roundMeta struct {
 		N       int                 `json:"n"`
 		Kind    store.RoundKind     `json:"kind"`
-		Runner  string              `json:"runner,omitempty"` // Cuttle's, from the token
+		Runner  string              `json:"runner,omitempty"` // Reef's, from the token
 		Agent   string              `json:"agent"`            // runner says
 		Model   string              `json:"model"`            // runner says
 		CostUSD float64             `json:"cost_usd"`
@@ -820,7 +821,7 @@ func Record(r store.Request) []byte {
 			fmt.Fprintf(&b, "- %s\n", q)
 		}
 		if len(x.LeftOut) > 0 {
-			fmt.Fprintf(&b, "\nCuttle left these new files out, since they held nothing: %s.\n", leftOutNames(x))
+			fmt.Fprintf(&b, "\nReef left these new files out, since they held nothing: %s.\n", leftOutNames(x))
 		}
 	}
 	if len(r.Answers) > 0 {
@@ -855,7 +856,7 @@ func Record(r store.Request) []byte {
 }
 
 // quoteVia starts each line of text after the first with mark, if an agent
-// wrote it (via), or an instance sent it. Without it a line of an agent's could read as Cuttle's own
+// wrote it (via), or an instance sent it. Without it a line of an agent's could read as Reef's own
 // "- admin (round 1): ...", words by hand that no hand wrote. A person's text
 // stays as it is: Land wants the same bytes of a record staged before Via.
 func quoteVia(text, via, mark string) string {

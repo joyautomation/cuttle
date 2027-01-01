@@ -13,7 +13,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 parts=${TEST_PARTS:-$here/test-parts.txt}
-module=github.com/joyautomation/cuttle
+module=github.com/joyautomation/reef
 read -ra packages <<<"${PACKAGES:-./...}"
 if [ -n "${ONLY_CHROME:-}" ] && [ -n "${WITHOUT_CHROME:-}" ]; then
   echo "test-parts: ONLY_CHROME and WITHOUT_CHROME are both set" >&2

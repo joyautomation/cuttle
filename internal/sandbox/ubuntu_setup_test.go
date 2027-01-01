@@ -52,9 +52,9 @@ func newFakeRoot(t *testing.T) *fakeRoot {
 for a; do last=$a; done
 case $last in -*) text=$(cat) ;; *) text=$(cat "$last") ;; esac
 [ ! -e `+f.ctl+`/fail ] || { echo "parser: no" >&2; exit 1; }
-case $text in *"profile cuttle-bwrap "*"}") ;; *) exit 1 ;; esac
+case $text in *"profile reef-bwrap "*"}") ;; *) exit 1 ;; esac
 echo "other (enforce)" >`+f.lst+`
-case " $* " in *" -r "*) echo "cuttle-bwrap (unconfined)" >>`+f.lst+` ;; esac
+case " $* " in *" -r "*) echo "reef-bwrap (unconfined)" >>`+f.lst+` ;; esac
 `, 0o755)
 	return f
 }
@@ -115,7 +115,7 @@ func (f *fakeRoot) state() string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if strings.Contains(string(b), "cuttle-bwrap") {
+	if strings.Contains(string(b), "reef-bwrap") {
 		got = append(got, "loaded")
 	}
 	return strings.Join(got, "\n")
@@ -128,7 +128,7 @@ func (f *fakeRoot) want(state string) {
 	}
 }
 
-const installedState = "/opt/cuttle drwxr-xr-x\n/opt/cuttle/libexec drwxr-xr-x\n/opt/cuttle/libexec/cuttle-bwrap -rwxr-x---\n/aa/cuttle-bwrap -rw-r--r--\nloaded"
+const installedState = "/opt/reef drwxr-xr-x\n/opt/reef/libexec drwxr-xr-x\n/opt/reef/libexec/reef-bwrap -rwxr-x---\n/aa/reef-bwrap -rw-r--r--\nloaded"
 
 func TestUbuntuSetupScript(t *testing.T) {
 	t.Run("install, refresh, undo", func(t *testing.T) {
@@ -140,7 +140,7 @@ func TestUbuntuSetupScript(t *testing.T) {
 		for _, n := range []string{"install", "mv", "id", "stat", "getent", "apparmor_parser"} {
 			f.write(f.dir+"/evil/"+n, "#!/bin/sh\necho "+n+" >>"+f.ctl+"/evil\nexit 1\n", 0o755)
 		}
-		out := f.must("root", "done. Start Cuttle again")
+		out := f.must("root", "done. Start Reef again")
 		for _, s := range []string{"the group root (gid 0)", "every account that has gid 0 as its primary group"} {
 			if !strings.Contains(out, s) {
 				t.Errorf("%q isn't in: %s", s, out)
@@ -150,10 +150,10 @@ func TestUbuntuSetupScript(t *testing.T) {
 		f.write(f.dir+"/bwrap", "newer bwrap", 0o755)
 		f.must("0", "the group root (gid 0)")
 		f.want(installedState)
-		if b, _ := os.ReadFile(f.opt + "/cuttle/libexec/cuttle-bwrap"); string(b) != "newer bwrap" {
+		if b, _ := os.ReadFile(f.opt + "/reef/libexec/reef-bwrap"); string(b) != "newer bwrap" {
 			t.Errorf("the copy is %q", b)
 		}
-		f.write(f.opt+"/cuttle/libexec/cuttle-bwrap.new", "", 0o600)
+		f.write(f.opt+"/reef/libexec/reef-bwrap.new", "", 0o600)
 		f.must("--undo", "setup: undone")
 		f.want("")
 		f.must("--undo", "setup: undone")
@@ -187,39 +187,39 @@ func TestUbuntuSetupScript(t *testing.T) {
 	t.Run("undo without the profile's file", func(t *testing.T) {
 		f := newFakeRoot(t)
 		f.must("root", "done.")
-		os.Remove(f.aa + "/cuttle-bwrap")
+		os.Remove(f.aa + "/reef-bwrap")
 		f.must("--undo", "setup: undone")
 		f.want("")
 	})
 	t.Run("undo leaves other files", func(t *testing.T) {
 		f := newFakeRoot(t)
 		f.must("root", "done.")
-		f.write(f.opt+"/cuttle/mine", "", 0o644)
-		f.must("--undo", "/opt/cuttle stays")
-		f.want("/opt/cuttle drwxr-xr-x\n/opt/cuttle/mine -rw-r--r--")
+		f.write(f.opt+"/reef/mine", "", 0o644)
+		f.must("--undo", "/opt/reef stays")
+		f.want("/opt/reef drwxr-xr-x\n/opt/reef/mine -rw-r--r--")
 	})
 	t.Run("directories that can't be trusted", func(t *testing.T) {
 		f := newFakeRoot(t)
 		f.must("root", "done.")
 		// The copy is now behind a link, where undo must not follow.
-		if err := os.Rename(f.opt+"/cuttle", f.opt+"/other"); err != nil {
+		if err := os.Rename(f.opt+"/reef", f.opt+"/other"); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink("other", f.opt+"/cuttle"); err != nil {
+		if err := os.Symlink("other", f.opt+"/reef"); err != nil {
 			t.Fatal(err)
 		}
-		f.refuses("root", "/opt/cuttle must be a directory that only root can write to")
-		f.refuses("--undo", "/opt/cuttle must be a directory that only root can write to")
-		if _, err := os.Stat(f.opt + "/other/libexec/cuttle-bwrap"); err != nil {
+		f.refuses("root", "/opt/reef must be a directory that only root can write to")
+		f.refuses("--undo", "/opt/reef must be a directory that only root can write to")
+		if _, err := os.Stat(f.opt + "/other/libexec/reef-bwrap"); err != nil {
 			t.Error("undo followed the link:", err)
 		}
 		if strings.Contains(f.state(), "loaded") {
 			t.Error("undo left the profile loaded")
 		}
-		os.Remove(f.opt + "/cuttle")
-		f.write(f.opt+"/cuttle", "a file", 0o644)
-		f.refuses("root", "/opt/cuttle must be a directory")
-		os.Remove(f.opt + "/cuttle")
+		os.Remove(f.opt + "/reef")
+		f.write(f.opt+"/reef", "a file", 0o644)
+		f.refuses("root", "/opt/reef must be a directory")
+		os.Remove(f.opt + "/reef")
 		chmod(t, f.opt, 0o777)
 		f.refuses("root", "/opt must be a directory that only root can write to")
 	})

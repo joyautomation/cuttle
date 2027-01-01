@@ -1,6 +1,6 @@
 // Package gatebrowser installs the browser that the gate opens a unit's
 // screens in: Chrome's headless shell, one version for every machine, checked
-// against a hash that is part of Cuttle.
+// against a hash that is part of Reef.
 package gatebrowser
 
 import (
@@ -19,7 +19,7 @@ import (
 //go:embed pin.json
 var pinFile []byte
 
-// Pin is the one version Cuttle uses.
+// Pin is the one version Reef uses.
 type Pin struct {
 	Version string `json:"version"`
 	// Released is the day Google released the version, not the day it was
@@ -48,7 +48,7 @@ var (
 	sha256RE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
-// Pinned is the pin this Cuttle was built with.
+// Pinned is the pin this Reef was built with.
 func Pinned() (Pin, error) { return parsePin(pinFile) }
 
 func parsePin(b []byte) (Pin, error) {
@@ -91,5 +91,5 @@ func DefaultRoot() (string, error) {
 	if home, err = filepath.EvalSymlinks(home); err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "share", "cuttle", "browser"), nil
+	return filepath.Join(home, ".local", "share", "reef", "browser"), nil
 }

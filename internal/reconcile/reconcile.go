@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // ErrNotActivatable is what Host.Activate returns when no swap was possible:
@@ -57,7 +57,7 @@ type Relabeler interface {
 	Relabel(unit, commit string)
 }
 
-// Ender is an optional Host method: Cuttle is ending, so no unit runs on or becomes healthy.
+// Ender is an optional Host method: Reef is ending, so no unit runs on or becomes healthy.
 type Ender interface {
 	Ending() bool
 }
@@ -84,7 +84,7 @@ type Keeper interface {
 	Well(unit string)
 	// Lost is what unit, which runs commit well since the start that k is from, didn't take
 	// over of what it had saved: nil for nothing. It never takes long. The one error is
-	// contract.ErrCutOff: Cuttle ended before the answer was there, and the next start gives it.
+	// contract.ErrCutOff: Reef ended before the answer was there, and the next start gives it.
 	// stays is what it goes on with although commit has a new initial value for it.
 	Lost(ctx context.Context, unit, commit string, k Kept) (lost, stays *contract.Lost, err error)
 }
@@ -116,7 +116,7 @@ type Kept struct {
 	Remade bool
 	// Untold: whether that is so couldn't be told, or not be acted on, so it started with what is saved.
 	Untold bool
-	// NotBack: why a put-back that an earlier Cuttle began could not be finished, "" when there was none or
+	// NotBack: why a put-back that an earlier Reef began could not be finished, "" when there was none or
 	// it was. Set also when the start failed.
 	NotBack string
 }
@@ -154,7 +154,7 @@ var programExt = map[string]bool{".st": true, ".fbd": true, ".ld": true, ".sfc":
 
 // OnlyPrograms reports whether every changed path is something a warm swap
 // handles. Nautilus doesn't decide this (it answers 200 for a commit that
-// also changed tags: a Nautilus gap), so Cuttle does. Test files and
+// also changed tags: a Nautilus gap), so Reef does. Test files and
 // markdown never reach the running controller, so they don't count.
 func OnlyPrograms(changed []string) bool {
 	for _, p := range changed {
@@ -170,7 +170,7 @@ func OnlyPrograms(changed []string) bool {
 
 // rootSafe reports whether every changed file outside the unit dirs (key "")
 // is one a running controller can't read. It is an allowlist: system.yaml,
-// runner-labels.yaml (Cuttle's own), AGENTS.md, .gitignore and *.md. In phase 1 naut reads nothing outside its
+// runner-labels.yaml (Reef's own), AGENTS.md, .gitignore and *.md. In phase 1 naut reads nothing outside its
 // own unit dir, which is why relabeling a unit on such a change is safe; any
 // other root file (shared/limits.yaml, say) may be read by a later naut, so
 // the unit restarts instead.
@@ -348,7 +348,7 @@ func readsOf(ctx context.Context, lk Linker, req contract.ApplyRequest, names []
 		if !ok {
 			var err error
 			if s.reads, s.drops, err = lk.Reads(ctx, c); err != nil {
-				log.Printf("cuttle: reconcile: what the units read of each other at %s can't be told, so they go by name: %v", short(c), err)
+				log.Printf("reef: reconcile: what the units read of each other at %s can't be told, so they go by name: %v", short(c), err)
 			}
 			at[c] = s
 		}
@@ -378,7 +378,7 @@ func (r *Reconciler) cuts(ctx context.Context, lk Linker, req contract.ApplyRequ
 			if _, ok := said[way]; !ok {
 				m, err := r.Cuts(ctx, from, to)
 				if err != nil {
-					log.Printf("cuttle: reconcile: which links break between %s and %s can't be told, so each reader finds out when it starts: %v", short(from), short(to), err)
+					log.Printf("reef: reconcile: which links break between %s and %s can't be told, so each reader finds out when it starts: %v", short(from), short(to), err)
 				}
 				said[way] = m
 			}
@@ -416,13 +416,13 @@ func (r *Reconciler) relink(ctx context.Context, ua *contract.UnitApply) bool {
 	if cur == "" || !lk.LinksMoved(ctx, ua.Unit) {
 		return false
 	}
-	log.Printf("cuttle: reconcile: %s starts once more: what it reads of others fits otherwise now", ua.Unit)
+	log.Printf("reef: reconcile: %s starts once more: what it reads of others fits otherwise now", ua.Unit)
 	again := r.restart(ctx, contract.UnitApply{Unit: ua.Unit, OK: true, Commit: cur, At: time.Now()}, ua.Unit, cur, cur)
 	if again.OK || again.Untouched {
 		return false
 	}
 	if again.RolledBack && again.Commit == cur {
-		log.Printf("cuttle: WARNING: reconcile: %s runs as before and is well, and its second start for its links went wrong first: %s", ua.Unit, again.Error)
+		log.Printf("reef: WARNING: reconcile: %s runs as before and is well, and its second start for its links went wrong first: %s", ua.Unit, again.Error)
 		return false
 	}
 	why := "it was started once more for its links: " + again.Error
@@ -460,7 +460,7 @@ func (r *Reconciler) Runs(commit string) (map[string]string, error) {
 	return runs, nil
 }
 
-// remember keeps ua. back is what the unit ran before Cuttle's start, for one that didn't
+// remember keeps ua. back is what the unit ran before Reef's start, for one that didn't
 // start.
 func (r *Reconciler) remember(ua contract.UnitApply, back string) {
 	r.lastMu.Lock()
@@ -486,7 +486,7 @@ func (r *Reconciler) remember(ua contract.UnitApply, back string) {
 }
 
 // Ran is the commit that a unit ran last, also when it doesn't run now: "" when it never ran
-// since Cuttle's start and the start didn't know either, or was taken off this instance since.
+// since Reef's start and the start didn't know either, or was taken off this instance since.
 func (r *Reconciler) Ran(unit string) string {
 	r.lastMu.Lock()
 	defer r.lastMu.Unlock()
@@ -535,7 +535,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		if old := req.Stay[unit]; old != "" {
 			// The old version wrote what is saved, so this is a start like any other of it. Never
 			// OK: the instance would note that every unit runs Commit. No put-back can be under way here,
-			// which StartBack would not tell of: Cuttle was killed in that one, so its apply has no result,
+			// which StartBack would not tell of: Reef was killed in that one, so its apply has no result,
 			// and is tried again instead.
 			ua.OK, ua.NotTried, ua.Error = false, true, "not tried again: the unit didn't take it before"
 			return r.putBack(ctx, ua, old, &Kept{})
@@ -572,7 +572,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		return r.restart(ctx, ua, unit, req.Commit, cur)
 	case cur == req.Commit:
 		// Already there. An apply can follow the start that brought it there, as after a
-		// Cuttle that ended in the middle of one. What that start found the version didn't
+		// Reef that ended in the middle of one. What that start found the version didn't
 		// take over, and what it kept, belongs to the change, so what was said of it stands.
 		if last, ok := r.LastApply(unit); ok && last.OK && !last.RolledBack && last.Commit == cur && (last.Lost != nil || last.Stays != nil) {
 			for _, p := range []**contract.Lost{&last.Lost, &last.Stays} {
@@ -597,11 +597,11 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 	if cur != req.Prev {
 		err := r.Host.Health(ctx, unit)
 		if err != nil {
-			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s, and is unhealthy; restarting: %v", unit, short(cur), short(req.Prev), err)
+			log.Printf("reef: reconcile: %s runs %s, not Prev %s, and is unhealthy; restarting: %v", unit, short(cur), short(req.Prev), err)
 			return r.restart(ctx, ua, unit, req.Commit, cur)
 		}
 		if all, err = r.changes(ctx, cur, req.Commit); err != nil {
-			log.Printf("cuttle: reconcile: %s runs %s, not Prev %s; restarting: %v", unit, short(cur), short(req.Prev), err)
+			log.Printf("reef: reconcile: %s runs %s, not Prev %s; restarting: %v", unit, short(cur), short(req.Prev), err)
 			return r.restart(ctx, ua, unit, req.Commit, cur)
 		}
 	}
@@ -627,9 +627,9 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			return r.settle(ctx, ua, req.Commit, cur, nil)
 		}
 		if errors.Is(err, ErrNotActivatable) {
-			log.Printf("cuttle: reconcile: %s: restarting to apply %s: %v", unit, short(req.Commit), err)
+			log.Printf("reef: reconcile: %s: restarting to apply %s: %v", unit, short(req.Commit), err)
 		} else {
-			log.Printf("cuttle: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
+			log.Printf("reef: reconcile: %s: activate %s failed (%v); restarting instead", unit, short(req.Commit), err)
 		}
 	}
 	return r.restart(ctx, ua, unit, req.Commit, cur)
@@ -698,7 +698,7 @@ func (r *Reconciler) settle(ctx context.Context, ua contract.UnitApply, commit, 
 		// Nothing to go back to. Don't leave the sick child running, or a
 		// later apply would see the unit as running and do nothing.
 		if serr := r.Host.Stop(ua.Unit); serr != nil {
-			log.Printf("cuttle: reconcile: %s: stopping the unhealthy unit: %v", ua.Unit, serr)
+			log.Printf("reef: reconcile: %s: stopping the unhealthy unit: %v", ua.Unit, serr)
 		}
 		ua.OK, ua.Error = false, "unhealthy after start: "+err.Error()
 		r.giveBack(&ua, commit, k)
@@ -754,7 +754,7 @@ func (r *Reconciler) putBack(ctx context.Context, ua contract.UnitApply, prev st
 	return ua
 }
 
-// giveBack ends a start on commit that failed with nothing to go back to. When Cuttle is ending that says
+// giveBack ends a start on commit that failed with nothing to go back to. When Reef is ending that says
 // nothing of the version: the next start tries it again. It adds to ua what the result says of it.
 func (r *Reconciler) giveBack(ua *contract.UnitApply, commit string, k *Kept) {
 	kp, ok := r.Host.(Keeper)
@@ -775,7 +775,7 @@ func (r *Reconciler) giveBack(ua *contract.UnitApply, commit string, k *Kept) {
 
 func (r *Reconciler) stop(unit string) {
 	if err := r.Host.Stop(unit); err != nil {
-		log.Printf("cuttle: reconcile: %s: stop: %v", unit, err)
+		log.Printf("reef: reconcile: %s: stop: %v", unit, err)
 	}
 }
 

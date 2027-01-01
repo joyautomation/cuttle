@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // PutValue is one value to put back, or with Set a new initial value to start with: Was is that then.
@@ -49,10 +49,10 @@ type putFile struct {
 	// a roll-back the unit has the file from before again, and the next try starts anew.
 	Done []putLine `json:"done,omitempty"`
 	// In is the commit for whose start they went in, and Notes what they replaced: written before
-	// the unit's file, so that no value of Cuttle's is ever in that without its note.
+	// the unit's file, so that no value of Reef's is ever in that without its note.
 	In    string    `json:"in,omitempty"`
 	Notes []putNote `json:"notes,omitempty"`
-	// Undone: Cuttle took them out again (undoPut). Done is only for the result then: the next
+	// Undone: Reef took them out again (undoPut). Done is only for the result then: the next
 	// start for the choice puts them in anew.
 	Undone bool `json:"undone,omitempty"`
 }
@@ -228,7 +228,7 @@ type PutBacks struct {
 func (h *NautHost) PutBacks() (out []PutBacks) {
 	in := filepath.Join(escapeGlob(filepath.Join(h.StateDir, "retain")), "*.before")
 	all, _ := filepath.Glob(filepath.Join(in, "*.back"))
-	half, _ := filepath.Glob(filepath.Join(in, "*.back.tmp")) // Cuttle died while it wrote one
+	half, _ := filepath.Glob(filepath.Join(in, "*.back.tmp")) // Reef died while it wrote one
 	for _, p := range half {
 		if p = strings.TrimSuffix(p, ".tmp"); !slices.Contains(all, p) {
 			all = append(all, p)
@@ -328,7 +328,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own, barred bool) 
 		if f.In != commit && len(f.Notes) > 0 { // they are this commit's now
 			f.In = commit
 			if err := h.writePut(unit, u.request, f); err != nil {
-				log.Printf("cuttle: %s: noting which version has the values that were chosen for it: %v", unit, h.plain(err))
+				log.Printf("reef: %s: noting which version has the values that were chosen for it: %v", unit, h.plain(err))
 			}
 		}
 		return b
@@ -345,7 +345,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own, barred bool) 
 	default:
 		rs, err := readRanges(udir)
 		if err != nil { // main can have brought that since the card was made: no number goes in unseen
-			log.Printf("cuttle: WARNING: %s: the ranges of its tags can't be read, so no value of a tag that is a number is put in: %v", unit, h.plain(err))
+			log.Printf("reef: WARNING: %s: the ranges of its tags can't be read, so no value of a tag that is a number is put in: %v", unit, h.plain(err))
 			rs = &ranges{unread: true}
 		}
 		vs, moved := f.values(udir)
@@ -356,7 +356,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own, barred bool) 
 		}
 		if in = err == nil && !bytes.Equal(out, b); in {
 			g := f
-			// Another value can be there from a start that Cuttle's end cut off. Its note stays. Of two
+			// Another value can be there from a start that Reef's end cut off. Its note stays. Of two
 			// for one place the first counts.
 			g.In, g.Notes, g.Done, g.Undone = commit, append(notes, f.Notes...), nil, false
 			if err = h.writePut(unit, u.request, g); err == nil {
@@ -366,7 +366,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own, barred bool) 
 			}
 		}
 		if err != nil {
-			log.Printf("cuttle: WARNING: %s: the values that it was to start with are not in what it has saved: %v", unit, h.plain(err))
+			log.Printf("reef: WARNING: %s: the values that it was to start with are not in what it has saved: %v", unit, h.plain(err))
 			f.Done, in = all(contract.PutFailed), false
 			break
 		}
@@ -380,7 +380,7 @@ func (h *NautHost) putIn(unit, commit, udir string, b []byte, own, barred bool) 
 	}
 	h.mu.Unlock()
 	if err := h.writePut(unit, u.request, f); err != nil {
-		log.Printf("cuttle: %s: noting which of the chosen values are in what it has saved: %v", unit, h.plain(err))
+		log.Printf("reef: %s: noting which of the chosen values are in what it has saved: %v", unit, h.plain(err))
 	}
 	return b
 }
@@ -420,7 +420,7 @@ func linesOf(kind string, vs []PutValue) (out []putLine) {
 	return out
 }
 
-// undoPut is b, what unit has saved, without the values that Cuttle put in for another version than
+// undoPut is b, what unit has saved, without the values that Reef put in for another version than
 // commit's, which starts now: each is swapped for what it replaced, if it is still exactly what
 // was put in and naut has no entry of a person's on it. A roll-back that starts on the copy from
 // before finds none, one that comes too late for that does. The choice that this start follows, if
@@ -434,7 +434,7 @@ func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 		}
 		out, gone, theirs, err := takeOut(b, f)
 		if err != nil {
-			log.Printf("cuttle: WARNING: %s: the values that were chosen for a version that doesn't run now stay: %v", unit, h.plain(err))
+			log.Printf("reef: WARNING: %s: the values that were chosen for a version that doesn't run now stay: %v", unit, h.plain(err))
 			continue
 		}
 		h.mu.Lock()
@@ -465,14 +465,14 @@ func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 				if err = writeSynced(h.retainPath(unit), out); err != nil {
 					says(left)
 					if err := h.writePut(unit, request, f); err != nil {
-						log.Printf("cuttle: %s: noting that values which were chosen for that version stay: %v", unit, h.plain(err))
+						log.Printf("reef: %s: noting that values which were chosen for that version stay: %v", unit, h.plain(err))
 					}
 				}
 			} else {
 				says(left)
 			}
 			if err != nil {
-				log.Printf("cuttle: WARNING: %s: the values that were chosen for a version that doesn't run now stay: %v", unit, h.plain(err))
+				log.Printf("reef: WARNING: %s: the values that were chosen for a version that doesn't run now stay: %v", unit, h.plain(err))
 				continue
 			}
 			b = out
@@ -488,7 +488,7 @@ func (h *NautHost) undoPut(unit, commit, followed string, b []byte) []byte {
 func (h *NautHost) endNotes(unit, request string, f putFile) {
 	f.Notes = nil
 	if err := h.writePut(unit, request, f); err != nil {
-		log.Printf("cuttle: %s: ending the notes on values that were chosen for a version: %v", unit, h.plain(err))
+		log.Printf("reef: %s: ending the notes on values that were chosen for a version: %v", unit, h.plain(err))
 	}
 }
 

@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // canary is a script that leaves a marker when anything runs it.
@@ -108,7 +108,7 @@ func TestEscapePlantedGit(t *testing.T) {
 	r.ManifestKeys(ctx, main, ing.Commit)
 	r.Export(ctx, ing.Commit, filepath.Join(t.TempDir(), "e"))
 	m, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: main, Commit: ing.Commit, Tree: ing.Tree, Record: []byte("r"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}})
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestEscapeLimits(t *testing.T) {
 func TestEscapeProtectedPaths(t *testing.T) {
 	r, main := newRepo(t, map[string]string{
 		"AGENTS.md": "rules\n", "CLAUDE.md": "c\n", ".gitignore": "x\n", ".gitattributes": "* text\n",
-		".cuttle/requests/r-20261201-0001.md": "record\n", "system.yaml": "version: 1\n", "units/x/main.st": "x\n",
+		".reef/requests/r-20261201-0001.md": "record\n", "system.yaml": "version: 1\n", "units/x/main.st": "x\n",
 		"units/x/AGENTS.md": "unit rules\n",
 	})
 	dir := export(t, r, main)
@@ -263,9 +263,9 @@ func TestEscapeProtectedPaths(t *testing.T) {
 	write(t, dir, "units/x/CLAUDE.md", "more\n")
 	write(t, dir, ".gitignore", "*\n")
 	write(t, dir, ".gitattributes", "* filter=evil\n")
-	write(t, dir, ".cuttle/requests/r-20261201-0001.md", "forged\n")
-	write(t, dir, ".cuttle/requests/r-20261210-0009.md", "Cuttle-Approved-By: admin\n")
-	write(t, dir, ".github/workflows/cuttle-gate.yml", "jobs: {cuttle-gate: {steps: [{run: 'true'}]}}\n")
+	write(t, dir, ".reef/requests/r-20261201-0001.md", "forged\n")
+	write(t, dir, ".reef/requests/r-20261210-0009.md", "Reef-Approved-By: admin\n")
+	write(t, dir, ".github/workflows/reef-gate.yml", "jobs: {reef-gate: {steps: [{run: 'true'}]}}\n")
 	write(t, dir, ".gitea/workflows/x.yml", "x\n")
 	write(t, dir, ".forgejo/workflows/x.yml", "x\n")
 	write(t, dir, ".gitlab-ci.yml", "x\n")
@@ -277,8 +277,8 @@ func TestEscapeProtectedPaths(t *testing.T) {
 	}
 	ref := refusedPaths(ing)
 	for _, p := range []string{"AGENTS.md", "CLAUDE.md", "units/x/AGENTS.md", ".claude/settings.json", "units/x/.claude/settings.json", ".mcp.json",
-		"units/x/CLAUDE.md", ".gitignore", ".gitattributes", ".cuttle/requests/r-20261201-0001.md", ".cuttle/requests/r-20261210-0009.md",
-		".github/workflows/cuttle-gate.yml", ".gitea/workflows/x.yml", ".forgejo/workflows/x.yml", ".gitlab-ci.yml"} {
+		"units/x/CLAUDE.md", ".gitignore", ".gitattributes", ".reef/requests/r-20261201-0001.md", ".reef/requests/r-20261210-0009.md",
+		".github/workflows/reef-gate.yml", ".gitea/workflows/x.yml", ".forgejo/workflows/x.yml", ".gitlab-ci.yml"} {
 		if ref[p] == "" {
 			t.Errorf("%s not refused", p)
 		}
@@ -289,7 +289,7 @@ func TestEscapeProtectedPaths(t *testing.T) {
 	}
 	got := treeFiles(t, r, ing.Commit)
 	if got["AGENTS.md"] != "rules\n" || got["CLAUDE.md"] != "c\n" || got["units/x/AGENTS.md"] != "unit rules\n" ||
-		got[".cuttle/requests/r-20261201-0001.md"] != "record\n" || got[".gitattributes"] != "* text\n" || len(got) != 8 {
+		got[".reef/requests/r-20261201-0001.md"] != "record\n" || got[".gitattributes"] != "* text\n" || len(got) != 8 {
 		t.Errorf("tree %v", got)
 	}
 	// A forged approval in the tree isn't a merge.

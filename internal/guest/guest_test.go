@@ -25,7 +25,7 @@ const cleanMounts = `22 1 254:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw,dis
 `
 
 // And the lines of its /proc/self/status that matter.
-const cleanStatus = "Name:\tcuttle\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n" +
+const cleanStatus = "Name:\treef\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n" +
 	"CapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\nNoNewPrivs:\t1\nSeccomp:\t0\n"
 
 var testKinds = []Kind{
@@ -273,7 +273,7 @@ func TestStateDirsDisk(t *testing.T) {
 		}
 	}
 	// Two real ones.
-	if dir, err := os.MkdirTemp("/dev/shm", "cuttle-guest-"); err != nil {
+	if dir, err := os.MkdirTemp("/dev/shm", "reef-guest-"); err != nil {
 		t.Error(err)
 	} else {
 		defer os.Remove(dir)
@@ -335,7 +335,7 @@ func TestNoWayToRoot(t *testing.T) {
 		"groups unreadable":    {func(h *Host) { h.Groups = func() ([]int, error) { return nil, errors.New("no groups") } }, nil, "no groups"},
 		"new privileges":       {nil, map[string]string{"proc/self/status": status("NoNewPrivs", "0")}, "NoNewPrivileges=yes"},
 		"privileges unknown":   {nil, map[string]string{"proc/self/status": strings.Replace(cleanStatus, "NoNewPrivs", "Other", 1)}, "NoNewPrivileges=yes"},
-		"privileges in a name": {nil, map[string]string{"proc/self/status": strings.Replace(status("NoNewPrivs", "0"), "cuttle", "x NoNewPrivs:\t1", 1)}, "NoNewPrivileges=yes"},
+		"privileges in a name": {nil, map[string]string{"proc/self/status": strings.Replace(status("NoNewPrivs", "0"), "reef", "x NoNewPrivs:\t1", 1)}, "NoNewPrivileges=yes"},
 		"effective":            {nil, map[string]string{"proc/self/status": status("CapEff", "0000000000200000")}, "CapEff"},
 		"permitted":            {nil, map[string]string{"proc/self/status": status("CapPrm", "000001ffffffffff")}, "CapPrm"},
 		"inheritable":          {nil, map[string]string{"proc/self/status": status("CapInh", "0000000000000001")}, "CapInh"},
@@ -532,10 +532,10 @@ func says(text string, code int) string {
 // machine's own sudo.
 func clean(t *testing.T, root, list string) programs {
 	return programs{
-		id: script(t, "id", `case "$*" in -un) echo cuttle ;; "-G cuttle") echo 1001 ;; *) echo "id $*"; exit 9 ;; esac`),
+		id: script(t, "id", `case "$*" in -un) echo reef ;; "-G reef") echo 1001 ;; *) echo "id $*"; exit 9 ;; esac`),
 		getent: script(t, "getent", `case "$*" in
-"group 1001") echo cuttle:x:1001: ;;
-passwd) echo root:x:0:0::/root:/bin/sh; echo cuttle:x:1001:1001::/home/cuttle:/bin/sh; echo ann:x:1000:1000::/home/ann:/bin/sh ;;
+"group 1001") echo reef:x:1001: ;;
+passwd) echo root:x:0:0::/root:/bin/sh; echo reef:x:1001:1001::/home/reef:/bin/sh; echo ann:x:1000:1000::/home/ann:/bin/sh ;;
 *) echo "getent $*"; exit 9 ;; esac`),
 		sudo: script(t, "sudo", "case \"$*\" in\n\"-n true\") "+root+" ;;\n\"-n -l\") "+list+" ;;\n*) echo \"sudo $*\"; exit 9 ;; esac"),
 	}
@@ -556,8 +556,8 @@ func TestReadsSudosAnswer(t *testing.T) {
 	for _, text := range []string{
 		needsPassword,
 		"sudo: interactive authentication is required",
-		"Sorry, user cuttle may not run sudo on box.",
-		"cuttle is not in the sudoers file.",
+		"Sorry, user reef may not run sudo on box.",
+		"reef is not in the sudoers file.",
 		"noise first\nsudo: a password is required\n",
 	} {
 		if err := probe(t, clean(t, says(text, 1), no)); err != nil {
@@ -572,7 +572,7 @@ func TestReadsSudosAnswer(t *testing.T) {
 	if err := probe(t, none); err != nil {
 		t.Errorf("no sudo: %v", err)
 	}
-	const rule = "User cuttle may run the following commands on box:\n    (root) NOPASSWD: /usr/bin/docker"
+	const rule = "User reef may run the following commands on box:\n    (root) NOPASSWD: /usr/bin/docker"
 	for what, c := range map[string]struct {
 		text string
 		code int
@@ -593,7 +593,7 @@ func TestReadsSudosAnswer(t *testing.T) {
 // What sudo prints can hold a line that looks like one of the script's own.
 func TestSudoCannotAnswerForTheOthers(t *testing.T) {
 	no := says(needsPassword, 1)
-	inDocker := `[ "$1" = -un ] && echo cuttle || echo 1001 999`
+	inDocker := `[ "$1" = -un ] && echo reef || echo 1001 999`
 	for what, c := range map[string]struct{ root, list, id, says string }{
 		"there is no sudo":       {says("== sudo 1", 0), says("== sudo 1", 0), "", "without a password"},
 		"a rule, and no sudo":    {no, says("    (root) NOPASSWD: ALL\n== sudo 127", 0), "", "without a password"},
@@ -625,21 +625,21 @@ func TestSudoInAnotherLanguage(t *testing.T) {
 func TestTheAccountsGroups(t *testing.T) {
 	no := says(needsPassword, 1)
 	group := func(line string) string {
-		return `[ "$1" = passwd ] && echo cuttle:x:1001:1001::/:/bin/sh || echo ` + line
+		return `[ "$1" = passwd ] && echo reef:x:1001:1001::/:/bin/sh || echo ` + line
 	}
 	for what, c := range map[string]struct{ id, getent, says string }{
-		"another group":              {`[ "$1" = -un ] && echo cuttle || echo 1001 999`, "", "999"},
-		"only another group":         {`[ "$1" = -un ] && echo cuttle || echo 6`, "", "group 6"},
-		"no group":                   {`[ "$1" = -un ] && echo cuttle || true`, "", "can't read the account's groups"},
-		"groups, with an error":      {`[ "$1" = -un ] && echo cuttle || { echo 1001; exit 1; }`, "", "groups"},
+		"another group":              {`[ "$1" = -un ] && echo reef || echo 1001 999`, "", "999"},
+		"only another group":         {`[ "$1" = -un ] && echo reef || echo 6`, "", "group 6"},
+		"no group":                   {`[ "$1" = -un ] && echo reef || true`, "", "can't read the account's groups"},
+		"groups, with an error":      {`[ "$1" = -un ] && echo reef || { echo 1001; exit 1; }`, "", "groups"},
 		"no name":                    {`[ "$1" = -un ] && { echo "id: cannot find name"; exit 1; }; echo 1001`, "", "has no name"},
 		"the group is another's":     {"", group("disk:x:1001:"), `"disk"`},
-		"the group has a member":     {"", group("cuttle:x:1001:cuttle,ann"), `"ann"`},
-		"another number":             {"", group("cuttle:x:100:"), "group 1001"},
-		"a group that isn't there":   {"", `[ "$1" = passwd ] && echo cuttle:x:1001:1001::/:/bin/sh || exit 2`, "group 1001"},
-		"a line that is cut":         {"", group("cuttle:x"), "group 1001"},
-		"another's own group":        {"", `[ "$1" = passwd ] && echo ann:x:1000:1001::/:/bin/sh || echo cuttle:x:1001:`, `"ann"`},
-		"the accounts can't be read": {"", `[ "$1" = passwd ] && exit 1; echo cuttle:x:1001:`, "accounts"},
+		"the group has a member":     {"", group("reef:x:1001:reef,ann"), `"ann"`},
+		"another number":             {"", group("reef:x:100:"), "group 1001"},
+		"a group that isn't there":   {"", `[ "$1" = passwd ] && echo reef:x:1001:1001::/:/bin/sh || exit 2`, "group 1001"},
+		"a line that is cut":         {"", group("reef:x"), "group 1001"},
+		"another's own group":        {"", `[ "$1" = passwd ] && echo ann:x:1000:1001::/:/bin/sh || echo reef:x:1001:`, `"ann"`},
+		"the accounts can't be read": {"", `[ "$1" = passwd ] && exit 1; echo reef:x:1001:`, "accounts"},
 	} {
 		p := clean(t, no, no)
 		if c.id != "" {
@@ -651,7 +651,7 @@ func TestTheAccountsGroups(t *testing.T) {
 		refused(t, what, probe(t, p), c.says)
 	}
 	p := clean(t, no, no)
-	p.getent = script(t, "getent", group("cuttle:x:1001:cuttle"))
+	p.getent = script(t, "getent", group("reef:x:1001:reef"))
 	if err := probe(t, p); err != nil {
 		t.Errorf("the group names the account itself: %v", err)
 	}
@@ -694,7 +694,7 @@ func TestNoUserManager(t *testing.T) {
 // only a sudo asked that way tells the truth. The stand-in answers as a real
 // one does for an account that may use sudo without a password.
 func TestSudoIsAskedWithoutNoNewPrivs(t *testing.T) {
-	const child = "CUTTLE_GUEST_PROBE_SUDO"
+	const child = "REEF_GUEST_PROBE_SUDO"
 	if sudo := os.Getenv(child); sudo != "" {
 		err := askAccount(t.Context(), viaManager, programs{sudo: sudo, id: "id", getent: "getent"}, os.Getgid(), 20*time.Second)
 		if !errors.Is(err, errSudo) {

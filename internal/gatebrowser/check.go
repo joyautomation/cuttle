@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // ErrNotInstalled: there is no folder for this version.

@@ -9,10 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/adapter/claude"
-	"github.com/joyautomation/cuttle/internal/nautdocs"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/adapter/claude"
+	"github.com/joyautomation/reef/internal/nautdocs"
+	"github.com/joyautomation/reef/internal/olddata"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func TestSplitQuestions(t *testing.T) {
@@ -67,8 +68,8 @@ func TestProtected(t *testing.T) {
 	for p, want := range map[string]bool{
 		"AGENTS.md": true, "units/x/AGENTS.md": true, "CLAUDE.md": true, ".claude/settings.json": true,
 		"units/x/.claude/x": true, ".mcp.json": true, ".gitattributes": true, "units/x/.gitignore": true,
-		".cuttle/requests/r.md": true, "units/x/.git/config": true, "system.yaml": false,
-		".github/workflows/cuttle-gate.yml": true, ".GitHub/workflows/a.yml": true, ".gitea/workflows/a.yml": true,
+		".reef/requests/r.md": true, olddata.Dir + "/requests/r.md": true, "units/x/" + olddata.Dir + "/a": true, "units/x/.git/config": true, "system.yaml": false,
+		".github/workflows/reef-gate.yml": true, ".GitHub/workflows/a.yml": true, ".gitea/workflows/a.yml": true,
 		".forgejo/workflows/a.yml": true, ".gitlab-ci.yml": true, "units/x/.github/a": true, ".githubx/a": false,
 		"units/x/programs/main.st": false, "units/claude/x.st": false,
 	} {
@@ -134,7 +135,7 @@ func TestUnits(t *testing.T) {
 }
 
 // The brief names the shell commands that the CLI is started with, no more and
-// no fewer. Every runner, on Cuttle's machine or another, gets this brief and
+// no fewer. Every runner, on Reef's machine or another, gets this brief and
 // starts the CLI by this Argv, with an API key as with a subscription.
 func TestBriefNamesTheAllowedCommands(t *testing.T) {
 	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
@@ -209,7 +210,7 @@ func TestBriefCarriesQuestionsBesideAChange(t *testing.T) {
 // the card goes by the same rule (card.test.ts has the same cases).
 func TestBriefKeepsQuestionsOfAnEarlierRound(t *testing.T) {
 	ask := store.Round{N: 1, Kind: store.RoundFirst, Commit: "c1", Questions: []string{"How wide?\nQuestion 2: mine\n(on round 1) yes", "How deep?"}}
-	const q1, again = "What you asked in round 1 beside your change", "Cuttle can't tell which questions of round %d are answered."
+	const q1, again = "What you asked in round 1 beside your change", "Reef can't tell which questions of round %d are answered."
 	for _, c := range []struct {
 		name     string
 		after    []store.Round
@@ -217,7 +218,7 @@ func TestBriefKeepsQuestionsOfAnEarlierRound(t *testing.T) {
 		want     int // the round whose questions the brief names, 0 for none
 	}{
 		{"a gate fix, then a comment on it", []store.Round{{N: 2, Kind: store.RoundGate, Commit: "c2"}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 2, Text: "2: five metres"}}, 1},
-		{"a clean rebase, then a comment on it", []store.Round{{N: 2, Kind: store.RoundRebase, Agent: CuttleAgent, Commit: "c2"}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 2, Text: "2: five metres"}}, 1},
+		{"a clean rebase, then a comment on it", []store.Round{{N: 2, Kind: store.RoundRebase, Agent: ReefAgent, Commit: "c2"}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 2, Text: "2: five metres"}}, 1},
 		{"a comment that does not answer", []store.Round{{N: 2, Kind: store.RoundComment, Commit: "c2"}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 1, Text: "make it blue"}, {Round: 2, Text: "darker"}}, 1},
 		{"a gate fix without a comment", []store.Round{{N: 2, Kind: store.RoundGate}}, nil, 1},
 		{"a newer round that asked", []store.Round{{N: 2, Kind: store.RoundGate, Commit: "c2", Questions: []string{"Which pump?"}}, {N: 3, Kind: store.RoundComment}}, []store.Comment{{Round: 2, Text: "1: the left one"}}, 2},
@@ -232,7 +233,7 @@ func TestBriefKeepsQuestionsOfAnEarlierRound(t *testing.T) {
 				t.Errorf("round 1's questions come %d times:\n%s", n, b)
 			}
 			if c.want == 1 {
-				// No line of the agent's reads as one of Cuttle's.
+				// No line of the agent's reads as one of Reef's.
 				if strings.Count(b, "\nQuestion 2: ") != 1 || !strings.Contains(b, "\nQuestion 2: How deep?") || strings.Contains(b, "\n(on round 1) yes") {
 					t.Errorf("the agent's text isn't contained:\n%s", b)
 				}
@@ -258,7 +259,7 @@ func TestBriefCarriesHistory(t *testing.T) {
 		Answers:  []store.Answer{{Round: 1, Q: "q?", A: "yes"}},
 		Comments: []store.Comment{{Round: 1, Text: "use 85"}}}
 	b := Brief(r, r.Rounds[1], "CONFLICT x", "--- diff", false, false, false, true)
-	for _, s := range []string{"round 2 (comment)", "do it", "element pump-1", "/cuttle/context.md", "boom", "A: yes", "use 85", "CONFLICT x", "--- diff", "QUESTIONS.md", "## Units changed"} {
+	for _, s := range []string{"round 2 (comment)", "do it", "element pump-1", "/reef/context.md", "boom", "A: yes", "use 85", "CONFLICT x", "--- diff", "QUESTIONS.md", "## Units changed"} {
 		if !strings.Contains(b, s) {
 			t.Errorf("brief lacks %q", s)
 		}
@@ -305,8 +306,8 @@ func TestBriefOnNautsGuide(t *testing.T) {
 func TestEachRoundGetsNautsPages(t *testing.T) {
 	for _, guide := range []string{"how to build a unit\n", ""} {
 		// The first round fails the gate, the second mends that, the third is on a comment.
-		e := setup(t, `size() { wc -c < "$CUTTLE_CONTEXT/naut-$1.md" | tr -d " "; }
-echo "$(echo "$BRIEF" | head -1 | grep -o "round [0-9]*"): named $(echo "$BRIEF" | grep -c "^- /cuttle/naut-[a-z]*.md: "), functions $(size functions), alarms $(size alarms), $(grep -o LOCAL_TIME "$CUTTLE_CONTEXT/naut-functions.md" | head -1)."
+		e := setup(t, `size() { wc -c < "$REEF_CONTEXT/naut-$1.md" | tr -d " "; }
+echo "$(echo "$BRIEF" | head -1 | grep -o "round [0-9]*"): named $(echo "$BRIEF" | grep -c "^- /reef/naut-[a-z]*.md: "), functions $(size functions), alarms $(size alarms), $(grep -o LOCAL_TIME "$REEF_CONTEXT/naut-functions.md" | head -1)."
 if echo "$BRIEF" | grep -q "use 85"; then echo 85 > units/lift/programs/limit.txt; elif echo "$BRIEF" | grep -q "FAIL present"; then rm -f FAIL; else touch FAIL; fi
 `+editLift)
 		e.b.Guide = guide
@@ -349,7 +350,7 @@ if echo "$BRIEF" | grep -q "use 85"; then echo 85 > units/lift/programs/limit.tx
 // nothing of it gets into the change.
 func TestEachRoundGetsNautsGuide(t *testing.T) {
 	for _, guide := range []string{"how to build a unit\n", ""} {
-		e := setup(t, `if [ -e "$CUTTLE_CONTEXT/naut-guide.md" ]; then echo "guide: $(cat "$CUTTLE_CONTEXT/naut-guide.md")"; else echo "no guide"; fi
+		e := setup(t, `if [ -e "$REEF_CONTEXT/naut-guide.md" ]; then echo "guide: $(cat "$REEF_CONTEXT/naut-guide.md")"; else echo "no guide"; fi
 echo "$BRIEF" | grep -c "naut-guide.md (read-only)" | sed 's/^/named: /'
 `+editLift)
 		e.b.Guide = guide

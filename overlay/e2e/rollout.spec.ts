@@ -9,7 +9,7 @@ test.afterEach(() => fake.close());
 type Page = import('@playwright/test').Page;
 const open = async (page: Page, id: string) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+	await page.goto(fake.front + '/_reef/#/requests/' + id);
 	return page.locator('article.card');
 };
 const PLAN = 'How it goes to the instances', WAY = 'From one instance to the next';
@@ -20,7 +20,7 @@ test('before the approval: the order, and the command for one without a token', 
 	const card = await open(page, 'r-plan-order'), plan = card.getByLabel(PLAN);
 	await expect(plan.getByRole('listitem')).toHaveText([/^dev-1 \(the builder\)/, /^plc-2 changes booster and intake/, /^plc-3 changes tank/, /^plc-4 has nothing to change/]);
 	await expect(plan).toContainText('The change will stop at plc-2: it has no token');
-	await expect(plan.locator('pre')).toHaveText("cuttle instance-token add --state <the builder's state folder> --name plc-2 --out plc-2.token");
+	await expect(plan.locator('pre')).toHaveText("reef instance-token add --state <the builder's state folder> --name plc-2 --out plc-2.token");
 	await expect(plan).toContainText("plc-3 isn't heard from now.");
 	await fits(page); await shot(page, PLAN, 'plan');
 	await card.getByRole('button', { name: 'Approve', exact: true }).click();
@@ -108,7 +108,7 @@ test('an instance that a person holds: the card says what ends, and each click n
 	const plan = card.getByLabel(PLAN);
 	await expect(plan).toContainText('This ends that, and brings "Add a low level alarm" there too.');
 	await expect(plan).toContainText('and stays so: this gives it nothing new');
-	await expect(plan.locator('pre')).toHaveText('cuttle instance let-go --state <its state folder> --by <your name>');
+	await expect(plan.locator('pre')).toHaveText('reef instance let-go --state <its state folder> --by <your name>');
 	await fits(page); await shot(page, PLAN, 'held-plan');
 	await card.getByRole('button', { name: 'Approve', exact: true }).click();
 	await expect.poll(() => fake.state.decisions.length).toBe(1);

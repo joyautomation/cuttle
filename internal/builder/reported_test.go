@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // What the other instances say is on the card and in the list of a person at the front, and
@@ -135,8 +135,8 @@ func TestANewerSystemWaitsForOldInstances(t *testing.T) {
 		old     func(context.Context, int, []string) ([]string, error)
 		no      string // what the refusal has
 	}{
-		"nobody can say":         {1, 2, true, nil, "Cuttle on b and c can read that"},
-		"one is too old":         {1, 2, true, func(context.Context, int, []string) ([]string, error) { return []string{"c"}, nil }, "Cuttle on c can read that"},
+		"nobody can say":         {1, 2, true, nil, "Reef on b and c can read that"},
+		"one is too old":         {1, 2, true, func(context.Context, int, []string) ([]string, error) { return []string{"c"}, nil }, "Reef on c can read that"},
 		"all can read it":        {1, 2, true, func(context.Context, int, []string) ([]string, error) { return nil, nil }, ""},
 		"no newer version":       {1, 1, true, nil, ""},
 		"it has it already":      {2, 2, true, nil, ""},

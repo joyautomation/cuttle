@@ -17,10 +17,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/session"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/session"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const (
@@ -207,16 +207,16 @@ func errCode(t *testing.T, r *http.Response) string {
 
 func TestLoginSetsSessionCookieOnlyForRightToken(t *testing.T) {
 	s, _, f := setup(t)
-	r := do(t, s, f, "POST", "/_cuttle/login", frontO, strings.NewReader(`{"token":"nope"}`), nil, false)
+	r := do(t, s, f, "POST", "/_reef/login", frontO, strings.NewReader(`{"token":"nope"}`), nil, false)
 	if r.StatusCode != 401 || len(r.Cookies()) != 0 {
 		t.Fatalf("status %d cookies %v", r.StatusCode, r.Cookies())
 	}
-	r = do(t, s, f, "POST", "/_cuttle/login", frontO, strings.NewReader(`{"token":"tok-0123456789abcdef"}`), nil, false)
+	r = do(t, s, f, "POST", "/_reef/login", frontO, strings.NewReader(`{"token":"tok-0123456789abcdef"}`), nil, false)
 	if r.StatusCode != 204 || len(r.Cookies()) != 1 || !r.Cookies()[0].HttpOnly || r.Cookies()[0].SameSite != http.SameSiteStrictMode || r.Cookies()[0].Name != session.Cookie("") {
 		t.Fatalf("status %d cookies %v", r.StatusCode, r.Cookies())
 	}
 	// A unit page can't log in.
-	r = do(t, s, f, "POST", "/_cuttle/login", unitO, strings.NewReader(`{"token":"tok-0123456789abcdef"}`), nil, false)
+	r = do(t, s, f, "POST", "/_reef/login", unitO, strings.NewReader(`{"token":"tok-0123456789abcdef"}`), nil, false)
 	if r.StatusCode != 403 {
 		t.Fatalf("unit login: %d", r.StatusCode)
 	}
@@ -224,7 +224,7 @@ func TestLoginSetsSessionCookieOnlyForRightToken(t *testing.T) {
 
 func TestNoSessionIs401(t *testing.T) {
 	s, svc, f := setup(t)
-	r := do(t, s, f, "GET", "/_cuttle/api/requests", frontO, nil, nil, false)
+	r := do(t, s, f, "GET", "/_reef/api/requests", frontO, nil, nil, false)
 	if r.StatusCode != 401 || len(svc.calls) != 0 {
 		t.Fatalf("%d %v", r.StatusCode, svc.calls)
 	}
@@ -237,7 +237,7 @@ func TestOriginRulesReachService(t *testing.T) {
 	}
 	// Approve from a twin page, a unit page and no Origin: refused, never reaches the service.
 	for _, o := range []string{twinO, unitO, "", "null", "http://evil.example"} {
-		r := post("/_cuttle/api/requests/r1/approve", o, `{"round":1,"commit":"c","tree":"t"}`)
+		r := post("/_reef/api/requests/r1/approve", o, `{"round":1,"commit":"c","tree":"t"}`)
 		if r.StatusCode != 403 {
 			t.Errorf("approve from %q: %d", o, r.StatusCode)
 		}
@@ -246,7 +246,7 @@ func TestOriginRulesReachService(t *testing.T) {
 		t.Fatalf("service reached: %v", svc.calls)
 	}
 	// From the front: allowed.
-	if r := post("/_cuttle/api/requests/r1/approve", frontO, `{"round":1,"commit":"c","tree":"t"}`); r.StatusCode != 200 {
+	if r := post("/_reef/api/requests/r1/approve", frontO, `{"round":1,"commit":"c","tree":"t"}`); r.StatusCode != 200 {
 		t.Fatalf("front approve: %d", r.StatusCode)
 	}
 	if svc.approved.Round != 1 || svc.caller.User != "dana" || svc.caller.From != authz.Front {
@@ -254,78 +254,78 @@ func TestOriginRulesReachService(t *testing.T) {
 	}
 	// The stop route: the front only, with the phase the person saw.
 	for _, o := range []string{twinO, unitO, ""} {
-		if r := post("/_cuttle/api/requests/r1/stop", o, `{"phase":"ci"}`); r.StatusCode != 403 {
+		if r := post("/_reef/api/requests/r1/stop", o, `{"phase":"ci"}`); r.StatusCode != 403 {
 			t.Errorf("stop from %q: %d", o, r.StatusCode)
 		}
 	}
 	for body, want := range map[string][]string{`{"together":["r-3","r-1"]}`: {"r-3", "r-1"}, `{}`: nil, ``: nil} {
-		if r := post("/_cuttle/api/requests/r1/revert", frontO, body); r.StatusCode != 201 || !slices.Equal(svc.reverted.Together, want) {
+		if r := post("/_reef/api/requests/r1/revert", frontO, body); r.StatusCode != 201 || !slices.Equal(svc.reverted.Together, want) {
 			t.Errorf("revert with %q: %d %+v", body, r.StatusCode, svc.reverted)
 		}
 	}
 	svc.reverted = api.RevertBody{Together: []string{"none"}}
 	for _, body := range []string{`{"together":"r-3"}`, `{"also":["r-3"]}`, `{`, `{}{}`} {
-		if r := post("/_cuttle/api/requests/r1/revert", frontO, body); r.StatusCode != 400 || svc.reverted.Together[0] != "none" {
+		if r := post("/_reef/api/requests/r1/revert", frontO, body); r.StatusCode != 400 || svc.reverted.Together[0] != "none" {
 			t.Errorf("revert with %q: %d %+v", body, r.StatusCode, svc.reverted)
 		}
 	}
-	if r := post("/_cuttle/api/requests/r1/stop", frontO, `{"phase":"push"}`); r.StatusCode != 200 || svc.stopped.Phase != "push" {
+	if r := post("/_reef/api/requests/r1/stop", frontO, `{"phase":"push"}`); r.StatusCode != 200 || svc.stopped.Phase != "push" {
 		t.Fatalf("front stop: %d %+v", r.StatusCode, svc.stopped)
 	}
-	if r := post("/_cuttle/api/requests/r1/stop", frontO, `{"phase":"checks","round":2,"reason":"no"}`); r.StatusCode != 200 || svc.stopped != (api.StopBody{Phase: "checks", Round: 2, Reason: "no"}) {
+	if r := post("/_reef/api/requests/r1/stop", frontO, `{"phase":"checks","round":2,"reason":"no"}`); r.StatusCode != 200 || svc.stopped != (api.StopBody{Phase: "checks", Round: 2, Reason: "no"}) {
 		t.Fatalf("a withdrawal: %d %+v", r.StatusCode, svc.stopped)
 	}
 	// Putting a revert on the plant before its push: the front only, with all that it saw.
 	saw := `{"round":2,"commit":"c","tree":"t","at":"2026-12-24T01:02:03.123456789Z","why":"down","along":["r-5"]}`
 	for _, o := range []string{twinO, unitO, "", "null"} {
-		if r := post("/_cuttle/api/requests/r1/apply-now", o, saw); r.StatusCode != 403 {
+		if r := post("/_reef/api/requests/r1/apply-now", o, saw); r.StatusCode != 403 {
 			t.Errorf("apply-now from %q: %d", o, r.StatusCode)
 		}
 	}
-	if r := post("/_cuttle/api/requests/r1/apply-now", frontO, saw); r.StatusCode != 200 || svc.applied.Round != 2 || svc.applied.Commit != "c" ||
+	if r := post("/_reef/api/requests/r1/apply-now", frontO, saw); r.StatusCode != 200 || svc.applied.Round != 2 || svc.applied.Commit != "c" ||
 		svc.applied.Tree != "t" || svc.applied.At.Nanosecond() != 123456789 || svc.applied.Why != "down" || len(svc.applied.Along) != 1 {
 		t.Fatalf("front apply-now: %d %+v", r.StatusCode, svc.applied)
 	}
 	// And once more: the front only, with the result that it saw.
 	saw = `{"result":0}`
 	for _, o := range []string{twinO, unitO, "", "null"} {
-		if r := post("/_cuttle/api/requests/r1/apply-again", o, saw); r.StatusCode != 403 {
+		if r := post("/_reef/api/requests/r1/apply-again", o, saw); r.StatusCode != 403 {
 			t.Errorf("apply-again from %q: %d", o, r.StatusCode)
 		}
 	}
-	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, saw); r.StatusCode != 200 || svc.again.Result == nil || *svc.again.Result != 0 {
+	if r := post("/_reef/api/requests/r1/apply-again", frontO, saw); r.StatusCode != 200 || svc.again.Result == nil || *svc.again.Result != 0 {
 		t.Fatalf("front apply-again: %d %+v", r.StatusCode, svc.again)
 	}
 	// The way from one instance to the next: the front only too, with what it saw.
 	step := `{"do":"again","seen":"1-7"}`
 	for _, o := range []string{twinO, unitO, "", "null"} {
-		if r := post("/_cuttle/api/requests/r1/rollout", o, step); r.StatusCode != 403 {
+		if r := post("/_reef/api/requests/r1/rollout", o, step); r.StatusCode != 403 {
 			t.Errorf("rollout from %q: %d", o, r.StatusCode)
 		}
 	}
-	if r := post("/_cuttle/api/requests/r1/rollout", frontO, step); r.StatusCode != 200 || !reflect.DeepEqual(svc.rolled, api.RolloutBody{Do: "again", Seen: "1-7"}) {
+	if r := post("/_reef/api/requests/r1/rollout", frontO, step); r.StatusCode != 200 || !reflect.DeepEqual(svc.rolled, api.RolloutBody{Do: "again", Seen: "1-7"}) {
 		t.Fatalf("front rollout: %d %+v", r.StatusCode, svc.rolled)
 	}
 	// A page from before the results had numbers names none.
-	if r := post("/_cuttle/api/requests/r1/apply-again", frontO, `{"applied_at":"2026-12-24T01:02:03.123456789Z"}`); r.StatusCode != 200 || svc.again.Result != nil {
+	if r := post("/_reef/api/requests/r1/apply-again", frontO, `{"applied_at":"2026-12-24T01:02:03.123456789Z"}`); r.StatusCode != 200 || svc.again.Result != nil {
 		t.Fatalf("an old page's apply-again: %d %+v", r.StatusCode, svc.again)
 	}
 	// The share route: the front only.
 	for _, o := range []string{twinO, unitO, ""} {
-		if r := post("/_cuttle/api/requests/r1/share", o, ""); r.StatusCode != 403 {
+		if r := post("/_reef/api/requests/r1/share", o, ""); r.StatusCode != 403 {
 			t.Errorf("share from %q: %d", o, r.StatusCode)
 		}
 	}
-	if r := post("/_cuttle/api/requests/r1/share", frontO, ""); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "share" {
+	if r := post("/_reef/api/requests/r1/share", frontO, ""); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "share" {
 		t.Fatalf("front share: %d %v", r.StatusCode, svc.calls)
 	}
 	// A twin gets no CORS grant on the API.
-	r := do(t, s, f, "GET", "/_cuttle/api/requests", twinO, nil, nil, true)
+	r := do(t, s, f, "GET", "/_reef/api/requests", twinO, nil, nil, true)
 	if r.StatusCode != 403 || r.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("twin list: %d acao=%q", r.StatusCode, r.Header.Get("Access-Control-Allow-Origin"))
 	}
 	// A unit page may list, with CORS and credentials.
-	r = do(t, s, f, "GET", "/_cuttle/api/requests", unitO, nil, nil, true)
+	r = do(t, s, f, "GET", "/_reef/api/requests", unitO, nil, nil, true)
 	if r.StatusCode != 200 || r.Header.Get("Access-Control-Allow-Origin") != unitO || r.Header.Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("unit list: %d %v", r.StatusCode, r.Header)
 	}
@@ -354,7 +354,7 @@ func TestCreateTakesUnitFromOriginNotBody(t *testing.T) {
 		"text":  "make it\x00 blue",
 		"where": `{"unit":"other","instance":"x","page":"/hmi\u0007"}`,
 	}, [3]string{"attachments", "notes.txt", "text/plain"})
-	r := do(t, s, f, "POST", "/_cuttle/api/requests", unitO, body, map[string]string{"Content-Type": ct}, true)
+	r := do(t, s, f, "POST", "/_reef/api/requests", unitO, body, map[string]string{"Content-Type": ct}, true)
 	if r.StatusCode != 201 {
 		t.Fatalf("%d %s", r.StatusCode, errCode(t, r))
 	}
@@ -373,7 +373,7 @@ func TestCreateRefusals(t *testing.T) {
 	s, _, f := setup(t)
 	try := func(parts map[string]string, files ...[3]string) (int, string) {
 		body, ct := multipartBody(parts, files...)
-		r := do(t, s, f, "POST", "/_cuttle/api/requests", unitO, body, map[string]string{"Content-Type": ct}, true)
+		r := do(t, s, f, "POST", "/_reef/api/requests", unitO, body, map[string]string{"Content-Type": ct}, true)
 		return r.StatusCode, errCode(t, r)
 	}
 	if c, code := try(map[string]string{"text": " "}); c != 400 || code != "validation" {
@@ -395,7 +395,7 @@ func TestCreateRefusals(t *testing.T) {
 	if c, code := try(map[string]string{"text": "x"}, many...); c != 413 || code != "too_large" {
 		t.Errorf("11 files: %d %s", c, code)
 	}
-	r := do(t, s, f, "POST", "/_cuttle/api/requests", unitO, strings.NewReader("{}"), map[string]string{"Content-Type": "application/json"}, true)
+	r := do(t, s, f, "POST", "/_reef/api/requests", unitO, strings.NewReader("{}"), map[string]string{"Content-Type": "application/json"}, true)
 	if r.StatusCode != 400 {
 		t.Errorf("json create: %d", r.StatusCode)
 	}
@@ -410,7 +410,7 @@ func TestCreatePersonal(t *testing.T) {
 			delete(parts, "personal")
 		}
 		body, ct := multipartBody(parts)
-		r := do(t, s, f, "POST", "/_cuttle/api/requests", unitO, body, map[string]string{"Content-Type": ct}, true)
+		r := do(t, s, f, "POST", "/_reef/api/requests", unitO, body, map[string]string{"Content-Type": ct}, true)
 		if r.StatusCode != 201 || svc.created.Personal != want {
 			t.Errorf("personal %q: %d %+v", v, r.StatusCode, svc.created)
 		}
@@ -424,7 +424,7 @@ func TestCreatePersonal(t *testing.T) {
 			mw.WriteField("personal", v)
 		}
 		mw.Close()
-		return errCode(t, do(t, s, f, "POST", "/_cuttle/api/requests", frontO, &b, map[string]string{"Content-Type": mw.FormDataContentType()}, true))
+		return errCode(t, do(t, s, f, "POST", "/_reef/api/requests", frontO, &b, map[string]string{"Content-Type": mw.FormDataContentType()}, true))
 	}
 	for _, vs := range [][]string{{""}, {"1"}, {"TRUE"}, {"true "}, {"true", "true"}, {"true", "false"}} {
 		if c := send(vs...); c != api.CodeValidation {
@@ -441,15 +441,15 @@ func TestCreatePersonal(t *testing.T) {
 
 func TestStrictJSONAndNotFound(t *testing.T) {
 	s, _, f := setup(t)
-	r := do(t, s, f, "POST", "/_cuttle/api/requests/r1/comment", frontO, strings.NewReader(`{"text":"a","extra":1}`), nil, true)
+	r := do(t, s, f, "POST", "/_reef/api/requests/r1/comment", frontO, strings.NewReader(`{"text":"a","extra":1}`), nil, true)
 	if r.StatusCode != 400 {
 		t.Fatalf("extra field: %d", r.StatusCode)
 	}
-	r = do(t, s, f, "GET", "/_cuttle/api/requests/r1", frontO, nil, nil, true)
+	r = do(t, s, f, "GET", "/_reef/api/requests/r1", frontO, nil, nil, true)
 	if r.StatusCode != 404 || errCode(t, r) != "not_found" {
 		t.Fatalf("get: %d", r.StatusCode)
 	}
-	r = do(t, s, f, "GET", "/_cuttle/api/requests/..%2f..", frontO, nil, nil, true)
+	r = do(t, s, f, "GET", "/_reef/api/requests/..%2f..", frontO, nil, nil, true)
 	if r.StatusCode != 404 {
 		t.Fatalf("bad id: %d", r.StatusCode)
 	}
@@ -458,7 +458,7 @@ func TestStrictJSONAndNotFound(t *testing.T) {
 func TestStreamSendsEventsAndHeartbeat(t *testing.T) {
 	s, svc, f := setup(t)
 	svc.events <- api.StreamEvent{Seq: "7", Name: api.EventState, State: &api.StateEvent{ID: "r1", State: "working", Round: 1}}
-	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
+	req, _ := http.NewRequest("GET", s.URL+"/_reef/api/stream", nil)
 	req.Header.Set("Origin", frontO)
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
 	resp, err := http.DefaultClient.Do(req)
@@ -494,7 +494,7 @@ func TestStreamSendsEventsAndHeartbeat(t *testing.T) {
 
 func TestAttachmentIsCookielessDownload(t *testing.T) {
 	s, _, f := setup(t)
-	r := do(t, s, f, "GET", "/_cuttle/files/r1/a1/good", "", nil, nil, false)
+	r := do(t, s, f, "GET", "/_reef/files/r1/a1/good", "", nil, nil, false)
 	if r.StatusCode != 200 {
 		t.Fatal(r.StatusCode)
 	}
@@ -503,7 +503,7 @@ func TestAttachmentIsCookielessDownload(t *testing.T) {
 		r.Header.Get("Content-Type") != "application/octet-stream" {
 		t.Fatalf("%v", r.Header)
 	}
-	if r = do(t, s, f, "GET", "/_cuttle/files/r1/a1/bad", "", nil, nil, false); r.StatusCode != 404 {
+	if r = do(t, s, f, "GET", "/_reef/files/r1/a1/bad", "", nil, nil, false); r.StatusCode != 404 {
 		t.Fatal(r.StatusCode)
 	}
 }
@@ -512,11 +512,11 @@ func TestOverlayAssetCORSForTwinPages(t *testing.T) {
 	s, _, f := setup(t)
 	f.Assets = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "js") })
 	s.Config.Handler = f.Handler()
-	r := do(t, s, f, "GET", "/_cuttle/overlay.js", twinO, nil, nil, false)
+	r := do(t, s, f, "GET", "/_reef/overlay.js", twinO, nil, nil, false)
 	if r.StatusCode != 200 || r.Header.Get("Access-Control-Allow-Origin") != twinO {
 		t.Fatalf("%d %v", r.StatusCode, r.Header)
 	}
-	r = do(t, s, f, "GET", "/_cuttle/overlay.js", "http://evil.example", nil, nil, false)
+	r = do(t, s, f, "GET", "/_reef/overlay.js", "http://evil.example", nil, nil, false)
 	if r.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Fatal("granted to a stranger")
 	}
@@ -524,34 +524,34 @@ func TestOverlayAssetCORSForTwinPages(t *testing.T) {
 
 func TestInstanceFromRuntime(t *testing.T) {
 	s, _, f := setup(t)
-	r := do(t, s, f, "GET", "/_cuttle/api/instance", frontO, nil, nil, true)
+	r := do(t, s, f, "GET", "/_reef/api/instance", frontO, nil, nil, true)
 	var st api.InstanceStatus
 	json.NewDecoder(r.Body).Decode(&st)
 	if r.StatusCode != 200 || st.Instance != "dev-1" {
 		t.Fatalf("%d %+v", r.StatusCode, st)
 	}
-	if r = do(t, s, f, "GET", "/_cuttle/api/instance", unitO, nil, nil, true); r.StatusCode != 403 {
+	if r = do(t, s, f, "GET", "/_reef/api/instance", unitO, nil, nil, true); r.StatusCode != 403 {
 		t.Fatalf("unit instance: %d", r.StatusCode)
 	}
 }
 
 func TestAPIGetNeedsReqHeaderAndAnswersCORP(t *testing.T) {
 	s, svc, f := setup(t)
-	r := do(t, s, f, "GET", "/_cuttle/api/requests", frontO, nil, map[string]string{ReqHeader: ""}, true)
+	r := do(t, s, f, "GET", "/_reef/api/requests", frontO, nil, map[string]string{ReqHeader: ""}, true)
 	if r.StatusCode != 403 || len(svc.calls) != 0 {
 		t.Fatalf("no header: %d %v", r.StatusCode, svc.calls)
 	}
-	r = do(t, s, f, "GET", "/_cuttle/api/requests", frontO, nil, nil, true)
+	r = do(t, s, f, "GET", "/_reef/api/requests", frontO, nil, nil, true)
 	if r.StatusCode != 200 || r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" || r.Header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("%d %v", r.StatusCode, r.Header)
 	}
 	// No CORS grant on a refusal.
-	r = do(t, s, f, "GET", "/_cuttle/api/requests", unitO, nil, nil, false)
+	r = do(t, s, f, "GET", "/_reef/api/requests", unitO, nil, nil, false)
 	if r.StatusCode != 401 || r.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("%d %v", r.StatusCode, r.Header)
 	}
 	// The attachment path carries both too.
-	r = do(t, s, f, "GET", "/_cuttle/files/r1/a1/good", "", nil, nil, false)
+	r = do(t, s, f, "GET", "/_reef/files/r1/a1/good", "", nil, nil, false)
 	if r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" {
 		t.Fatalf("%v", r.Header)
 	}
@@ -559,18 +559,18 @@ func TestAPIGetNeedsReqHeaderAndAnswersCORP(t *testing.T) {
 
 func TestPreflightAllowsReqHeader(t *testing.T) {
 	s, _, f := setup(t)
-	r := do(t, s, f, "OPTIONS", "/_cuttle/api/requests", unitO, nil, nil, false)
-	if r.StatusCode != 204 || !strings.Contains(r.Header.Get("Access-Control-Allow-Headers"), "X-Cuttle-Req") {
+	r := do(t, s, f, "OPTIONS", "/_reef/api/requests", unitO, nil, nil, false)
+	if r.StatusCode != 204 || !strings.Contains(r.Header.Get("Access-Control-Allow-Headers"), "X-Reef-Req") {
 		t.Fatalf("%d %v", r.StatusCode, r.Header)
 	}
 }
 
 func TestShellServedOnRootAndLogin(t *testing.T) {
 	s, _, f := setup(t)
-	for _, p := range []string{"/_cuttle/", "/_cuttle/index.html", "/_cuttle/login"} {
+	for _, p := range []string{"/_reef/", "/_reef/index.html", "/_reef/login"} {
 		r := do(t, s, f, "GET", p, "", nil, nil, false)
 		b, _ := io.ReadAll(r.Body)
-		if r.StatusCode != 200 || !strings.Contains(string(b), `<script type="module" src="/_cuttle/overlay.js">`) ||
+		if r.StatusCode != 200 || !strings.Contains(string(b), `<script type="module" src="/_reef/overlay.js">`) ||
 			r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" || r.Header.Get("X-Content-Type-Options") != "nosniff" {
 			t.Errorf("%s: %d %v", p, r.StatusCode, r.Header)
 		}
@@ -580,17 +580,17 @@ func TestShellServedOnRootAndLogin(t *testing.T) {
 func TestLoginLimiterLogoutAndSecureCookie(t *testing.T) {
 	s, _, f := setup(t)
 	for i := 0; i < loginPerIP; i++ {
-		if r := do(t, s, f, "POST", "/_cuttle/login", frontO, strings.NewReader(`{"token":"x"}`), nil, false); r.StatusCode != 401 {
+		if r := do(t, s, f, "POST", "/_reef/login", frontO, strings.NewReader(`{"token":"x"}`), nil, false); r.StatusCode != 401 {
 			t.Fatalf("fail %d: %d", i, r.StatusCode)
 		}
 	}
-	r := do(t, s, f, "POST", "/_cuttle/login", frontO, strings.NewReader(`{"token":"tok-0123456789abcdef"}`), nil, false)
+	r := do(t, s, f, "POST", "/_reef/login", frontO, strings.NewReader(`{"token":"tok-0123456789abcdef"}`), nil, false)
 	if r.StatusCode != 429 || r.Header.Get("Retry-After") == "" {
 		t.Fatalf("limiter: %d %v", r.StatusCode, r.Header)
 	}
 	// Logout kills the session.
 	id := f.newSession()
-	req, _ := http.NewRequest("POST", s.URL+"/_cuttle/logout", nil)
+	req, _ := http.NewRequest("POST", s.URL+"/_reef/logout", nil)
 	req.Header.Set("Origin", frontO)
 	req.Header.Set(ReqHeader, "1")
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: id})
@@ -599,7 +599,7 @@ func TestLoginLimiterLogoutAndSecureCookie(t *testing.T) {
 	if resp.StatusCode != 204 {
 		t.Fatalf("logout %d", resp.StatusCode)
 	}
-	req, _ = http.NewRequest("GET", s.URL+"/_cuttle/api/requests", nil)
+	req, _ = http.NewRequest("GET", s.URL+"/_reef/api/requests", nil)
 	req.Header.Set(ReqHeader, "1")
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: id})
 	resp, _ = http.DefaultClient.Do(req)
@@ -621,7 +621,7 @@ func TestStreamFiltersForUnitAndCapsLastEventID(t *testing.T) {
 	svc.events <- api.StreamEvent{Seq: "2", Name: api.EventState, Unit: "overview", State: &api.StateEvent{ID: "r0", State: "working", Round: 1}}
 	svc.events <- api.StreamEvent{Seq: "3", Name: api.EventReset}
 	svc.events <- api.StreamEvent{Seq: "4", Name: api.EventState, Unit: "lift", State: &api.StateEvent{ID: "r1", State: "working", Round: 1}}
-	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
+	req, _ := http.NewRequest("GET", s.URL+"/_reef/api/stream", nil)
 	req.Header.Set("Origin", unitO)
 	req.Header.Set("Last-Event-ID", "e-0")
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
@@ -646,7 +646,7 @@ func TestStreamFiltersForUnitAndCapsLastEventID(t *testing.T) {
 		!strings.Contains(got, "id: 3\nevent: reset\ndata: {}") || !strings.Contains(got, "id: 4") {
 		t.Fatalf("%q", got)
 	}
-	req, _ = http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
+	req, _ = http.NewRequest("GET", s.URL+"/_reef/api/stream", nil)
 	req.Header.Set("Origin", frontO)
 	req.Header.Set("Last-Event-ID", strings.Repeat("x", 500))
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
@@ -679,7 +679,7 @@ func TestLoginBurstIsMeteredAndPerIP(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			req, _ := http.NewRequest("POST", s.URL+"/_cuttle/login", strings.NewReader(`{"token":"x"}`))
+			req, _ := http.NewRequest("POST", s.URL+"/_reef/login", strings.NewReader(`{"token":"x"}`))
 			req.Header.Set("Origin", frontO)
 			req.Header.Set(ReqHeader, "1")
 			resp, err := http.DefaultClient.Do(req)
@@ -721,7 +721,7 @@ func TestLoginBurstIsMeteredAndPerIP(t *testing.T) {
 
 func TestShadowedCookieStillAuthenticates(t *testing.T) {
 	s, _, f := setup(t)
-	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/requests", nil)
+	req, _ := http.NewRequest("GET", s.URL+"/_reef/api/requests", nil)
 	req.Header.Set(ReqHeader, "1")
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: "x"})
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
@@ -738,7 +738,7 @@ func TestStreamCap(t *testing.T) {
 	f.mu.Lock()
 	f.streams = maxStreams
 	f.mu.Unlock()
-	req, _ := http.NewRequest("GET", s.URL+"/_cuttle/api/stream", nil)
+	req, _ := http.NewRequest("GET", s.URL+"/_reef/api/stream", nil)
 	req.Header.Set("Origin", frontO)
 	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
 	resp, _ := http.DefaultClient.Do(req)
@@ -761,19 +761,19 @@ func TestAssetHandlerCachesHashedNames(t *testing.T) {
 	f.Assets = AssetHandler(fsys)
 	s.Config.Handler = f.Handler()
 	get := func(p string) *http.Response { return do(t, s, f, "GET", p, twinO, nil, nil, false) }
-	if r := get("/_cuttle/overlay.js"); r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-cache" || r.Header.Get("Access-Control-Allow-Credentials") != "" || r.Header.Get("Access-Control-Allow-Origin") != twinO {
+	if r := get("/_reef/overlay.js"); r.StatusCode != 200 || r.Header.Get("Cache-Control") != "no-cache" || r.Header.Get("Access-Control-Allow-Credentials") != "" || r.Header.Get("Access-Control-Allow-Origin") != twinO {
 		t.Fatalf("%d %v", r.StatusCode, r.Header)
 	}
-	if r := get("/_cuttle/chunks/monaco-Ab3dEf90.js"); r.StatusCode != 200 || !strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
+	if r := get("/_reef/chunks/monaco-Ab3dEf90.js"); r.StatusCode != 200 || !strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
 		t.Fatalf("%d %v", r.StatusCode, r.Header)
 	}
-	if r := get("/_cuttle/overlay-controller.js"); r.StatusCode != 200 || strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
+	if r := get("/_reef/overlay-controller.js"); r.StatusCode != 200 || strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
 		t.Fatalf("not a hashed name: %d %v", r.StatusCode, r.Header)
 	}
-	if r := get("/_cuttle/overlay-v2-final.js"); r.StatusCode != 200 || strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
+	if r := get("/_reef/overlay-v2-final.js"); r.StatusCode != 200 || strings.Contains(r.Header.Get("Cache-Control"), "immutable") {
 		t.Fatalf("v2-final: %d %v", r.StatusCode, r.Header)
 	}
-	for _, p := range []string{"/_cuttle/a/.hidden/x.js", "/_cuttle/.gitkeep", "/_cuttle/chunks/", "/_cuttle/nope.js"} {
+	for _, p := range []string{"/_reef/a/.hidden/x.js", "/_reef/.gitkeep", "/_reef/chunks/", "/_reef/nope.js"} {
 		if r := get(p); r.StatusCode != 404 {
 			t.Errorf("%s: %d", p, r.StatusCode)
 		}
@@ -784,7 +784,7 @@ func TestAssetHandlerCachesHashedNames(t *testing.T) {
 // the path reaches the service as given.
 func TestDiagramRoute(t *testing.T) {
 	s, _, f := setup(t)
-	p := "/_cuttle/api/requests/r1/diagram?path=units/lift/programs/seal.ld"
+	p := "/_reef/api/requests/r1/diagram?path=units/lift/programs/seal.ld"
 	for _, o := range []string{twinO, unitO} {
 		if r := do(t, s, f, "GET", p, o, nil, nil, true); r.StatusCode != 403 {
 			t.Errorf("from %q: %d", o, r.StatusCode)
@@ -810,7 +810,7 @@ func TestAssetsAlwaysVaryOnOrigin(t *testing.T) {
 	f.Assets = AssetHandler(fstest.MapFS{"monaco-Ab3dEf90.js": {Data: []byte("a")}})
 	s.Config.Handler = f.Handler()
 	for origin, grant := range map[string]string{"": "", unitO: unitO, "http://evil.example": ""} {
-		r := do(t, s, f, "GET", "/_cuttle/monaco-Ab3dEf90.js", origin, nil, nil, false)
+		r := do(t, s, f, "GET", "/_reef/monaco-Ab3dEf90.js", origin, nil, nil, false)
 		if v := r.Header.Values("Vary"); r.StatusCode != 200 || len(v) != 1 || v[0] != "Origin" || r.Header.Get("Access-Control-Allow-Origin") != grant {
 			t.Errorf("origin %q: %d Vary %v ACAO %q", origin, r.StatusCode, v, r.Header.Get("Access-Control-Allow-Origin"))
 		}
@@ -819,7 +819,7 @@ func TestAssetsAlwaysVaryOnOrigin(t *testing.T) {
 
 // The diagram viewer's page and files: loadable from the opaque origin of a
 // sandboxed frame, sandboxed and cut off from the network when opened on
-// their own, framed only by our pages. Nothing else under /_cuttle/ gets
+// their own, framed only by our pages. Nothing else under /_reef/ gets
 // these headers.
 func TestDiagramAssetHeaders(t *testing.T) {
 	fsys := fstest.MapFS{
@@ -833,7 +833,7 @@ func TestDiagramAssetHeaders(t *testing.T) {
 	f.Assets = AssetHandler(fsys)
 	s.Config.Handler = f.Handler()
 	get := func(p string) *http.Response { return do(t, s, f, "GET", p, "", nil, nil, false) }
-	for _, p := range []string{"/_cuttle/diagram/host.html", "/_cuttle/diagram/fbd-flow.js"} {
+	for _, p := range []string{"/_reef/diagram/host.html", "/_reef/diagram/fbd-flow.js"} {
 		r := get(p)
 		if r.StatusCode != 200 || r.Header.Get("Cross-Origin-Resource-Policy") != "cross-origin" || r.Header.Get("Access-Control-Allow-Origin") != "*" ||
 			r.Header.Get("X-Content-Type-Options") != "nosniff" {
@@ -850,16 +850,16 @@ func TestDiagramAssetHeaders(t *testing.T) {
 			t.Errorf("%s: CSP too open: %q", p, csp)
 		}
 	}
-	for _, p := range []string{"/_cuttle/overlay.js", "/_cuttle/diagramother/x.js"} {
+	for _, p := range []string{"/_reef/overlay.js", "/_reef/diagramother/x.js"} {
 		r := get(p)
 		if r.StatusCode != 200 || r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" || r.Header.Get("Content-Security-Policy") != "" {
 			t.Errorf("%s: %d %v", p, r.StatusCode, r.Header)
 		}
 	}
-	if r := get("/_cuttle/diagram/.hidden/x.js"); r.StatusCode != 404 {
+	if r := get("/_reef/diagram/.hidden/x.js"); r.StatusCode != 404 {
 		t.Errorf("hidden: %d", r.StatusCode)
 	}
-	if r := do(t, s, f, "POST", "/_cuttle/diagram/host.html", frontO, nil, nil, true); r.StatusCode != 404 {
+	if r := do(t, s, f, "POST", "/_reef/diagram/host.html", frontO, nil, nil, true); r.StatusCode != 404 {
 		t.Errorf("POST: %d", r.StatusCode)
 	}
 }
@@ -885,7 +885,7 @@ func rawGet(t *testing.T, s *httptest.Server, raw string) *http.Response {
 // The diagram page is reachable only by its clean path, where its headers
 // are chosen: any other spelling of it (a "." or ".." segment behind an
 // encoded slash) is a 404, never the viewer without its CSP, sandbox and
-// frame-ancestors on Cuttle's own origin.
+// frame-ancestors on Reef's own origin.
 func TestEncodedPathsNeverReachTheViewerWithoutItsHeaders(t *testing.T) {
 	fsys := fstest.MapFS{
 		"overlay.js":          {Data: []byte("a")},
@@ -897,11 +897,11 @@ func TestEncodedPathsNeverReachTheViewerWithoutItsHeaders(t *testing.T) {
 	f.Assets = AssetHandler(fsys)
 	s.Config.Handler = f.Handler()
 	for _, p := range []string{
-		"/_cuttle/.%2fdiagram/host.html", "/_cuttle/x%2f..%2fdiagram/host.html", "/_cuttle/x%2F..%2Fdiagram%2Fhost.html",
-		"/_cuttle/%2e/diagram/host.html", "/_cuttle//diagram/host.html", "/_cuttle/./diagram/host.html", "/_cuttle/x/../diagram/host.html",
-		"/_cuttle/diagram/%2e%2e/overlay.js", "/_cuttle/diagram/..%2foverlay.js", "/_cuttle/diagram%2f..%2foverlay.js",
-		"/_cuttle/diagram/./host.html", "/_cuttle/diagram//host.html",
-		"/_cuttle/diagram/host.js/.", "/_cuttle/diagram/host.js/..%2fhost.html",
+		"/_reef/.%2fdiagram/host.html", "/_reef/x%2f..%2fdiagram/host.html", "/_reef/x%2F..%2Fdiagram%2Fhost.html",
+		"/_reef/%2e/diagram/host.html", "/_reef//diagram/host.html", "/_reef/./diagram/host.html", "/_reef/x/../diagram/host.html",
+		"/_reef/diagram/%2e%2e/overlay.js", "/_reef/diagram/..%2foverlay.js", "/_reef/diagram%2f..%2foverlay.js",
+		"/_reef/diagram/./host.html", "/_reef/diagram//host.html",
+		"/_reef/diagram/host.js/.", "/_reef/diagram/host.js/..%2fhost.html",
 	} {
 		r := rawGet(t, s, p)
 		if r.StatusCode == 200 {
@@ -910,17 +910,17 @@ func TestEncodedPathsNeverReachTheViewerWithoutItsHeaders(t *testing.T) {
 	}
 	// An encoded slash that decodes to the clean path is that path: the same
 	// name decides the file and the headers.
-	for _, p := range []string{"/_cuttle/diagram%2fhost.html", "/_cuttle%2fdiagram/host.html"} {
+	for _, p := range []string{"/_reef/diagram%2fhost.html", "/_reef%2fdiagram/host.html"} {
 		if r := rawGet(t, s, p); r.StatusCode == 200 && r.Header.Get("Content-Security-Policy") == "" {
 			t.Errorf("%s: 200 without the CSP", p)
 		}
 	}
 	// The clean path still works, with its headers.
-	if r := rawGet(t, s, "/_cuttle/diagram/host.html"); r.StatusCode != 200 || r.Header.Get("Content-Security-Policy") == "" {
+	if r := rawGet(t, s, "/_reef/diagram/host.html"); r.StatusCode != 200 || r.Header.Get("Content-Security-Policy") == "" {
 		t.Errorf("clean path: %d %v", r.StatusCode, r.Header)
 	}
 	// And overlay.js keeps its own headers, however it is spelled.
-	if r := rawGet(t, s, "/_cuttle/overlay.js"); r.StatusCode != 200 || r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" {
+	if r := rawGet(t, s, "/_reef/overlay.js"); r.StatusCode != 200 || r.Header.Get("Cross-Origin-Resource-Policy") != "same-origin" {
 		t.Errorf("overlay.js: %d %v", r.StatusCode, r.Header)
 	}
 }
@@ -934,9 +934,9 @@ func TestEncodedPathsNeverSkipTheChecks(t *testing.T) {
 	routes := []string{"api/requests", "api/instance", "api/requests/r1", "api/requests/r1/events", "api/requests/r1/diagram?path=x"}
 	for _, route := range routes {
 		for _, p := range []string{
-			"/_cuttle/" + route, "/_cuttle/./" + route, "/_cuttle//" + route, "/_cuttle%2f" + route, "/_cuttle/x%2f..%2f" + route,
-			"/_cuttle/%2e/" + route, "/_cuttle/api%2f" + strings.TrimPrefix(route, "api/"), "/_cuttle/.%2f" + route,
-			"/_cuttle/api/requests%2f../instance", "/_cuttle/api/requests/%2e%2e/instance", "/_cuttle/api/requests/r1%2fevents",
+			"/_reef/" + route, "/_reef/./" + route, "/_reef//" + route, "/_reef%2f" + route, "/_reef/x%2f..%2f" + route,
+			"/_reef/%2e/" + route, "/_reef/api%2f" + strings.TrimPrefix(route, "api/"), "/_reef/.%2f" + route,
+			"/_reef/api/requests%2f../instance", "/_reef/api/requests/%2e%2e/instance", "/_reef/api/requests/r1%2fevents",
 		} {
 			r := rawGet(t, s, p)
 			if r.StatusCode == 200 || r.StatusCode == 204 {
@@ -952,7 +952,7 @@ func TestEncodedPathsNeverSkipTheChecks(t *testing.T) {
 // session is 401 before anything else is said.
 func TestLogicDiagramRoute(t *testing.T) {
 	s, svc, f := setup(t)
-	p := "/_cuttle/api/logic/diagram"
+	p := "/_reef/api/logic/diagram"
 	get := func(q, origin string, session bool) *http.Response {
 		return do(t, s, f, "GET", p+q, origin, nil, nil, session)
 	}
@@ -993,7 +993,7 @@ func TestLogicDiagramRoute(t *testing.T) {
 	req, _ := http.NewRequest("OPTIONS", s.URL+p, nil)
 	req.Header.Set("Origin", unitO)
 	req.Header.Set("Access-Control-Request-Method", "GET")
-	req.Header.Set("Access-Control-Request-Headers", "X-Cuttle-Req")
+	req.Header.Set("Access-Control-Request-Headers", "X-Reef-Req")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -1007,7 +1007,7 @@ func TestLogicDiagramRoute(t *testing.T) {
 // A unit's old values are the plant's: for a person signed in at the front, and in no cache.
 func TestTheLostValuesAreForASignedInPersonOnly(t *testing.T) {
 	s, svc, f := setup(t)
-	const path = "/_cuttle/api/requests/r1/lost"
+	const path = "/_reef/api/requests/r1/lost"
 	if r := do(t, s, f, "GET", path, frontO, nil, nil, false); r.StatusCode != 401 || len(svc.calls) != 0 {
 		t.Fatalf("no session: %d %v", r.StatusCode, svc.calls)
 	}
@@ -1038,7 +1038,7 @@ func TestHoldIsForAPersonOnTheFront(t *testing.T) {
 	here := &fakeHere{}
 	body := func() io.Reader { return strings.NewReader(`{"commit":"c1"}`) }
 	for _, op := range []string{"go-back", "let-go"} {
-		path := "/_cuttle/api/instance/" + op
+		path := "/_reef/api/instance/" + op
 		f.Here = nil
 		if r := do(t, s, f, "POST", path, frontO, body(), nil, true); r.StatusCode != 409 {
 			t.Errorf("%s on a builder: %d", op, r.StatusCode)
@@ -1072,17 +1072,17 @@ func TestHoldIsForAPersonOnTheFront(t *testing.T) {
 	if len(here.got) != 0 {
 		t.Fatalf("done: %v", here.got)
 	}
-	if r := do(t, s, f, "POST", "/_cuttle/api/instance/go-back", frontO, body(), nil, true); r.StatusCode != 200 {
+	if r := do(t, s, f, "POST", "/_reef/api/instance/go-back", frontO, body(), nil, true); r.StatusCode != 200 {
 		t.Errorf("go back: %d", r.StatusCode)
 	}
-	if r := do(t, s, f, "POST", "/_cuttle/api/instance/let-go", frontO, body(), nil, true); r.StatusCode != 409 {
+	if r := do(t, s, f, "POST", "/_reef/api/instance/let-go", frontO, body(), nil, true); r.StatusCode != 409 {
 		t.Errorf("let go: %d", r.StatusCode)
 	}
 	if got := strings.Join(here.got, ", "); got != "go-back dana c1, let-go dana c1" {
 		t.Errorf("done: %s", got)
 	}
 	// The page can't be put in a frame, where a click could be stolen.
-	if r := do(t, s, f, "GET", "/_cuttle/", "", nil, nil, true); !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+	if r := do(t, s, f, "GET", "/_reef/", "", nil, nil, true); !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 		t.Errorf("the page's policy: %q", r.Header.Get("Content-Security-Policy"))
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // Finding 1: a NUL byte or invalid UTF-8 in a text file is refused, so no
@@ -122,7 +122,7 @@ func TestReviewRebaseNoRenames(t *testing.T) {
 	write(t, dir, "units/a/logic.st", strings.Replace(body, "line\n", "TRIP := TRUE;\n", 1))
 	o, _ := r.Ingest(ctx, id2, main, dir, nil)
 	m2, err := r.Merge(ctx, builder.MergeSpec{ID: id2, Onto: main, Commit: o.Commit, Tree: o.Tree, Record: []byte("r\n"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}})
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestReviewAttributesIgnored(t *testing.T) {
 	write(t, dir, "units/a/a.st", "one\nMAIN\nthree\n")
 	o, _ := r.Ingest(ctx, id2, main, dir, nil)
 	m2, err := r.Merge(ctx, builder.MergeSpec{ID: id2, Onto: main, Commit: o.Commit, Tree: o.Tree, Record: []byte("r\n"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}})
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestReviewApproverCleaned(t *testing.T) {
 	ing, _ := r.Ingest(ctx, id1, main, dir, nil)
 	for _, who := range []string{"\x00\x01", " \u200b ", "\u2028"} {
 		if _, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: main, Commit: ing.Commit, Tree: ing.Tree, Record: []byte("x"),
-			Trailers: [][2]string{{"Cuttle-Approved-By", who}}}); err == nil {
+			Trailers: [][2]string{{"Reef-Approved-By", who}}}); err == nil {
 			t.Errorf("merged with approver %q", who)
 		}
 	}

@@ -5,14 +5,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
 )
 
 type noArgs struct{}
 
-// systemView is get_system's answer: Cuttle's own facts. Unit and runner
-// names match Cuttle's own pattern (lowercase letters, digits, dashes), so
+// systemView is get_system's answer: Reef's own facts. Unit and runner
+// names match Reef's own pattern (lowercase letters, digits, dashes), so
 // they carry no words. Left out of api.InstanceStatus: a unit's port and URL
 // (the way to its own listener), the text of an apply's error, and what a
 // runner says of itself (agent, model, version, why it is blocked, budget).
@@ -35,11 +35,11 @@ type runnerView struct {
 func (s *Server) addSystem(m *mcp.Server) {
 	add(s, m, &mcp.Tool{
 		Name: "get_system",
-		Description: "The state of this Cuttle system: each unit (one Nautilus controller) with its health, the commit it runs and how its last apply went; " +
+		Description: "The state of this Reef system: each unit (one Nautilus controller) with its health, the commit it runs and how its last apply went; " +
 			"and the runners that work requests, with what each is working on.",
 		Annotations: readOnly("Get the system's state"),
 	}, authz.Instance, func(ctx context.Context, c api.Caller, _ noArgs) (systemView, error) {
-		st, err := s.cuttle.Instance(ctx, c)
+		st, err := s.reef.Instance(ctx, c)
 		if err != nil {
 			return systemView{}, err
 		}

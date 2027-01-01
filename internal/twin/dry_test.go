@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 const (
@@ -106,7 +106,7 @@ func saves(say, first string) func(string, io.Writer) bool {
 	}
 }
 
-// logged is what Cuttle's log gets during the test.
+// logged is what Reef's log gets during the test.
 func logged(t *testing.T) *bytes.Buffer {
 	var b bytes.Buffer
 	log.SetOutput(&b)

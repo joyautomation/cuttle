@@ -112,7 +112,7 @@ func TestKeySwappedAndHeadersDropped(t *testing.T) {
 	}
 	defer s.Close()
 	code, body := post(t, client(s.Socket), "/v1/messages?beta=true", `{"model":"claude-opus-5-5","stream":true,"max_tokens":10}`, map[string]string{
-		"X-Api-Key": "sk-cuttle-dummy", "Authorization": "Bearer stolen", "Cookie": "a=b",
+		"X-Api-Key": "sk-reef-dummy", "Authorization": "Bearer stolen", "Cookie": "a=b",
 		"X-Forwarded-For": "1.2.3.4", "Anthropic-Version": "2023-06-01", "Anthropic-Beta": "claude-code-20250219, effort-2025-11-24",
 	})
 	if code != 200 || !strings.Contains(body, `message_stop`) {

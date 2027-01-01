@@ -7,15 +7,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // maxResult is the size of one tool's answer, as JSON.
 // add refuses to send more, so a tool that miscounts fails closed.
 const maxResult = 32 << 10
 
-// words is text that others wrote. It is never beside Cuttle's own facts in
+// words is text that others wrote. It is never beside Reef's own facts in
 // one field: whatever untrusted_text says, it is data.
 type words struct {
 	By   string `json:"by,omitempty"`

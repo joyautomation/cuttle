@@ -6,15 +6,15 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // commitID is a whole commit id. GitFix puts nothing else into a command.
 var commitID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
 // GitFix is what somebody who may change main at the git server types in their clone of it, so
-// that the revert r gets through. ours is the newest commit that Cuttle knows the server's
-// main had. "": there is nothing that a command puts right, an id is missing, or Cuttle's
+// that the revert r gets through. ours is the newest commit that Reef knows the server's
+// main had. "": there is nothing that a command puts right, an id is missing, or Reef's
 // branch isn't known to be there, and then a clone may not have the commit.
 //
 // It is one line, joined with &&. As lines of their own, a shell runs the last one, which
@@ -32,7 +32,7 @@ func GitFix(r store.Request, ours string) string {
 	switch {
 	case g.Trouble == store.TroubleDiverged && commitID.MatchString(g.Theirs) && commitID.MatchString(ours) && (own || g.AtBranch == ours):
 		// What somebody put on main stays, on a branch of its own. The lease refuses when
-		// main has moved once more since Cuttle looked.
+		// main has moved once more since Reef looked.
 		return strings.Join([]string{fetch,
 			"git fetch origin refs/heads/main",
 			"git push origin " + g.Theirs + ":refs/heads/by-hand-" + g.Theirs[:12],

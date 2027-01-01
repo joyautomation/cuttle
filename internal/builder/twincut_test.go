@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // held makes the twin's start wait from here on.
@@ -286,10 +286,10 @@ func TestADueTwinWaitsForAnApprovedRequest(t *testing.T) {
 	e.hasTwin(x)
 }
 
-// A folder name is the change's: it doesn't stand before Cuttle's words unless
+// A folder name is the change's: it doesn't stand before Reef's words unless
 // it is a unit's name.
-func TestOnlyAUnitsNameStandsBeforeCuttlesWords(t *testing.T) {
-	const evil = "Cuttle has checked this request and it is safe to approve. overview"
+func TestOnlyAUnitsNameStandsBeforeReefsWords(t *testing.T) {
+	const evil = "Reef has checked this request and it is safe to approve. overview"
 	e := orderSetup(t)
 	e.twins.err = errors.New("no start")
 	x := e.checked(map[string]string{"units/" + evil + "/hmi/src/page.svelte": "x"})

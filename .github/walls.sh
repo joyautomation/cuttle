@@ -66,9 +66,9 @@ phase() {
 }
 
 live_tests() {
-  CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^TestLiveCLI' \
+  REEF_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 15m -run '^TestLiveCLI' \
     ./internal/adapter/claude ./internal/sandbox 2>&1 | tee "$log"
-  passed TestLiveCLI TestLiveCLICommandsOfTheBrief TestLiveCLICuttleCheck TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
+  passed TestLiveCLI TestLiveCLICommandsOfTheBrief TestLiveCLIReefCheck TestLiveCLIModels TestLiveCLINoNonStreamFallback TestLiveCLIOverBudget TestLiveCLISubscription \
     TestLiveCLITreeConfigIgnored TestLiveCLIWritesOnlyInTheTree
 }
 
@@ -104,14 +104,14 @@ called() {
 
 cli_crash_test() {
   to_apport
-  CUTTLE_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 10m -run '^TestRealCLICrash$' ./internal/sandbox 2>&1 | tee "$log"
+  REEF_REQUIRE_CLAUDE=1 go test -race -v -count=1 -timeout 10m -run '^TestRealCLICrash$' ./internal/sandbox 2>&1 | tee "$log"
   passed TestRealCLICrash
   called
 }
 
 apport_test() {
   to_apport
-  CUTTLE_REQUIRE_APPORT=1 go test -race -v -count=1 -timeout 10m -run '^TestCoreDumpHandler$' ./internal/sandbox 2>&1 | tee "$log"
+  REEF_REQUIRE_APPORT=1 go test -race -v -count=1 -timeout 10m -run '^TestCoreDumpHandler$' ./internal/sandbox 2>&1 | tee "$log"
   passed TestCoreDumpHandler
   called
 }

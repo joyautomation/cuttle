@@ -8,7 +8,7 @@ test.beforeEach(async () => { fake = await start(18091, 18111); });
 test.afterEach(() => fake.close());
 const open = async (page: import('@playwright/test').Page, id: string) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+	await page.goto(fake.front + '/_reef/#/requests/' + id);
 	return page.locator('article.card');
 };
 
@@ -20,7 +20,7 @@ test('the second step warns, and only it sends', async ({ page }) => {
 	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
 	const first = box.getByRole('button', { name: 'Approve although checks failed' });
 	await first.click();
-	await expect(box.getByRole('alert')).toContainText('2 checks failed, listed above. The screens were not looked at by Cuttle. Cuttle puts this revert on the plant anyway.');
+	await expect(box.getByRole('alert')).toContainText('2 checks failed, listed above. The screens were not looked at by Reef. Reef puts this revert on the plant anyway.');
 	await box.getByRole('button', { name: 'Back' }).click();
 	await expect(box.getByRole('alert')).toHaveCount(0);
 	expect(fake.state.decisions).toEqual([]);
@@ -53,7 +53,7 @@ test('a revert that leaves a link broken takes a second step, which names the li
 
 test('what nobody can approve says why, and what to do', async ({ page }) => {
 	const card = await open(page, 'r-overblocked'), box = card.getByLabel('Decide');
-	await expect(box).toContainText("Build naut from Nautilus 8f104cc144cb in a clean clone, restart Cuttle with it, then reject this revert and file it again.");
+	await expect(box).toContainText("Build naut from Nautilus 8f104cc144cb in a clean clone, restart Reef with it, then reject this revert and file it again.");
 	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
 	await expect(box.getByRole('button', { name: /although/ })).toHaveCount(0);
 });
@@ -73,7 +73,7 @@ test('an approved one says who took what upon themselves', async ({ page }) => {
 
 test('a failed apply after it says what a restart does', async ({ page }) => {
 	const card = await open(page, 'r-overfailed');
-	await expect(card.getByLabel('Result')).toContainText("After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.");
+	await expect(card.getByLabel('Result')).toContainText("After a restart of Reef, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.");
 });
 
 test('an ended card says what the last start did with it, and another card does not', async ({ page }) => {
@@ -81,12 +81,12 @@ test('an ended card says what the last start did with it, and another card does 
 	const card = await open(page, 'r-unpushed'), result = card.getByLabel('Result');
 	await expect(result).toContainText(`Sent to the plant; booster on plc-2, fan (removed from plc-3) not confirmed. The git server doesn't have it: its main is behind. The next approved change takes it to the git server, together with ${at('2')}.`);
 	await expect(result).toContainText(`Not on the plant, because the git server isn't known to have them: ${at('5')}.`);
-	await expect(result).toContainText(`overview runs 0c9e8d7f6a5b, as before, but isn't healthy, and still has the change ${at('3')}, which was undone. It didn't take this change, and Cuttle didn't try it again at its start.`);
+	await expect(result).toContainText(`overview runs 0c9e8d7f6a5b, as before, but isn't healthy, and still has the change ${at('3')}, which was undone. It didn't take this change, and Reef didn't try it again at its start.`);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-	const asked = page.waitForResponse('**/_cuttle/api/instance');
+	const asked = page.waitForResponse('**/_reef/api/instance');
 	const other = await open(page, 'r-applied');
 	await asked;
 	await expect(other.getByLabel('Result')).toBeVisible();
-	await expect(other).not.toContainText('when Cuttle started');
+	await expect(other).not.toContainText('when Reef started');
 	await expect(other).not.toContainText('The git server');
 });

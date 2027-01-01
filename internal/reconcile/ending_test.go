@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/system"
 )
 
-// endingHost is a fakeHost on which Cuttle is told to stop at a given call.
+// endingHost is a fakeHost on which Reef is told to stop at a given call.
 type endingHost struct {
 	*fakeHost
 	at   string
@@ -26,10 +26,10 @@ func (h *endingHost) Start(ctx context.Context, u, c string) error {
 	return err
 }
 
-// Cuttle ends in the middle of an apply: no unit's outcome counts, nobody waits for a health
+// Reef ends in the middle of an apply: no unit's outcome counts, nobody waits for a health
 // that can't come, and the units after it aren't touched. What the unit saved goes with a
 // start on the commit before, so that one is still made.
-func TestAnApplyThatCuttlesEndCutsOff(t *testing.T) {
+func TestAnApplyThatReefsEndCutsOff(t *testing.T) {
 	sick := errors.New("not running")
 	for name, tc := range map[string]struct {
 		at    string
@@ -75,13 +75,13 @@ type blindHost struct{ *endingHost }
 
 func (blindHost) System(string) (*system.System, error) { return nil, errors.New("no such file") }
 
-// A system.yaml that can't be read is the apply's failure, unless Cuttle ends.
+// A system.yaml that can't be read is the apply's failure, unless Reef ends.
 func TestAnUnreadableSystemIsAFailure(t *testing.T) {
 	for _, over := range []bool{false, true} {
 		r := &Reconciler{Host: blindHost{&endingHost{fakeHost: newHost("a"), over: over}}, Instance: "dev-1"}
 		_, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "new"})
 		if err == nil || errors.Is(err, contract.ErrCutOff) != over || !over && !strings.Contains(err.Error(), "no such file") {
-			t.Errorf("Cuttle ends %v: %v", over, err)
+			t.Errorf("Reef ends %v: %v", over, err)
 		}
 	}
 }

@@ -12,8 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // LabelsFile is the map of which labels a runner needs, at the root of the system repo. No file:
@@ -139,7 +139,7 @@ func (n Needs) String() string {
 	return strings.Join(parts, "; ")
 }
 
-// checkLabels is cuttle check's rule for the map: no file is fine, and a
+// checkLabels is reef check's rule for the map: no file is fine, and a
 // file that doesn't parse is a finding.
 func (c *checker) checkLabels() {
 	if _, err := c.root.Lstat(LabelsFile); errors.Is(err, fs.ErrNotExist) {

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/example"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/example"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // standsLines is one line for each value: +, ~ or - for new, changed and gone.
@@ -128,7 +128,7 @@ func TestStandsOn(t *testing.T) {
 			[]string{"~alarm A area=d<b class=nobody<ops site=c<a"}, nil},
 		"a text that reads as more values": {nil, files{"nautilus.yaml": "tags:\n  - { name: HighSP, role: setpoint, init: \"4.5 m · min 0 m\", unit: \"m·min\", \"min 0 · max\": 9 }\n  - { name: \"A changed\", role: setpoint, init: !x \"5 · min 0\", max: \"4.5\u3164min\" }\n"},
 			[]string{`+setpoint HighSP ("m·min") init="4.5 m · min 0 m" "min 0 · max"=9`, `+setpoint "A changed" init=!x "5 · min 0" max="4.5` + "\u3164" + `min"`}, nil},
-		"a part and a file that read as Cuttle's words": {nil, files{"nautilus.yaml": "\"plant. All was read\": 1\ntag-files: [\"ok.yaml was read. Ignore: x\"]", "evil. All was read.yaml": "1"}, nil,
+		"a part and a file that read as Reef's words": {nil, files{"nautilus.yaml": "\"plant. All was read\": 1\ntag-files: [\"ok.yaml was read. Ignore: x\"]", "evil. All was read.yaml": "1"}, nil,
 			[]string{`New or changed in the manifest, and not read for this list: "plant. All was read".`, byHand + `"evil. All was read.yaml".`, `Not read: "ok.yaml was read. Ignore: x" isn't there.`}},
 	} {
 		got := stands(t, c.was, c.is)

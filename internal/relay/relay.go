@@ -46,7 +46,7 @@ func Open(upstream string) (*Session, error) {
 	if upstream == "" {
 		upstream = Upstream
 	}
-	dir, err := os.MkdirTemp("", "cuttle-relay-")
+	dir, err := os.MkdirTemp("", "reef-relay-")
 	if err != nil {
 		return nil, err
 	}

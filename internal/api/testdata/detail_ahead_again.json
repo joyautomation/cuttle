@@ -64,10 +64,10 @@
   },
   "remote": {
     "phase": "waiting",
-    "branch": "cuttle/r-20261215-0013",
+    "branch": "reef/r-20261215-0013",
     "onto": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
     "staged": "3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
-    "detail": "on the plant, push pending: the remote's main has a commit that Cuttle didn't make",
+    "detail": "on the plant, push pending: the remote's main has a commit that Reef didn't make",
     "trouble": "diverged",
     "pushed_at": "2026-12-15T16:11:00Z",
     "theirs": "7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b",
@@ -108,7 +108,7 @@
   "reverts": [
     "r-20261209-0007"
   ],
-  "git_fix": "git fetch origin refs/heads/cuttle/r-20261215-0013 && git fetch origin refs/heads/main && git push origin 7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b:refs/heads/by-hand-7a8b9c0d1e2f && git push --force-with-lease=refs/heads/main:7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b origin 5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d:refs/heads/main",
+  "git_fix": "git fetch origin refs/heads/reef/r-20261215-0013 && git fetch origin refs/heads/main && git push origin 7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b:refs/heads/by-hand-7a8b9c0d1e2f && git push --force-with-lease=refs/heads/main:7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b origin 5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d:refs/heads/main",
   "again": {
     "by": "admin",
     "at": "2026-12-15T16:20:00Z"

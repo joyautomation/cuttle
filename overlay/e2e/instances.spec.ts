@@ -10,8 +10,8 @@ const commit = '5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d';
 
 async function open(page: import('@playwright/test').Page, instances: object[] | undefined) {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.route('**/_cuttle/api/instance', (r) => r.fulfill({ json: { instance: 'plc-1', runners: [], units: [], instances } }));
-	await page.goto(fake.front + '/_cuttle/');
+	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-1', runners: [], units: [], instances } }));
+	await page.goto(fake.front + '/_reef/');
 	await expect(page.locator('nav a.new')).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
@@ -42,9 +42,9 @@ test('a change on another instance: reported running, and not confirmed again on
 	Object.assign(d, { id: 'r-away', state: 'unconfirmed', apply: { commit, ok: true, units: [], elsewhere: away, none_here: true }, reported: [said], reported_on: ['plc-2'] });
 	const row = { id: 'r-away', title: d.title, state: 'unconfirmed', round: 1, cost_usd: 0, by: 'admin', created_at: '', updated_at: '', unit: 'well', flags_count: 0, elsewhere: away, reported_on: ['plc-2'] as string[] | undefined };
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.route('**/_cuttle/api/requests', (r) => r.fulfill({ json: { requests: [row] } }));
-	await page.route('**/_cuttle/api/requests/r-away', (r) => r.fulfill({ json: d }));
-	await page.goto(fake.front + '/_cuttle/');
+	await page.route('**/_reef/api/requests', (r) => r.fulfill({ json: { requests: [row] } }));
+	await page.route('**/_reef/api/requests/r-away', (r) => r.fulfill({ json: d }));
+	await page.goto(fake.front + '/_reef/');
 	const link = page.locator('nav a[href="#/requests/r-away"]');
 	await expect(link).toContainText('Reported running on plc-2 · round 1');
 	await expect(link).not.toContainText('confirmed');

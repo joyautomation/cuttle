@@ -7,7 +7,7 @@ export interface Beside { round: number; background: string; questions: string[]
 
 /** What the agent asked beside a change, which nobody had to answer: the reviewer must see it. It is what the newest round
  * that asked any asked, whatever ran after it. The brief goes by the same rule (AskedBeside in internal/builder/text.go).
- * Whether a comment answered it, Cuttle can't know, and doesn't say. */
+ * Whether a comment answered it, Reef can't know, and doesn't say. */
 export function askedBeside(d: Detail): Beside | undefined {
 	const r = d.rounds.findLast((x) => x.questions?.length);
 	if (!r || d.state === 'questions' || !d.rounds.some((x) => x.commit) || d.answers.some((a) => a.round === r.n)) return undefined;
@@ -21,14 +21,14 @@ export function askedBeside(d: Detail): Beside | undefined {
 	return { round: r.n, background: r.questions_background ?? '', questions: r.questions, say, left: leftOutOf(r) };
 }
 
-export interface LeftOut { say: string; /** the agent's words, each cut: they stand apart from Cuttle's */ names: string[] }
+export interface LeftOut { say: string; /** the agent's words, each cut: they stand apart from Reef's */ names: string[] }
 
 /** What became of the new files that held nothing, in a round that only asked. */
 export function leftOutOf(r?: Round): LeftOut | undefined {
 	const f = r?.left_out ?? [], n = f.length + (r?.left_out_more ?? 0);
 	if (!f.length) return undefined;
 	const names = f.map((x) => clip(clean(x), 120));
-	return { say: n === 1 ? 'The agent also left a new file with nothing in it. Cuttle left it out:' : `The agent also left ${n} new files with nothing in them. Cuttle left them out${n > f.length ? `. The first ${f.length}` : ''}:`, names };
+	return { say: n === 1 ? 'The agent also left a new file with nothing in it. Reef left it out:' : `The agent also left ${n} new files with nothing in them. Reef left them out${n > f.length ? `. The first ${f.length}` : ''}:`, names };
 }
 
 /** The line beside Approve. */
@@ -37,14 +37,14 @@ export const besideText = (b: Beside) => `The agent asked ${b.questions.length =
 /** Why the round for the drawing isn't shown (store.Drawing). */
 const DRAWING_WHY: Record<string, string> = {
 	failed: 'Its checks failed', more: 'It left more warnings than before', unseen: 'Its screens were not all looked at, so nobody can tell whether it is better',
-	short: 'It ran out of time or budget', 'no-result': 'It gave no result', cuttle: 'Cuttle itself failed during that round', cut: 'It was cut off', nothing: 'It changed nothing',
+	short: 'It ran out of time or budget', 'no-result': 'It gave no result', reef: 'Reef itself failed during that round', cut: 'It was cut off', nothing: 'It changed nothing',
 	undone: 'It took the whole change back', deleted: 'It deleted a file that draws', asked: 'It changed nothing and asked something: see below',
 };
-/** The line about the round that Cuttle starts by itself when the checks pass and warn of a drawing, so nobody wonders where
+/** The line about the round that Reef starts by itself when the checks pass and warn of a drawing, so nobody wonders where
  * a round comes from, or that there was one. */
 export function drawingLine(d: Detail): string | undefined {
-	// A clean rebase at the approval is Cuttle's own round, and says nothing of the drawing.
-	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'cuttle'));
+	// A clean rebase at the approval is Reef's own round, and says nothing of the drawing.
+	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'reef'));
 	const l = rs.at(-1), p = rs.at(-2);
 	const files = (x: NonNullable<Round['drawing']>) => (x.also ?? []).map(clean).join(', ') + (x.more ? ` and ${x.more} more` : '');
 	if (l?.drawing?.state === 'dropped') {
@@ -77,7 +77,7 @@ export interface DrawingNotes { lines: string[]; lists: { head: string; items: s
 /** What of the warnings about the drawing went back to the agent, what didn't and why, and what the agent said of a round
  * that isn't shown. Undefined when there is nothing to say. */
 export function drawingNotes(d: Detail): DrawingNotes | undefined {
-	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'cuttle'));
+	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'reef'));
 	const l = rs.at(-1), p = rs.at(-2);
 	const of = l?.drawing ?? (l && p?.drawing && p.drawing.state !== 'unsent' && l.n === p.n + 1 && l.kind === 'gate' ? p.drawing : undefined);
 	if (!l || !of) return undefined;
@@ -146,7 +146,7 @@ export function overrodeText(d: Detail): string | undefined {
 	if (!o || !['approved', 'applying', 'rolling-out', 'stopped', 'applied', 'applied-here', 'unconfirmed', 'merged'].includes(d.state)) return undefined;
 	return clean(`Approved by ${d.decision!.by} although checks failed (${o.failed.map(failedStep).join('; ')}).`);
 }
-const STEP: Record<string, string> = { check: 'naut check', test: 'tests', 'cuttle-check': 'the check of the system' };
+const STEP: Record<string, string> = { check: 'naut check', test: 'tests', 'reef-check': 'the check of the system' };
 
 const RANK: Record<string, number> = { red: 0, amber: 1 };
 /** Red flags first, then amber, then the rest, each group in the given order. */
@@ -157,22 +157,22 @@ export function sortFlags(flags: Flag[]): Flag[] {
 }
 
 /** The gate's notice on a check that passed although nobody looked at the screens (internal/gate/render.go). */
-const SCREENS_NOT_CHECKED = 'cuttle/screens-not-checked';
+const SCREENS_NOT_CHECKED = 'reef/screens-not-checked';
 const notices = (g: GateResult): Diagnostic[] => g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED);
 /** The gate's line that it opened screens, on the step that does (internal/gate/render.go). Without it none was opened. */
-const SCREENS_OPENED = 'cuttle/screens-opened';
+const SCREENS_OPENED = 'reef/screens-opened';
 const opened = (g: GateResult): boolean => g.diagnostics.some((x) => x.id === SCREENS_OPENED);
 const blind = (g: GateResult): boolean => notices(g).length > 0 || (g.step === 'screens' && !opened(g));
 /** The gate's only line on a step that couldn't run (internal/gate/gate.go). Such a step didn't pass. */
-const SKIPPED = 'cuttle/skipped';
+const SKIPPED = 'reef/skipped';
 /** The gate's notice that a unit keeps naut from saying something about its screens (internal/gate/verdict.go). */
-const RULE_OFF = 'cuttle/rule-off';
+const RULE_OFF = 'reef/rule-off';
 /** The gate's notice that a project in a folder of a unit was not checked (internal/gate/incomplete.go). */
-const PROJECT_NOT_CHECKED = 'cuttle/project-not-checked';
+const PROJECT_NOT_CHECKED = 'reef/project-not-checked';
 /** The gate's notice that a revert takes away a tag that a screen uses (internal/gate/losttag.go). */
-const SCREEN_LOST_TAG = 'cuttle/screen-lost-tag';
+const SCREEN_LOST_TAG = 'reef/screen-lost-tag';
 /** The check's note of what a change makes a unit read of another one, and its warning that nothing there looks whether the other one answers (internal/system/links.go). */
-const LINKS_READ = 'cuttle/links-read', LINKS_ONLINE = 'cuttle/links-online', LINKS_CUT = 'cuttle/links-cut', LINKS_BROKEN = 'cuttle/links-broken';
+const LINKS_READ = 'reef/links-read', LINKS_ONLINE = 'reef/links-online', LINKS_CUT = 'reef/links-cut', LINKS_BROKEN = 'reef/links-broken';
 const linkNotice = (x: Diagnostic): boolean => x.id === LINKS_READ || x.id === LINKS_CUT || x.id === LINKS_BROKEN || (x.id === LINKS_ONLINE && x.severity === 'warning');
 /** What the person who approves must know of tag links, and of what was not looked at, per unit: screens, a project in a folder of the unit, and what the unit keeps naut from saying. */
 export const screenNotices = (r: Round | undefined): { unit: string; message: string; links?: true; cut?: true }[] =>
@@ -311,7 +311,7 @@ const CUT: Record<string, string> = {
 	'lease-lost': 'went silent on', released: 'gave back', revoked: 'had its token revoked on', restart: 'was cut off by a restart on',
 };
 
-/** Cuttle's one line, ended as a sentence. */
+/** Reef's one line, ended as a sentence. */
 const sentence = (s: string): string => { const t = clean(s).trim(); return /[.!?]$/.test(t) ? t : t + '.'; };
 
 /** The card's runner line: who is on the request, why a queued one isn't moving,
@@ -362,15 +362,15 @@ export const when = (at: string): string => new Date(at).toLocaleString([], { da
 
 /** What keeps an approved revert waiting, from the last try at the git server. */
 function whyWaits(d: Detail, why: string | undefined): string {
-	if (why === 'down') return 'Cuttle can\'t reach the git server. It keeps trying.';
+	if (why === 'down') return 'Reef can\'t reach the git server. It keeps trying.';
 	if (why === 'diverged') return 'Somebody changed main on the git server by hand.';
 	if (why === 'refused') return 'The git server refuses it.';
 	if (why === 'ci-red') return 'The git server\'s own checks failed on it.';
 	if (why === 'ci-none') return 'The git server\'s own checks never started.';
 	if (why === 'ci-running') return 'The git server\'s own checks take longer than they may, and still run.';
-	if (d.state === 'applying') return 'Cuttle is still pushing it to the git server.';
-	if (d.remote?.no_ci) return d.remote.phase === 'waiting' ? 'The git server has no checks of its own. Cuttle hasn\'t pushed main there yet.' : 'Cuttle has no answer from the git server about it yet.';
-	return d.remote?.phase === 'waiting' ? 'The git server\'s own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.' : 'Cuttle has no answer from the git server about it yet.';
+	if (d.state === 'applying') return 'Reef is still pushing it to the git server.';
+	if (d.remote?.no_ci) return d.remote.phase === 'waiting' ? 'The git server has no checks of its own. Reef hasn\'t pushed main there yet.' : 'Reef has no answer from the git server about it yet.';
+	return d.remote?.phase === 'waiting' ? 'The git server\'s own checks are still running. If it takes only commits that its checks passed, it will refuse this one until somebody lets it in.' : 'Reef has no answer from the git server about it yet.';
 }
 
 /** What a person reads before they put an approved revert on the plant ahead of its push. key names what was offered: another
@@ -391,7 +391,7 @@ export function applyNowOf(d: Detail): { key: string; lines: string[]; dropped?:
 			...(others.length ? [`${others.length > SOME ? `${others.length} other changes go along. The newest ${SOME} are ${some(others, false)}.` : `${some(others)} ${one ? 'goes' : 'go'} along.`} Not every unit runs ${one ? 'it' : 'them'} now, and all of ${one ? 'its' : 'their'} units get ${one ? 'it' : 'them'} with this revert.`] : []),
 			...(undone.length ? [undone.length === 1 ? `${clean(undone[0])}, which this undoes, doesn't run on every unit now. It doesn't come back.`
 				: `${undone.slice(0, -1).map(clean).join(', ')} and ${clean(undone.at(-1)!)}, which this undoes, don't run on every unit now. They don't come back.`] : []),
-			'Until the git server has this revert, Cuttle changes nothing else on the plant.',
+			'Until the git server has this revert, Reef changes nothing else on the plant.',
 		],
 	};
 }
@@ -411,18 +411,18 @@ export function aheadLines(d: Detail): { red: boolean; lines: string[] } | undef
 	if (d.state !== 'applying') return { red: false, lines: [`${by} ${d.apply?.ok && !away ? 'put this on' : 'sent this to'} the plant on ${when(a.applied_at)}, ${g?.main_pushed ? 'before its push to the git server was through' : 'and the git server isn\'t known to have it'}.${d.apply?.ok ? '' : ' It did not go onto every unit: the result below says which.'}${away}`] };
 	if (d.again) {
 		return { red: true, lines: [`${clean(d.again.by)} is putting this revert on the plant once more (since ${when(d.again.at)}).`,
-			...(d.waiting ? [sentence(d.waiting.text)] : []), ...(g?.main_pushed ? [] : ['Cuttle changes nothing else on the plant until the git server has it.'])] };
+			...(d.waiting ? [sentence(d.waiting.text)] : []), ...(g?.main_pushed ? [] : ['Reef changes nothing else on the plant until the git server has it.'])] };
 	}
 	if (g?.main_pushed) return undefined;
-	const next = g?.trouble === 'diverged' && !g.at_branch ? `Somebody changed main on the git server by hand. Cuttle goes on by itself once main there is at a commit that Cuttle made. The git server doesn't have the branch that the git commands for this need (cuttle/${clean(d.id)}); Cuttle keeps trying to put it there.`
-		: g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Cuttle made; then Cuttle pushes by itself.'
-		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|sent to the plant; .*? not confirmed|not on every unit), push pending: /, ''))}` : '.'} Cuttle keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Cuttle with another git server, or with none.`
-		: g?.trouble ? 'Cuttle can\'t reach the git server and keeps trying. If it is gone for good, start Cuttle with another one, or with none.' : 'Its push comes next.';
+	const next = g?.trouble === 'diverged' && !g.at_branch ? `Somebody changed main on the git server by hand. Reef goes on by itself once main there is at a commit that Reef made. The git server doesn't have the branch that the git commands for this need (reef/${clean(d.id)}); Reef keeps trying to put it there.`
+		: g?.trouble === 'diverged' ? 'Somebody changed main on the git server by hand. Somebody who may change it there has to put it back to a commit that Reef made; then Reef pushes by itself.'
+		: g?.trouble === 'refused' ? `The git server refuses the push${g.detail ? `: ${sentence(clean(g.detail).replace(/^(on the plant|sent to the plant; .*? not confirmed|not on every unit), push pending: /, ''))}` : '.'} Reef keeps trying: put its token right (no restart is needed), or let it push to main there. Or start Reef with another git server, or with none.`
+		: g?.trouble ? 'Reef can\'t reach the git server and keeps trying. If it is gone for good, start Reef with another one, or with none.' : 'Its push comes next.';
 	return { red: true, lines: [
 		d.apply?.ok && away ? `${by} sent this revert to the plant on ${when(a.applied_at)}, before the git server had it.${away}`
 			: d.apply?.ok ? `The plant runs this revert, and the git server isn't known to have it. ${by} put it there on ${when(a.applied_at)}.`
 			: `This revert did not go onto every unit: the result below says which. ${by} sent it there on ${when(a.applied_at)}, before the git server had it.`,
-		'Cuttle changes nothing else on the plant until the git server has it.', next,
+		'Reef changes nothing else on the plant until the git server has it.', next,
 	] };
 }
 
@@ -433,8 +433,8 @@ export function againLines(d: Detail): string[] | undefined {
 		...(d.waiting ? [sentence(d.waiting.text)] : []), 'The result below is from the try before.'];
 }
 
-/** What a unit that didn't take the change runs now, under its line of the result: nothing where Cuttle doesn't
- * say. told: what Cuttle's status and its last start say of the units. */
+/** What a unit that didn't take the change runs now, under its line of the result: nothing where Reef doesn't
+ * say. told: what Reef's status and its last start say of the units. */
 export function runsNow(d: Detail, unit: string, told?: InstanceEvent): string | undefined {
 	const u = d.apply_runs?.find((x) => x.unit === unit);
 	if (!u || u.has || !d.apply?.units.some((a) => a.unit === unit && !a.ok)) return undefined;
@@ -465,7 +465,7 @@ export function gitFixOf(d: Detail): { say: string; commands: string } | undefin
 	return {
 		say: d.remote?.trouble === 'diverged'
 			? 'Somebody who may change main on the git server can put it back. They type this in a clone of it whose \'origin\' is this git server. What was put on main stays, on a branch of its own:'
-			: 'If main is protected on the git server, somebody who may change it can let this commit in. They type this in a clone of it whose \'origin\' is this git server. Merging the branch there doesn\'t do it: that makes another commit, and Cuttle then sees a main that was changed by hand.',
+			: 'If main is protected on the git server, somebody who may change it can let this commit in. They type this in a clone of it whose \'origin\' is this git server. Merging the branch there doesn\'t do it: that makes another commit, and Reef then sees a main that was changed by hand.',
 		commands: clean(d.git_fix),
 	};
 }
@@ -473,14 +473,14 @@ export function gitFixOf(d: Detail): { say: string; commands: string } | undefin
 /** The same for the whole plant, above the list. The request's own id is a link. */
 export const aheadNotice = (a: AheadRevert): { before: string; after: string } =>
 	!a.applied_at ? { before: `${clean(a.by)} is putting the revert `, after: ` on the plant before the git server has it (since ${when(a.at)}).` }
-	: a.again ? { before: `${clean(a.again.by)} is putting the revert `, after: ` on the plant once more (since ${when(a.again.at)}). Cuttle changes nothing else until the git server has it.` }
-	: a.ok && a.elsewhere?.length ? { before: 'The revert ', after: `, which the git server isn't known to have, is not on the whole plant: ${awayText(a.elsewhere)}. Cuttle changes nothing else until it is pushed.` }
-	: a.ok ? { before: 'The plant runs the revert ', after: `, which the git server isn't known to have. ${clean(a.by)} put it there on ${when(a.applied_at)}. Cuttle changes nothing else until it is pushed.` }
-	: { before: 'The revert ', after: ` did not go onto every unit of the plant (${when(a.applied_at)}). Cuttle changes nothing else until the git server has it.` };
+	: a.again ? { before: `${clean(a.again.by)} is putting the revert `, after: ` on the plant once more (since ${when(a.again.at)}). Reef changes nothing else until the git server has it.` }
+	: a.ok && a.elsewhere?.length ? { before: 'The revert ', after: `, which the git server isn't known to have, is not on the whole plant: ${awayText(a.elsewhere)}. Reef changes nothing else until it is pushed.` }
+	: a.ok ? { before: 'The plant runs the revert ', after: `, which the git server isn't known to have. ${clean(a.by)} put it there on ${when(a.applied_at)}. Reef changes nothing else until it is pushed.` }
+	: { before: 'The revert ', after: ` did not go onto every unit of the plant (${when(a.applied_at)}). Reef changes nothing else until the git server has it.` };
 
 /** What a following instance runs, and then what is wrong, a line each. */
 export function followLines(f: Follows, units: UnitStatus[] = []): { now: string; bad: string[] } {
-	const heard = f.heard_at ? `The git server was last heard on ${when(f.heard_at)}.` : 'The git server hasn\'t been heard since Cuttle started.';
+	const heard = f.heard_at ? `The git server was last heard on ${when(f.heard_at)}.` : 'The git server hasn\'t been heard since Reef started.';
 	const now = f.number ? `Obeys go-ahead number ${f.number}, which ${clean(f.builder)} signed on ${when(f.made ?? '')}: version ${clean(f.commit).slice(0, 12)}. ${heard}` : `Has no go-ahead yet. ${heard}`;
 	const bad: string[] = [];
 	const held = new Map((f.held?.units ?? []).map((u) => [u.unit, u.to]));
@@ -488,13 +488,13 @@ export function followLines(f: Follows, units: UnitStatus[] = []): { now: string
 	if (f.not_named) bad.push('The system doesn\'t name this instance any more, so its units are stopped.');
 	if (f.without_server) bad.push('Started without the git server, on the saved version. A newer one may be approved.');
 	if (f.refused) bad.push(`The newest go-ahead is not obeyed, and the units run on. ${clean(f.refused)}`);
-	for (const u of units) if (u.last_apply && !u.last_apply.ok && held.has(u.unit)) bad.push(`${clean(u.unit)} could not go back to ${clean(held.get(u.unit)!).slice(0, 12)}. ${u.commit ? `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}.` : 'It is down.'} ${clean(u.last_apply.error)}`.trim() + ' It is tried again when Cuttle starts here; or let go, and go back again.');
+	for (const u of units) if (u.last_apply && !u.last_apply.ok && held.has(u.unit)) bad.push(`${clean(u.unit)} could not go back to ${clean(held.get(u.unit)!).slice(0, 12)}. ${u.commit ? `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}.` : 'It is down.'} ${clean(u.last_apply.error)}`.trim() + ' It is tried again when Reef starts here; or let go, and go back again.');
 	else if (u.last_apply && !u.last_apply.ok) bad.push(`${clean(u.unit)} didn't take the version that is obeyed. ${!u.commit ? 'It is down, and is started again with the next go-ahead.'
 		: `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}. ${u.last_apply.untouched ? 'It wasn\'t stopped, and is tried again with the next go-ahead.'
 			: u.last_apply.not_tried ? 'That version wasn\'t tried this time.' : 'It isn\'t tried again before a go-ahead that names another version.'}`}`);
 	if (f.trouble) bad.push(`Nothing newer can be fetched or applied now. ${clean(f.trouble)}`);
-	if (f.next_try) bad.push(`Cuttle tries again on ${when(f.next_try)}. Until then it may not fetch what the git server has, even a newer go-ahead.`);
-	if (f.reports?.trouble) bad.push(`The builder hasn't taken a report of this instance since ${f.reports.taken_at ? when(f.reports.taken_at) : 'Cuttle started'}. The units run on. ${clean(f.reports.trouble)}`);
+	if (f.next_try) bad.push(`Reef tries again on ${when(f.next_try)}. Until then it may not fetch what the git server has, even a newer go-ahead.`);
+	if (f.reports?.trouble) bad.push(`The builder hasn't taken a report of this instance since ${f.reports.taken_at ? when(f.reports.taken_at) : 'Reef started'}. The units run on. ${clean(f.reports.trouble)}`);
 	return { now, bad };
 }
 
@@ -524,16 +524,16 @@ const span = (m: number): string => {
 	const [n, what] = m < 120 ? [m, 'minute'] : m < 2880 ? [Math.round(m / 60), 'hour'] : [Math.round(m / 1440), 'day'];
 	return `${n} ${what}${n === 1 ? '' : 's'}`;
 };
-/** What another instance reports, a line each. It is that instance's word: Cuttle checks none of it. bad: something for a person to look at. */
+/** What another instance reports, a line each. It is that instance's word: Reef checks none of it. bad: something for a person to look at. */
 export function reportedLines(r: ReportedInstance): { text: string; bad: boolean }[] {
 	const out: { text: string; bad: boolean }[] = [];
 	const never = r.heard === 'never', then = r.heard !== 'now';
 	if (never) out.push({ text: 'Never heard. Nothing says what it runs.', bad: false });
-	else if (then) out.push({ text: `NOT HEARD SINCE ${r.at ? when(r.at) : 'CUTTLE STARTED'}. What it reported then:`, bad: true });
+	else if (then) out.push({ text: `NOT HEARD SINCE ${r.at ? when(r.at) : 'REEF STARTED'}. What it reported then:`, bad: true });
 	if (r.twice) out.push({ text: `Two programs ${then ? 'reported' : 'report'} as ${clean(r.name)}, so this may be of either: is there a second machine with its token?`, bad: true });
-	if (r.newer) out.push({ text: 'Its reports are in a newer form than this Cuttle can read: update the builder.', bad: true });
+	if (r.newer) out.push({ text: 'Its reports are in a newer form than this Reef can read: update the builder.', bad: true });
 	if (r.out) out.push({ text: 'The system doesn\'t name it any more, so its units should stop.', bad: false });
-	if (r.unread) out.push({ text: `What was approved for it can't be read now${never ? '' : ', so what it reports is compared with nothing'}. Cuttle's log says why.`, bad: true });
+	if (r.unread) out.push({ text: `What was approved for it can't be read now${never ? '' : ', so what it reports is compared with nothing'}. Reef's log says why.`, bad: true });
 	if (never) return out;
 	if (!r.number) out.push({ text: then ? 'It had no go-ahead yet.' : 'It has no go-ahead yet.', bad: false });
 	else if (r.unread) out.push({ text: `It ${then ? 'was' : 'is'} on go-ahead number ${r.number}.`, bad: false });
@@ -553,13 +553,13 @@ const SERVER: Record<string, string> = {
 	behind: 'The git server doesn\'t have it: its main is behind.',
 	empty: 'The git server doesn\'t have it: it is empty.',
 	diverged: 'The git server isn\'t known to have it: its main was changed by hand.',
-	refused: 'The git server isn\'t known to have it: it refused Cuttle when Cuttle started.',
-	down: 'The git server isn\'t known to have it: it gave no answer when Cuttle started.',
+	refused: 'The git server isn\'t known to have it: it refused Reef when Reef started.',
+	down: 'The git server isn\'t known to have it: it gave no answer when Reef started.',
 };
 /** What has to be put right at the git server before any push of main can go through. */
 const FIRST: Record<string, string> = {
-	diverged: 'First its main has to be put back to a commit that Cuttle made. Then the',
-	refused: 'First Cuttle\'s access to it has to be put right: its token, or what that may do. Then the',
+	diverged: 'First its main has to be put back to a commit that Reef made. Then the',
+	refused: 'First Reef\'s access to it has to be put right: its token, or what that may do. Then the',
 };
 const SOME = 5;
 const some = (ids: string[], more = true): string => ids.slice(0, SOME).map(clean).join(', ') + (more && ids.length > SOME ? ` and ${ids.length - SOME} more` : '');
@@ -611,7 +611,7 @@ export function undoneText(u: UnitApply): { head: string; lines: string[]; rest:
 	const listed = x.lines.filter((l) => !['rest', 'from-initial', 'others-values', 'own-differs'].includes(l.kind));
 	return {
 		head: x.back ? `${others ? `What was saved for ${clean(u.unit)}` : `Everything that ${clean(u.unit)} had saved`} is back as it was on ${when(x.at)}, before this version started.`
-			: initial ? `Nothing was put back: ${clean(u.unit)} started from its initial values. Cuttle keeps a copy of what it had saved on ${when(x.at)}${listed.length || rest ? '. In it:' : '.'}`
+			: initial ? `Nothing was put back: ${clean(u.unit)} started from its initial values. Reef keeps a copy of what it had saved on ${when(x.at)}${listed.length || rest ? '. In it:' : '.'}`
 			: others && !listed.length && !rest ? `Nothing was put back for ${clean(u.unit)}.`
 			: `Nothing was put back: ${clean(u.unit)} goes on with what the failed version left. What differs from the copy of ${when(x.at)}:`,
 		lines: [...first, ...listed.map((l) => {
@@ -647,14 +647,14 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 		else if (l.kind === 'lost-substitute') {
 			for (const name of l.names ?? []) lines.push({ text: `The substitute on ${clean(name)} was ended; ${clean(name)} shows its live value again.` });
 			if (l.more) lines.push({ text: `${l.more} more substitutes were ended.` });
-		} else if (l.kind === 'lost-some') lines.push({ text: `Some ${n ? 'other ' : ''}values were not taken over. Cuttle can't say which.` });
-		else if (l.kind === 'lost-no-store' || l.kind === 'lost-no-store-unsure') lines.push({ text: 'This version saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.' });
-		else if (l.kind === 'lost-not-compared') lines.push({ text: 'Cuttle couldn\'t check whether this version still has every value that was saved.' });
+		} else if (l.kind === 'lost-some') lines.push({ text: `Some ${n ? 'other ' : ''}values were not taken over. Reef can't say which.` });
+		else if (l.kind === 'lost-no-store' || l.kind === 'lost-no-store-unsure') lines.push({ text: 'This version saves nothing that Reef keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.' });
+		else if (l.kind === 'lost-not-compared') lines.push({ text: 'Reef couldn\'t check whether this version still has every value that was saved.' });
 		else if (l.kind === 'lost-before') {
 			const names = [...(l.names ?? []).map(clean), ...(l.more ? [`${l.more} more`] : [])].join(', ');
-			lines.push({ text: `The version before this one hadn't taken over everything that was saved${names ? `: ${names}` : ''}. Its result said so, and Cuttle was started again since.` });
-		} else if (l.kind === 'lost-not-back') lines.push({ text: `Cuttle was stopped while it put back what ${unit} had saved before a version that failed. It could not finish that: the copy is damaged or can't be read, or the values could not be written. Check the setpoints of ${unit}.` });
-		else if (l.kind === 'lost-untold') lines.push({ text: `Cuttle couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
+			lines.push({ text: `The version before this one hadn't taken over everything that was saved${names ? `: ${names}` : ''}. Its result said so, and Reef was started again since.` });
+		} else if (l.kind === 'lost-not-back') lines.push({ text: `Reef was stopped while it put back what ${unit} had saved before a version that failed. It could not finish that: the copy is damaged or can't be read, or the values could not be written. Check the setpoints of ${unit}.` });
+		else if (l.kind === 'lost-untold') lines.push({ text: `Reef couldn't tell whether what was saved is from an earlier ${unit} that was deleted, or couldn't set it aside. So ${unit} runs with what was saved before, which can be that earlier unit's. The card may have said that it starts from its initial values. Check its setpoints.` });
 	}
 	if (n && by?.why === 'sign-in') lines.push({ text: `The old values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (n && by?.why === 'no-word') lines.push({ text: `The old values aren't shown while ${unit} doesn't answer.` });
@@ -665,9 +665,9 @@ export function lostText(u: UnitApply, by?: LostResponse['units'][string]): { he
 			: has('lost-substitute') ? `Not everything that ${unit} had saved was taken over.` : has('lost-untold') ? `${unit} may run with the values of an earlier ${unit}.` : has('lost-before') ? `Not everything that ${unit} had saved before is there.` : has('lost-not-back') ? `What ${unit} had saved before a version that failed could not be put back.` : `Saved values of ${unit}`,
 		at: n && x.at && !x.at.startsWith('0001') ? `${n === 1 ? 'It was' : 'They were'} saved before this version started, ${when(x.at)}.` : undefined,
 		lines,
-		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
+		end: has('lost-no-store') ? 'Reef keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
 			: has('lost-no-store-unsure') ? undefined
-			: has('lost-remade') ? 'Cuttle keeps them in a copy. If this unit needs one of them after all, enter it.'
+			: has('lost-remade') ? 'Reef keeps them in a copy. If this unit needs one of them after all, enter it.'
 			: n || has('lost-some') || has('lost-all') ? n ? 'Reverting the change does not bring them back by itself: its card says which ones can be ticked to be put back. Or enter them again.' : 'Reverting the change does not bring them back. If they still matter, enter them again.' : undefined,
 	};
 }
@@ -679,9 +679,9 @@ export function alsoText(a: AlsoPut): { pre: string; items: { word: string; id: 
 		post: ` on ${clean(a.unit)}, which didn't take ${a.requests.length === 1 ? 'it' : 'them'}.` };
 }
 
-/** Why Cuttle has no answer, after "Cuttle couldn't check what this does to the saved values of lift". */
+/** Why Reef has no answer, after "Reef couldn't check what this does to the saved values of lift". */
 const NOT_CHECKED: Record<string, string> = {
-	moved: ': this change was made on another version of the unit than the one that runs now, or main has a change to it that isn\'t running. Cuttle can check once the unit runs what main has and this change was made on that',
+	moved: ': this change was made on another version of the unit than the one that runs now, or main has a change to it that isn\'t running. Reef can check once the unit runs what main has and this change was made on that',
 	along: ': approving this also applies another change to it, which main has and the unit doesn\'t run. That can be one that failed and was put back',
 	unread: ': the file that they are saved in can\'t be read',
 	ended: ': naut ended before it had loaded them',
@@ -692,13 +692,13 @@ const NOT_CHECKED: Record<string, string> = {
 export function savedText(c: SavedCheck, by?: LostResponse['units'][string], named = false): { head: string; at?: string; lines: { text: string; whole?: string }[]; end?: string; mild: boolean; left: boolean } {
 	const unit = clean(c.unit), of = unit ? `the saved values of ${unit}` : 'the saved values';
 	const at = c.at && !c.at.startsWith('0001') ? when(c.at) : '';
-	if (c.why === 'over-cap') return { head: `${cap(of)} are over 16 MiB, so no copy of them can be made: Cuttle won't restart ${unit || 'the unit'} for this change, unless it already fails its health check.`, lines: [], end: 'If you approve it, restarting Cuttle applies it, and the unit then starts from the copy that the front page names, or from its initial values if there is none. Write down the values that matter first.', mild: false, left: true };
-	if (c.why === 'checking') return { head: `Cuttle hasn't checked yet what this does to ${of}.`, lines: [], mild: true, left: false };
+	if (c.why === 'over-cap') return { head: `${cap(of)} are over 16 MiB, so no copy of them can be made: Reef won't restart ${unit || 'the unit'} for this change, unless it already fails its health check.`, lines: [], end: 'If you approve it, restarting Reef applies it, and the unit then starts from the copy that the front page names, or from its initial values if there is none. Write down the values that matter first.', mild: false, left: true };
+	if (c.why === 'checking') return { head: `Reef hasn't checked yet what this does to ${of}.`, lines: [], mild: true, left: false };
 	const written = c.written && !c.written.startsWith('0001') ? when(c.written) : '';
-	if (c.why === 'remade' && c.runs) return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: `The ${unit} that runs here was deleted on main, and made again there with other files. So this is another unit, and Cuttle sets aside what the one that runs has saved, in a copy.` }], mild: false, left: false };
-	if (c.why === 'remade') return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: `What is saved under that name${written ? `, last written ${written},` : ''} is from an earlier ${unit}, which was deleted. This one has other files, so Cuttle sets those values aside, in a copy.` }], mild: false, left: false };
-	if (c.why === 'down') return { head: `Cuttle couldn't check what this does to ${of}: it isn't running. What it has saved${written ? `, last written ${written},` : ''} is loaded when it starts.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
-	if (c.why) return { head: `Cuttle couldn't check what this does to ${of}${c.why === 'along' && named ? NOT_CHECKED.along.split('. ')[0] : NOT_CHECKED[c.why] ?? ''}.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
+	if (c.why === 'remade' && c.runs) return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: `The ${unit} that runs here was deleted on main, and made again there with other files. So this is another unit, and Reef sets aside what the one that runs has saved, in a copy.` }], mild: false, left: false };
+	if (c.why === 'remade') return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: `What is saved under that name${written ? `, last written ${written},` : ''} is from an earlier ${unit}, which was deleted. This one has other files, so Reef sets those values aside, in a copy.` }], mild: false, left: false };
+	if (c.why === 'down') return { head: `Reef couldn't check what this does to ${of}: it isn't running. What it has saved${written ? `, last written ${written},` : ''} is loaded when it starts.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
+	if (c.why) return { head: `Reef couldn't check what this does to ${of}${c.why === 'along' && named ? NOT_CHECKED.along.split('. ')[0] : NOT_CHECKED[c.why] ?? ''}.`, lines: [], end: 'Write down the values that matter before you approve.', mild: false, left: true };
 	if (c.fresh) return { head: `${unit} starts from its initial values if you approve this.`, lines: [{ text: 'What it runs with now is saved nowhere: the version that runs has no place for it. This change gives it one.' }], end: 'Write down the values that matter before you approve, and enter them again after it.', mild: false, left: false };
 	const all = c.lines ?? [], has = (k: string) => all.some((l) => l.kind === k);
 	if (!all.length) return { head: `The saved values of ${unit} fit this change${at ? ` (checked ${at})` : ''}.`, lines: [], mild: true, left: true };
@@ -718,15 +718,15 @@ export function savedText(c: SavedCheck, by?: LostResponse['units'][string], nam
 			if (l.more) lines.push({ text: `And ${l.more} more. ${type ? 'Their type changes.' : 'The change removes them, or no longer saves them.'}` });
 		}
 	}
-	if (has('lost-some')) lines.push({ text: `Some ${n ? 'other ' : ''}values would be lost. Cuttle can't say which.` });
-	if (has('lost-no-store') || has('lost-no-store-unsure')) lines.push({ text: 'With this change the unit saves nothing that Cuttle keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.' });
+	if (has('lost-some')) lines.push({ text: `Some ${n ? 'other ' : ''}values would be lost. Reef can't say which.` });
+	if (has('lost-no-store') || has('lost-no-store-unsure')) lines.push({ text: 'With this change the unit saves nothing that Reef keeps: its nautilus.yaml has no retain: section, or one that names another file than retain.json.' });
 	if (n && by?.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (n && by?.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
 	return {
 		head: n ? `Approving this loses ${n} saved ${n === 1 ? 'value' : 'values'} of ${unit}.` : `Approving this loses saved values of ${unit}.`,
 		at: at ? `Checked with what ${unit} had saved, ${at}.` : undefined,
 		lines,
-		end: has('lost-no-store') ? 'Cuttle keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
+		end: has('lost-no-store') ? 'Reef keeps what was saved. Reverting this change may not bring it back by itself: the card of the revert says whether the unit then starts from its initial values, and offers the old ones to tick.'
 			: has('lost-no-store-unsure') ? undefined
 			: 'A revert does not bring them back by itself: its card offers the old values to tick where it can. Write them down if they still matter.',
 		mild: false, left: true,
@@ -762,7 +762,7 @@ export function staysText(name: string, all: UndoneLine[] | undefined, said: 'be
 		if (l.more) lines.push({ text: `And ${l.more} more ${other ? `${after ? "didn't" : sole ? "doesn't" : "don't"} take ${sole ? 'its new initial value' : 'their new initial values'}`
 			: `${open ? (sole ? 'starts' : 'start') : after ? 'stayed' : sole ? 'stays' : 'stay'} at ${old ? 'the old initial value' : sole ? 'its saved value' : 'their saved values'}`}.` });
 	}
-	if (unsure) lines.push({ text: `Cuttle couldn't find out ${unsure === 1 ? `whether ${n > unsure ? 'the last' : 'this'} initial value is` : `which of ${n > unsure ? 'the last' : 'these'} ${unsure} initial values are`} new.` });
+	if (unsure) lines.push({ text: `Reef couldn't find out ${unsure === 1 ? `whether ${n > unsure ? 'the last' : 'this'} initial value is` : `which of ${n > unsure ? 'the last' : 'these'} ${unsure} initial values are`} new.` });
 	if (said !== 'then' && by?.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (said !== 'then' && by?.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
 	const what = `${n} new initial ${one ? 'value' : 'values'}`, saved = one ? 'the saved value' : 'the saved values';
@@ -814,7 +814,7 @@ const PUT_BACK: Record<string, string> = {
 	'put-back': 'Put back, as ticked at the approval',
 	'put-changed': 'Not put back, because the value changed after the approval',
 	'put-range': 'Not put back, because the old value is outside the range that this version gives it',
-	'put-unread': 'Not put back, because Cuttle couldn\'t read which range this version gives it',
+	'put-unread': 'Not put back, because Reef couldn\'t read which range this version gives it',
 	'put-no-copy': 'Not put back, because no copy of the saved values could be made first',
 	'put-failed': 'Not put back, because the saved values couldn\'t be written',
 	'put-no-start': 'Not put back, because the unit wasn\'t started with this revert',
@@ -827,7 +827,7 @@ const SET_INIT: Record<string, string> = {
 	'put-changed': 'Not started with the new initial value, because the saved one changed after the approval. The saved value stays',
 	'put-moved': 'Not started with the new initial value, because another change to the unit\'s files came first. The saved value stays',
 	'put-range': 'Not started with the new initial value, because it is outside the range that this version gives it. The saved value stays',
-	'put-unread': 'Not started with the new initial value, because Cuttle couldn\'t read which range this version gives it. The saved value stays',
+	'put-unread': 'Not started with the new initial value, because Reef couldn\'t read which range this version gives it. The saved value stays',
 	'put-no-copy': 'Not started with the new initial value, because no copy of the saved values could be made first. The saved value stays',
 	'put-failed': 'Not started with the new initial value, because the saved values couldn\'t be changed',
 	'put-no-start': 'Not started with the new initial value, because the unit wasn\'t started with this change',
@@ -838,24 +838,24 @@ const SET_INIT: Record<string, string> = {
 const becameLines = (ls: UndoneLine[] | undefined, words: Record<string, string>, unknown: string): string[] => (ls ?? []).map((l) =>
 	`${words[l.kind] ?? unknown}: ${(l.names ?? []).map(clean).join(', ')}${l.more ? ` and ${l.more} more` : ''}.`);
 /** What became of the new initial values that an approval had a unit start with, a line for each kind. */
-export const setInitLines = (u: UnitApply): string[] => becameLines(u.set_init, SET_INIT, 'To start with the new initial value, and Cuttle can\'t say what became of it');
+export const setInitLines = (u: UnitApply): string[] => becameLines(u.set_init, SET_INIT, 'To start with the new initial value, and Reef can\'t say what became of it');
 /** What became of the old values that a revert's approval was to put back, a line for each kind. */
-export const putBackLines = (u: UnitApply): string[] => becameLines(u.put_back, PUT_BACK, 'To be put back, and Cuttle can\'t say what became of it');
+export const putBackLines = (u: UnitApply): string[] => becameLines(u.put_back, PUT_BACK, 'To be put back, and Reef can\'t say what became of it');
 
 const rangeText = (r: { min?: number; max?: number; none?: boolean }): string => r.none ? 'no number is in it' : r.min === undefined ? `at most ${r.max}` : r.max === undefined ? `at least ${r.min}` : `${r.min} to ${r.max}`;
 /** On a revert: what the change that it reverts lost of what a unit had saved. It only comes back if a person ticks it. */
 export function revertedText(name: string, x: RevertedUnit, many = false): { head: string; at?: string; lines: TickLine[]; end?: string } {
 	const unit = clean(name), of = unit ? `saved values of ${unit}` : 'saved values';
 	const change = many ? 'the changes that this reverts' : 'the change that this reverts', Change = 'T' + change.slice(1), n = x.values.length + (x.more ?? 0);
-	if (x.why === 'trouble') return { head: `Cuttle couldn't look up which ${of} ${change} lost.`, lines: [] };
-	if (x.why === 'unread') return { head: `Cuttle can't say which ${of} ${change} lost and are still missing: what is saved now can't be read.`, lines: [] };
-	if (x.why === 'gone') return { head: `${Change} lost ${of}. Cuttle doesn't have them any more, and the revert doesn't bring them back.`, lines: [] };
-	if (!n) return { head: `${Change} may have lost ${of}. Cuttle can't say which.`, lines: [] };
+	if (x.why === 'trouble') return { head: `Reef couldn't look up which ${of} ${change} lost.`, lines: [] };
+	if (x.why === 'unread') return { head: `Reef can't say which ${of} ${change} lost and are still missing: what is saved now can't be read.`, lines: [] };
+	if (x.why === 'gone') return { head: `${Change} lost ${of}. Reef doesn't have them any more, and the revert doesn't bring them back.`, lines: [] };
+	if (!n) return { head: `${Change} may have lost ${of}. Reef can't say which.`, lines: [] };
 	const boxes = x.values.filter((v) => v.tick).length;
 	const lines: TickLine[] = x.values.map((v) => {
 		const was = v.was ? clean(v.was) : '', now = v.now ? clean(v.now) : '';
 		if (!was) return { text: `${clean(v.name)}.` };
-		const unsaid = v.now_why === 'old-list' ? 'Cuttle can\'t tell what is saved now, because an older Cuttle made this list.'
+		const unsaid = v.now_why === 'old-list' ? 'Reef can\'t tell what is saved now, because an older Reef made this list.'
 			: v.now_why ? `What is saved now isn't shown while ${unit} doesn't answer.` : '';
 		const before = v.before ? ` before “${clip(clean(v.before), 80)}”` : '';
 		return { text: unsaid ? `${clean(v.name)}: was ${clip(was, LONG)}${before}. ${unsaid}` : `${clean(v.name)}: ${now ? `${clip(now, LONG)} saved now` : 'nothing saved now'}, was ${clip(was, LONG)}${before}.${v.range ? ` The old value is outside the range that this revert gives it (${rangeText(v.range)}), so it can't be put back, or entered again after the revert.` : v.unfit ? ' This revert doesn\'t take the old value.' : ''}`,
@@ -866,11 +866,11 @@ export function revertedText(name: string, x: RevertedUnit, many = false): { hea
 	const boxed = x.values.filter((v) => v.tick).map((v) => backKey(name, v));
 	if (new Set(boxed).size < boxed.length) lines.push({ text: 'Of a name with several old values only one can be put back: ticking one unticks the other.' });
 	if (x.more) lines.push({ text: `And ${x.more} more, not shown here.` });
-	if (x.some) lines.push({ text: 'It may have lost others. Cuttle can\'t say which.' });
+	if (x.some) lines.push({ text: 'It may have lost others. Reef can\'t say which.' });
 	if (x.why === 'sign-in') lines.push({ text: `The values aren't shown here, because ${unit} asks for a sign-in of its own.` });
 	if (x.why === 'no-word') lines.push({ text: `The values aren't shown while ${unit} doesn't answer.` });
-	if (x.put_why === 'checking') lines.push({ text: 'Cuttle is still checking which old values this revert takes. Those can then be ticked here to be put back.' });
-	if (x.put_why === 'unchecked') lines.push({ text: 'Cuttle couldn\'t check which old values this revert takes, so none can be ticked here to be put back.' });
+	if (x.put_why === 'checking') lines.push({ text: 'Reef is still checking which old values this revert takes. Those can then be ticked here to be put back.' });
+	if (x.put_why === 'unchecked') lines.push({ text: 'Reef couldn\'t check which old values this revert takes, so none can be ticked here to be put back.' });
 	// What can be entered again: not what is outside its range. shown is what the card gives of that.
 	const barred = x.values.filter((v) => v.range).length, rest = n - boxes - barred, shown = rest - (x.more ?? 0), them = shown === 1 ? 'it' : 'them', matter = shown === 1 ? 'it still matters' : 'they still matter';
 	const others = `the other old ${shown === 1 ? 'value' : 'values'}`, part = !!x.more || x.values.some((v) => v.cut);
@@ -894,11 +894,11 @@ export const NO_COPY = 'It was started although no copy of its saved values coul
 export function notCopied(n: NotCopied): string {
 	if (n.why === 'damaged') {
 		const kept = n.copy ? `the last good copy, written ${new Date(n.copy).toLocaleString()},` : 'the last good copy';
-		return `The file with its saved values is damaged, so it isn't copied. Cuttle keeps ${kept} and uses it at the next start. Setting any value at the unit makes naut write a whole file again.`;
+		return `The file with its saved values is damaged, so it isn't copied. Reef keeps ${kept} and uses it at the next start. Setting any value at the unit makes naut write a whole file again.`;
 	}
 	const why = n.why === 'too_big' ? 'Its saved values are over 16 MiB, so no copy of them is made.' : 'Its saved values could not be copied. Is the disk full? The log says why.';
 	const from = n.copy ? `the copy written ${new Date(n.copy).toLocaleString()}` : 'its initial values, as there is no copy';
-	const start = n.unread ? 'The copy made before can\'t be read now, so what it would start from after a stop or a restart of Cuttle isn\'t known.' : `If it stops or Cuttle restarts, it starts from ${from}.`;
+	const start = n.unread ? 'The copy made before can\'t be read now, so what it would start from after a stop or a restart of Reef isn\'t known.' : `If it stops or Reef restarts, it starts from ${from}.`;
 	return `${why} ${start} Write down what matters of what was set since.`;
 }
 
@@ -912,26 +912,26 @@ export function linkLines(unit: string, faults: LinkFault[]): { text: string; ba
 	}
 	return [...by.values()].map((fs) => ({ text: linkLine(unit, fs), bad: fs[0].why === 'unfit' }));
 }
-/** How a person has one unit started again: Cuttle has no button for it. */
-const startAgain = (unit: string): string => `file a request that adds a comment to units/${unit}/links.yaml: that restarts ${unit}. Restarting cuttle serve does it too, and restarts every unit here.`;
+/** How a person has one unit started again: Reef has no button for it. */
+const startAgain = (unit: string): string => `file a request that adds a comment to units/${unit}/links.yaml: that restarts ${unit}. Restarting reef serve does it too, and restarts every unit here.`;
 function linkLine(unit: string, faults: LinkFault[]): string {
 	const why = faults[0].why, from = faults.map((f) => clean(f.from)), of = from.join(', ');
 	const tags = (faults[0].tags ?? []).map(clean).join(', ') + (faults[0].more ? ` and ${faults[0].more} more` : '');
 	const it = from.length > 1 ? 'them' : 'it';
 	if (why === 'unfit') return `${clean(unit)} shows wrong values of ${of}: zero or old ones, and nothing marks them as wrong. ${of} changed while ${clean(unit)} ran, and doesn't have ${tags || 'what is read'} any more, or has another type there. File a request that mends one of the two. To have the link cut until then, ${startAgain(clean(unit))}`;
-	if (why === 'cut') return `${clean(unit)} gets no values of ${of}: Cuttle cut the link, because ${of} doesn't have ${tags || 'what is read'}, or has another type there. A request has to mend it.`;
+	if (why === 'cut') return `${clean(unit)} gets no values of ${of}: Reef cut the link, because ${of} doesn't have ${tags || 'what is read'}, or has another type there. A request has to mend it.`;
 	if (why === 'cut_fits') return `${clean(unit)} gets no values of ${of}: the link was cut when ${clean(unit)} started. What runs now fits again. To link ${it}, ${startAgain(clean(unit))}`;
-	if (why === 'uncompared') return `${clean(unit)} gets no values of ${of}: Cuttle cut the link, because the tags of ${of} couldn't be compared when ${clean(unit)} started. Look at the log of ${of}. Once ${from.length > 1 ? 'they run' : 'it runs'} well, ${startAgain(clean(unit))}`;
-	if (why === 'unread') return `${clean(unit)} gets no values of other units: its links_manifest.yaml can't be read. Run cuttle links in its tree and commit what it makes.`;
+	if (why === 'uncompared') return `${clean(unit)} gets no values of ${of}: Reef cut the link, because the tags of ${of} couldn't be compared when ${clean(unit)} started. Look at the log of ${of}. Once ${from.length > 1 ? 'they run' : 'it runs'} well, ${startAgain(clean(unit))}`;
+	if (why === 'unread') return `${clean(unit)} gets no values of other units: its links_manifest.yaml can't be read. Run reef links in its tree and commit what it makes.`;
 	if (why === 'versions') return `${clean(unit)} reads tags of ${of}, and they run different versions. A tag that one version has and the other doesn't, or has with another type, reads wrong or not at all.`;
 	const reason = {
-		no_broker: 'no broker is set. Start Cuttle with --link-broker',
+		no_broker: 'no broker is set. Start Reef with --link-broker',
 		old_naut: `naut is too old for links, or doesn't say which one it is. Links need ${clean(faults.find((f) => f.needs)?.needs ?? 'a newer naut')}`,
 		broker_down: 'the broker isn\'t there. Start it: the units connect again by themselves',
 		broker_silent: 'the broker takes connections and doesn\'t answer. Restart it: the units connect again by themselves',
 		not_running: `${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} run here`,
 		not_heard: `the broker answers, and ${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} publish. If this stays, look at the log of ${of}`,
-	}[why] ?? 'Cuttle can\'t say why here';
+	}[why] ?? 'Reef can\'t say why here';
 	return `${clean(unit)} gets no values of ${of}: ${reason}.`;
 }
 
@@ -940,14 +940,14 @@ const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
 /** A run that ended with its saved values not copied: what the unit went on with, and where the rest is.
  * Before the unit has started again there is nothing to say of what it went on with. */
 export function keptValues(k: KeptValues): string {
-	const from = k.copy ? `the copy written ${new Date(k.copy).toLocaleString()}` : k.unread ? 'a copy that Cuttle could not look at' : 'its initial values';
+	const from = k.copy ? `the copy written ${new Date(k.copy).toLocaleString()}` : k.unread ? 'a copy that Reef could not look at' : 'its initial values';
 	const file = clean(k.file);
 	const size = k.size < 1e6 ? `${Math.ceil(k.size / 1e3)} kB` : `${(k.size / 1e6).toFixed(1)} MB`;
 	const stays = k.replaceable
-		? 'If this happens again, Cuttle may put the newer file in its place: copy it elsewhere if you need it.'
+		? 'If this happens again, Reef may put the newer file in its place: copy it elsewhere if you need it.'
 		: 'It stays until somebody deletes it.';
 	const then = k.started ? `, and its next start was on ${from}` : '';
-	return `Cuttle could not copy its saved values at the end of a run (noted ${new Date(k.at).toLocaleString()})${then}. What it had saved is in ${file} in the state folder (${size}). ${stays} Delete the folder ${file.split('/').slice(0, 2).join('/')} once you have what you need.`;
+	return `Reef could not copy its saved values at the end of a run (noted ${new Date(k.at).toLocaleString()})${then}. What it had saved is in ${file} in the state folder (${size}). ${stays} Delete the folder ${file.split('/').slice(0, 2).join('/')} once you have what you need.`;
 }
 
 /** What a unit's part of an apply came to. */
@@ -978,7 +978,7 @@ export function changeLines(d: Detail): { text: string; bad: boolean }[] {
 	const what = d.revert_of ? 'revert' : 'change';
 	return (d.reported ?? []).map((r) => {
 		const u = clean(r.unit), on = clean(r.on), c = clean(r.commit ?? '').slice(0, 12);
-		if (r.newer) return { text: `${on}'s last report is in a form that this Cuttle can't read, so nothing says what ${u} runs: update the builder.`, bad: true };
+		if (r.newer) return { text: `${on}'s last report is in a form that this Reef can't read, so nothing says what ${u} runs: update the builder.`, bad: true };
 		if (r.heard === 'never') return { text: `${on} has never reported, so nothing says what ${u} runs.`, bad: false };
 		const then = r.heard !== 'now', runs = then ? 'ran' : 'runs', is = then ? 'was' : 'is';
 		const [say, bad] = ((): [string, boolean] => {
@@ -995,7 +995,7 @@ export function changeLines(d: Detail): { text: string; bad: boolean }[] {
 			return [`nothing that this page can read of ${u}`, true];
 		})();
 		const more = (HELD[r.held ?? ''] && !then ? ` ${HELD[r.held!]}: see ${on}'s own page.` : '') + (r.twice ? ` Two programs report as ${on}, so this may be of either.` : '');
-		return then ? { text: `Not heard from ${on} since ${r.at ? when(r.at) : 'Cuttle started'}. It reported then: ${say}.${more}`, bad: true }
+		return then ? { text: `Not heard from ${on} since ${r.at ? when(r.at) : 'Reef started'}. It reported then: ${say}.${more}`, bad: true }
 			: { text: `${on} reports${r.at ? ` (${when(r.at)})` : ''}: ${say}.${more}`, bad: bad || !!r.twice || r.held === 'refused' || r.held === 'waiting' };
 	});
 }
@@ -1020,7 +1020,7 @@ export function resultHead(a: Apply, shown?: string, g?: RemoteGate, on?: string
 	if (idle) {
 		// None of the units here has anything of it: all that the change can be said to be is merged.
 		if (a.none_here || !a.units.length) return { tone: 'notice', text: and('Merged.') };
-		// Nothing was done now, or Cuttle ended in the middle and its next start did it: only what runs is known. So
+		// Nothing was done now, or Reef ended in the middle and its next start did it: only what runs is known. So
 		// it is with a result from before none_here was given here.
 		return { tone: 'notice', text: and(a.at_start || a.units.every((u) => u.action === 'none') ? 'Every unit that is to run here is on this version now.' : 'Applied to every assigned unit.') };
 	}
@@ -1046,26 +1046,26 @@ export const newFailed = (d: Pick<Detail, 'undo' | 'apply_runs'>, units: string[
 	&& !d.undo?.out && !d.apply_runs?.some((r) => r.unit === u.unit && r.commit)
 	? `"${clean(u.unit)}" is new, so there is no version to go back to.` : '');
 
-/** Whose result it is when Cuttle ended in the middle of the apply. */
-export const atStartText = (a: Apply): string => 'Cuttle stopped in the middle of applying this. The result is from its next start, which ran the same commit.'
+/** Whose result it is when Reef ended in the middle of the apply. */
+export const atStartText = (a: Apply): string => 'Reef stopped in the middle of applying this. The result is from its next start, which ran the same commit.'
 	+ (a.ok ? '' : ' It was not tried again after that. If the machine was still starting up then, that can be why it failed.');
 
-/** Said while naut isn't the one Cuttle started with. */
+/** Said while naut isn't the one Reef started with. */
 export const NAUT_MOVED = {
-	repointed: 'The naut setting now leads to another naut. Units and checks go on with the old one until Cuttle is restarted, which restarts the units too.',
-	changed: "The naut that Cuttle's checks looked at is gone, changed or couldn't be started. A unit may run one that they didn't look at, or may not start. Make sure the naut setting leads to one that can be run, then restart Cuttle, which restarts the units too.",
+	repointed: 'The naut setting now leads to another naut. Units and checks go on with the old one until Reef is restarted, which restarts the units too.',
+	changed: "The naut that Reef's checks looked at is gone, changed or couldn't be started. A unit may run one that they didn't look at, or may not start. Make sure the naut setting leads to one that can be run, then restart Reef, which restarts the units too.",
 } as const;
 
-/** For the whole plant, above the list: a unit that doesn't run what Cuttle started on. The request's own id is a link; without one there is none, and the line is about the commit. */
+/** For the whole plant, above the list: a unit that doesn't run what Reef started on. The request's own id is a link; without one there is none, and the line is about the commit. */
 export const startNotice = (u: StartFailed): { before: string; after: string } => !u.request
 	? { before: `${clean(u.unit)} ${u.commit ? `runs an older version, ${clean(u.commit).slice(0, 12)}` : 'is down'}. `,
-		after: u.not_tried ? `It was not started on the commit that Cuttle started on${u.commit ? '' : ', and what it ran before didn\'t start'}.` : 'It couldn\'t run the commit that Cuttle started on.' }
+		after: u.not_tried ? `It was not started on the commit that Reef started on${u.commit ? '' : ', and what it ran before didn\'t start'}.` : 'It couldn\'t run the commit that Reef started on.' }
 	: u.commit
 	? { before: `${clean(u.unit)} runs an older version, ${clean(u.commit).slice(0, 12)}, without the change `,
-		after: u.not_tried ? '. It didn\'t take that change, and Cuttle didn\'t try it again at its start.' : '. It couldn\'t run that change when Cuttle started.' }
-	: { before: `${clean(u.unit)} is down. It couldn't run the change `, after: u.not_tried ? ', and what it ran before didn\'t start.' : ' when Cuttle started.' };
+		after: u.not_tried ? '. It didn\'t take that change, and Reef didn\'t try it again at its start.' : '. It couldn\'t run that change when Reef started.' }
+	: { before: `${clean(u.unit)} is down. It couldn't run the change `, after: u.not_tried ? ', and what it ran before didn\'t start.' : ' when Reef started.' };
 
-/** What Cuttle's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
+/** What Reef's last start did with this request, a line each: a revert that the git server lacks, and units that couldn't run it. */
 export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 	const out: string[] = [];
 	const v = i?.unpushed_revert;
@@ -1078,9 +1078,9 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 		const well = i?.units.find((x) => x.unit === u.unit)?.healthy !== false;
 		const old = `${clean(u.commit).slice(0, 12)}, as before${well ? '' : ', but isn\'t healthy'}`
 			+ (u.still_has ? `, and still has the change ${clean(u.still_has)}, which was undone.` : '.');
-		if (u.not_tried) out.push(`${clean(u.unit)} ${u.commit ? `runs ${old}` : 'is down: what it ran before didn\'t start either.'} It didn't take this change, and Cuttle didn't try it again at its start.`);
-		else out.push(!u.commit ? `${clean(u.unit)} is down: it couldn't run this when Cuttle started.`
-			: `${clean(u.unit)} couldn't run this when Cuttle started. It runs ${old}`);
+		if (u.not_tried) out.push(`${clean(u.unit)} ${u.commit ? `runs ${old}` : 'is down: what it ran before didn\'t start either.'} It didn't take this change, and Reef didn't try it again at its start.`);
+		else out.push(!u.commit ? `${clean(u.unit)} is down: it couldn't run this when Reef started.`
+			: `${clean(u.unit)} couldn't run this when Reef started. It runs ${old}`);
 		const t = undoneText(i!.units.find((x) => x.unit === u.unit)?.last_apply ?? ({} as UnitApply));
 		if (t) out.push(t.head, ...t.lines, ...(t.rest ? [`Other values that changed: ${t.rest}`] : []));
 	}
@@ -1090,12 +1090,12 @@ export function startLines(id: string, i: InstanceEvent | undefined): string[] {
 /** What Stop does, per wait: said next to the button, because the second one ends the request. */
 export const STOPS = [
 	{ can: 'stop-ci', phase: 'ci', label: 'Stop waiting for CI', what: 'It goes back to review. Nothing has changed on main.' },
-	{ can: 'stop-push', phase: 'push', label: 'Stop the push', what: 'The request ends without being applied. The change stays on Cuttle\'s main and goes out with the next approval, unless you revert it.' },
+	{ can: 'stop-push', phase: 'push', label: 'Stop the push', what: 'The request ends without being applied. The change stays on Reef\'s main and goes out with the next approval, unless you revert it.' },
 ] as const;
 
 /** What Stop does. A go-ahead that the git server has already isn't taken back by it. */
 export const stopWhat = (d: Detail, s: (typeof STOPS)[number]): string => s.phase === 'push' && d.remote?.announced
-	? 'The git server has the go-ahead already, so other instances can run this version, and a stop doesn\'t take it back. Cuttle stops pushing. '
+	? 'The git server has the go-ahead already, so other instances can run this version, and a stop doesn\'t take it back. Reef stops pushing. '
 		+ (d.rollout && !d.rollout.end ? 'Nothing else lands then until you try this again or revert it.' : 'The change goes to the server\'s main with the next approval, unless you revert it.') : s.what;
 
 /** Stop's button, where the git server has no CI to wait for. */
@@ -1135,7 +1135,7 @@ export const byVia = (by: string, via?: string): string => (via ? `${clean(by)},
 
 /** An attachment link must stay on the cookieless download path. */
 export const safeFileUrl = (u: string): string | undefined =>
-	/^\/_cuttle\/files\/[A-Za-z0-9._\-\/]+$/.test(u) && !u.includes('..') && !u.includes('//') ? u : undefined;
+	/^\/_reef\/files\/[A-Za-z0-9._\-\/]+$/.test(u) && !u.includes('..') && !u.includes('//') ? u : undefined;
 
 export const clip = (s: string, n = 400): string => (s.length > n ? s.slice(0, n) + '…' : s);
 
@@ -1182,13 +1182,13 @@ export interface MoveLine { name: string; how: string; answer: string }
 /** What the card shows about what moves. It never says that an answer is right, or how many there are. */
 export function movesOf(m: Moves): { lines: MoveLine[]; amber?: string; nothing?: string; other: string[]; note: string } {
 	const lines = m.lines.map((l) => ({ name: MOVE_CASE[l.case] ?? l.case, how: l.how ? MOVE_HOW[l.how] ?? l.how : '', answer: l.how ? l.answer ?? '' : '' }));
-	const other = m.other ?? [], unknown = "Cuttle can't tell whether something moves here.";
+	const other = m.other ?? [], unknown = "Reef can't tell whether something moves here.";
 	const amber = m.no_reason ? 'The agent says that nothing moves, and gave no reason.' + (m.unknown ? ' ' + unknown : '')
 		: !m.unknown || m.nothing ? undefined
-		: other.length ? 'Nothing that the agent wrote here is a line that Cuttle can read. ' + unknown
-		: "The agent didn't say whether something moves here, and Cuttle can't tell.";
+		: other.length ? 'Nothing that the agent wrote here is a line that Reef can read. ' + unknown
+		: "The agent didn't say whether something moves here, and Reef can't tell.";
 	return {
 		lines, nothing: m.nothing, other, amber,
-		note: m.unknown ? (amber ? '' : unknown) : 'Cuttle checks only that each line is there, not whether an answer is right.',
+		note: m.unknown ? (amber ? '' : unknown) : 'Reef checks only that each line is there, not whether an answer is right.',
 	};
 }

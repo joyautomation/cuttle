@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // fakePutBack is a plant's side of the choices.
@@ -491,8 +491,8 @@ func TestWhatWasPutBackIsStillSaidAfterAnotherTry(t *testing.T) {
 	}
 }
 
-// The start of Cuttle itself brings an approved revert, or goes on with one it was cut off in.
-func TestCuttlesOwnStartFollowsTheChoice(t *testing.T) {
+// The start of Reef itself brings an approved revert, or goes on with one it was cut off in.
+func TestReefsOwnStartFollowsTheChoice(t *testing.T) {
 	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
 	yes := &store.Decision{Kind: store.Approve, At: at}
 	r := func(id string, s store.State, merge string) store.Request {

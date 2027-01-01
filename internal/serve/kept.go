@@ -7,9 +7,9 @@ package serve
 // if that one started right after it: a run's record says, from its start, which run it
 // came after. A run that ends well in between, a start that fails after it wrote its record,
 // a record that can't be read, a mark that can't be written: each begins a new period. Of a
-// period Cuttle never removes the first file, whose values a person last worked with; a
+// period Reef never removes the first file, whose values a person last worked with; a
 // later one of it takes the place of the newest. A new period removes nothing, so where
-// Cuttle doesn't know, more files stay, not fewer.
+// Reef doesn't know, more files stay, not fewer.
 
 import (
 	"encoding/json"
@@ -21,7 +21,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 type keptRun struct {
@@ -99,7 +99,7 @@ func (h *NautHost) setMarkAside(unit string, why error) {
 	if err := os.Rename(h.markPath(unit), to); err != nil {
 		to = "where it was (" + h.plain(err).Error() + ")"
 	}
-	log.Printf("cuttle: WARNING: %s: the list of its kept files can't be read (%v). None of them is removed; the list is now %s", unit, h.plain(why), to)
+	log.Printf("reef: WARNING: %s: the list of its kept files can't be read (%v). None of them is removed; the list is now %s", unit, h.plain(why), to)
 }
 
 // exportName says that name is a directory in exports/ and no way out of it.
@@ -131,7 +131,7 @@ func (h *NautHost) markKept(unit, export string) {
 	}
 	k := keptRun{Export: filepath.Base(export), At: time.Now().UTC()}
 	if m.names(k.Export) {
-		return // noted before cuttle ended, and found again
+		return // noted before reef ended, and found again
 	}
 	after := ""
 	if r, err := readRecord(h.recordPath(unit)); err == nil && r.Export == k.Export {
@@ -158,14 +158,14 @@ func (h *NautHost) markKept(unit, export string) {
 		}
 	}
 	if err := h.writeMark(unit, m); err != nil {
-		log.Printf("cuttle: WARNING: %s: that its values are kept in %s could not be noted: %v", unit, export, h.plain(err))
+		log.Printf("reef: WARNING: %s: that its values are kept in %s could not be noted: %v", unit, export, h.plain(err))
 		return
 	}
 	if replaced == nil || !exportName(replaced.Export) || m.names(replaced.Export) {
 		return
 	}
 	if err := os.RemoveAll(filepath.Join(h.StateDir, "exports", replaced.Export)); err != nil {
-		log.Printf("cuttle: %s: removing an older kept export: %v", unit, h.plain(err))
+		log.Printf("reef: %s: removing an older kept export: %v", unit, h.plain(err))
 	}
 }
 
@@ -192,7 +192,7 @@ func (h *NautHost) noteStart(unit, export string, on loaded) {
 	}
 	k.Started, k.Copy, k.Unread = true, on.copy, on.unread
 	if err := h.writeMark(unit, m); err != nil {
-		log.Printf("cuttle: WARNING: %s: %v", unit, h.plain(err))
+		log.Printf("reef: WARNING: %s: %v", unit, h.plain(err))
 	}
 }
 

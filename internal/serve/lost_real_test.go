@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 const lostOld = `  - { name: LevelSP, role: setpoint, type: REAL, init: 60.0 }
@@ -284,7 +284,7 @@ func TestARealNautThatCantReadTheFile(t *testing.T) {
 	}
 }
 
-// Cuttle dies between the start of the new version and its first save. The next start's list is
+// Reef dies between the start of the new version and its first save. The next start's list is
 // made from what the first load left in the log.
 func TestARealNautAfterADeathBeforeTheFirstSave(t *testing.T) {
 	tags := strings.Replace(lostOld, "LevelSP, role: setpoint, type: REAL, init: 60.0", "LevelSP, role: setpoint, type: DINT, init: 62", 1)

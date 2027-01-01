@@ -9,9 +9,9 @@ import (
 )
 
 // writeContextTar builds <round>/context.tar from the round dir:
-// job.json, brief.md, cuttle/context.md, cuttle/naut-*.md, cuttle/attachments/…, and the
+// job.json, brief.md, reef/context.md, reef/naut-*.md, reef/attachments/…, and the
 // export as tree/…, regular files only at 0644 or 0755. Everything in it
-// was written by Cuttle. It is written to a temp file, fsynced and
+// was written by Reef. It is written to a temp file, fsynced and
 // renamed, so that context.tar existing means it is complete; a retried
 // fetch gets the same bytes.
 func writeContextTar(dir string) error {
@@ -50,7 +50,7 @@ func writeContextTar(dir string) error {
 			return err
 		}
 	}
-	for _, sub := range []struct{ src, as string }{{"cuttle", "cuttle"}, {"export", "tree"}} {
+	for _, sub := range []struct{ src, as string }{{"reef", "reef"}, {"export", "tree"}} {
 		root := filepath.Join(dir, sub.src)
 		err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {

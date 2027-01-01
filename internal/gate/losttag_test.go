@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func TestLostTags(t *testing.T) {
@@ -43,12 +43,12 @@ func TestLostTags(t *testing.T) {
 
 // The words are naut's, so they are asked of the real one: a new naut that says it otherwise fails here.
 func TestARevertThatLeavesAScreenWithoutItsTag(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT to the pinned naut")
+		t.Skip("set REEF_TEST_NAUT to the pinned naut")
 	}
 	tank := func(tag string) string { return `{"component":"Tank","bind":{"levelPct":"` + tag + `"}` }
 	button := func(tag string) string {

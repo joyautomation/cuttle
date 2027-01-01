@@ -28,14 +28,14 @@ export function setLines(v: StandsValue): { text: string; amber?: boolean }[] {
 
 export interface SourceLine { before: string; plan?: string; /** whose words these are is said before them: they have an element of their own on the card */ said?: { before: string; words: string; after: string }; asked?: string; amber?: boolean }
 
-/** Where a value came from. The label is Cuttle's and has no character of the agent's, but for the names of keys. */
+/** Where a value came from. The label is Reef's and has no character of the agent's, but for the names of keys. */
 export function sourceLine(s: StandsSource): SourceLine {
 	const keys = s.keys?.length ? `${s.keys.map((k) => KEY[k] ?? k).join(', ')}: ` : '';
 	const said = s.words ? { before: s.before ?? '', words: s.words, after: s.after ?? '' } : undefined;
 	if (s.from === 'person') return { before: `${keys}A person ${s.place === 'answer' ? 'answered' : s.place === 'comment' ? 'commented' : 'said'}`, plan: s.plan, said, asked: s.asked };
 	if (s.from !== 'assumed') return { before: `${keys}no source given`, amber: true };
 	const why = {
-		'not-found': said ? ". The agent quotes a person, and Cuttle didn't find it" : '. The agent says that a person said it, and gives no words',
+		'not-found': said ? ". The agent quotes a person, and Reef didn't find it" : '. The agent says that a person said it, and gives no words',
 		short: '. The agent quotes one word of a person, which is too short to tell',
 		proposal: ": the agent's own proposal was taken",
 		'no-why': ". The agent didn't say why",
@@ -55,7 +55,7 @@ export function standsHead(u: StandsOn): string {
 	const n = count(u), none = u.values?.filter(bare).length ?? 0;
 	const quotes = (why: string, say: string) => { const q = u.values?.flatMap((v) => v.sources ?? []).filter((s) => s.why === why).length ?? 0; return q ? `, ${q === 1 ? '1 quote' : `${q} quotes`} ${say}` : ''; };
 	const no = (none ? `, ${none} with no source given` : '') + quotes('not-found', 'not found') + quotes('short', 'too short to tell');
-	if (!n) return u.new ? 'new, and no tag or alarm could be listed' : 'no tag or alarm that Cuttle can read has changed';
+	if (!n) return u.new ? 'new, and no tag or alarm could be listed' : 'no tag or alarm that Reef can read has changed';
 	return u.new ? `new, with ${things(n)}${no}` : `${things(n)} set, changed or gone${no}`;
 }
 
