@@ -32,17 +32,38 @@ func captureGate(in *Input, cp Capture, have bool, fr string) (status, observed,
 	return StatusUnreadable, fmt.Sprintf("unknown outcome %q", cp.Outcome), fr, capEv, false
 }
 
+// kindFamily is a kind without its version, in lower case: redfish-inventory for redfish-inventory/v1.
+func kindFamily(kind string) string {
+	if parts := strings.Split(kind, "/"); versionAt(parts) == len(parts)-1 {
+		kind = strings.Join(parts[:len(parts)-1], "/")
+	}
+	return strings.ToLower(kind)
+}
+
+// otherVersion says whether kind is read, a kind that a check reads, in another version or spelling, or with
+// something else in the version's place, or nothing.
+func otherVersion(kind, read string) bool {
+	family := kindFamily(read)
+	rest, ok := strings.CutPrefix(strings.ToLower(kind), family)
+	return ok && kind != read && (rest == "" || rest[0] == '/' && !strings.Contains(rest[1:], "/"))
+}
+
 // lookupCapture finds the newest capture of a kind for a design entity. Folder names are
 // matched case-insensitively and every match competes, so newer bad evidence under node1/ or
-// NODE1/ wins over an older good capture under the other spelling.
+// NODE1/ wins over an older good capture under the other spelling. So does a capture in another version of the
+// kind: what it holds can't be read here, so it is unreadable, and of two of one time it is the one that counts.
 func lookupCapture(in *Input, kind, id string) (Capture, bool) {
 	var best Capture
 	have := false
 	for _, c := range in.Captures.All() {
-		if c.FolderKind != kind || !strings.EqualFold(c.FolderTarget, id) {
+		other := otherVersion(c.FolderKind, kind)
+		if c.FolderKind != kind && !other || !strings.EqualFold(c.FolderTarget, id) {
 			continue
 		}
-		if !have || newerCapture(c, best) {
+		if other {
+			c.Err = fmt.Errorf("the newest capture is a %s one, which this version can't read: it reads %s", c.FolderKind, kind)
+		}
+		if !have || newerCapture(c, best) || other && c.TakenAt.Equal(best.TakenAt) {
 			best, have = c, true
 		}
 	}

@@ -39,31 +39,21 @@ type cuttleInstance struct {
 // cuttleInstanceSchema is the one schema read. A file that names another, or none, is not read.
 const cuttleInstanceSchema = "cuttle.instance/v1"
 
-// isUnreadInstanceKind: a capture kind of an instance that this version does not read, of any version. One of
-// a declared instance keeps its units open, whatever the cuttle-instance/v1 captures say.
-func isUnreadInstanceKind(kind string) bool {
-	name, _, _ := strings.Cut(kind, "/")
-	switch name {
-	case "cuttle-instance", "reef-instance", "reef.instance":
-		return kind != CuttleInstanceKind
-	}
-	return false
+// isRenamedInstanceKind: a capture kind of an instance under Reef's own name, of any version, which this version
+// does not read. One of a declared instance keeps its units open, whatever the cuttle-instance captures say.
+func isRenamedInstanceKind(kind string) bool {
+	name, _, _ := strings.Cut(strings.ToLower(kind), "/")
+	return name == "reef-instance" || name == "reef.instance"
 }
 
-// unreadInstance is the newest capture of the first such kind that the instance has one of.
-func unreadInstance(in *Input, instance string) (Capture, bool) {
-	kinds := map[string]bool{}
+// renamedInstance is the newest capture of such a kind for the instance.
+func renamedInstance(in *Input, instance string) (best Capture, have bool) {
 	for _, c := range in.Captures.All() {
-		if isUnreadInstanceKind(c.FolderKind) {
-			kinds[c.FolderKind] = true
+		if isRenamedInstanceKind(c.FolderKind) && strings.EqualFold(c.FolderTarget, instance) && (!have || newerCapture(c, best)) {
+			best, have = c, true
 		}
 	}
-	for _, k := range sortedMapKeys(kinds) {
-		if cp, ok := lookupCapture(in, k, instance); ok {
-			return cp, true
-		}
-	}
-	return Capture{}, false
+	return best, have
 }
 
 // cuttleOK is the value of apply_result and health that counts as good. Anything else is not.
@@ -106,7 +96,7 @@ func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 		}
 		return []Finding{mk("plc", cc.Unit, "applied", "", status, fr, e, obs, ref, ev, tests, CloserAgent)}
 	}
-	if other, ok := unreadInstance(in, cc.Instance); ok {
+	if other, ok := renamedInstance(in, cc.Instance); ok {
 		fr = plcFreshness(in, other)
 		return add(StatusUnreadable, exp, "there is a "+other.FolderKind+" capture of instance "+cc.Instance+", which this version can't read",
 			[]Evidence{{File: other.Envelope(), TakenAt: ts(other.TakenAt)}})

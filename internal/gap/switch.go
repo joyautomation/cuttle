@@ -27,19 +27,22 @@ func switchFreshness(in *Input, cp Capture) string {
 func (switchCheck) Run(in *Input) []Finding {
 	m := in.Design.Site
 	var out []Finding
-	declared := map[string]bool{} // kind + target
-	kinds := map[string]int{}     // by target: how many findings are called present
+	declared := map[string]string{} // the kind that is read, by escaped target
+	kinds := map[string]int{}       // by target: how many findings are called present
 	for _, id := range sortedDeviceIDs(m) {
 		d := m.Devices[id]
 		if d.Switch == nil {
 			continue
 		}
-		declared[switchKind(d.Switch.OS)+"\x00"+EscapeSegment(id)] = true
+		declared[EscapeSegment(id)] = switchKind(d.Switch.OS)
 		kinds[EscapeSegment(id)]++
 		out = append(out, switchDevice(in, id, d)...)
 	}
 	strays := unexpectedTargets(in, func(k string) bool { return strings.HasPrefix(k, "running-config/") },
-		func(k, t string) bool { return declared[k+"\x00"+EscapeSegment(t)] })
+		func(k, t string) bool {
+			read := declared[EscapeSegment(t)]
+			return read != "" && (k == read || otherVersion(k, read)) // another version is the switch's own evidence
+		})
 	for _, cp := range strays {
 		kinds[EscapeSegment(cp.FolderTarget)]++
 	}

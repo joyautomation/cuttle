@@ -51,9 +51,9 @@ func (plcCheck) Run(in *Input) []Finding {
 		annotateRequests(in, d, out)
 	}
 	for _, cp := range unexpectedTargets(in, func(k string) bool {
-		return k == NautCheckKind || k == LogixDiffKind || k == CuttleInstanceKind || isUnreadInstanceKind(k)
+		return k == NautCheckKind || k == LogixDiffKind || isInstanceKind(k)
 	}, func(k, t string) bool {
-		if isUnreadInstanceKind(k) {
+		if isInstanceKind(k) {
 			k = CuttleInstanceKind
 		}
 		return declared[k+"\x00"+EscapeSegment(t)]
@@ -65,7 +65,7 @@ func (plcCheck) Run(in *Input) []Finding {
 		case CuttleInstanceKind:
 			check = "instance"
 		default:
-			if isUnreadInstanceKind(cp.FolderKind) {
+			if isInstanceKind(cp.FolderKind) {
 				// The name alone stands for v1; any other version is in the ID.
 				if check = strings.TrimSuffix(cp.FolderKind, "/v1"); check == cp.FolderKind && !strings.Contains(check, "/") {
 					check += "/" // a kind with no version
@@ -79,19 +79,21 @@ func (plcCheck) Run(in *Input) []Finding {
 	return out
 }
 
+// isInstanceKind: a capture of an instance, in any version and under either name.
+func isInstanceKind(kind string) bool {
+	return kind == CuttleInstanceKind || otherVersion(kind, CuttleInstanceKind) || isRenamedInstanceKind(kind)
+}
+
 func plcFreshness(in *Input, cp Capture) string {
 	if cp.TakenAt.IsZero() {
 		return None
 	}
 	max := in.MaxAge.nautCheck()
-	if isUnreadInstanceKind(cp.FolderKind) {
+	switch {
+	case isInstanceKind(cp.FolderKind):
 		max = in.MaxAge.cuttleInstance()
-	}
-	switch cp.FolderKind {
-	case LogixDiffKind:
+	case cp.FolderKind == LogixDiffKind, otherVersion(cp.FolderKind, LogixDiffKind):
 		max = in.MaxAge.logixDiff()
-	case CuttleInstanceKind:
-		max = in.MaxAge.cuttleInstance()
 	}
 	return freshness(in.At, cp.TakenAt, max)
 }

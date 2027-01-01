@@ -451,11 +451,11 @@ func (c *Captures) All() []Capture {
 	return out
 }
 
-// versionAt is the index in parts of the kind's last part, its version (v1, v2), or -1. A kind has a name
+// versionAt is the index in parts of the kind's last part, its version (v1, v2, also V1), or -1. A kind has a name
 // before it.
 func versionAt(parts []string) int {
 	for i, p := range parts {
-		if i > 0 && len(p) > 1 && p[0] == 'v' && strings.Trim(p[1:], "0123456789") == "" {
+		if i > 0 && len(p) > 1 && (p[0] == 'v' || p[0] == 'V') && strings.Trim(p[1:], "0123456789") == "" {
 			return i
 		}
 	}
