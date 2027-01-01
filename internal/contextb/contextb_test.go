@@ -214,6 +214,15 @@ func TestContextOfAUnitOnAnotherInstance(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
 	}
+	// After a promote the file still names the old builder.
+	dir := t.TempDir()
+	if err := (&Builder{Instance: "b"}).Build(t.Context(), store.Request{ID: "r-20261212-0004", Where: store.Where{Unit: "well"}}, root, dir); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "context.md"))
+	if s := string(got); !strings.Contains(s, "This Reef is on `b`") || strings.Contains(s, "Not read: the unit is assigned") {
+		t.Errorf("on b:\n%s", s)
+	}
 }
 
 var ctx0 = context.Background()

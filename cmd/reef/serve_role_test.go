@@ -9,6 +9,7 @@ import (
 	"github.com/joyautomation/reef/internal/instance"
 	"github.com/joyautomation/reef/internal/reconcile"
 	"github.com/joyautomation/reef/internal/serve"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // namedHistory is a history that answers each question with its own name.
@@ -108,5 +109,21 @@ func TestTheUnitsAskTheRoleOfNow(t *testing.T) {
 	close(goOn)
 	if err := <-ended; err.Error() != "follower export" {
 		t.Errorf("the export that was under way: %v", err)
+	}
+}
+
+// Who may run its units as a builder: by the signed go-ahead, and by the file only without one.
+func TestWhoCanServe(t *testing.T) {
+	sys, err := system.Parse([]byte("version: 1\ninstances: [{name: a}, {name: b}]\nroles: [{role: builder, on: a}]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		leader, name string
+		ok           bool
+	}{{"", "a", true}, {"", "b", false}, {"b", "b", true}, {"b", "a", true}, {"b", "c", false}} {
+		if err := canServe(sys, c.leader, c.name); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
 	}
 }

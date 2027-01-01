@@ -1199,8 +1199,10 @@ func (s *Service) keepsBuilder(ctx context.Context, id, commit string) error {
 	if gerr != nil {
 		return gerr
 	}
-	if err := sys.CanServe(s.Builder.Instance); err != nil {
-		return &store.WrongStateError{State: r.Shown(), Why: cantMove(err)}
+	if why, err := s.Builder.keepsRole(ctx, r.Base, sys); err != nil {
+		return err
+	} else if why != "" {
+		return &store.WrongStateError{State: r.Shown(), Why: why}
 	}
 	if l := r.Latest(); l == nil || l.Commit != commit {
 		return nil // a stale round, which the approval itself says

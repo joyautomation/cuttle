@@ -166,16 +166,11 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	if !ok {
 		return fmt.Errorf("the newest go-ahead on the git server, number %d, doesn't name %s: first get %s into system.yaml, with a request", rec.Number, name, name)
 	}
-	data, err := r.File(ctx, in.Commit, "system.yaml", 1<<20)
-	if err != nil {
+	// Whoever has the builder's role in system.yaml: after a promote that can be the old one, which follows now.
+	if data, err := r.File(ctx, in.Commit, "system.yaml", 1<<20); err != nil {
 		return err
-	}
-	sys, err := system.Parse(data)
-	if err != nil {
+	} else if _, err := system.Parse(data); err != nil {
 		return err
-	}
-	if sys.Builder() == name {
-		return fmt.Errorf("%s is the builder in system.yaml: only another instance can follow it", name)
 	}
 	j := follow.Join{System: rec.System, Instance: name, Builders: keys, Made: time.Now(),
 		Last: follow.Last{Term: rec.Term, Number: rec.Number, Hash: goahead.Hash(record), Key: rec.Key}}

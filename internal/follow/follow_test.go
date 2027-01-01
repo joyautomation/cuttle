@@ -95,7 +95,6 @@ func TestWhatItRefuses(t *testing.T) {
 			"system.yaml": "version: 1\ninstances: [{name: a}]\nassign: []\nroles: [{role: builder, on: a}]\n"}, signed(func(b *box, r *goahead.Record) {
 			r.Instances = append(r.Instances, goahead.Instance{Name: "b", Commit: b.main, Files: r.Instances[0].Files})
 		}), "names b, and system.yaml"},
-		"it is made the builder": {map[string]string{"system.yaml": strings.Replace(sysV1, "on: a}]\n", "on: b}]\n", 1)}, signed(func(b *box, r *goahead.Record) {}), "makes b the builder"},
 		"a version that reef check refuses": {map[string]string{
 			"units/tank/nautilus.yaml": "name: tank\nsparkplug:\n  password-file: /etc/shadow\n"}, signed(func(b *box, r *goahead.Record) {}), "reef check refuses"},
 		"a system.yaml that can't be read": {map[string]string{"system.yaml": "version: 99\ninstances: [{name: a}, {name: b}]\n"}, func(b *box) {
@@ -143,6 +142,20 @@ func TestWhatItRefuses(t *testing.T) {
 			b.runs("tank=" + good)
 			b.refused(f, c.why)
 		})
+	}
+}
+
+// Who signs builds, and not who has the role in the file: an old builder that follows the new one is still named there.
+func TestTheRoleInTheFileStopsNoFollower(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	f := b.start()
+	b.version(map[string]string{"system.yaml": strings.Replace(sysV1, "on: a}]\n", "on: b}]\n", 1)})
+	b.sign(nil)
+	b.turn(f)
+	b.runs("tank=" + b.main)
+	if n := f.News(); n.Refused != "" || n.Builder != "a" {
+		t.Errorf("%+v", n)
 	}
 }
 

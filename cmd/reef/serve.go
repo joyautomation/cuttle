@@ -253,7 +253,7 @@ func runServe(args []string) int {
 		}
 		dev = devRunner{BaseURL: "http://" + devAddr, Token: tok, NautPath: sb.Naut, NautVersion: nautVer, Script: script, State: devState}
 	}
-	err = b.start(ctx, plantStart{inst, nauts})
+	err = b.start(ctx, plantStart{inst, nauts, b.deps.Leader})
 	if errors.Is(err, contract.ErrCutOff) {
 		return 0 // told to stop during the start: the next one does it
 	}

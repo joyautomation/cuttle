@@ -133,7 +133,7 @@ func TestTheLookBeforeAMergeIsNotRepeated(t *testing.T) {
 	sys, reads := liftElsewhere(t, "a"), 0
 	e.b.Instance, e.b.System = "a", func(string) (*system.System, error) { reads++; return sys, nil }
 	for range 3 {
-		if why, err := e.b.wouldStrand(e.ctx, "abc"); why != "" || err != nil {
+		if why, err := e.b.wouldStrand(e.ctx, "base", "abc"); why != "" || err != nil {
 			t.Fatal(why, err)
 		}
 	}

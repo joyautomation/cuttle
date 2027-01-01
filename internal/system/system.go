@@ -181,18 +181,33 @@ func (s *System) Builder() string {
 	return ""
 }
 
-// CanServe says why reef serve can't run as the instance name, nil if it can.
-func (s *System) CanServe(name string) error {
+// Names says why reef serve can't run as the instance name, whichever one builds: no instance has that name.
+func (s *System) Names(name string) error {
+	_, err := s.names(name)
+	return err
+}
+
+func (s *System) names(name string) (all string, err error) {
 	names := make([]string, len(s.Instances))
 	for i, x := range s.Instances {
 		names[i] = x.Name
 	}
-	all := strings.Join(names, ", ")
+	all = strings.Join(names, ", ")
 	if all == "" {
 		all = "none"
 	}
 	if !slices.Contains(names, name) {
-		return fmt.Errorf("system.yaml: no instance is named %q (REEF_INSTANCE). It names: %s", name, all)
+		return all, fmt.Errorf("system.yaml: no instance is named %q (REEF_INSTANCE). It names: %s", name, all)
+	}
+	return all, nil
+}
+
+// CanServe says why reef serve can't run as the builder name, nil if it can. It goes by the role in the file: that
+// counts only as long as no go-ahead is known (remote.Leader).
+func (s *System) CanServe(name string) error {
+	all, err := s.names(name)
+	if err != nil {
+		return err
 	}
 	if b := s.Builder(); name != b {
 		return fmt.Errorf("system.yaml: instance %q (REEF_INSTANCE) is not the builder, %q is, and reef serve runs only as the builder. It names: %s", name, b, all)

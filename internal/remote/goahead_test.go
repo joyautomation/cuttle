@@ -618,6 +618,9 @@ func TestAnotherBuilderTookOver(t *testing.T) {
 				g.refused(g.r.CheckMain(ctx, g.main), says)
 			}
 			g.refused(g.r.PushMain(ctx, g.merge("f", "one")), says)
+			if who, err := Leader(ctx, g.r.sign.store); who != "plc-2" || err != nil {
+				t.Errorf("the leader is %q, %v", who, err)
+			}
 			g.open()
 			// Also when the server is back at what this builder wrote last, or empty.
 			g.server("update-ref", "-d", goRef)

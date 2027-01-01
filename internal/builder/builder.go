@@ -58,6 +58,9 @@ type Builder struct {
 	// result names the units that run elsewhere. Nil System: none is named.
 	Instance string
 	System   func(commit string) (*system.System, error)
+	// Leader is the instance that builds, by the newest signed go-ahead known here, "" for none: it goes before
+	// the role in system.yaml (remote.Leader). Nil: none is known.
+	Leader func(ctx context.Context) (string, error)
 	// Fleet, when set, has a change go to one instance after the other. Nil: to all of them at once.
 	Fleet Fleet
 	// TooOld are the instances, of names and of those that follow this builder now, that aren't

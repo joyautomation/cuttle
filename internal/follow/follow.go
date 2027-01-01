@@ -548,8 +548,6 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 				return nil
 			case !has:
 				return refuse("it names %s, and system.yaml of the version %s doesn't", me, c)
-			case sys.Builder() == me:
-				return refuse("the version %s makes %s the builder, and this instance follows another one", c, me)
 			}
 			// The builder has checked it, and a person may have approved a revert whose checks
 			// failed. These rules are what keeps a unit off this machine's own files.
