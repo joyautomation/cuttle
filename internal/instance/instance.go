@@ -228,7 +228,7 @@ func (i *Instance) Status(ctx context.Context) api.InstanceStatus {
 			faults = i.Nauts.LinkFaults(hctx, u)
 			cancel()
 		}
-		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u), Links: faults, Kept: i.Nauts.Kept(u)}
+		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u), Links: faults, Reads: i.Nauts.Linked(u), Kept: i.Nauts.Kept(u)}
 		if ua, ok := i.Rec.LastApply(u); ok {
 			ua := ua
 			st.LastApply = &ua

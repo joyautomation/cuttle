@@ -848,6 +848,8 @@ type UnitStatus struct {
 	// Links are the units that this one reads whose values don't come, or come from another
 	// version than its own.
 	Links []contract.LinkFault `json:"links,omitempty"`
+	// Reads are the units that this one reads over a link that isn't cut.
+	Reads []string `json:"reads,omitempty"`
 	// Kept are the files of ended runs that hold values which were not copied, the
 	// oldest first, until a person removes them (see contract.KeptValues.Replaceable).
 	Kept []contract.KeptValues `json:"kept,omitempty"`
@@ -1018,6 +1020,8 @@ type GoBackOffer struct {
 	Units  []GoBackUnit `json:"units"`  // those that it changed here. No other one is touched
 	// Changes are the titles of what is left, the newest first, the first MaxChanges of them. Empty: not known.
 	Changes []string `json:"changes,omitempty"`
+	// More: Changes isn't all that is left.
+	More bool `json:"more,omitempty"`
 }
 
 // MaxChanges is how many titles a GoBackOffer has.

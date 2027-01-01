@@ -298,8 +298,9 @@ func (f *Follower) noteStep(ctx context.Context, now signed, was state, took []s
 		if err != nil {
 			return err
 		}
-		if reconcile.Alters(paths, n) {
-			next.Units[n] = signed{old, was.Files[old]}
+		// Without its hash it could not be run, and no start could read the file.
+		if s := (signed{old, was.Files[old]}); reconcile.Alters(paths, n) && s.whole() {
+			next.Units[n] = s
 		}
 	}
 	if w.Step != nil && w.Step.Of == next.Of && maps.Equal(w.Step.Units, next.Units) {
@@ -329,13 +330,21 @@ func (f *Follower) offer(ctx context.Context) *api.GoBackOffer {
 			continue
 		}
 		o.Units = append(o.Units, api.GoBackUnit{Unit: n, To: s.Units[n].Commit})
-		ts, err := f.Repo.Titles(ctx, s.Units[n].Commit, now.Commit, n, api.MaxChanges)
+		ts, err := f.Repo.Titles(ctx, s.Units[n].Commit, now.Commit, n, api.MaxChanges+1)
 		if err != nil { // the page says that it isn't known
 			f.Logf("cuttle serve: the changes of %s can't be listed: %v", n, err)
 		}
+		// A change to files that every unit reads is in no unit's list.
+		paths, perr := f.Repo.Changes(ctx, s.Units[n].Commit, now.Commit)
+		_, root := reconcile.Touches(paths, n)
+		o.More = o.More || err != nil || perr != nil || root
 		for _, t := range ts {
-			if !slices.Contains(o.Changes, t) && len(o.Changes) < api.MaxChanges {
+			switch {
+			case slices.Contains(o.Changes, t):
+			case len(o.Changes) < api.MaxChanges:
 				o.Changes = append(o.Changes, t)
+			default:
+				o.More = true
 			}
 		}
 	}

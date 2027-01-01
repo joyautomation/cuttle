@@ -328,7 +328,8 @@ units go back to which version, and whether the builder is told.
 
 - **Only the units that the newest version changed here, and that run it now, go back,** each to what it ran before. Every other unit,
   and one that is down or new, stays as it is, and the page names it.
-- They restart for it and go on with the values that are saved now. What the older version doesn't know isn't used.
+- They restart for it and go on with the values that are saved now. What the older version doesn't know isn't used. The page then
+  lists what wasn't taken over.
 - A unit that goes back can read tags of another one, or be read by it. One that goes back is compared with the units that it reads, and
   its link to one that doesn't have those tags is cut. One that stays isn't touched: its page says when what it reads is gone or has
   another type, or that a link which was cut would fit again. It gets the link back at its next start.
@@ -379,6 +380,11 @@ one gets it at once, as it has no version to stay on. The card shows the order b
 - **It is what the units there run now,** as with the revert of what was left: the hold ends by itself, and nothing restarts for it.
 - **It gives the instance other files:** the change ends the hold, and your approval says that you have read that. If somebody goes back
   after the card was shown, the change stops before that instance. **Try again** then says who holds it, and ends that hold.
+
+**The builder knows of a hold only from the instance's [report](#let-the-builder-show-what-it-runs).** Until it has that, as when the instance
+can't reach the builder, has no report token, or somebody went back a few seconds ago, no card shows the hold and nothing stops. The next change
+that gives the instance other files then ends the hold there, and brings back the change that the person left. So when you go back while the
+builder can't be reached, tell whoever approves changes.
 
 A change also stops when somebody goes back from that change itself. Then **Try again** isn't offered until somebody lets go there; or revert the
 change. It stops as well at an instance that can't read whether anybody holds it. None of these can be left out with **Go on without**.

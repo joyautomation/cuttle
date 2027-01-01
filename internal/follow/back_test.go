@@ -349,6 +349,180 @@ func TestAUnitThatWasTakenAwayDoesntStartOnAHoldThatCantBeRead(t *testing.T) {
 	b.runs("tank=" + v1)
 }
 
+// without is a repo whose files of one version can't be read.
+type without struct {
+	Repo
+	commit string
+}
+
+func (r without) Export(ctx context.Context, commit, dst string) error {
+	if commit == r.commit {
+		return errors.New("no files")
+	}
+	return r.Repo.Export(ctx, commit, dst)
+}
+
+// Neither the hold nor the newest go-ahead can be read: each unit starts on what it ran last.
+func TestNeitherTheHoldNorTheGoAheadCanBeRead(t *testing.T) {
+	t.Parallel()
+	b, f, v1, v2 := changed(t)
+	b.must(b.goBack(f, v2))
+	b.must(os.WriteFile(f.Dir.file(backFile), nil, 0o600))
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	v3 := b.version(map[string]string{"units/tank/nautilus.yaml": tankThree})
+	b.sign(nil)
+	b.turn(f)
+	b.plant.runs = map[string]string{}
+	f = b.open()
+	f.Repo = without{f.Repo, v3}
+	f.Start(ctx)
+	b.runs("pump="+v2, "tank="+v1)
+	if got := b.plant.reqs[len(b.plant.reqs)-1].Commit; got != v3 {
+		t.Errorf("this shows nothing: it obeys %s", got)
+	}
+}
+
+// A unit can't run the version that it is held on. It has the way back at a start too, and that is no word against the
+// newest version.
+func TestAHeldUnitThatCantRunTheOlderVersion(t *testing.T) {
+	t.Parallel()
+	b, f, v1, v2 := changed(t)
+	b.plant.bad[v1] = true
+	b.must(b.goBack(f, v2))
+	b.runs("pump="+v2, "tank="+v2)
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs("pump="+v2, "tank="+v2)
+	if f.News().Held == nil {
+		t.Error("the hold is gone")
+	}
+	b.plant.bad[v1] = false
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs("pump="+v2, "tank="+v1)
+	b.plant.bad[v1] = true // and now it has nothing else to run
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs("pump=" + v2)
+	if u := b.saved().Units["tank"]; u.Refused != "" || u.Good != v1 {
+		t.Errorf("%+v", u)
+	}
+}
+
+// One of two units had refused the newest version. A start while the other one is held doesn't try it on that again.
+func TestAUnitThatRefusedTheVersionStaysOffItWhileHeld(t *testing.T) {
+	t.Parallel()
+	b, f, _, v2 := changed(t)
+	v3 := b.version(map[string]string{"units/tank/nautilus.yaml": tankThree, "units/pump/nautilus.yaml": "name: pump\n# two\n"})
+	b.sign(nil)
+	b.real(f).sick = v3
+	b.turn(f)
+	b.runs("pump="+v3, "tank="+v2)
+	b.must(b.goBack(f, v3))
+	b.runs("pump="+v2, "tank="+v2)
+	b.plant.runs = map[string]string{}
+	f = b.start()
+	b.runs("pump="+v2, "tank="+v2)
+	if h := f.News().Held; h == nil || len(h.Units) != 1 {
+		t.Errorf("held: %+v", h)
+	}
+}
+
+// The system doesn't name this instance any more: there is nothing left to hold.
+func TestAnInstanceThatIsntNamedHoldsNothing(t *testing.T) {
+	t.Parallel()
+	b, f, _, v2 := changed(t)
+	b.must(b.goBack(f, v2))
+	b.version(map[string]string{"system.yaml": "version: 1\ninstances: [{name: a}]\nassign: []\nroles: [{role: builder, on: a}]\n", "units/pump/nautilus.yaml": "", "units/tank/nautilus.yaml": ""})
+	b.sign(nil)
+	b.turn(f)
+	if n := f.News(); !n.NotNamed || n.Held != nil || n.GoBack != nil {
+		t.Errorf("news: %+v", n)
+	}
+	if w, err := f.Dir.way(f.id.hash); err != nil || w.Held != nil {
+		t.Errorf("saved: %+v, %v", w, err)
+	}
+}
+
+// The older version is read before the hold is saved: one that can't be read changes nothing.
+func TestAnOlderVersionThatCantBeReadIsNoHold(t *testing.T) {
+	t.Parallel()
+	b, f, v1, v2 := changed(t)
+	f.Repo = without{f.Repo, v1}
+	b.wrong(b.goBack(f, v2), "tank can't go back, so nothing was changed")
+	b.runs("pump="+v2, "tank="+v2)
+	if w, err := f.Dir.way(f.id.hash); err != nil || w.Held != nil || f.News().Held != nil {
+		t.Errorf("saved: %+v, %v", w, err)
+	}
+}
+
+// A click while the first question is under way at a start waits for its answer: the units start on the newest version.
+func TestAClickDoesntCutTheFirstQuestionOff(t *testing.T) {
+	t.Parallel()
+	b, f, _, v2 := changed(t)
+	b.must(b.goBack(f, v2))
+	v3 := b.version(map[string]string{"units/tank/nautilus.yaml": tankThree})
+	b.sign(nil)
+	b.plant.runs = map[string]string{}
+	f = b.open()
+	f.waiting = 1
+	f.Start(ctx)
+	b.runs("pump="+v3, "tank="+v3)
+	if n := f.News(); n.WithoutServer || n.Number != b.last.Number {
+		t.Errorf("news: %+v", n)
+	}
+}
+
+// Without the hash of what a unit ran before nobody could run that, so it is no way back, and the file stays readable.
+func TestAVersionWithoutItsHashIsNoWayBack(t *testing.T) {
+	t.Parallel()
+	b, f, _, v2 := changed(t)
+	was := f.st.clone()
+	was.Units["tank"], was.Files = unit{Good: v2}, map[string]string{}
+	v3 := b.next(f, map[string]string{"units/tank/nautilus.yaml": tankThree})
+	now, _ := f.obeyed()
+	f.way.Step = nil
+	b.must(f.noteStep(ctx, now, was, []string{"tank"}))
+	if w, err := f.Dir.way(f.id.hash); err != nil || now.Commit != v3 || len(w.Step.Units) != 0 {
+		t.Errorf("%+v, %v", w, err)
+	}
+}
+
+// What is left is said to be a part when it is: a change to files that every unit reads, or more changes than are listed.
+func TestTheOfferSaysThatItIsAPart(t *testing.T) {
+	t.Parallel()
+	b, f, _, _ := changed(t)
+	if o := f.News().GoBack; o == nil || o.More {
+		t.Fatalf("offer: %+v", o)
+	}
+	b.next(f, map[string]string{"shared/limits.yaml": "high: 3\n", "units/tank/nautilus.yaml": tankThree})
+	if o := f.News().GoBack; o == nil || !o.More || len(o.Changes) != 1 {
+		t.Errorf("a file of every unit: %+v", o)
+	}
+	b, f, _, _ = changed(t)
+	for i := range api.MaxChanges + 1 {
+		b.version(map[string]string{"units/tank/nautilus.yaml": tankThree + strings.Repeat("#", i)})
+	}
+	f.Repo = titled{f.Repo}
+	b.sign(nil)
+	b.turn(f)
+	if o := f.News().GoBack; o == nil || !o.More || len(o.Changes) != api.MaxChanges {
+		t.Errorf("many: %+v", o)
+	}
+}
+
+// titled gives each change a title of its own.
+type titled struct{ Repo }
+
+func (r titled) Titles(ctx context.Context, from, to, unit string, most int) ([]string, error) {
+	ts, err := r.Repo.Titles(ctx, from, to, unit, most)
+	for i := range ts {
+		ts[i] += strings.Repeat("!", i)
+	}
+	return ts, err
+}
+
 func TestNoHoldWithoutItsSave(t *testing.T) {
 	t.Parallel()
 	b, f, _, v2 := changed(t)

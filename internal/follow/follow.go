@@ -242,7 +242,7 @@ func (f *Follower) confirmed() bool {
 func (f *Follower) begin(ctx context.Context, word bool) {
 	f.hold = free
 	c, cancel := context.WithTimeout(ctx, StartWait)
-	heard := f.askUnlessClicked(c)
+	heard := f.ask(c) // a click waits for it: cut off, it would start the units on a version that isn't the newest
 	cancel()
 	if ctx.Err() != nil {
 		return

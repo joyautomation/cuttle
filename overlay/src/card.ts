@@ -488,7 +488,7 @@ export function followLines(f: Follows, units: UnitStatus[] = []): { now: string
 	if (f.not_named) bad.push('The system doesn\'t name this instance any more, so its units are stopped.');
 	if (f.without_server) bad.push('Started without the git server, on the saved version. A newer one may be approved.');
 	if (f.refused) bad.push(`The newest go-ahead is not obeyed, and the units run on. ${clean(f.refused)}`);
-	for (const u of units) if (u.last_apply && !u.last_apply.ok && held.has(u.unit)) bad.push(`${clean(u.unit)} could not go back to ${clean(held.get(u.unit)!).slice(0, 12)}. ${u.commit ? `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}.` : 'It is down.'} ${clean(u.last_apply.error)}`.trim());
+	for (const u of units) if (u.last_apply && !u.last_apply.ok && held.has(u.unit)) bad.push(`${clean(u.unit)} could not go back to ${clean(held.get(u.unit)!).slice(0, 12)}. ${u.commit ? `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}.` : 'It is down.'} ${clean(u.last_apply.error)}`.trim() + ' It is tried again when Cuttle starts here; or let go, and go back again.');
 	else if (u.last_apply && !u.last_apply.ok) bad.push(`${clean(u.unit)} didn't take the version that is obeyed. ${!u.commit ? 'It is down, and is started again with the next go-ahead.'
 		: `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}. ${u.last_apply.untouched ? 'It wasn\'t stopped, and is tried again with the next go-ahead.'
 			: u.last_apply.not_tried ? 'That version wasn\'t tried this time.' : 'It isn\'t tried again before a go-ahead that names another version.'}`}`);

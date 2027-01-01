@@ -1,4 +1,4 @@
-import { when } from './card';
+import { lostText, when } from './card';
 import { clean } from './safe';
 import type { Follows, UnitStatus } from './types';
 
@@ -21,8 +21,18 @@ export interface HoldView {
 	yes: string;
 }
 
-const told = (f: Follows) => (!f.reports ? 'The builder isn\'t told: this machine sends it no reports.'
-	: f.reports.trouble ? 'The builder is told once it takes reports from this machine again.' : 'The builder is told who did it.');
+const told = (f: Follows) => (!f.reports ? `The builder isn\'t told: this machine sends it no reports. ${unseen('So')}`
+	: f.reports.trouble ? `The builder is told once it takes reports from this machine again. ${unseen('Until then')}` : 'The builder is told who did it.');
+const unseen = (then: string) => `${then} nobody there is warned, and the next approved change that gives this machine other files also brings back what you leave.`;
+
+/** What the units that went back didn't take over of their saved values. */
+export function heldLost(f: Follows, units: UnitStatus[] = []) {
+	return units.flatMap((u) => {
+		const on = f.held?.units.find((h) => h.unit === u.unit), x = on && u.commit === on.to && u.last_apply ? lostText(u.last_apply) : undefined;
+		// Its last sentence is of a change with a card.
+		return x ? [{ ...x, unit: clean(u.unit), end: 'Letting go doesn\'t bring them back by itself. If they still matter, enter them again.' }] : [];
+	});
+}
 
 /** Undefined while there is nothing to click. */
 export function holdOf(f: Follows, units: UnitStatus[] = []): HoldView | undefined {
@@ -46,11 +56,15 @@ export function holdOf(f: Follows, units: UnitStatus[] = []): HoldView | undefin
 	if (!up.length) return undefined;
 	const us = up.map((u) => clean(u.unit)), many = us.length > 1;
 	const sure = [
-		o.changes?.length ? `It leaves: ${o.changes.map((c) => `"${clean(c)}"`).join(', ')}.` : `It leaves the version ${short(o.leaves)}. Which changes that has isn't known here.`,
+		o.changes?.length ? `It leaves${o.more ? ', among others' : ''}: ${o.changes.map((c) => `"${clean(c)}"`).join(', ')}.` : `It leaves the version ${short(o.leaves)}. Which changes that has isn't known here.`,
 		`${names(up.map((u) => `${clean(u.unit)} goes back to ${short(u.to)}`))}, which ${many ? 'they' : 'it'} ran before, and ${many ? 'restart' : 'restarts'} for it. No other unit is touched.`,
 		`${many ? 'They go' : 'It goes'} on with the values that are saved now. What the older version doesn't know isn't used: the page names it afterwards.`,
 		`Nothing newer runs here until somebody lets go, or an approved change gives this machine other files. ${told(f)}`,
 	];
+	for (const u of units) {
+		const from = (u.reads ?? []).filter((r) => up.some((x) => x.unit === r)).map(clean);
+		if (u.commit && from.length && !up.some((x) => x.unit === u.unit)) sure.push(`${clean(u.unit)} stays as it is and reads tags of ${names(from)}. If the older version lacks one of them, or has it as another type, ${clean(u.unit)} goes on without a right value for it, and this page says so.`);
+	}
 	if (down.length) sure.push(`${names(down)} ${down.length > 1 ? 'are' : 'is'} down and isn't touched.`);
 	return { what: 'go-back', commit: o.leaves, now: [], red: false, button: `Go back: leave the newest version of ${names(us)}`, sure, yes: 'Go back now' };
 }

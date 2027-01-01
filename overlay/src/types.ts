@@ -385,6 +385,8 @@ export interface UnitStatus {
 	not_copied?: NotCopied;
 	/** the units that this one reads whose values don't come, or come from another version than its own */
 	links?: LinkFault[];
+	/** the units that it reads over a link that isn't cut */
+	reads?: string[];
 	/** ended runs whose saved values were not copied, and the files that hold them */
 	kept?: KeptValues[];
 }
@@ -443,7 +445,7 @@ export interface Follows {
 	/** it passes the requests of its pages on to the builder */
 	requests?: boolean;
 	/** there while a person can leave the newest change here. changes: the titles of what is left */
-	go_back?: { leaves: string; units: GoBackUnit[]; changes?: string[] };
+	go_back?: { leaves: string; units: GoBackUnit[]; changes?: string[]; more?: boolean };
 	/** a person went back: the instance doesn't follow what is approved until somebody lets go. down: units that the change touched too and that didn't run it */
 	held?: { by: string; at: string; left: string; units: GoBackUnit[]; down?: string[] };
 	/** why nobody can say whether units are held: new versions wait */
