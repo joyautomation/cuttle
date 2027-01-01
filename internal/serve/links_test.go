@@ -1,18 +1,21 @@
 package serve
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,7 +39,8 @@ func boundText(reads ...string) string {
 	return "group: cuttle\ntypes:\n  - name: P\n    fields: [{ name: Run, type: Boolean }]\nnodes:\n" + nodes + "tags:\n" + tags
 }
 
-// plant is a system of fake units, by commit: what each has ("T INT, S P") and what it reads.
+// plant is a system of fake units, by commit: what each has ("T INT, S P") and what it reads. A P has the field
+// Run, and a "P/run" has it by that name.
 type plant map[string]map[string]fakeUnit
 
 type fakeUnit struct {
@@ -48,7 +52,7 @@ type fakeUnit struct {
 func plantHost(t *testing.T, p plant) (*NautHost, *reconcile.Reconciler, context.Context) {
 	h, ctx := fakeHost(t)
 	h.LinkBroker = "tcp://127.0.0.1:1"
-	h.CheckFields = func(context.Context, string, string) ([]byte, int, error) {
+	h.CheckFields = func(context.Context, string, string, string) ([]byte, int, error) {
 		return []byte(`{"diagnostics":[]}`), 0, nil
 	}
 	h.Export = func(_ context.Context, commit, dir string) error {
@@ -63,14 +67,19 @@ func plantHost(t *testing.T, p plant) (*NautHost, *reconcile.Reconciler, context
 			if err := os.MkdirAll(udir, 0o755); err != nil {
 				return err
 			}
-			meta := map[string]map[string]map[string]string{"tags": {}}
+			meta, state := map[string]map[string]map[string]string{"tags": {}}, map[string]map[string]any{"tags": {}}
 			for _, x := range strings.Split(f.has, ", ") {
 				if n, typ, ok := strings.Cut(x, " "); ok {
-					meta["tags"][n] = map[string]string{"type": typ}
+					typ, field, _ := strings.Cut(typ, "/")
+					meta["tags"][n], state["tags"][n] = map[string]string{"type": typ}, 0
+					if typ == "P" {
+						state["tags"][n] = map[string]bool{cmp.Or(field, "Run"): true, "More": false}
+					}
 				}
 			}
 			b, _ := json.Marshal(meta)
-			files := map[string]string{"nautilus.yaml": "name: " + u + "\n", "meta.json": string(b)}
+			now, _ := json.Marshal(state)
+			files := map[string]string{"nautilus.yaml": "name: " + u + "\n", "meta.json": string(b), "state.json": string(now)}
 			if f.reads != nil {
 				files[links.Name], files[links.ManifestFile] = "reads: []\n", boundText(f.reads...)
 				if f.reads[0] == "junk" {
@@ -168,6 +177,10 @@ func TestAReaderIsComparedAtItsStart(t *testing.T) {
 		"beside a good one": {own: fakeUnit{has: "T DINT"}, two: fakeUnit{has: "T INT"}, reads: []string{"own: T INT", "two: T INT"}, cut: []string{"own"}, tags: "[T]"},
 		"two of them":       {own: fakeUnit{has: "T DINT"}, two: fakeUnit{has: "X INT"}, reads: []string{"own: T INT", "two: T INT"}, cut: []string{"own", "two"}, tags: "[T]"},
 		"it hangs":          {own: fakeUnit{has: "T INT", file: "slow"}, two: fakeUnit{has: "T INT"}, reads: []string{"own: T INT", "two: T INT"}, cut: []string{"own"}, tags: "[]", dark: true},
+		"a structure":       {own: fakeUnit{has: "S P"}, reads: []string{"own: S P"}},
+		"another spelling":  {own: fakeUnit{has: "S P/run, V P"}, reads: []string{"own: V P, S P"}, cut: []string{"own"}, tags: "[S]"},
+		"a tag's spelling":  {own: fakeUnit{has: "t INT"}, reads: []string{"own: T INT"}, cut: []string{"own"}, tags: "[T]"},
+		"names unsaid":      {own: fakeUnit{has: "S P", file: "mute"}, reads: []string{"own: S P"}, cut: []string{"own"}, tags: "[]", dark: true},
 		"it doesn't run":    {own: fakeUnit{has: "X INT"}, reads: []string{"own: T INT"}, skip: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -333,7 +346,7 @@ func TestThePageSaysThatAnOwnerWasntCompared(t *testing.T) {
 
 // A link that an apply holds cut is cut at the reader's start, also when its owner still fits, until it is let go.
 func TestALinkIsHeldCut(t *testing.T) {
-	h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT"}, "two": {has: "T INT"}, "rd": {reads: []string{"own: T INT", "two: T INT"}}}})
+	h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT"}, "two": {has: "T INT"}, "rd": {reads: []string{"own: T INT", "two: T INT"}}}, "c2": {"two": {has: "T DINT"}}})
 	startAll(t, h, ctx, "c1", "own", "two")
 	h.HoldCut(map[string][]string{"rd": {"own"}})
 	startAll(t, h, ctx, "c1", "rd")
@@ -344,6 +357,15 @@ func TestALinkIsHeldCut(t *testing.T) {
 	if !h.LinksMoved(ctx, "rd") {
 		t.Error("let go, it would start as it is")
 	}
+	h.Stop("two")
+	startAll(t, h, ctx, "c2", "two")
+	h.Stop("rd")
+	startAll(t, h, ctx, "c1", "rd")
+	if got := h.cutOf(t, "rd"); !slices.Equal(got, []string{"two"}) || h.LinksMoved(ctx, "rd") {
+		t.Errorf("one that is cut and still doesn't fit counts as moved, or isn't cut: %q", got)
+	}
+	h.Stop("two")
+	startAll(t, h, ctx, "c1", "two")
 	h.Stop("rd")
 	startAll(t, h, ctx, "c1", "rd")
 	if got := h.cutOf(t, "rd"); got != nil {
@@ -428,9 +450,9 @@ func TestTheFieldsAreAskedOnce(t *testing.T) {
 	var asked atomic.Int32
 	var mu sync.Mutex
 	say, fail := `{"diagnostics":[]}`, error(nil)
-	h.CheckFields = func(_ context.Context, unit, dir string) ([]byte, int, error) {
+	h.CheckFields = func(_ context.Context, _, unit, dir string) ([]byte, int, error) {
 		asked.Add(1)
-		if b, err := os.ReadFile(filepath.Join(dir, links.FieldsFile)); unit != "own" || err != nil || !strings.Contains(string(b), "S.Run") {
+		if b, err := os.ReadFile(filepath.Join(dir, links.FieldsFile(0))); unit != "own" || err != nil || !strings.Contains(string(b), "S.Run") {
 			t.Errorf("%s: %s %v", unit, b, err)
 		}
 		if strings.HasPrefix(dir, h.StateDir) {
@@ -454,7 +476,7 @@ func TestTheFieldsAreAskedOnce(t *testing.T) {
 			t.Errorf("%s: asked %d times, want %d", commit, n, want)
 		}
 	}
-	const wrong = `{"diagnostics":[{"severity":"error","file":"` + links.FieldsFile + `","line":2,"message":"no such field"}]}`
+	wrong := `{"diagnostics":[{"severity":"error","file":"` + links.FieldsFile(0) + `","line":2,"message":"no such field"}]}`
 	round("c1", 1)
 	round("c1", 0)
 	round("c2", 0) // another commit, the same files
@@ -490,7 +512,7 @@ func TestThePlainCheck(t *testing.T) {
 		}
 	}
 	script("env >" + out + "/env; pwd >" + out + "/pwd; ls -A $HOME >" + out + "/home; echo \"$*\"; exit 3\n")
-	b, code, err := h.checkPlainly(ctx, "u", dir)
+	b, code, err := h.checkPlainly(ctx, h.Naut, "u", dir)
 	env, _ := os.ReadFile(out + "/env")
 	pwd, _ := os.ReadFile(out + "/pwd")
 	home, _ := os.ReadFile(out + "/home")
@@ -508,7 +530,7 @@ func TestThePlainCheck(t *testing.T) {
 		short, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		began := time.Now()
-		if _, _, err := h.checkPlainly(short, "u", dir); (err == nil) != (then != "sleep 60") || time.Since(began) > 7*time.Second {
+		if _, _, err := h.checkPlainly(short, h.Naut, "u", dir); (err == nil) != (then != "sleep 60") || time.Since(began) > 7*time.Second {
 			t.Errorf("%s: %v after %v", then, err, time.Since(began))
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -708,5 +730,161 @@ func TestAnOwnerThatKeepsEnding(t *testing.T) {
 	reads := &links.File{Reads: []links.Read{{From: "own", Tags: []links.Tag{{Tag: "T", Type: "INT"}}}}}
 	if got := h.compare(short, reads); len(got) != 0 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// fieldsPlant has an owner with three structures that rd reads, and counts the looks at their fields. look
+// answers each.
+func fieldsPlant(t *testing.T, look func(n int32, naut, dir string) string) (*NautHost, context.Context, *atomic.Int32) {
+	t.Helper()
+	own, rd := fakeUnit{has: "A P, B P, C P"}, fakeUnit{reads: []string{"own: A P, B P, C P"}}
+	more := own
+	more.has += ", T INT"
+	h, _, ctx := plantHost(t, plant{"c1": {"own": own, "rd": rd}, "c2": {"own": more, "rd": rd}})
+	var n atomic.Int32
+	h.CheckFields = func(_ context.Context, naut, _, dir string) ([]byte, int, error) {
+		return []byte(look(n.Add(1), naut, dir)), 0, nil
+	}
+	return h, ctx, &n
+}
+
+const fieldsFit = `{"diagnostics":[]}`
+
+func wantABC() (all []links.Wanted, keys []string) {
+	for _, tag := range []string{"A", "B", "C"} {
+		w := links.Wanted{Tag: tag, Type: links.Type{Name: "P", Fields: []links.Field{{Name: "Run", Type: "BOOL"}}}}
+		all, keys = append(all, w), append(keys, fieldsKey(w))
+	}
+	return all, keys
+}
+
+// All that is read of an owner is one look, and each has an answer of its own.
+func TestAllFieldsAreOneLook(t *testing.T) {
+	h, ctx, n := fieldsPlant(t, func(_ int32, _, dir string) string {
+		for i := range 3 {
+			if _, err := os.Stat(filepath.Join(dir, links.FieldsFile(i))); err != nil {
+				return ""
+			}
+		}
+		return `{"diagnostics":[{"severity":"error","file":"` + links.FieldsFile(1) + `","line":2,"message":"no"}]}`
+	})
+	startAll(t, h, ctx, "c1", "own")
+	want, _ := wantABC()
+	if got := h.fields(ctx, "own", want); len(got) != 3 || len(slices.DeleteFunc(slices.Collect(maps.Values(got)), func(wrong bool) bool { return !wrong })) != 1 {
+		t.Errorf("%v", got)
+	}
+	startAll(t, h, ctx, "c1", "rd")
+	if n.Load() != 1 {
+		t.Errorf("%d looks", n.Load())
+	}
+	if got := h.cutOf(t, "rd"); !slices.Equal(got, []string{"own"}) {
+		t.Errorf("cut %q", got)
+	}
+}
+
+// A look that takes longer than who asks can wait goes on, and the next one who asks has its answer.
+func TestALookAtFieldsGoesOn(t *testing.T) {
+	gate := make(chan struct{})
+	h, ctx, n := fieldsPlant(t, func(int32, string, string) string { <-gate; return fieldsFit })
+	startAll(t, h, ctx, "c1", "own")
+	want, _ := wantABC()
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if got := h.fields(short, "own", want); len(got) != 0 {
+		t.Errorf("%v before the answer", got)
+	}
+	close(gate)
+	if got := h.fields(ctx, "own", want); len(got) != 3 || n.Load() != 1 {
+		t.Errorf("%v after %d looks", got, n.Load())
+	}
+}
+
+// An answer about a version that doesn't run any more isn't one about the version that does.
+func TestAFieldsAnswerOfAnotherVersion(t *testing.T) {
+	gate, asked := make(chan struct{}), make(chan struct{}, 9)
+	h, ctx, _ := fieldsPlant(t, func(n int32, _, _ string) string {
+		asked <- struct{}{}
+		if n == 1 {
+			<-gate
+		}
+		return fieldsFit
+	})
+	h.LinkBroker = "" // nobody else asks
+	startAll(t, h, ctx, "c1", "own")
+	want, _ := wantABC()
+	got := make(chan map[string]bool)
+	go func() { got <- h.fields(ctx, "own", want) }()
+	<-asked
+	h.Stop("own")
+	startAll(t, h, ctx, "c2", "own")
+	close(gate)
+	if g := <-got; len(g) != 0 {
+		t.Errorf("%v", g)
+	}
+	if g := h.fields(ctx, "own", want); len(g) != 3 {
+		t.Errorf("asked anew: %v", g)
+	}
+}
+
+// The naut that the owner was started from looks, and its answers are no other's.
+func TestTheFieldsGoByTheOwnersNaut(t *testing.T) {
+	var mu sync.Mutex
+	var by []string
+	h, ctx, _ := fieldsPlant(t, func(_ int32, naut, _ string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		by = append(by, naut)
+		return fieldsFit
+	})
+	other := filepath.Join(t.TempDir(), "naut")
+	if err := os.WriteFile(other, []byte(fakeNaut+"# newer\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first, now := h.Naut, h.Naut
+	h.Pick = func(string) string { mu.Lock(); defer mu.Unlock(); return now }
+	want, _ := wantABC()
+	for _, naut := range []string{first, other, first} {
+		mu.Lock()
+		now = naut
+		mu.Unlock()
+		h.Stop("own")
+		startAll(t, h, ctx, "c1", "own")
+		if got := h.fields(ctx, "own", want); len(got) != 3 {
+			t.Errorf("%s: %v", naut, got)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(by, []string{first, other}) {
+		t.Errorf("looked: %q", by)
+	}
+}
+
+// A group gets no signal once its first process has been waited for: the number can be another one's then.
+func TestAGroupIsSignalledWhileItIsOurs(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "beat")
+	c := exec.Command("sh", "-c", "(while :; do echo x >>"+out+"; sleep 0.05; done) >/dev/null 2>&1 & sleep 0.3")
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var g procGroup
+	if err := g.signal(syscall.SIGKILL); !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("before the start: %v", err)
+	}
+	if err := g.start(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.signal(0); err != nil {
+		t.Errorf("while it runs: %v", err)
+	}
+	if err := g.wait(c); err != nil {
+		t.Errorf("the end that it had: %v", err)
+	}
+	if err := g.signal(0); !errors.Is(err, os.ErrProcessDone) {
+		t.Errorf("afterwards: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	one, _ := os.ReadFile(out)
+	time.Sleep(300 * time.Millisecond)
+	if two, _ := os.ReadFile(out); len(one) == 0 || len(one) != len(two) {
+		t.Errorf("what it started goes on: %d, then %d", len(one), len(two))
 	}
 }

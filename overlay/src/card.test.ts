@@ -1514,8 +1514,12 @@ describe('what a unit reads of others and doesn\'t get', () => {
 		const of = (why: 'cut' | 'cut_fits' | 'uncompared' | 'unfit', from = 'well-1', tags?: string[], more?: number) => ({ from, why, tags, more });
 		const got = linkLines('scada', [of('cut', 'well-1', ['Level', 'Run'], 3), of('cut', 'well-2', ['Hz']), of('cut_fits', 'a'), of('cut_fits', 'b'), of('uncompared', 'c'), of('unfit', 'd', ['P1']), { from: '', why: 'unread' }]);
 		expect(got.map((l) => l.bad)).toEqual([false, false, false, false, true, false]);
-		const want = ['well-1 doesn\'t have Level, Run and 3 more', 'well-2 doesn\'t have Hz, or', 'values of a, b: the link was cut', 'tags of c couldn\'t be compared', 'Don\'t go by what scada shows of d', 'links_manifest.yaml can\'t be read'];
+		const want = ['well-1 doesn\'t have Level, Run and 3 more', 'well-2 doesn\'t have Hz, or', 'values of a, b: the link was cut', 'tags of c couldn\'t be compared', 'scada shows wrong values of d: zero or old ones', 'links_manifest.yaml can\'t be read'];
 		want.forEach((w, i) => expect(got[i].text).toContain(w));
+		for (const i of [2, 3, 4]) {
+			expect(got[i].text).toMatch(/file a request that adds a comment to units\/scada\/links\.yaml: that restarts scada\. Restarting cuttle serve .* restarts every unit here\.$/);
+			expect(got[i].text).not.toMatch(/restart scada/i);
+		}
 		expect(linkLines('scada', [of('cut')])[0].text).toContain('doesn\'t have what is read');
 	});
 });

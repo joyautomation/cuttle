@@ -107,9 +107,24 @@ func realHost(t *testing.T, naut, src string) (*NautHost, context.Context) {
 
 // uncompared has the fields of any structure count as the ones that are read, to see what naut itself does.
 func (h *NautHost) uncompared() {
-	h.CheckFields = func(context.Context, string, string) ([]byte, int, error) {
+	h.CheckFields = func(context.Context, string, string, string) ([]byte, int, error) {
 		return []byte(`{"diagnostics":[]}`), 0, nil
 	}
+	h.Client = &http.Client{Timeout: 5 * time.Second, Transport: asHz{}}
+}
+
+// asHz has an owner say that its field Hzz is Hz.
+type asHz struct{}
+
+func (asHz) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil || !strings.HasPrefix(r.URL.RequestURI(), "/api/state?tags=") {
+		return resp, err
+	}
+	b, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	resp.Body = io.NopCloser(strings.NewReader(strings.ReplaceAll(string(b), `"Hzz"`, `"Hz"`)))
+	return resp, err
 }
 
 func realNaut(t *testing.T) string {
@@ -611,6 +626,8 @@ func TestRealLinkIsCut(t *testing.T) {
 	}{
 		"as it is":       {},
 		"another type":   {file: "nautilus.yaml", from: "{ name: Count, role: state, init: 0 }", to: "{ name: Count, role: state, type: DINT }", cut: true},
+		"a field's case": {file: "types.st", from: "    Hz : LREAL;", to: "    hz : LREAL;", cut: true},
+		"a tag's case":   {file: "nautilus.yaml", from: "{ name: Count, role: state, init: 0 }", to: "{ name: COUNT, role: state, init: 0 }", cut: true},
 		"a field more":   {file: "types.st", from: "    Run : BOOL;", to: "    Run : BOOL;\n    More : BOOL;"},
 		"a field's type": {file: "types.st", from: "    Hz : LREAL;", to: "    Hz : REAL;", cut: true},
 	} {
@@ -631,7 +648,7 @@ func TestRealLinkIsCut(t *testing.T) {
 				edit(c.file, c.from, c.to)
 				if c.file == "types.st" {
 					edit("nautilus.yaml", ", init: { Run: false, Hz: 0.0 }", "")
-				} else {
+				} else if name == "another type" {
 					edit("main.st", "Count : INT", "Count : DINT")
 				}
 			}
@@ -651,5 +668,27 @@ func TestRealLinkIsCut(t *testing.T) {
 				t.Errorf("%v %v", s, err)
 			}
 		})
+	}
+}
+
+// naut says of each program in one check how it is, also beside one that doesn't compile.
+func TestRealFieldsAreOneCheck(t *testing.T) {
+	naut := realNaut(t)
+	h, ctx := realHost(t, naut, linkedPlant(t, naut))
+	h.up(t, ctx, "own")
+	pump := func(fields ...links.Field) links.Wanted {
+		return links.Wanted{Tag: "P1", Type: links.Type{Name: "Pump", Fields: fields}}
+	}
+	run, hz := links.Field{Name: "Run", Type: "BOOL"}, links.Field{Name: "Hz", Type: "LREAL"}
+	fits, err := h.lookAtFields(ctx, "own", ownerRun{"c1", "", naut}, []links.Wanted{
+		pump(run, hz), pump(run, links.Field{Name: "Hz", Type: "REAL"}), pump(hz), pump(links.Field{Name: "Gone", Type: "BOOL"}), pump(run), {Tag: "P1", Type: links.Type{Name: "Nope", Fields: []links.Field{run}}},
+	})
+	if err != nil || len(fits) != 6 {
+		t.Fatal(fits, err)
+	}
+	for i, wrong := range []string{"", "Hz that is REAL", "", "Gone that is BOOL", "", ""} {
+		if (fits[i].Wrong == "") != (wrong == "") || !strings.Contains(fits[i].Wrong, wrong) || (fits[i].Cant != "") != (i == 5) {
+			t.Errorf("%d: %+v, want %q", i, fits[i], wrong)
+		}
 	}
 }

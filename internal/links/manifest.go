@@ -200,8 +200,11 @@ func Take(udir, unit string) (*Source, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if s.own, err = read(root, manifestName); err != nil && s.reads {
-		return nil, fmt.Errorf("%s: %w", manifestName, err)
+	if s.own, err = read(root, manifestName); err != nil {
+		if s.reads {
+			return nil, fmt.Errorf("%s: %w", manifestName, err)
+		}
+		s.own = nil // it can be the beginning of one that is too large
 	}
 	if s.reads {
 		if s.bound, s.BoundErr = read(root, ManifestFile); s.BoundErr == nil {

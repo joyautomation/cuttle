@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -107,7 +109,7 @@ func (h *NautHost) link(ctx context.Context, unit string, s *links.Source, naut 
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.linked[unit] = run
+	h.linked[unit], h.nauts[unit] = run, naut
 	if !s.Reads() {
 		delete(h.linked, unit)
 	}
@@ -166,41 +168,88 @@ func (h *NautHost) misfits(ctx context.Context, r links.Read, of *links.File) (t
 	if !ok {
 		return nil, false
 	}
-	known = true
+	var want []links.Wanted
 	for _, t := range r.Tags {
 		if types[t.Tag] != t.Type {
 			tags = append(tags, t.Tag)
-			continue
+		} else if s := of.Type(t.Type); s != nil {
+			want = append(want, links.Wanted{Tag: t.Tag, Type: *s})
 		}
-		if s := of.Type(t.Type); s != nil {
-			wrong, ok := h.fields(ctx, r.From, t.Tag, *s)
-			if known = known && ok; wrong {
-				tags = append(tags, t.Tag)
-			}
+	}
+	if len(want) == 0 {
+		return tags, true
+	}
+	names, known := h.namesOf(ctx, r.From, want)
+	var same []links.Wanted
+	for _, w := range want {
+		switch has, ok := names[w.Tag]; {
+		case !ok:
+			known = false
+		case links.OtherNames(w.Type, has) != "":
+			tags = append(tags, w.Tag)
+		default:
+			same = append(same, w)
+		}
+	}
+	if len(same) == 0 {
+		return tags, known
+	}
+	others := h.fields(ctx, r.From, same)
+	for _, w := range same {
+		wrong, ok := others[fieldsKey(w)]
+		if known = known && ok; wrong {
+			tags = append(tags, w.Tag)
 		}
 	}
 	return tags, known
 }
 
-// typesOf asks a unit that runs for the types of its tags, again until it answers or ctx is over.
+// typesOf asks a unit that runs for the types of its tags.
 func (h *NautHost) typesOf(ctx context.Context, unit string) (map[string]string, bool) {
+	var m unitread.Meta
+	if !h.ask(ctx, unit, "/api/meta", &m) {
+		return nil, false
+	}
+	types := map[string]string{}
+	for n, t := range m.Tags {
+		types[n] = t.Type
+	}
+	return types, true
+}
+
+// namesOf asks a unit that runs for the names of the fields of these tags, as it sends them.
+func (h *NautHost) namesOf(ctx context.Context, unit string, want []links.Wanted) (map[string]map[string]bool, bool) {
+	out := map[string]map[string]bool{}
+	for some := range slices.Chunk(want, 40) { // naut takes no more at once
+		var tags []string
+		for _, w := range some {
+			tags = append(tags, w.Tag)
+		}
+		var s struct {
+			Tags map[string]json.RawMessage `json:"tags"`
+		}
+		if !h.ask(ctx, unit, "/api/state?tags="+url.QueryEscape(strings.Join(tags, ",")), &s) {
+			return out, false
+		}
+		maps.Copy(out, links.FieldNames(s.Tags))
+	}
+	return out, true
+}
+
+// ask gets path from a unit that runs, again until it answers or ctx is over.
+func (h *NautHost) ask(ctx context.Context, unit, path string, into any) bool {
 	for {
 		if port := h.Port(unit); port != 0 {
 			one, cancel := context.WithTimeout(ctx, 2*time.Second)
-			var m unitread.Meta
-			err := get(one, h.client(), fmt.Sprintf("http://127.0.0.1:%d/api/meta", port), &m)
+			err := get(one, h.client(), fmt.Sprintf("http://127.0.0.1:%d%s", port, path), into)
 			cancel()
 			if err == nil {
-				types := map[string]string{}
-				for n, t := range m.Tags {
-					types[n] = t.Type
-				}
-				return types, true
+				return true
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return false
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

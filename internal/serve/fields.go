@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,28 +22,35 @@ import (
 	"github.com/joyautomation/cuttle/internal/links"
 )
 
-// A running naut says the name of a structure's type and not its fields. naut check says whether the fields
-// fit, of the files that the owner runs. That takes a while, so it is asked when the owner starts, and the
-// answer is kept on disk by what the owner's files are: after a power cut it is there already.
+// A running naut says the names of a structure's fields with its value, and not their types. naut check says
+// whether those fit, of the files that the owner runs. That takes a while, so it is asked when the owner starts,
+// for all that is read of it at once, and the answer is kept on disk by what the owner's files and its naut are:
+// after a power cut it is there already.
 
 // keptVersions is how many versions of a unit have their answers kept.
 const keptVersions = 4
 
 type fieldAnswers struct {
-	Version string `json:"version"`
+	Version string `json:"version"` // of the files and the naut (about)
 	// Wrong is, by the tag and the structure that is wanted of it, whether it has other fields.
 	Wrong map[string]bool `json:"wrong"`
 }
 
-type wantedFields struct {
-	tag  string
-	want links.Type
+// fieldsKey names w in the answers.
+func fieldsKey(w links.Wanted) string {
+	b, _ := json.Marshal(w.Type) // strings only
+	sum := sha256.Sum256(append([]byte(w.Tag+"\x00"), b...))
+	return hex.EncodeToString(sum[:])
 }
 
-func (w wantedFields) key() string {
-	b, _ := json.Marshal(w.want) // strings only
-	sum := sha256.Sum256(append([]byte(w.tag+"\x00"), b...))
-	return hex.EncodeToString(sum[:])
+// ownerRun is what the answers are about: what a unit runs, and from which file of naut.
+type ownerRun struct{ commit, version, naut string }
+
+// fieldJob is one look at a unit's fields. said and of are for after done.
+type fieldJob struct {
+	done chan struct{}
+	of   ownerRun
+	said map[string]bool // by key: whether the fields are others
 }
 
 // boundIn is what the units of the tree at dir read, by unit, without those of which that can't be told.
@@ -61,7 +69,7 @@ func boundIn(dir string) map[string]*links.File {
 
 // fieldsToLearn is a hash of unit's files in the fresh export at dir, and the structures of it that units
 // read, by that tree and as they run. Nothing when nothing is linked here.
-func (h *NautHost) fieldsToLearn(dir, unit string) (version string, want []wantedFields) {
+func (h *NautHost) fieldsToLearn(dir, unit string) (version string, want []links.Wanted) {
 	if h.LinkBroker == "" {
 		return "", nil
 	}
@@ -82,8 +90,8 @@ func (h *NautHost) fieldsToLearn(dir, unit string) (version string, want []wante
 		for _, r := range f.Reads {
 			for _, t := range r.Tags {
 				if s := f.Type(t.Type); r.From == unit && s != nil {
-					if w := (wantedFields{t.Tag, *s}); !seen[w.key()] {
-						seen[w.key()] = true
+					if w := (links.Wanted{Tag: t.Tag, Type: *s}); !seen[fieldsKey(w)] {
+						seen[fieldsKey(w)] = true
 						want = append(want, w)
 					}
 				}
@@ -126,71 +134,142 @@ func filesSum(dir string) (string, error) {
 }
 
 // learnFields has the answers worked out for a unit that just started. Nobody waits for it.
-func (h *NautHost) learnFields(unit string, want []wantedFields) {
-	if len(want) == 0 {
-		return
+func (h *NautHost) learnFields(unit string, want []links.Wanted) {
+	if len(want) > 0 {
+		go h.fields(h.Ctx, unit, want)
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(h.Ctx, 2*time.Minute)
-		defer cancel()
-		for _, w := range want {
-			h.fields(ctx, unit, w.tag, w.want)
-		}
-	}()
 }
 
-// fields is whether the tag of a unit that runs is another structure than want. known is false when that
-// can't be told before ctx is over.
-func (h *NautHost) fields(ctx context.Context, unit, tag string, want links.Type) (wrong, known bool) {
+// fields says by fieldsKey, of each of want, whether that tag of a unit that runs is another structure. One that
+// isn't there can't be told before ctx is over. The look goes on then: the next one who asks has its answer.
+func (h *NautHost) fields(ctx context.Context, unit string, want []links.Wanted) map[string]bool {
+	known := map[string]bool{}
+	for {
+		of := h.runOf(unit)
+		if of.commit == "" {
+			return known
+		}
+		if of.naut == "" { // it is being started
+			select {
+			case <-time.After(20 * time.Millisecond):
+				continue
+			case <-ctx.Done():
+				return known
+			}
+		}
+		h.answered(unit, h.about(of), known)
+		missing := slices.DeleteFunc(slices.Clone(want), func(w links.Wanted) bool { _, ok := known[fieldsKey(w)]; return ok })
+		if len(missing) == 0 {
+			return known
+		}
+		h.mu.Lock()
+		job := h.asking[unit] // one at a time: it may have the same questions
+		mine := job == nil
+		if mine {
+			job = &fieldJob{done: make(chan struct{}), of: of}
+			if h.asking == nil {
+				h.asking = map[string]*fieldJob{}
+			}
+			h.asking[unit] = job
+			go h.askFields(job, unit, missing)
+		}
+		h.mu.Unlock()
+		select {
+		case <-job.done:
+		case <-ctx.Done():
+			return known
+		}
+		if h.runOf(unit) == job.of { // else it is of another version than the one that runs
+			for k, wrong := range job.said {
+				known[k] = wrong
+			}
+		}
+		if mine {
+			return known
+		}
+	}
+}
+
+func (h *NautHost) runOf(unit string) ownerRun {
 	h.mu.Lock()
-	commit, version := h.units[unit], h.versions[unit]
-	if h.asking == nil {
-		h.asking = map[string]chan struct{}{}
+	defer h.mu.Unlock()
+	return ownerRun{h.units[unit], h.versions[unit], h.nauts[unit]}
+}
+
+// about names of in the answers that are kept, "" when it can't be told from others.
+func (h *NautHost) about(of ownerRun) string {
+	naut := h.nautSum(of.naut)
+	if of.version == "" || naut == "" {
+		return ""
 	}
-	turn := h.asking[unit]
-	if turn == nil {
-		turn = make(chan struct{}, 1)
-		h.asking[unit] = turn
+	return of.version + " " + naut
+}
+
+// nautSum is a hash of the file at path, which is read once for as long as it is the same one.
+func (h *NautHost) nautSum(path string) string {
+	h.sumMu.Lock()
+	defer h.sumMu.Unlock()
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
 	}
-	h.mu.Unlock()
-	if commit == "" {
-		return false, false
+	defer f.Close()
+	now, err := f.Stat()
+	if err != nil {
+		return ""
 	}
-	key := wantedFields{tag, want}.key()
-	if wrong, known = h.answered(unit, version, key); known {
-		return wrong, true
+	if s, ok := h.sums[path]; ok && os.SameFile(s.file, now) && s.file.Size() == now.Size() && s.file.ModTime().Equal(now.ModTime()) {
+		return s.sum
 	}
-	select { // one at a time: the one before may have the same question
-	case turn <- struct{}{}:
-		defer func() { <-turn }()
-	case <-ctx.Done():
-		return false, false
+	sum := sha256.New()
+	if _, err := io.Copy(sum, f); err != nil {
+		return ""
 	}
-	if wrong, known = h.answered(unit, version, key); known {
-		return wrong, true
+	if h.sums == nil {
+		h.sums = map[string]nautFile{}
 	}
-	why, err := h.askFields(ctx, unit, commit, tag, want)
+	h.sums[path] = nautFile{now, hex.EncodeToString(sum.Sum(nil))}
+	return h.sums[path].sum
+}
+
+type nautFile struct {
+	file os.FileInfo
+	sum  string
+}
+
+// askFields is job: one look for all of want, and its answers kept. It ends with Cuttle, or after a while.
+func (h *NautHost) askFields(job *fieldJob, unit string, want []links.Wanted) {
+	ctx, cancel := context.WithTimeout(h.Ctx, 2*time.Minute)
+	defer cancel()
+	defer close(job.done)
+	defer func() {
+		h.mu.Lock()
+		delete(h.asking, unit)
+		h.mu.Unlock()
+	}()
+	fits, err := h.lookAtFields(ctx, unit, job.of, want)
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Printf("cuttle: WARNING: whether %s of %s has the fields that are read can't be told: %v", tag, unit, h.plain(err))
+			log.Printf("cuttle: WARNING: whether %s has the fields that are read of it can't be told: %v", unit, h.plain(err))
 		}
-		return false, false
+		return
 	}
-	h.mu.Lock()
-	same := h.versions[unit] == version
-	h.mu.Unlock()
-	if !same {
-		return false, false // of another version than the one that was asked about
+	job.said = map[string]bool{}
+	for i, f := range fits {
+		switch {
+		case f.Cant != "":
+			log.Printf("cuttle: WARNING: whether %s of %s has the fields that are read can't be told: %s", want[i].Tag, unit, f.Cant)
+			continue
+		case f.Wrong != "":
+			log.Printf("cuttle: %s of %s isn't what is read of it: %s", want[i].Tag, unit, f.Wrong)
+		}
+		job.said[fieldsKey(want[i])] = f.Wrong != ""
 	}
-	if why != "" {
-		log.Printf("cuttle: %s of %s isn't what is read of it: %s", tag, unit, why)
-	}
-	if version != "" {
-		if err := h.keepAnswer(unit, version, key, why != ""); err != nil {
+	if about := h.about(job.of); about != "" && len(job.said) > 0 {
+		if err := h.keepAnswers(unit, about, job.said); err != nil {
 			log.Printf("cuttle: WARNING: %v", h.plain(err))
 		}
 	}
-	return why != "", true
 }
 
 func (h *NautHost) answersPath(unit string) string {
@@ -205,28 +284,26 @@ func (h *NautHost) answers(unit string) (all []fieldAnswers) {
 	return all
 }
 
-func (h *NautHost) answered(unit, version, key string) (wrong, known bool) {
+// answered puts what is kept about a version into known.
+func (h *NautHost) answered(unit, about string, known map[string]bool) {
 	for _, a := range h.answers(unit) {
-		if version != "" && a.Version == version {
-			wrong, known = a.Wrong[key]
-			return wrong, known
+		if about != "" && a.Version == about {
+			maps.Copy(known, a.Wrong)
+			return
 		}
 	}
-	return false, false
 }
 
-// keepAnswer is called by one at a time for each unit.
-func (h *NautHost) keepAnswer(unit, version, key string, wrong bool) error {
+// keepAnswers is called by one at a time for each unit.
+func (h *NautHost) keepAnswers(unit, about string, said map[string]bool) error {
 	all := h.answers(unit)
-	i := slices.IndexFunc(all, func(a fieldAnswers) bool { return a.Version == version })
-	now := fieldAnswers{Version: version, Wrong: map[string]bool{}}
+	i := slices.IndexFunc(all, func(a fieldAnswers) bool { return a.Version == about })
+	now := fieldAnswers{Version: about, Wrong: map[string]bool{}}
 	if i >= 0 {
-		if all[i].Wrong != nil {
-			now = all[i]
-		}
+		maps.Copy(now.Wrong, all[i].Wrong)
 		all = slices.Delete(all, i, i+1)
 	}
-	now.Wrong[key] = wrong
+	maps.Copy(now.Wrong, said)
 	all = append([]fieldAnswers{now}, all...)
 	b, err := json.Marshal(all[:min(len(all), keptVersions)])
 	if err != nil {
@@ -238,58 +315,53 @@ func (h *NautHost) keepAnswer(unit, version, key string, wrong bool) error {
 	return writeSynced(h.answersPath(unit), b)
 }
 
-// askFields runs naut check on a private export of commit, apart from the state directory. wrong is how the
-// fields are others, "" when they fit.
-func (h *NautHost) askFields(ctx context.Context, unit, commit, tag string, want links.Type) (wrong string, err error) {
+// lookAtFields runs naut check once for all of want, on a private export, apart from the state directory.
+func (h *NautHost) lookAtFields(ctx context.Context, unit string, of ownerRun, want []links.Wanted) ([]links.Fit, error) {
 	tmp, err := os.MkdirTemp("", "cuttle-fields-")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer removeExport(tmp)
 	tree := filepath.Join(tmp, "tree")
-	if err := h.Export(ctx, commit, tree); err != nil {
-		return "", err
+	if err := h.Export(ctx, of.commit, tree); err != nil {
+		return nil, err
 	}
 	udir := filepath.Join(tree, "units", unit)
-	if err := errors.Join(links.Bare(udir), links.PutFields(udir, tag, want)); err != nil {
-		return "", err
+	if err := errors.Join(links.Bare(udir), links.PutFields(udir, want)); err != nil {
+		return nil, err
 	}
 	check := h.CheckFields
 	if check == nil {
 		check = h.checkPlainly
 	}
-	out, code, err := check(ctx, unit, udir)
+	out, code, err := check(ctx, of.naut, unit, udir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	wrong, cant := links.FieldsSay(unit, want, out, code)
-	if cant != "" {
-		return "", errors.New(cant)
-	}
-	return wrong, nil
+	return links.FieldsSay(unit, want, out, code), nil
 }
 
-// checkPlainly is CheckFields on a machine without a sandbox: an instance that follows. The same naut runs
-// the same version there as the unit's controller. It gets an empty home, and ends with all that it
+// checkPlainly is CheckFields on a machine without a sandbox: an instance that follows. The file of naut that the
+// unit's controller was started from looks at the version that it runs. It gets an empty home, and ends with all that it
 // started when ctx is over.
-func (h *NautHost) checkPlainly(ctx context.Context, _, dir string) ([]byte, int, error) {
+func (h *NautHost) checkPlainly(ctx context.Context, naut, _, dir string) ([]byte, int, error) {
 	home, err := os.MkdirTemp("", "cuttle-fields-home-")
 	if err != nil {
 		return nil, 0, err
 	}
 	defer os.RemoveAll(home)
 	out := &capped{left: maxRegular}
-	c := exec.CommandContext(ctx, h.Naut, links.FieldsArgs...)
+	c := exec.CommandContext(ctx, naut, links.FieldsArgs...)
 	c.Dir, c.Stdout = dir, out
 	c.Env = Env([]string{"PATH"}, map[string]string{"HOME": home, "TMPDIR": home})
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	var g procGroup
+	c.Cancel = func() error { return g.signal(syscall.SIGKILL) }
 	c.WaitDelay = time.Second
-	if err = c.Start(); err != nil {
+	if err = g.start(c); err != nil {
 		return nil, 0, err
 	}
-	err = c.Wait()
-	syscall.Kill(-c.Process.Pid, syscall.SIGKILL) // nothing it started outlives it
+	err = g.wait(c)
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:

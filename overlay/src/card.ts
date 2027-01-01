@@ -908,14 +908,16 @@ export function linkLines(unit: string, faults: LinkFault[]): { text: string; ba
 	}
 	return [...by.values()].map((fs) => ({ text: linkLine(unit, fs), bad: fs[0].why === 'unfit' }));
 }
+/** How a person has one unit started again: Cuttle has no button for it. */
+const startAgain = (unit: string): string => `file a request that adds a comment to units/${unit}/links.yaml: that restarts ${unit}. Restarting cuttle serve does it too, and restarts every unit here.`;
 function linkLine(unit: string, faults: LinkFault[]): string {
 	const why = faults[0].why, from = faults.map((f) => clean(f.from)), of = from.join(', ');
 	const tags = (faults[0].tags ?? []).map(clean).join(', ') + (faults[0].more ? ` and ${faults[0].more} more` : '');
 	const it = from.length > 1 ? 'them' : 'it';
-	if (why === 'unfit') return `Don't go by what ${clean(unit)} shows of ${of}: ${of} changed while ${clean(unit)} ran, and doesn't have ${tags || 'what is read'} any more, or has another type there. Restart ${clean(unit)} to cut the link, then mend it with a request.`;
+	if (why === 'unfit') return `${clean(unit)} shows wrong values of ${of}: zero or old ones, and nothing marks them as wrong. ${of} changed while ${clean(unit)} ran, and doesn't have ${tags || 'what is read'} any more, or has another type there. File a request that mends one of the two. To have the link cut until then, ${startAgain(clean(unit))}`;
 	if (why === 'cut') return `${clean(unit)} gets no values of ${of}: Cuttle cut the link, because ${of} doesn't have ${tags || 'what is read'}, or has another type there. A request has to mend it.`;
-	if (why === 'cut_fits') return `${clean(unit)} gets no values of ${of}: the link was cut when ${clean(unit)} started. What runs now fits again. Restart ${clean(unit)} to link ${it}.`;
-	if (why === 'uncompared') return `${clean(unit)} gets no values of ${of}: Cuttle cut the link, because the tags of ${of} couldn't be compared when ${clean(unit)} started. Look at the log of ${of}, then restart ${clean(unit)}.`;
+	if (why === 'cut_fits') return `${clean(unit)} gets no values of ${of}: the link was cut when ${clean(unit)} started. What runs now fits again. To link ${it}, ${startAgain(clean(unit))}`;
+	if (why === 'uncompared') return `${clean(unit)} gets no values of ${of}: Cuttle cut the link, because the tags of ${of} couldn't be compared when ${clean(unit)} started. Look at the log of ${of}. Once ${from.length > 1 ? 'they run' : 'it runs'} well, ${startAgain(clean(unit))}`;
 	if (why === 'unread') return `${clean(unit)} gets no values of other units: its links_manifest.yaml can't be read. Run cuttle links in its tree and commit what it makes.`;
 	if (why === 'versions') return `${clean(unit)} reads tags of ${of}, and they run different versions. A tag that one version has and the other doesn't, or has with another type, reads wrong or not at all.`;
 	const reason = {

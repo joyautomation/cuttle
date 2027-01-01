@@ -2,9 +2,13 @@ package links
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -434,31 +438,89 @@ func TestASourceIsPutAgain(t *testing.T) {
 }
 
 func TestFieldsSay(t *testing.T) {
-	want := Type{Name: "Pump", Fields: []Field{{"Run", "BOOL"}, {"Hz", "LREAL"}}}
-	lines := strings.Split(string(FieldsProgram("P1", want)), "\n")
-	if !strings.Contains(lines[1], "P1.Run") || !strings.Contains(lines[2], "P1.Hz") {
+	pump := Type{Name: "Pump", Fields: []Field{{"Run", "BOOL"}, {"Hz", "LREAL"}}}
+	all := []Wanted{{"P1", pump}, {"P2", pump}}
+	lines := strings.Split(string(FieldsProgram(1, all[1])), "\n")
+	if !strings.Contains(lines[0], "Probe1 ") || !strings.Contains(lines[1], "P2.Run") || !strings.Contains(lines[2], "P2.Hz") {
 		t.Fatalf("field i is on line i+2: %q", lines)
 	}
-	at := func(sev, file, line string) string {
-		return `{"diagnostics":[{"severity":"` + sev + `","file":"` + file + `","line":` + line + `,"message":"m"}]}`
-	}
-	for name, c := range map[string]struct {
-		out         string
-		code        int
-		wrong, cant string
-	}{
-		"it fits":        {out: `{"diagnostics":[]}`},
-		"a warning":      {out: at("warning", FieldsFile, "2")},
-		"the first":      {out: at("error", FieldsFile, "2"), code: 1, wrong: "Pump has no field Run that is BOOL (m)"},
-		"the second":     {out: at("error", "./"+FieldsFile, "3"), code: 1, wrong: "Pump has no field Hz that is LREAL (m)"},
-		"its own error":  {out: at("error", FieldsFile, "1"), code: 1, cant: "m"},
-		"another file":   {out: at("error", "main.st", "2"), code: 1, cant: "naut check fails on own: m"},
-		"it only ends":   {out: `{"diagnostics":[]}`, code: 3, cant: "naut check fails on own: "},
-		"nothing":        {out: "", code: 1, cant: "naut check gave no result"},
-		"no diagnostics": {out: "{}", cant: "naut check gave no result"},
-	} {
-		if wrong, cant := FieldsSay("own", want, []byte(c.out), c.code); wrong != c.wrong || cant != c.cant {
-			t.Errorf("%s: %q, %q", name, wrong, cant)
+	at := func(more ...string) string { // severity, file, line
+		var ds []string
+		for i := 0; i < len(more); i += 3 {
+			ds = append(ds, `{"severity":"`+more[i]+`","file":"`+more[i+1]+`","line":`+more[i+2]+`,"message":"m"}`)
 		}
+		return `{"diagnostics":[` + strings.Join(ds, ",") + `]}`
+	}
+	one, two := FieldsFile(0), FieldsFile(1)
+	noRun, noHz := Fit{Wrong: "Pump has no field Run that is BOOL (m)"}, Fit{Wrong: "Pump has no field Hz that is LREAL (m)"}
+	cant := func(why string) Fit { return Fit{Cant: why} }
+	for name, c := range map[string]struct {
+		out  string
+		code int
+		want [2]Fit
+	}{
+		"both fit":        {out: at()},
+		"a warning":       {out: at("warning", one, "2")},
+		"the first":       {out: at("error", one, "2"), code: 1, want: [2]Fit{noRun, {}}},
+		"the second":      {out: at("error", "./"+two, "3"), code: 1, want: [2]Fit{{}, noHz}},
+		"both":            {out: at("error", two, "3", "error", one, "2", "error", one, "3"), code: 1, want: [2]Fit{noRun, noHz}},
+		"its own error":   {out: at("error", one, "1"), code: 1, want: [2]Fit{cant("m"), {}}},
+		"another file":    {out: at("error", "main.st", "2"), code: 1, want: [2]Fit{cant("naut check fails on own: m"), cant("naut check fails on own: m")}},
+		"another and one": {out: at("error", "main.st", "2", "error", two, "2"), code: 1, want: [2]Fit{cant("naut check fails on own: m"), noRun}},
+		"it only ends":    {out: at(), code: 3, want: [2]Fit{cant("naut check fails on own: "), cant("naut check fails on own: ")}},
+		"nothing":         {out: "", code: 1, want: [2]Fit{cant("naut check gave no result"), cant("naut check gave no result")}},
+		"no diagnostics":  {out: "{}", want: [2]Fit{cant("naut check gave no result"), cant("naut check gave no result")}},
+	} {
+		if got := FieldsSay("own", all, []byte(c.out), c.code); !slices.Equal(got, c.want[:]) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// The names count as naut's own JSON spells them, and only those of structures are there.
+func TestTheNamesOfFields(t *testing.T) {
+	var tags map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"P": {"Run": true, "hz": 1}, "N": 3, "A": [1], "S": "x", "Nil": null}`), &tags); err != nil {
+		t.Fatal(err)
+	}
+	has := FieldNames(tags)
+	if len(has) != 1 || len(has["P"]) != 2 {
+		t.Fatalf("%v", has)
+	}
+	for field, want := range map[string]string{"Run": "", "Hz": "Pump has the field Hz as hz: a link tells upper from lower case", "Gone": "Pump has no field Gone"} {
+		if got := OtherNames(Type{Name: "Pump", Fields: []Field{{"Run", "BOOL"}, {field, "BOOL"}}}, has["P"]); got != want {
+			t.Errorf("%s: %q", field, got)
+		}
+	}
+}
+
+// A link carries no structure in a structure and no array, so the names of one level are all there are.
+func TestAFieldIsNoStructure(t *testing.T) {
+	const f = "reads: [{ from: own, prefix: W, tags: [{ tag: P, type: Pump }] }]\ntypes: [{ name: Pump, fields: [{ name: M, type: %s }] }%s]\n"
+	for typ, ok := range map[string]bool{"BOOL": true, "Motor": false, "ARRAY [0..3] OF BOOL": false} {
+		more := ""
+		if typ == "Motor" {
+			more = ", { name: Motor, fields: [{ name: Run, type: BOOL }] }"
+		}
+		if _, err := Parse([]byte(fmt.Sprintf(f, strconv.Quote(typ), more))); (err == nil) != ok {
+			t.Errorf("%s: %v", typ, err)
+		}
+	}
+}
+
+// The file of a unit without links is its own, also one that is too large to be read for links.
+func TestALargeManifestIsLeftAlone(t *testing.T) {
+	dir := t.TempDir()
+	big := "name: u\n" + strings.Repeat("# x\n", maxMade/4+10)
+	p := filepath.Join(dir, manifestName)
+	if err := os.WriteFile(p, []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Take(dir, "u")
+	if err == nil {
+		err = s.Put("", nil)
+	}
+	if b, rerr := os.ReadFile(p); err != nil || rerr != nil || string(b) != big {
+		t.Errorf("%v %v: %d bytes of %d", err, rerr, len(b), len(big))
 	}
 }

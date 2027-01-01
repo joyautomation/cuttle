@@ -326,7 +326,8 @@ func (r *Reconciler) linkOrder(ctx context.Context, req contract.ApplyRequest, n
 	return order, first, sync.OnceFunc(func() { lk.HoldCut(nil) })
 }
 
-// cuts are, by reader, the owners whose link the change breaks: both run, and the link isn't cut yet.
+// cuts are, by reader, the owners whose link the change breaks: both run, the link isn't cut yet, and this apply
+// restarts the owner. Any other runs on with what it has.
 func (r *Reconciler) cuts(ctx context.Context, lk Linker, req contract.ApplyRequest, want map[string]bool, running map[string]string) map[string][]string {
 	if r.Cuts == nil {
 		return nil
@@ -349,7 +350,7 @@ func (r *Reconciler) cuts(ctx context.Context, lk Linker, req contract.ApplyRequ
 				}
 				said[from] = m
 			}
-			if slices.Contains(said[from][reader], o) {
+			if slices.Contains(said[from][reader], o) && r.restarts(ctx, req, o, from) {
 				out[reader] = append(out[reader], o)
 			}
 		}
@@ -357,9 +358,23 @@ func (r *Reconciler) cuts(ctx context.Context, lk Linker, req contract.ApplyRequ
 	return out
 }
 
+// restarts says whether files that the unit, which runs from, reads are others at the commit. When that can't be
+// told it is restarted.
+func (r *Reconciler) restarts(ctx context.Context, req contract.ApplyRequest, unit, from string) bool {
+	all := req.Changed
+	if from != req.Prev {
+		var err error
+		if all, err = r.changes(ctx, from, req.Commit); err != nil {
+			return true
+		}
+	}
+	own, root := Touches(all, unit)
+	return own || root
+}
+
 // relink starts a unit that this apply started once more, if it would have other links cut now: the owner
 // went back to the version that fits, or came up after its reader. It says whether it changed ua, which it
-// does when that start went wrong.
+// does when the unit isn't well on its version after that.
 func (r *Reconciler) relink(ctx context.Context, ua *contract.UnitApply) bool {
 	lk, ok := r.Host.(Linker)
 	if !ok || !r.began[ua.Unit] {
@@ -374,11 +389,15 @@ func (r *Reconciler) relink(ctx context.Context, ua *contract.UnitApply) bool {
 	if again.OK || again.Untouched {
 		return false
 	}
+	if again.RolledBack && again.Commit == cur {
+		log.Printf("cuttle: WARNING: reconcile: %s runs as before and is well, and its second start for its links went wrong first: %s", ua.Unit, again.Error)
+		return false
+	}
 	why := "it was started once more for its links: " + again.Error
 	if ua.Error != "" {
 		why = ua.Error + "; " + why
 	}
-	ua.OK, ua.Error, ua.RolledBack = false, why, ua.RolledBack && again.RolledBack
+	ua.OK, ua.Error, ua.RolledBack = false, why, false
 	return true
 }
 

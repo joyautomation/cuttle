@@ -119,6 +119,14 @@ func TestLinkCuts(t *testing.T) {
 		says("by "+who, from, want)
 	}
 
+	// Cuttle never makes a merge of two.
+	out, err = r.run(ctx, []string{"GIT_COMMITTER_NAME=Cuttle"}, []byte(msg), "commit-tree", tree, "-p", from, "-p", start, "-F", "-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	main = strings.TrimSpace(string(out))
+	says("with two parents", from, none)
+
 	if _, err := r.LinkCuts(ctx, strings.Repeat("1", 40), main); err == nil {
 		t.Error("no error about history that isn't there")
 	}

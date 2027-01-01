@@ -106,6 +106,9 @@ func TestTheOrderByLinks(t *testing.T) {
 		"it stops one, reads another":  {units: "a b c", run: old("a", "b", "c"), reads: cuts{"b": {"c"}}, drops: cuts{"b": {"a"}}, changed: all("a", "b", "c"), want: "stop c, start c new, stop b, start b new, stop a, start a new"},
 		"it stops, and only the owner": {units: "a b", run: old("a", "b"), drops: cuts{"b": {"a"}}, changed: all("a"), want: "stop a, start a new"},
 		"it stops and goes back":       {units: "a b", run: old("a", "b"), drops: cuts{"b": {"a"}}, changed: all("a", "b"), healthy: sick("b"), moved: map[string]int{"b": 1}, want: "stop b, start b new, stop b, start b old, stop a, start a new, stop b, start b old", bad: "b"},
+		"the owner isn't touched":      {units: "a b c", run: old("a", "b", "c"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("c"), stay: map[string]string{"b": "old"}, want: "stop c, start c new", bad: "b"},
+		"a file that all may read":     {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: cuts{"": {"shared.yaml"}}, want: "hold b:[a], stop b, start b new, stop a, start a new, hold"},
+		"a comment in links.yaml":      {units: "a b", run: old("a", "b"), changed: cuts{"b": {"links.yaml"}}, want: "stop b, start b new"},
 		"once more":                    {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), healthy: sick("a"), moved: map[string]int{"b": 1}, want: "hold b:[a], stop b, start b new, stop a, start a new, stop a, start a old, hold, stop b, start b new", bad: "a"},
 		"once, whatever it says":       {units: "a", run: old("a"), changed: all("a"), moved: map[string]int{"a": 5}, want: "stop a, start a new, stop a, start a new"},
 		"one that wasn't started":      {units: "a b", run: old("a", "b"), changed: all("a"), moved: map[string]int{"b": 1}, want: "stop a, start a new"},
@@ -157,6 +160,24 @@ func TestTheOrderByLinks(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A second start that goes wrong once, and the unit is well on its version again: nothing of the change failed.
+func TestASecondStartThatFailsOnce(t *testing.T) {
+	h := &linkHost{fakeHost: newHost("a"), moved: map[string]int{"a": 1}}
+	n := 0
+	h.startErr = func(string, string) error {
+		if n++; n == 2 {
+			return errors.New("sick")
+		}
+		return nil
+	}
+	h.run["a"] = "old"
+	r := &Reconciler{Host: h, Instance: "dev-1", HealthWait: 10 * time.Millisecond}
+	res, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "new", Prev: "old", Changed: map[string][]string{"a": {"nautilus.yaml"}}})
+	if err != nil || !res.OK || !res.Units[0].OK || res.Units[0].Commit != "new" || h.run["a"] != "new" || n != 3 {
+		t.Errorf("%+v %v, %d starts", res, err, n)
 	}
 }
 

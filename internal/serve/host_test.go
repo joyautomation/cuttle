@@ -133,7 +133,8 @@ func TestStopWarnsWhenRetainDisappears(t *testing.T) {
 // fakeNaut is a stand-in naut: it serves the two health endpoints on
 // NAUTILUS_ADDR, writes env.txt, and writes retain.json once if absent. A file "answer" holds
 // the status of /api/state, one "meta.json" what /api/meta says, and with one "slow" that hangs. One
-// "sick" ends it at once.
+// "sick" ends it at once. "state.json" is what /api/state says when it is asked for some tags, and with "mute"
+// that is refused.
 const fakeNaut = `#!/usr/bin/env python3
 import http.server, json, os, sys, time
 if os.path.exists("sick"): sys.exit(1)
@@ -147,7 +148,9 @@ class H(http.server.BaseHTTPRequestHandler):
         body = json.dumps({"scans": 5, "programs": []} if self.path == "/api/program" else {"tags": {}}).encode()
         if self.path == "/api/meta" and os.path.exists("slow"): time.sleep(20)
         if self.path == "/api/meta" and os.path.exists("meta.json"): body = open("meta.json", "rb").read()
-        code = int(open("answer").read()) if self.path.startswith("/api/state") and os.path.exists("answer") else 200
+        some = self.path.startswith("/api/state?tags=")
+        if some and os.path.exists("state.json"): body = open("state.json", "rb").read()
+        code = 401 if some and os.path.exists("mute") else int(open("answer").read()) if self.path.startswith("/api/state") and os.path.exists("answer") else 200
         self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 host, port = os.environ["NAUTILUS_ADDR"].rsplit(":", 1)

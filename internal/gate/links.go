@@ -35,10 +35,10 @@ const (
 // linker does it for one run of the gate.
 type linker struct {
 	g     *Gate
-	types map[string]map[string]string // by the owner's folder: tag -> type
-	said  map[string]string            // by the owner's folder: why there are none
-	dark  map[string]bool              // by the owner's folder: there is a finding that says so
-	fits  map[string]string            // by folder, tag and structure: what is wrong with it
+	types map[string]ownerTags // by the owner's folder
+	said  map[string]string    // by the owner's folder: why there are none
+	dark  map[string]bool      // by the owner's folder: there is a finding that says so
+	fits  map[string]string    // by folder, tag and structure: what is wrong with it
 	out   []store.Diagnostic
 	// revert: what it brings is a warning, for the person to accept (system.IDLinksCut).
 	revert bool
@@ -55,7 +55,7 @@ func (g *Gate) linksOf(ctx context.Context, spec builder.GateSpec) ([]store.Diag
 	if spec.Revert { // as for the other rules about before and after: what is taken out can't wait
 		was = nil
 	}
-	l := &linker{g: g, revert: spec.Revert, types: map[string]map[string]string{}, said: map[string]string{}, dark: map[string]bool{}, fits: map[string]string{}}
+	l := &linker{g: g, revert: spec.Revert, types: map[string]ownerTags{}, said: map[string]string{}, dark: map[string]bool{}, fits: map[string]string{}}
 	touched := map[string]bool{}
 	for _, u := range spec.Units {
 		touched[u] = validUnit(u)
@@ -247,7 +247,7 @@ func (l *linker) wrong(ctx context.Context, tree, owner string, t links.Tag, of 
 		}
 		return "", nil
 	}
-	is := l.types[udir][t.Tag]
+	is := l.types[udir].types[t.Tag]
 	if is != t.Type {
 		return "it is " + cmp.Or(clip(is, 100), "of no type: give it one with type: in nautilus.yaml"), nil
 	}
@@ -257,9 +257,16 @@ func (l *linker) wrong(ctx context.Context, tree, owner string, t links.Tag, of 
 	}
 	key := fmt.Sprint(udir, "\x00", t.Tag, "\x00", of.Types[i])
 	if _, ok := l.fits[key]; !ok {
-		wrong, err := l.g.fieldsOf(ctx, owner, udir, t.Tag, of.Types[i])
-		if err != nil {
-			return "", err
+		has, ok := l.types[udir].fields[t.Tag]
+		wrong := "its fields can't be compared: naut doesn't say their names"
+		if ok {
+			wrong = links.OtherNames(of.Types[i], has)
+		}
+		if wrong == "" {
+			var err error
+			if wrong, err = l.g.fieldsOf(ctx, owner, udir, t.Tag, of.Types[i]); err != nil {
+				return "", err
+			}
 		}
 		l.fits[key] = wrong
 	}
@@ -286,22 +293,28 @@ func (g *Gate) bare(ctx context.Context, udir string) (unitCopy, string, error) 
 	return c, "", nil
 }
 
+// ownerTags is what a unit that runs says of its tags.
+type ownerTags struct {
+	types  map[string]string          // tag -> type
+	fields map[string]map[string]bool // tag that is a structure -> the names of its fields, as it sends them
+}
+
 // typesOf starts the unit in udir with nothing real in reach, and asks it for the types of its
 // tags. why says why it has none to give.
-func (g *Gate) typesOf(ctx context.Context, unit, udir string) (types map[string]string, why string, err error) {
+func (g *Gate) typesOf(ctx context.Context, unit, udir string) (tags ownerTags, why string, err error) {
 	c, why, err := g.bare(ctx, udir)
 	if err != nil || why != "" {
-		return nil, why, err
+		return tags, why, err
 	}
 	defer c.remove()
 	scratch, err := g.scratch()
 	if err != nil {
-		return nil, "", err
+		return tags, "", err
 	}
 	defer removeAll(scratch)
 	socks, err := os.MkdirTemp("", "cuttle-gate-") // short, and never in the sandbox
 	if err != nil {
-		return nil, "", err
+		return tags, "", err
 	}
 	defer os.RemoveAll(socks)
 	sock := filepath.Join(socks, "t.sock")
@@ -322,9 +335,9 @@ func (g *Gate) typesOf(ctx context.Context, unit, udir string) (types map[string
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, "", ctx.Err()
+			return tags, "", ctx.Err()
 		}
-		return nil, "", fmt.Errorf("gate: start naut run: %w", err)
+		return tags, "", fmt.Errorf("gate: start naut run: %w", err)
 	}
 	ended := make(chan struct{})
 	go func() { h.Wait(); close(ended) }()
@@ -336,8 +349,8 @@ func (g *Gate) typesOf(ctx context.Context, unit, udir string) (types map[string
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}
 	for {
-		if types = askTypes(limit, client); types != nil {
-			return types, "", nil
+		if tags, ok := askTags(limit, client); ok {
+			return tags, "", nil
 		}
 		select {
 		case <-ended:
@@ -348,9 +361,9 @@ func (g *Gate) typesOf(ctx context.Context, unit, udir string) (types map[string
 					g.Logf("gate: unit %s: naut run ended when it was asked for its types: %s", unit, clip(errb.buf.String(), 4000))
 				}
 			}
-			return nil, why, ctx.Err()
+			return tags, why, ctx.Err()
 		case <-limit.Done():
-			return nil, "naut didn't get it to run in time", ctx.Err()
+			return tags, "naut didn't get it to run in time", ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
@@ -367,26 +380,33 @@ func lastWord(out string) string {
 	return lines[len(lines)-1]
 }
 
-// askTypes is nil until naut answers.
-func askTypes(ctx context.Context, c *http.Client) map[string]string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/meta", typesPort), nil)
+// askTags is not ok until naut answers.
+func askTags(ctx context.Context, c *http.Client) (tags ownerTags, ok bool) {
+	var m unitread.Meta
+	var s struct {
+		Tags map[string]json.RawMessage `json:"tags"`
+	}
+	if !askNaut(ctx, c, "/api/meta", &m) || !askNaut(ctx, c, "/api/state", &s) {
+		return tags, false
+	}
+	tags = ownerTags{map[string]string{}, links.FieldNames(s.Tags)}
+	for n, t := range m.Tags {
+		tags.types[n] = t.Type
+	}
+	return tags, true
+}
+
+func askNaut(ctx context.Context, c *http.Client, path string, into any) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", typesPort, path), nil)
 	if err != nil {
-		return nil
+		return false
 	}
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil
+		return false
 	}
 	defer resp.Body.Close()
-	var m unitread.Meta
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&m) != nil {
-		return nil
-	}
-	types := map[string]string{}
-	for n, t := range m.Tags {
-		types[n] = t.Type
-	}
-	return types
+	return resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(into) == nil
 }
 
 // fieldsOf says how the structure of the unit's tag isn't want: a field isn't there, or is of another type.
@@ -398,7 +418,8 @@ func (g *Gate) fieldsOf(ctx context.Context, unit, udir, tag string, want links.
 		return why, err
 	}
 	defer c.remove()
-	if err := links.PutFields(c.dir, tag, want); err != nil {
+	all := []links.Wanted{{Tag: tag, Type: want}}
+	if err := links.PutFields(c.dir, all); err != nil {
 		return "", err
 	}
 	o, bad, err := g.exec(ctx, unit, c.dir, store.StepCuttleCheck, links.FieldsArgs...)
@@ -409,16 +430,19 @@ func (g *Gate) fieldsOf(ctx context.Context, unit, udir, tag string, want links.
 	if bad != nil {
 		return cant + bad.Diagnostics[0].Message, nil
 	}
-	wrong, dark := links.FieldsSay(unit, want, []byte(o.out), o.code)
-	if dark != "" {
-		return cant + dark + o.detail, nil
+	fit := links.FieldsSay(unit, all, []byte(o.out), o.code)[0]
+	if fit.Cant != "" {
+		return cant + fit.Cant + o.detail, nil
 	}
-	return wrong, nil
+	return fit.Wrong, nil
 }
 
-// CheckFields runs naut with links.FieldsArgs on the unit in dir, a private copy, for a unit that is to run
+// CheckFields runs naut, which has to be the gate's, with links.FieldsArgs on the unit in dir, a private copy, for a unit that is to run
 // (serve.NautHost.CheckFields). It can run before Sweep, so nothing of it is where that removes.
-func (g *Gate) CheckFields(ctx context.Context, unit, dir string) ([]byte, int, error) {
+func (g *Gate) CheckFields(ctx context.Context, naut, unit, dir string) ([]byte, int, error) {
+	if naut != g.Naut {
+		return nil, 0, fmt.Errorf("the unit was started from %s, and the checks run another naut: restart cuttle serve", naut)
+	}
 	scratch, err := os.MkdirTemp("", "cuttle-fields-run-")
 	if err != nil {
 		return nil, 0, err

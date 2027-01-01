@@ -136,41 +136,66 @@ func (f *File) Type(name string) *Type {
 	return nil
 }
 
-// FieldsArgs are naut's arguments that say whether FieldsProgram fits the unit in its folder.
+// FieldsArgs are naut's arguments that say whether the FieldsProgram of each Wanted fits the unit in its folder.
 var FieldsArgs = []string{"check", "--json", "--render=false", "."}
 
-// FieldsFile is the name of FieldsProgram in the folder.
-const FieldsFile = "cuttle_links_probe.st"
+// Wanted is a tag of a unit, and the structure that is read of it.
+type Wanted struct {
+	Tag  string
+	Type Type
+}
 
-// FieldsProgram puts each field of the unit's tag into a variable of the type that want has for it, and
-// back. naut compiles it if the tag has those fields, of the same types. Field i is on line i+2.
-func FieldsProgram(tag string, want Type) []byte {
+// FieldsFile is the name of the FieldsProgram number n in the folder.
+func FieldsFile(n int) string { return fmt.Sprintf("cuttle_links_probe_%d.st", n) }
+
+// FieldsProgram puts each field of the unit's tag into a variable of the type that it is read as, and back.
+// naut compiles it if the tag has those fields, of the same types. Field i is on line i+2. Each w has a program
+// of its own: two readers can want one tag as two structures.
+func FieldsProgram(n int, w Wanted) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "PROGRAM CuttleLinksProbe VAR_EXTERNAL %s : %s; END_VAR VAR", tag, want.Name)
-	for i, f := range want.Fields {
+	fmt.Fprintf(&b, "PROGRAM CuttleLinksProbe%d VAR_EXTERNAL %s : %s; END_VAR VAR", n, w.Tag, w.Type.Name)
+	for i, f := range w.Type.Fields {
 		fmt.Fprintf(&b, " cuttle%d : %s;", i, f.Type)
 	}
 	b.WriteString(" END_VAR\n")
-	for i, f := range want.Fields {
-		fmt.Fprintf(&b, "cuttle%d := %s.%s; %s.%s := cuttle%d;\n", i, tag, f.Name, tag, f.Name, i)
+	for i, f := range w.Type.Fields {
+		fmt.Fprintf(&b, "cuttle%d := %s.%s; %s.%s := cuttle%d;\n", i, w.Tag, f.Name, w.Tag, f.Name, i)
 	}
 	b.WriteString("END_PROGRAM\n")
 	return []byte(b.String())
 }
 
-// PutFields writes FieldsProgram into udir, a private copy of the unit's folder.
-func PutFields(udir, tag string, want Type) error {
+// PutFields writes the programs for all into udir, a private copy of the unit's folder.
+func PutFields(udir string, all []Wanted) error {
 	root, err := os.OpenRoot(udir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	return root.WriteFile(FieldsFile, FieldsProgram(tag, want), 0o644)
+	for n, w := range all {
+		if err := root.WriteFile(FieldsFile(n), FieldsProgram(n, w), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// FieldsSay is what naut, run with FieldsArgs, said of FieldsProgram for want: wrong is how the tag's
-// structure isn't want, "" when it is, and cant why that can't be told.
-func FieldsSay(unit string, want Type, out []byte, code int) (wrong, cant string) {
+// Fit is what naut says of a Wanted: Wrong is how the tag's structure is another one, and Cant why that can't
+// be told. Both are "" when it fits.
+type Fit struct{ Wrong, Cant string }
+
+// FieldsSay is what naut, run with FieldsArgs on what PutFields wrote for all, said of each. It doesn't tell
+// upper from lower case in the name of a field: OtherNames does.
+func FieldsSay(unit string, all []Wanted, out []byte, code int) []Fit {
+	fits := make([]Fit, len(all))
+	cant := func(why string) []Fit {
+		for n := range fits {
+			if fits[n] == (Fit{}) {
+				fits[n].Cant = why
+			}
+		}
+		return fits
+	}
 	var said struct {
 		Diagnostics *[]struct {
 			Severity string `json:"severity"`
@@ -180,24 +205,72 @@ func FieldsSay(unit string, want Type, out []byte, code int) (wrong, cant string
 		} `json:"diagnostics"`
 	}
 	if json.Unmarshal(out, &said) != nil || said.Diagnostics == nil {
-		return "", "naut check gave no result"
+		return cant("naut check gave no result")
 	}
-	other := ""
+	file := map[string]int{}
+	for n := range all {
+		file[FieldsFile(n)] = n
+	}
+	other, errs := "", 0
 	for _, d := range *said.Diagnostics {
-		switch i := d.Line - 2; {
-		case d.Severity != "error":
-		case filepath.Base(d.File) != FieldsFile:
+		if d.Severity != "error" {
+			continue
+		}
+		errs++
+		n, ours := file[filepath.Base(d.File)]
+		if !ours {
 			other = cmp.Or(other, d.Message)
-		case i >= 0 && i < len(want.Fields):
-			return fmt.Sprintf("%s has no field %s that is %s (%s)", want.Name, want.Fields[i].Name, want.Fields[i].Type, short(d.Message)), ""
-		default:
-			return "", short(d.Message)
+			continue
+		}
+		if fits[n] != (Fit{}) {
+			continue // the first error of each
+		}
+		want := all[n].Type
+		if i := d.Line - 2; i >= 0 && i < len(want.Fields) {
+			fits[n].Wrong = fmt.Sprintf("%s has no field %s that is %s (%s)", want.Name, want.Fields[i].Name, want.Fields[i].Type, short(d.Message))
+		} else {
+			fits[n].Cant = cmp.Or(short(d.Message), "naut check says nothing of why")
 		}
 	}
-	if other != "" || code != 0 {
-		return "", "naut check fails on " + unit + ": " + short(other)
+	if other != "" || code != 0 && errs == 0 {
+		return cant("naut check fails on " + unit + ": " + short(other))
 	}
-	return "", ""
+	return fits
+}
+
+// OtherNames says which field of want isn't among has, the names of the fields that the owner sends, "" when all
+// are. naut puts a field that comes over a link where its name is the same to the letter, and leaves one that it
+// doesn't find as it was, without a word; in a program Hz and hz are one.
+func OtherNames(want Type, has map[string]bool) string {
+	for _, f := range want.Fields {
+		if has[f.Name] {
+			continue
+		}
+		for n := range has {
+			if strings.EqualFold(n, f.Name) {
+				return fmt.Sprintf("%s has the field %s as %s: a link tells upper from lower case", want.Name, f.Name, n)
+			}
+		}
+		return fmt.Sprintf("%s has no field %s", want.Name, f.Name)
+	}
+	return ""
+}
+
+// FieldNames are the names of the fields of each structure in tags, the values that a naut that runs says its
+// tags have (/api/state): the same names that it sends. Other tags aren't there.
+func FieldNames(tags map[string]json.RawMessage) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for tag, v := range tags {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(v, &fields) != nil || fields == nil {
+			continue
+		}
+		out[tag] = map[string]bool{}
+		for n := range fields {
+			out[tag][n] = true
+		}
+	}
+	return out
 }
 
 func short(s string) string {
