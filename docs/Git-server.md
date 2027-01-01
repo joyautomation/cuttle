@@ -208,9 +208,21 @@ git --git-dir ~/system.git push --force-with-lease=refs/heads/main:ID-THAT-IT-PR
 ```
 
    Then remove the go-ahead. **First check that `~/system.git/joined.json` is there**: it is the list of the instances that
-   got a join file, and `reef serve` makes it at its start while a go-ahead is saved here. Without it, the builder takes
-   the system for a new one after this step, and each instance that joins again in step 5 with its new file is asked nothing.
-   If it isn't there, start `reef serve` once more, wait until it listens, and stop it.
+   got a join file. Without it, the builder takes the system for a new one after this step, and each file of step 5 says
+   that it is the first one for its instance: another machine, or an empty folder, can then join with it for a day, and
+   nobody is asked whether the instance still runs elsewhere.
+
+   If it isn't there, start `reef serve` once with the **new** `--signing-key`, wait until it listens, and stop it. While
+   a go-ahead is saved here, that start makes the list with every name, and it signs and pushes nothing: the new key doesn't
+   vouch for the old go-ahead. Then check again. If the list still isn't there, this repo has no go-ahead saved, for
+   instance since it was made anew from the server. Take the server's over, and start with the new key once more:
+
+```sh
+git --git-dir ~/system.git fetch https://git.example.com/plant.git +refs/reef/go:refs/reef/go
+```
+
+   Not with the old key: the server's go-ahead may be the thief's, and with the old key Reef would take it for its own last
+   one and sign the next change on top of it.
 
    Then remove it:
 

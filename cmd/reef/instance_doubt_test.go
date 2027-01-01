@@ -244,8 +244,10 @@ func TestASecondMachineUnderTheSameName(t *testing.T) {
 	}
 }
 
-// Real serves. The builder's repo is lost and made anew from the git server, which gives no go-ahead, and its key is put
-// back. No list is made before the go-ahead is back here: then it has every name, and a join on a second machine asks.
+// Real serves, and the steps of docs/Git-server.md for a key that was stolen: the builder's repo is lost and made anew
+// from the git server, which gives no go-ahead. No list is made before a go-ahead is saved here, also with the new key.
+// With the server's taken over, a start with the new key makes it with every name, and signs and pushes nothing. After
+// the go-ahead is removed, the first one of the new key is signed, and a new file for an old name isn't the first one.
 func TestTheListOfARepoMadeAnew(t *testing.T) {
 	t.Parallel()
 	p := newPair(t)
@@ -272,16 +274,52 @@ func TestTheListOfARepoMadeAnew(t *testing.T) {
 		line = fetch.FindStringSubmatch(p.builder.out.String())
 		return line != nil
 	})
-	if _, err := os.Lstat(list); err == nil {
-		t.Fatal("a list was made before the go-ahead was here")
+	noList := func(when string) {
+		t.Helper()
+		if _, err := os.Lstat(list); err == nil {
+			t.Fatalf("%s: a list was made before a go-ahead was saved here", when)
+		}
 	}
+	noList("the old key")
 	p.builder.stop(t, syscall.SIGTERM, false)
-	gitOut(t, line[1], "fetch", "-q", line[2], line[3])
+
+	// The key was stolen: a new one, and a start with it, as the docs say.
+	key := filepath.Join(filepath.Dir(p.key), "a-new")
+	p.run(true, "builder-key", "new", "--name", "a", "--out", key)
+	i := slices.Index(p.build, "--signing-key")
+	p.build = slices.Clone(p.build)
+	p.build[i+1] = key
 	p.startBuilder()
+	noList("the new key")
+	p.builder.stop(t, syscall.SIGTERM, false)
+
+	gitOut(t, line[1], "fetch", "-q", line[2], line[3])
+	refs := func(dir string) string {
+		return gitOut(t, dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/reef", "refs/heads")
+	}
+	here, there := refs(p.repo), refs(p.server)
+	p.startBuilder()
+	p.builder.stop(t, syscall.SIGTERM, false)
 	if b, err := os.ReadFile(list); err != nil || !strings.Contains(string(b), `"a"`) || !strings.Contains(string(b), `"b"`) {
 		t.Fatalf("%s %v", b, err)
 	}
-	if said := p.add(true, "b", "b.join"); !strings.Contains(said, "may have joined as b") {
+	if refs(p.repo) != here || refs(p.server) != there {
+		t.Errorf("the start with the new key signed or pushed:\n%s\nwas\n%s\nserver\n%s\nwas\n%s", refs(p.repo), here, refs(p.server), there)
+	}
+
+	// The go-ahead is removed here and on the server, with the lines of the docs.
+	for _, r := range strings.Split(gitOut(t, p.repo, "for-each-ref", "--format=%(refname)", "refs/reef/go", "refs/reef/pending", "refs/reef/given-up"), "\n") {
+		if r != "" {
+			gitOut(t, p.repo, "update-ref", "-d", r)
+		}
+	}
+	gitOut(t, p.repo, "push", "-q", p.server, ":refs/reef/go")
+	p.startBuilder()
+	waitFor(t, "the first go-ahead of the new key", 30*time.Second, func() bool {
+		return gitOut(t, p.server, "for-each-ref", "--format=%(objectname)", "refs/reef/go") != ""
+	})
+	said := p.run(true, "instance", "add", "b", "--repo", p.repo, "--signing-key", key+".pub", "--out", filepath.Join(p.tmp, "b.join"))
+	if !strings.Contains(said, "may have joined as b") {
 		t.Errorf("b got its first file, says add: %s", said)
 	}
 	if said := p.asked(false, "", "instance", "join", filepath.Join(p.tmp, "b.join"), "--state", p.state); !strings.Contains(said, asksTaken+"b.") {

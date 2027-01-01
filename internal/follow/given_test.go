@@ -172,10 +172,13 @@ func TestJoinDoubts(t *testing.T) {
 		}
 	}
 	markers := keep(func(n string) bool { return strings.HasPrefix(n, markerPrefix) })
-	repo := func(fetched bool) func(b *box) {
+	repo := func(fetched bool, more ...string) func(b *box) {
 		return func(b *box) {
-			if fetched {
-				if out, err := exec.Command("git", "--git-dir", OpenDir(b.state).Repo(), "fetch", "-q", b.src, "+refs/heads/main:refs/heads/main").CombinedOutput(); err != nil {
+			for _, args := range [][]string{{"fetch", "-q", b.src, "+refs/heads/main:refs/heads/main"}, more} {
+				if !fetched || len(args) == 0 {
+					continue
+				}
+				if out, err := exec.Command("git", append([]string{"--git-dir", OpenDir(b.state).Repo()}, args...)...).CombinedOutput(); err != nil {
 					b.t.Fatalf("%v %s", err, out)
 				}
 			}
@@ -195,6 +198,7 @@ func TestJoinDoubts(t *testing.T) {
 		"a new box, an old file":               {do: gone, old: true, want: taken},
 		"only the markers are left":            {do: markers, want: taken},
 		"only the repo is left":                {do: repo(true), want: taken},
+		"only the packed repo is left":         {do: repo(true, "pack-refs", "--all"), want: taken},
 		"only a new repo is left":              {do: repo(false)}, // a join that was cut off before it saved
 		"the state is lost, an old first file": {do: lose, old: true, want: taken},
 		"a second file":                        {do: gone, second: true, want: taken},
