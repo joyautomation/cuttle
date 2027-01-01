@@ -1390,3 +1390,32 @@ func TestTheLastGoAheadSaysThatThereWereSeveral(t *testing.T) {
 	g.ok(g.r.PushMain(ctx, out))
 	g.has(out)
 }
+
+// Another builder takes over inside a push that moves main alone: the go-ahead for it was there before. The
+// server doesn't see that, so the builder looks once more, and doesn't go on with the change.
+func TestAnotherBuilderTakesOverAsMainMoves(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	first := g.main
+	c := g.merge("f", "one")
+	g.ok(g.r.PushMain(ctx, c))
+	g.server("update-ref", "refs/heads/main", first) // the go-ahead landed, and main didn't
+	g.r.sign.step = func(s string) {
+		if s == "main pushed" {
+			g.put(g.other, 2, 9)
+		}
+	}
+	g.refused(g.r.PushMain(ctx, c), "plc-2 is the builder now (term 2)")
+	if g.at(mainRef) != c || g.goRefs()["replaced-by"] == "" {
+		t.Errorf("main %s, refs %v", g.at(mainRef), g.goRefs())
+	}
+	// And with nobody else there it goes on.
+	g = newGoFixture(t, twoInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	first, c = g.main, g.merge("f", "one")
+	g.ok(g.r.PushMain(ctx, c))
+	g.server("update-ref", "refs/heads/main", first)
+	g.ok(g.r.PushMain(ctx, c))
+	g.has(c)
+}

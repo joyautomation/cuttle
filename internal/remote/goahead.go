@@ -505,6 +505,9 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 	_, err := r.runPush(ctx, args...)
 	if err == nil {
 		s.notTaken = ""
+		if k.oid == last.oid {
+			return r.stillOurs(ctx, k, several)
+		}
 		return s.landed(ctx, k)
 	}
 	if ctx.Err() != nil {
@@ -543,6 +546,24 @@ func (r *Remote) pushGo(ctx context.Context, k, last known, main string, several
 		return err
 	}
 	return ge // an earlier one of ours arrived: the next try follows it
+}
+
+// stillOurs is the look after a push that moved main alone, which landed: the server didn't check the go-ahead as it
+// moved main, so another builder can have taken over in between. Then the change must not start on the units here.
+func (r *Remote) stillOurs(ctx context.Context, k known, several bool) error {
+	r.sign.step("main pushed")
+	srv, err := r.serverRefs(ctx)
+	if err != nil {
+		return err
+	}
+	if srv.goAhead != k.oid {
+		now, err := r.settle(ctx, srv, several)
+		if err != nil {
+			return err
+		}
+		k = now
+	}
+	return r.sign.landed(ctx, k)
 }
 
 // announced is a push that left the server with the go-ahead and with another main than the
