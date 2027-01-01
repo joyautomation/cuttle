@@ -69,6 +69,10 @@ func (h *NautHost) takeLinks(udir, unit string) (*links.Source, error) {
 func (h *NautHost) link(ctx context.Context, unit string, s *links.Source, naut string) error {
 	ctx, cancel := context.WithTimeout(ctx, linkLimit)
 	defer cancel()
+	sum := h.nautSum(naut)
+	h.mu.Lock()
+	h.nauts[unit] = nautRun{naut, sum}
+	h.mu.Unlock()
 	broker, run := h.LinkBroker, &linkRun{old: h.LinksOldNaut, cut: map[string]misfit{}}
 	if broker != "" && h.LinksFit != nil && !h.LinksFit(ctx, naut) {
 		broker, run.old = "", true
@@ -109,7 +113,7 @@ func (h *NautHost) link(ctx context.Context, unit string, s *links.Source, naut 
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.linked[unit], h.nauts[unit] = run, naut
+	h.linked[unit] = run
 	if !s.Reads() {
 		delete(h.linked, unit)
 	}

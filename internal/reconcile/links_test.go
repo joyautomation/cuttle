@@ -93,7 +93,7 @@ func TestTheOrderByLinks(t *testing.T) {
 		"the reader first":             {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), want: "hold b:[a], stop b, start b new, stop a, start a new, hold"},
 		"it isn't linked":              {units: "a b", run: old("a", "b"), cuts: cuts{"b": {"a"}}, changed: all("a"), want: "stop a, start a new"},
 		"the owner is there":           {units: "a b", run: map[string]string{"a": "new", "b": "old"}, linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, want: ""},
-		"the owner stays":              {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, stay: map[string]string{"a": "old"}, want: "", bad: "a"},
+		"the owner stays":              {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), stay: map[string]string{"a": "old"}, want: "", bad: "a"},
 		"the reader stays":             {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), stay: map[string]string{"b": "old"}, want: "hold b:[a], stop b, start b old, stop a, start a new, hold", bad: "b"},
 		"the history isn't here":       {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cutsErr: errors.New("x"), changed: all("a"), want: "stop a, start a new"},
 		"the reader doesn't take it":   {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), healthy: sick("b"), want: "hold b:[a], stop b, start b new, stop b, start b old, stop a, start a new, hold", bad: "b"},

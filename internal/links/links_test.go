@@ -340,6 +340,7 @@ func TestReadBound(t *testing.T) {
 		"a device's":              {"metric: Level,", "metric: Level, device: d,"},
 		"an array":                {"metric: Level,", "metric: Level, arraylen: 3,"},
 		"an array in a type":      {"{ name: Run,", "{ name: Run, arraylen: 3,"},
+		"a structure in a type":   {"{ name: Run, type: Boolean", "{ name: Run, type: Pump"},
 		"a key twice":             {"group: cuttle", "group: cuttle\ngroup: cuttle"},
 		"no YAML":                 {boundGood, "\t"},
 	} {

@@ -85,7 +85,7 @@ type NautHost struct {
 	holds     map[string][]string   // unit -> the owners whose link is cut at its starts, whatever they have
 	versions  map[string]string     // unit -> a hash of the files that its run was started from
 	watch     *links.Watch          // of LinkBroker
-	nauts     map[string]string     // unit -> the file that its run was started from
+	nauts     map[string]nautRun    // unit -> the naut that its run was started from
 	asking    map[string]*fieldJob  // unit -> the look at its fields that is under way (fields.go)
 	read      map[string]bool       // unit -> the lines of its load in its log were read
 	began     map[string]time.Time  // unit -> when its run was started
@@ -111,7 +111,7 @@ func (h *NautHost) init() {
 		h.read = map[string]bool{}
 		h.linked = map[string]*linkRun{}
 		h.versions = map[string]string{}
-		h.nauts = map[string]string{}
+		h.nauts = map[string]nautRun{}
 		h.began = map[string]time.Time{}
 	}
 	if h.Client == nil {

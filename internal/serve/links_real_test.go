@@ -622,14 +622,14 @@ func TestRealLinkIsCut(t *testing.T) {
 	naut := realNaut(t)
 	for name, c := range map[string]struct {
 		file, from, to string
-		cut            bool
+		cut            string // the tags
 	}{
 		"as it is":       {},
-		"another type":   {file: "nautilus.yaml", from: "{ name: Count, role: state, init: 0 }", to: "{ name: Count, role: state, type: DINT }", cut: true},
-		"a field's case": {file: "types.st", from: "    Hz : LREAL;", to: "    hz : LREAL;", cut: true},
-		"a tag's case":   {file: "nautilus.yaml", from: "{ name: Count, role: state, init: 0 }", to: "{ name: COUNT, role: state, init: 0 }", cut: true},
+		"another type":   {file: "nautilus.yaml", from: "{ name: Count, role: state, init: 0 }", to: "{ name: Count, role: state, type: DINT }", cut: "Count"},
+		"a field's case": {file: "types.st", from: "    Hz : LREAL;", to: "    hz : LREAL;", cut: "P1"},
+		"a tag's case":   {file: "nautilus.yaml", from: "{ name: Count, role: state, init: 0 }", to: "{ name: COUNT, role: state, init: 0 }", cut: "Count"},
 		"a field more":   {file: "types.st", from: "    Run : BOOL;", to: "    Run : BOOL;\n    More : BOOL;"},
-		"a field's type": {file: "types.st", from: "    Hz : LREAL;", to: "    Hz : REAL;", cut: true},
+		"a field's type": {file: "types.st", from: "    Hz : LREAL;", to: "    Hz : REAL;", cut: "P1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -656,12 +656,15 @@ func TestRealLinkIsCut(t *testing.T) {
 			at, _ := testBroker(t, "")
 			h.LinkBroker = "tcp://" + at
 			h.up(t, ctx, "own", "rd")
-			if !c.cut {
+			if c.cut == "" {
 				h.shows(t, name, 72.5, true, 15*time.Second)
 				h.faults(t, ctx, "")
 				return
 			}
 			h.faults(t, ctx, contract.LinkCut)
+			if f := h.LinkFaults(ctx, "rd"); len(f) != 1 || !slices.Equal(f[0].Tags, []string{c.cut}) {
+				t.Errorf("for %s: %+v", c.cut, f)
+			}
 			time.Sleep(3 * time.Second)
 			s, err := h.stateOf("rd")
 			if err != nil || s.Tags["W__Online"] != false || s.Tags["Shown"] != 0.0 || s.Quality["W_Level"] != "notConnected" || h.Health(ctx, "rd") != nil {
@@ -680,7 +683,7 @@ func TestRealFieldsAreOneCheck(t *testing.T) {
 		return links.Wanted{Tag: "P1", Type: links.Type{Name: "Pump", Fields: fields}}
 	}
 	run, hz := links.Field{Name: "Run", Type: "BOOL"}, links.Field{Name: "Hz", Type: "LREAL"}
-	fits, err := h.lookAtFields(ctx, "own", ownerRun{"c1", "", naut}, []links.Wanted{
+	fits, err := h.lookAtFields(ctx, "own", ownerRun{"c1", "", nautRun{naut, h.nautSum(naut)}}, []links.Wanted{
 		pump(run, hz), pump(run, links.Field{Name: "Hz", Type: "REAL"}), pump(hz), pump(links.Field{Name: "Gone", Type: "BOOL"}), pump(run), {Tag: "P1", Type: links.Type{Name: "Nope", Fields: []links.Field{run}}},
 	})
 	if err != nil || len(fits) != 6 {

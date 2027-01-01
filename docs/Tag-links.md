@@ -105,7 +105,8 @@ doesn't fit. Its tags are marked as not connected, and `__Online` is FALSE. The 
 - **An owner that runs and doesn't answer within 5 s** counts as one that doesn't fit: the link is cut. One that doesn't run
   doesn't count: its link stays on. Once it runs, it is compared for the front page.
 - **The names of a structure's fields count to the letter.** In a program `Hz` and `hz` are one field. A link takes them for two, and
-  the reader would see zero. So Cuttle compares the names that the owner sends, and the checks do too.
+  the reader would see zero. So Cuttle compares the names that the owner says, and the checks do too. When the
+  owner doesn't say them, the link is cut.
 - For the types of the fields, Cuttle asks naut, with one `naut check` on a copy of the owner's files for all that is read of it.
   When that takes longer than the reader's start may wait, the link is cut, and the answer is there for the next start. It
   is kept for each version of the owner and its naut in `links/` in the state folder. On the builder this runs in the checks' sandbox. **An instance that follows has no
@@ -126,16 +127,16 @@ The front page says why, for each unit that reads another one:
 | the owner doesn't publish | Look at the owner's log |
 | Cuttle cut the link, and some tags | The owner doesn't have them, or has another type there. File a request that mends one of the two |
 | the link was cut, and what runs now fits again | [Start the reader again](#start-one-unit-again) |
-| Cuttle cut the link, and the tags couldn't be compared | Look at the owner's log. Once it runs well, [start the reader again](#start-one-unit-again). |
+| Cuttle cut the link, and the tags couldn't be compared | Look at the owner's log. Once it runs well, [start the reader again](#start-one-unit-again) |
 | the reader shows wrong values | The owner changed while the reader ran, and the link isn't cut. File a request that mends one of the two. To have the link cut until then, [start the reader again](#start-one-unit-again) |
 | `links_manifest.yaml` can't be read | Run `cuttle links` and commit what it makes |
 | they run different versions | Apply again. One of the two units stayed on an older version |
+
+To find out why a value doesn't come, Cuttle itself connects to the broker, about every 5 s for as long as a unit
+that reads another one runs. It publishes and subscribes to nothing.
 
 ### Start one unit again
 
 Cuttle has no button for it. File a request that adds a comment to `units/<reader>/links.yaml`: once it is approved, the reader
 restarts. A change to programs, tests or `.md` files alone may not restart it. Restarting
 `cuttle serve` does it too, and restarts every unit on that machine.
-
-To find out why a value doesn't come, Cuttle itself connects to the broker, about every 5 s for as long as a unit that reads another one runs. It
-publishes and subscribes to nothing.

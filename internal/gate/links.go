@@ -437,8 +437,8 @@ func (g *Gate) fieldsOf(ctx context.Context, unit, udir, tag string, want links.
 	return fit.Wrong, nil
 }
 
-// CheckFields runs naut, which has to be the gate's, with links.FieldsArgs on the unit in dir, a private copy, for a unit that is to run
-// (serve.NautHost.CheckFields). It can run before Sweep, so nothing of it is where that removes.
+// CheckFields runs naut, which has to be the gate's, with links.FieldsArgs on the unit in dir, a private copy, for a
+// unit that is to run (serve.NautHost.CheckFields). It can run before Sweep, so nothing of it is where that removes.
 func (g *Gate) CheckFields(ctx context.Context, naut, unit, dir string) ([]byte, int, error) {
 	if naut != g.Naut {
 		return nil, 0, fmt.Errorf("the unit was started from %s, and the checks run another naut: restart cuttle serve", naut)

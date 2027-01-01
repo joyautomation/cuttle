@@ -853,6 +853,14 @@ func TestTheFieldsGoByTheOwnersNaut(t *testing.T) {
 			t.Errorf("%s: %v", naut, got)
 		}
 	}
+	// Another naut in place of the file that runs: what is kept is of the one that runs, and no more can be asked.
+	if err := os.WriteFile(first, []byte(fakeNaut+"# newest\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	more := append(slices.Clone(want), links.Wanted{Tag: "B", Type: links.Type{Name: "P", Fields: []links.Field{{Name: "More", Type: "BOOL"}}}})
+	if got := h.fields(ctx, "own", more); len(got) != 3 {
+		t.Errorf("after another naut took its place: %v", got)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if !slices.Equal(by, []string{first, other}) {

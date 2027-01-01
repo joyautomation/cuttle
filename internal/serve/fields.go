@@ -43,8 +43,14 @@ func fieldsKey(w links.Wanted) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ownerRun is what the answers are about: what a unit runs, and from which file of naut.
-type ownerRun struct{ commit, version, naut string }
+// ownerRun is what the answers are about: what a unit runs, and from which naut.
+type ownerRun struct {
+	commit, version string
+	naut            nautRun
+}
+
+// nautRun is the file of naut that a run was started from, and its hash then, "" when that couldn't be had.
+type nautRun struct{ path, sum string }
 
 // fieldJob is one look at a unit's fields. said and of are for after done.
 type fieldJob struct {
@@ -149,7 +155,7 @@ func (h *NautHost) fields(ctx context.Context, unit string, want []links.Wanted)
 		if of.commit == "" {
 			return known
 		}
-		if of.naut == "" { // it is being started
+		if of.naut.path == "" { // it is being started
 			select {
 			case <-time.After(20 * time.Millisecond):
 				continue
@@ -198,11 +204,10 @@ func (h *NautHost) runOf(unit string) ownerRun {
 
 // about names of in the answers that are kept, "" when it can't be told from others.
 func (h *NautHost) about(of ownerRun) string {
-	naut := h.nautSum(of.naut)
-	if of.version == "" || naut == "" {
+	if of.version == "" || of.naut.sum == "" {
 		return ""
 	}
-	return of.version + " " + naut
+	return of.version + " " + of.naut.sum
 }
 
 // nautSum is a hash of the file at path, which is read once for as long as it is the same one.
@@ -317,6 +322,9 @@ func (h *NautHost) keepAnswers(unit, about string, said map[string]bool) error {
 
 // lookAtFields runs naut check once for all of want, on a private export, apart from the state directory.
 func (h *NautHost) lookAtFields(ctx context.Context, unit string, of ownerRun, want []links.Wanted) ([]links.Fit, error) {
+	if of.naut.sum == "" || h.nautSum(of.naut.path) != of.naut.sum {
+		return nil, fmt.Errorf("%s isn't the file any more that the unit was started from", of.naut.path)
+	}
 	tmp, err := os.MkdirTemp("", "cuttle-fields-")
 	if err != nil {
 		return nil, err
@@ -334,7 +342,7 @@ func (h *NautHost) lookAtFields(ctx context.Context, unit string, of ownerRun, w
 	if check == nil {
 		check = h.checkPlainly
 	}
-	out, code, err := check(ctx, of.naut, unit, udir)
+	out, code, err := check(ctx, of.naut.path, unit, udir)
 	if err != nil {
 		return nil, err
 	}
