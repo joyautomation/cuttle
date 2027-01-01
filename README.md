@@ -316,8 +316,8 @@ When a unit keeps back a warning that naut would have given, and naut says so, t
 on a revert too (`reef/warnings-off`). That is so for `check: disable:` in `nautilus.yaml`, `@allow` in a screen's page and
 `"allow"` in its mimic. Only `hmi/render-blocked` may be switched off. **Of some naut doesn't say so, and Reef can't know:** an
 `@allow` in a program or on a tag's entry, and under `check: disable:` the rules about the structure of ladder and charts
-(`LD005`, say), the I/O list (`IO…`), the requirements (`REQ…`) and `docs/intro-not-rendered`. Only the change's own lines show
-those.
+(`LD005`, say), the I/O list (`IO…`), the requirements (`REQ…`), a deploy target (`logix/…`, `siemens/…`) and
+`docs/intro-not-rendered`. Only the change's own lines show those.
 When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
 commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
 on its way there and no revert of it is open. If Reef ends before that try has a result, each start of Reef makes it again
