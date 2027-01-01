@@ -13,7 +13,8 @@ import (
 var testHookLookedAt = func() {}
 
 var (
-	errTwoNames = errors.New("the file has a second name, by a hard link")
+	errTwoNames = errors.New("the file has a second name, by a hard link, as a backup made with cp -al gives it; to end that, " +
+		"delete this file in the backup, not here, and make backups with cp -a")
 	errChanging = errors.New("the file is replaced again and again")
 )
 

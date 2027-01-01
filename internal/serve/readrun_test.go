@@ -263,6 +263,65 @@ func TestAManifestThatTheUnitChanges(t *testing.T) {
 	}
 }
 
+// That goes for the start itself too: a version that doesn't save sets the old values aside once it runs, also when
+// its manifest says by then that it saves.
+func TestAManifestThatChangesAtTheStart(t *testing.T) {
+	s := newSavedHost(t)
+	naut, changed := s.h.Naut, []byte("name: u\nretain: {}\n")
+	s.h.Pick = func(string) string { // after the look at the manifest, before the process runs
+		dirs, _ := filepath.Glob(filepath.Join(s.h.StateDir, "exports", "*", "units", "u"))
+		for _, d := range dirs {
+			p := filepath.Join(d, "nautilus.yaml")
+			if b, _ := os.ReadFile(p); string(b) != "name: u\n" {
+				continue
+			}
+			// The folder is in the way of the one that would put the manifest back.
+			if err := errors.Join(os.MkdirAll(filepath.Join(p+".cuttle-new", "x"), 0o700), os.WriteFile(p, changed, 0o600)); err != nil {
+				t.Error(err)
+			}
+		}
+		return naut
+	}
+	s.runsBare("c3")
+	s.h.mu.Lock()
+	root := s.h.roots["u"]
+	s.h.mu.Unlock()
+	if b, err := os.ReadFile(filepath.Join(root, "nautilus.yaml")); err != nil || string(b) != string(changed) {
+		t.Fatalf("the manifest didn't stay changed: %s %v", b, err)
+	}
+	if !s.hasCopy(stateA) {
+		t.Errorf("no copy: %s", s.kinds())
+	}
+}
+
+// A backup made of hard links, of a unit that runs: a change is refused and says how to end that, and goes through
+// once the backup's file is gone.
+func TestABackupOfHardLinks(t *testing.T) {
+	s := newSavedHost(t)
+	s.runsA()
+	s.h.mu.Lock()
+	root := s.h.roots["u"]
+	s.h.mu.Unlock()
+	backup := filepath.Join(t.TempDir(), retainFile)
+	if err := os.Link(filepath.Join(root, retainFile), backup); err != nil {
+		t.Fatal(err)
+	}
+	at, err := filepath.Rel(s.h.StateDir, filepath.Join(root, retainFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "not applied, and the unit was not stopped: its saved values could not be copied: open " + at + ": " + errTwoNames.Error()
+	if ua := s.apply("c3", "c1", nil); ua.OK || !ua.Untouched || ua.Commit != "c1" || ua.Error != want {
+		t.Fatalf("%+v, want %s", ua, want)
+	}
+	if err := os.Remove(backup); err != nil {
+		t.Fatal(err)
+	}
+	if ua := s.apply("c3", "c1", nil); !ua.OK || s.has() != stateA {
+		t.Errorf("%+v, started on %s", ua, s.has())
+	}
+}
+
 // Two more places read what a run saved: to say what a start didn't take over, and what a roll-back started on.
 func TestWhatAUnitPutsThereIsNotSaid(t *testing.T) {
 	root, other := runFolder(t)
