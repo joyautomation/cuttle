@@ -27,7 +27,7 @@ import (
 // TestFakeNautProcess is not a test: it is the fake naut's `run` for the
 // service e2e (servingNaut), a controller that answers serve's health
 // check on NAUTILUS_ADDR. It is sick (no scans) when the unit's program
-// was edited twice, so the second merge rolls back.
+// was edited twice, so the second merge rolls back. With CUTTLE_TEST_FAKE_NAUT_WELL=1 it never is.
 func TestFakeNautProcess(t *testing.T) {
 	if os.Getenv("CUTTLE_TEST_FAKE_NAUT") != "1" {
 		t.Skip("a helper process for TestServiceEndToEnd")
@@ -43,7 +43,7 @@ func TestFakeNautProcess(t *testing.T) {
 	}()
 	b, _ := os.ReadFile(filepath.Join("programs", "main.st"))
 	scans := 1
-	if strings.Count(string(b), "(* edited *)") >= 2 {
+	if strings.Count(string(b), "(* edited *)") >= 2 && os.Getenv("CUTTLE_TEST_FAKE_NAUT_WELL") != "1" {
 		scans = 0
 	}
 	mux := http.NewServeMux()

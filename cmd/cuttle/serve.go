@@ -53,6 +53,7 @@ func runServe(args []string) int {
 	agentScript := fs.String("fake-agent", "", "development only: run a runner in-process with this script playing the agent (no model); needs CUTTLE_DEV_UNSAFE=1")
 	naut := fs.String("naut", "naut", "the naut binary; runners must run the same version")
 	roundTimeout := fs.Duration("round-timeout", builder.DefaultTimeout, "a round's timeout; its lease's deadline is this plus 5 min")
+	window := fs.Duration("rollout-window", builder.DefaultWindow, "with several instances: how long an instance has to be well with a change before the next one gets it (1m to 24h)")
 	lo := fs.Int("port-lo", 18100, "first pool port")
 	hi := fs.Int("port-hi", 18199, "last pool port")
 	runnerAddrFlag := fs.String("runner-addr", "", "the runners' own listen address, a loopback IP and a port: it serves the runner API only, and the front then doesn't. Always there when --addr is not loopback (default 127.0.0.1 and the front's port)")
@@ -84,6 +85,11 @@ func runServe(args []string) int {
 	}
 	if *roundTimeout < time.Minute || *roundTimeout > 4*time.Hour {
 		fmt.Fprintln(os.Stderr, "cuttle serve: --round-timeout must be 1m to 4h")
+		return 2
+	}
+	rollTimes, err := rolloutTimes(*window, os.Getenv("CUTTLE_TEST_ROLLOUT_TIMES"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 2
 	}
 	if *repo == "" || *state == "" {
@@ -137,6 +143,9 @@ func runServe(args []string) int {
 	}
 	if times != (builder.Times{}) {
 		fmt.Fprintf(os.Stderr, "cuttle serve: WARNING TEST ONLY: lease times from CUTTLE_TEST_LEASE_TIMES: %+v\n", times)
+	}
+	if rollTimes != (builder.RolloutTimes{Window: *window}) {
+		fmt.Fprintf(os.Stderr, "cuttle serve: WARNING TEST ONLY: times from CUTTLE_TEST_ROLLOUT_TIMES: %+v\n", rollTimes)
 	}
 	stateReal, stateLock, err := openState(*state)
 	if err != nil {
@@ -210,7 +219,7 @@ func runServe(args []string) int {
 		return 1
 	}
 	defer deps.Store.Close()
-	if warn, err := startSigning(ctx, rem, keys, deps.Repo, tokens.Logf); err != nil {
+	if warn, err := startSigning(ctx, rem, keys, builder.WhoAtStart(deps.Store, deps.Repo), deps.Repo, tokens.Logf); err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve: go-aheads:", err)
 		return 1
 	} else if warn != "" {
@@ -255,6 +264,8 @@ func runServe(args []string) int {
 	var instanceAPI http.Handler
 	if book != nil {
 		svc.Changes, svc.Builder.TooOld, svc.UnitsOf = book.Changes, book.TooOld, book.UnitsOf
+		followed(svc.Builder, rem, book, inst.Status)
+		svc.Builder.RolloutTimes = rollTimes
 		instances.Requests, instances.Front = svc, elsewhere(frontOrigin)
 		instanceAPI = instances.Handler()
 	}

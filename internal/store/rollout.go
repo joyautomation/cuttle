@@ -15,12 +15,24 @@ import (
 type Rollout struct {
 	// Tries has the oldest first and is never empty. Only the last one counts.
 	Tries []RolloutTry `json:"tries"`
-	// Stop is why it stands still, nil: it doesn't. Only a person's new try or the end takes it away.
+	// Stop is why it stands still, nil: it doesn't. Only a person takes it away
+	// (a new try, or that it goes on), or the end.
 	Stop *RolloutStop `json:"stop,omitempty"`
 	End  RolloutEnd   `json:"end,omitempty"`
 	// Has are the instances that had the current try's commit when that was last looked up. It is for
 	// showing only. Who may have the change next is decided by the go-ahead that landed.
 	Has []string `json:"has,omitempty"`
+	// Unheard are, at the end "done", the instances that have the change and that nobody heard then.
+	Unheard []RolloutUnheard `json:"unheard,omitempty"`
+	// Unwell are, at that end, those that a person had left out, and that were heard again and didn't run the change
+	// or weren't well with it.
+	Unwell []rollout.Ill `json:"unwell,omitempty"`
+}
+
+// RolloutUnheard is one instance that nobody heard, and since when, nil: that isn't known.
+type RolloutUnheard struct {
+	Name  string     `json:"name"`
+	Since *time.Time `json:"since,omitempty"`
 }
 
 // RolloutTry is one time that the change is sent round.
@@ -38,6 +50,12 @@ type RolloutStop struct {
 	rollout.Stop
 	By string    `json:"by,omitempty"`
 	At time.Time `json:"at"`
+	// Next is the instance whose turn it was when a person stopped it: its go-ahead can have been on its way.
+	Next string `json:"next,omitempty"`
+	// Revert is the request that takes the change out and that By approved with this stop.
+	Revert string `json:"revert,omitempty"`
+	// Said is what the git server or this Cuttle said, with rollout.NotSigned.
+	Said string `json:"said,omitempty"`
 }
 
 // RolloutEnd is how a rollout ended, "" while it hasn't.
@@ -72,6 +90,17 @@ func (o *Rollout) Count() (has, of int) {
 		}
 	}
 	return has, of
+}
+
+// PushAgain has a request that ended before its push got through owe that push once more, as after its merge. It
+// is a person's click, on a request whose rollout holds main: no later push takes it along.
+func (r *Request) PushAgain() {
+	r.Apply, r.Rollout.Stop = nil, nil
+	r.Remote.Trouble, r.Remote.Detail = "", ""
+}
+
+func (r *Request) pushedAgain() bool {
+	return r.Apply == nil && r.Rollout.Open() && !r.Rollout.Stopped() && r.Remote != nil && !r.Remote.MainPushed
 }
 
 // failed stops an open rollout whose request is saved as apply-failed. Every such save goes through it

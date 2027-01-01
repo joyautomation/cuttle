@@ -91,5 +91,15 @@
     {"unit": "overview", "at": "2026-12-09T18:02:11Z", "why": "moved"},
     {"unit": "booster", "at": "2026-12-09T18:02:11Z", "why": "down", "written": "2026-12-08T06:40:00Z"},
     {"unit": "intake", "at": "2026-12-09T18:02:11Z", "why": "remade", "runs": true}
-  ]
+  ],
+  "rollout_plan": {
+    "window_s": 300,
+    "back_s": 60,
+    "boxes": [
+      {"name": "dev-1", "own": true, "runs": ["lift-station"]},
+      {"name": "plc-2", "runs": ["booster", "intake"], "stops": ["old-pump"], "trouble": "no-token"},
+      {"name": "plc-3", "runs": ["tank"], "trouble": "silent"},
+      {"name": "plc-4"}
+    ]
+  }
 }

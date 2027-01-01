@@ -17,7 +17,10 @@ func (b *Book) Seen(instance string) rollout.Seen {
 		s.Heard = true
 		return s
 	}
-	how, _ := e.heard(now)
+	how, at := e.heard(now)
+	if at != nil {
+		s.At = *at
+	}
 	p := e.Report
 	// Trouble is only that nothing newer comes: it says nothing against what runs.
 	s.Heard, s.OK = how == api.HeardNow, p.State == OK || p.State == Trouble

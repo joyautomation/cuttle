@@ -8,6 +8,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -211,6 +212,11 @@ func (b *Builder) saveAgain(r store.Request, by string, seen *int) (store.Reques
 			return &store.WrongStateError{State: x.Shown(), Why: whyMoved}
 		}
 		x.Again = &store.Again{By: by, At: b.now().UTC()}
+		// Its way to the other instances stopped at the units here, so it goes on with them. One without a list of
+		// instances names none in its stop, and takes a new try: nobody would know who comes first.
+		if o := x.Rollout; o.Stopped() && o.Stop.Box == b.Instance && o.Stop.Why != rollout.ByHand {
+			o.Stop = nil
+		}
 		return nil
 	}
 	if r.State == store.ApplyFailed {

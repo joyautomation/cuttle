@@ -132,7 +132,7 @@ type Builder struct {
 	ciDue     map[string]time.Time           // when a waiting request's next CI read is due
 	pushTries map[string]int                 // failed pushes of main in a row, per request (backoff)
 	landMu    sync.Mutex                     // Land, the push of main and a person's Stop: one at a time
-	clickMu   sync.Mutex                     // Land, and a person's ApplyNow, ApplyAgain and Revert: one at a time; taken after landMu, never held in a call of the remote's
+	clickMu   sync.Mutex                     // Land, a person's ApplyNow, ApplyAgain, Rollout and Revert, and an approval with its stop (stopFor): one at a time; taken after landMu and putMu, never held in a call of the remote's
 	asking    context.CancelFunc             // ends the call of the remote's that the loop is in, nil for none (ask)
 	hurry     bool                           // an ApplyNow came since the step began
 	dropped   map[string]droppedClick        // why a person's ApplyNow wasn't followed, by request, until the next one
@@ -145,19 +145,21 @@ type Builder struct {
 	// cut short for a revert, started once it has gone.
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
-	savedBy   map[string]savedCheck  // what Saved said, per request in review (savedcheck.go)
-	putMu     sync.Mutex             // a choice of values to put back and its approval are one (putback.go)
-	putLogged bool                   // that one can't be removed
-	savedDue  time.Time              // when to look again at a request whose unit was started just now, or whose answer has a git error
-	savedOn   map[string][]string    // the units that a commit wants, for its cards (savedWants)
-	afterOf   map[[2]string]bool     // whether the first commit holds the second (after)
-	pathsOf   map[[2]string][]string // the paths that differ between two commits (pathsBetween)
-	twinNow   map[string]*twinRun    // the start that twinOf's links are of
-	gating    string                 // the request whose gate runs now, "" for none
-	stopped   map[string]string      // requests whose gate run was stopped, until it starts again: the revert it was for
-	heldBack  map[string]time.Time   // requests that what an earlier gate run left keeps waiting, since when
-	lookAgain time.Time              // when to ask again whether it is gone, zero for never
-	lastStop  string                 // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
+	savedBy   map[string]savedCheck          // what Saved said, per request in review (savedcheck.go)
+	putMu     sync.Mutex                     // a choice of values to put back and its approval are one (putback.go)
+	putLogged bool                           // that one can't be removed
+	savedDue  time.Time                      // when to look again at a request whose unit was started just now, or whose answer has a git error
+	savedOn   map[string][]string            // the units that a commit wants, for its cards (savedWants)
+	afterOf   map[[2]string]bool             // whether the first commit holds the second (after)
+	pathsOf   map[[2]string][]string         // the paths that differ between two commits (pathsBetween)
+	wouldBe   map[[3]string]string           // by request, commit and head: wouldGo
+	hand      map[[2]string][]api.HandCommit // by a try and head: byHand
+	twinNow   map[string]*twinRun            // the start that twinOf's links are of
+	gating    string                         // the request whose gate runs now, "" for none
+	stopped   map[string]string              // requests whose gate run was stopped, until it starts again: the revert it was for
+	heldBack  map[string]time.Time           // requests that what an earlier gate run left keeps waiting, since when
+	lookAgain time.Time                      // when to ask again whether it is gone, zero for never
+	lastStop  string                         // the last refusal of a gate run, "" after a stop or a step for a revert (the loop's own)
 
 	l           leases                 // the protocol's in-memory side (lease.go)
 	maps        mapCache               // runner-labels.yaml at the last commit read (labels.go)
@@ -174,6 +176,7 @@ type Builder struct {
 	roundSaid  string    // its last error that was logged
 	bringTries int       // failed pushes of a go-ahead in a row
 	bringDue   time.Time // when the next one may be tried
+	newerSince time.Time // since when an instance obeys a go-ahead that the git server can't be asked about (landedSince)
 
 	holdEnd time.Time // when the last step's hold ends, zero if it held nothing (under mu)
 }
@@ -787,6 +790,14 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			break
 		}
 		boxes, ferr := b.freezeFor(ctx, r, m)
+		// No push of Cuttle's came this far. Somebody's hand may have brought it there.
+		never := false
+		if b.Remote != nil && (boxes != nil || ferr != nil) {
+			short, cancel := context.WithTimeout(ctx, revertAsks)
+			has, aerr := b.Remote.Reached(short, m)
+			cancel()
+			never = aerr == nil && !has.Main && !has.GoAhead
+		}
 		_, gerr = b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 			x.Merge, x.Record = m, m
 			if o := b.newRollout(m, boxes); o != nil {
@@ -806,6 +817,9 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		if gerr == nil {
 			_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
 				noTrouble(x)
+				if x.Rollout.Open() && never {
+					x.Rollout.End = store.RolloutNever // the next approval takes it along
+				}
 				x.SetResult(contract.ApplyResult{Commit: m, OK: false, Units: []contract.UnitApply{}})
 				return nil
 			}))
@@ -1624,6 +1638,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		if r, err = b.dropStaged(ctx, r); err != nil {
 			return err
 		}
+	}
+	if back, err := b.byHandSince(ctx, r, head); err != nil || back {
+		return err
 	}
 	// A clean rebase changes r here only. It is saved together with what its gate
 	// says, so a gate run that is stopped, or cut off by a restart, leaves the request

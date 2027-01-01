@@ -24,7 +24,11 @@ func TestWhatAReportSaysToARollout(t *testing.T) {
 	d.send("b", p)
 	want := rollout.Seen{CanReport: true, Heard: true, OK: true, Boot: boot, Term: 1, Number: 42, Hash: hash,
 		Units: map[string]rollout.Unit{"pump": {Commit: cur, Healthy: true}, "well": {Commit: old, Healthy: true, Refused: cur}}}
-	if s := d.Seen("b"); !reflect.DeepEqual(s, want) {
+	s := d.Seen("b")
+	if s.At.IsZero() {
+		t.Error("when it was heard isn't said")
+	}
+	if s.At = want.At; !reflect.DeepEqual(s, want) {
 		t.Errorf("%+v, want %+v", s, want)
 	}
 

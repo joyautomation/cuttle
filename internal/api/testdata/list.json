@@ -11,7 +11,9 @@
     {"id": "r-20261209-0010", "title": "A pumping station with two wells, a tank and a booster", "state": "questions", "round": 2, "cost_usd": 0.44,
      "by": "admin on plc-2", "from_instance": "plc-2", "created_at": "2026-12-09T17:30:00Z", "updated_at": "2026-12-09T17:35:00Z", "unit": "", "flags_count": 0, "plan": true},
     {"id": "r-20261209-0009", "title": "A drinking water tank with two pumps", "state": "planned", "round": 1, "cost_usd": 0.22,
-     "by": "admin", "created_at": "2026-12-09T17:20:00Z", "updated_at": "2026-12-09T17:25:00Z", "unit": "", "flags_count": 0, "plan_now": "stopped"}
+     "by": "admin", "created_at": "2026-12-09T17:20:00Z", "updated_at": "2026-12-09T17:25:00Z", "unit": "", "flags_count": 0, "plan_now": "stopped"},
+    {"id": "r-20261209-0003", "title": "Lower the start level", "state": "stopped", "round": 1, "cost_usd": 0.12,
+     "by": "admin", "created_at": "2026-12-09T17:10:00Z", "updated_at": "2026-12-09T17:15:00Z", "unit": "lift-station", "flags_count": 0, "rollout": {"has": 2, "of": 3, "stopped": true, "stopped_at": "plc-2"}}
   ],
   "next_cursor": "r-20261209-0009"
 }

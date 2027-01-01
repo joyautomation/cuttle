@@ -1,5 +1,6 @@
 import { awayText, reportedText, safeHref } from './card';
 import { ApiError, isUnauth } from './api';
+import { briefText } from './rollout';
 import { clean } from './safe';
 import { defaultSchedule, newStream, sharedStream, type StreamOpts, type StreamSub } from './stream';
 import type { AgentEvent, BuilderPage, ListResponse, StateEvent, Summary, InstanceEvent } from './types';
@@ -12,7 +13,7 @@ export function applyState(list: Summary[], ev: StateEvent): Summary[] | null {
 	if (i < 0) return null;
 	const next = list.slice();
 	next[i] = { ...list[i], state: ev.state, round: ev.round };
-	if (list[i].state !== ev.state) { delete next[i].waiting; delete next[i].remote_wait; delete next[i].plan; delete next[i].plan_now; }
+	if (list[i].state !== ev.state) { delete next[i].waiting; delete next[i].remote_wait; delete next[i].plan; delete next[i].plan_now; delete next[i].rollout; }
 	return next;
 }
 
@@ -20,7 +21,7 @@ export const needsYou = (s: string) => s === 'review' || s === 'questions';
 
 const LABELS: Record<string, string> = {
 	queued: 'Queued', working: 'Working', questions: 'Has questions', gating: 'Checking', review: 'Ready for review',
-	approved: 'Approved', applying: 'Applying', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', merged: 'Merged', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed', planned: 'Planned',
+	approved: 'Approved', applying: 'Applying', 'rolling-out': 'On its way', stopped: 'Stopped on its way', applied: 'Applied', 'applied-here': 'Applied here', unconfirmed: 'Not confirmed', merged: 'Merged', rejected: 'Rejected', 'apply-failed': 'Apply failed', failed: 'Failed', planned: 'Planned',
 };
 export const stateLabel = (s: string) => LABELS[s] ?? s;
 /** The same for a list that may be the builder's: its own words are never shown. */
@@ -42,7 +43,8 @@ export function rowNotes(r: Summary): string[] {
 	if (r.state === 'questions' && r.plan) out.push('a plan to approve');
 	if (r.plan_now) out.push(PLAN_NOW[r.plan_now]);
 	if (r.remote_wait) out.push(r.remote_no_ci && r.remote_wait === 'ci' ? 'waiting for the remote' : REMOTE[r.remote_wait] ?? 'waiting for the remote');
-	if (r.elsewhere?.length && !(r.state === 'unconfirmed' && r.reported_on?.length)) out.push(r.reported_on?.length ? reportedText(r.reported_on) : awayText(r.elsewhere));
+	if (r.rollout) out.push(briefText(r.rollout));
+	else if (r.elsewhere?.length && !(r.state === 'unconfirmed' && r.reported_on?.length)) out.push(r.reported_on?.length ? reportedText(r.reported_on) : awayText(r.elsewhere));
 	return out;
 }
 
@@ -165,7 +167,7 @@ export function startFeed(o: FeedOpts): () => void {
 				o.onState?.(ev);
 				// What the event doesn't carry: who picked it up or a wait on the remote (the same state
 				// and round again), why a request that was just queued waits, whether it has questions or a plan, and how a plan is.
-				if (!next || ev.state === 'queued' || ev.state === 'questions' || ev.state === 'planned' || ev.state === 'applied-here' || ev.state === 'unconfirmed' || (old?.state === ev.state && old.round === ev.round)) void load();
+				if (!next || ev.state === 'queued' || ev.state === 'questions' || ev.state === 'planned' || ev.state === 'rolling-out' || ev.state === 'stopped' || ev.state === 'applied-here' || ev.state === 'unconfirmed' || (old?.state === ev.state && old.round === ev.round)) void load();
 			},
 		},
 	};

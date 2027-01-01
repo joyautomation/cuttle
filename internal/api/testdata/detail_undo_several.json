@@ -250,5 +250,22 @@
         "title": "Start P-2 with P-1"
       }
     ]
+  },
+  "rollout_plan": {
+    "window_s": 300,
+    "back_s": 60,
+    "ends": "r-20261212-0003",
+    "boxes": [
+      {"name": "dev-1", "own": true, "back": true, "runs": ["lift-station"]},
+      {"name": "plc-2", "back": true, "runs": ["booster"]},
+      {"name": "plc-3", "runs": ["tank"]}
+    ],
+    "by_hand": [
+      {"commit": "9a8b7c6d5e4f30211234567890abcdef12345678", "author": "Ana", "subject": "Raise the high level limit"},
+      {"commit": "1f2e3d4c5b6a79880123456789abcdef01234567", "author": "Bo", "subject": "New colors"}
+    ],
+    "by_hand_more": 3,
+    "by_hand_units": ["lift-station", "tank"],
+    "by_hand_shared": true
   }
 }

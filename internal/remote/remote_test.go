@@ -78,6 +78,10 @@ func newFixture(t *testing.T, mod func(*Config)) *fixture {
 	// doesn't follow maintenance.auto there.
 	git(t, f.sys, "config", "receive.autogc", "false")
 	git(t, dir, "init", "-q", "--bare", "-b", "main", f.remote)
+	// The same here. git 2.47 and newer leave objects/maintenance.lock after a push, and the folder can't be removed then.
+	git(t, f.remote, "config", "receive.autogc", "false")
+	git(t, f.remote, "config", "maintenance.autoDetach", "false")
+	git(t, f.remote, "config", "gc.autoDetach", "false")
 	if err := os.WriteFile(f.token, []byte(secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

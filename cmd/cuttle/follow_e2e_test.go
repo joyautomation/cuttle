@@ -28,6 +28,7 @@ const followedSystem = "version: 1\ninstances: [{name: a}, {name: b}]\n" +
 // pair is two built Cuttles, the builder a and b, which follows it over a file:// git server.
 type pair struct {
 	*e2e
+	name, unit         string // of the one that follows, and of what it runs: b and well, unless a test has a third
 	server, key, state string
 	tokenFile          string // for the git server
 	token              string // b's own, for its page
@@ -43,10 +44,21 @@ type pair struct {
 // flags of the builder's.
 func newPair(t *testing.T, more ...string) *pair {
 	t.Helper()
-	e := newE2ESystem(t, followedSystem, map[string]string{
-		"units/well/nautilus.yaml": "name: well\n", "units/well/programs/main.st": "PROGRAM main\nEND_PROGRAM\n"})
+	return newPairOf(t, followedSystem, []string{"well"}, more...)
+}
+
+// newPairOf is newPair with that system, whose agent edits all of these units.
+func newPairOf(t *testing.T, system string, units []string, more ...string) *pair {
+	t.Helper()
+	files, edit := map[string]string{}, "#!/bin/sh\ncat >/dev/null\n"
+	for _, u := range units {
+		files["units/"+u+"/nautilus.yaml"] = "name: " + u + "\n"
+		files["units/"+u+"/programs/main.st"] = "PROGRAM main\nEND_PROGRAM\n"
+		edit += "echo '(* edited *)' >> units/" + u + "/programs/main.st\n"
+	}
+	e := newE2ESystem(t, system, files)
 	e.script("naut", servingNaut(t))
-	p := &pair{e2e: e, server: filepath.Join(e.tmp, "remote.git"), state: filepath.Join(e.tmp, "b-state"),
+	p := &pair{e2e: e, name: "b", unit: "well", server: filepath.Join(e.tmp, "remote.git"), state: filepath.Join(e.tmp, "b-state"),
 		tokenFile: filepath.Join(e.tmp, "remote.token"), gitLog: filepath.Join(e.tmp, "git.log")}
 	gitServer(t, p.server, "init", "-b", "main")
 	gitOut(t, e.repo, "push", "-q", p.server, "main:main") // the first one is by hand
@@ -57,7 +69,7 @@ func newPair(t *testing.T, more ...string) *pair {
 		t.Fatal(err)
 	}
 	p.run(true, "builder-key", "new", "--name", "a", "--out", p.key)
-	agent := e.script("agent", "#!/bin/sh\ncat >/dev/null\necho '(* edited *)' >> units/well/programs/main.st\necho '@cost 0.01'\n")
+	agent := e.script("agent", edit+"echo '@cost 0.01'\n")
 	p.build = append([]string{"--fake-agent", agent, "--remote", "file://" + p.server,
 		"--remote-token-file", p.tokenFile, "--remote-no-ci", "--signing-key", p.key}, more...)
 	p.startBuilder()
@@ -74,7 +86,7 @@ func newPair(t *testing.T, more ...string) *pair {
 }
 
 func (p *pair) startBuilder() {
-	p.builder = p.serve(append([]string{"CUTTLE_DEV_UNSAFE=1"}, p.env...), p.build...)
+	p.builder = p.serve(append([]string{"CUTTLE_DEV_UNSAFE=1", "CUTTLE_TEST_ROLLOUT_TIMES=window=2s,least=1s,grace=40s,look=200ms"}, p.env...), p.build...)
 }
 
 // run is a cuttle command that must end well, or must not.
@@ -96,13 +108,47 @@ func (p *pair) add(ok bool, name, out string) string {
 // join has b take its file.
 func (p *pair) join() string {
 	p.t.Helper()
-	joined := p.run(true, "instance", "join", filepath.Join(p.tmp, "b.join"), "--state", p.state)
+	joined := p.run(true, "instance", "join", filepath.Join(p.tmp, p.name+".join"), "--state", p.state)
 	token := regexp.MustCompile(`CUTTLE_TOKEN=(\S+)`).FindStringSubmatch(joined)
 	if token == nil || token[1] == p.frontToken {
 		p.t.Fatalf("no sign-in token of its own: %s", joined)
 	}
 	p.token = token[1]
 	return joined
+}
+
+// reports has b report to the builder's --runner-addr from its start on: without that no change goes past b.
+func (p *pair) reports(addr string) (token string) {
+	p.t.Helper()
+	token = filepath.Join(p.tmp, p.name+".token")
+	p.run(true, "instance-token", "add", "--state", p.e2e.state, "--name", p.name, "--out", token)
+	p.tell = []string{"--report", "http://" + addr, "--report-token-file", token}
+	return token
+}
+
+// staysWell has b run a naut that is well with any number of edits, for a test with more than one
+// change: the usual one refuses the second, and the change stops there. Call it before follow.
+func (p *pair) staysWell() {
+	p.t.Helper()
+	const run = "CUTTLE_TEST_FAKE_NAUT=1 exec"
+	naut := servingNaut(p.t)
+	if strings.Count(naut, run) != 1 {
+		p.t.Fatalf("the fake naut has no %q", run)
+	}
+	p.naut = p.script("naut-well-"+p.name, strings.Replace(naut, run, "CUTTLE_TEST_FAKE_NAUT_WELL=1 "+run, 1))
+}
+
+// again is a person's click on a change that stopped on its way.
+func (p *pair) again(c *client, id string) {
+	p.t.Helper()
+	o := c.detail(id).RolloutOffer
+	if o == nil || !slices.Contains(o.Can, api.RolloutAgain) {
+		p.t.Fatalf("it can't be tried again: %+v", o)
+	}
+	body, _ := json.Marshal(api.RolloutBody{Do: api.RolloutAgain, Seen: o.Seen})
+	if st, out := c.do("POST", "/_cuttle/api/requests/"+id+"/rollout", "application/json", strings.NewReader(string(body))); st != http.StatusOK {
+		p.t.Fatalf("again: %d %s", st, out)
+	}
 }
 
 // follow starts b, and signs in on its page.
@@ -120,7 +166,7 @@ func (p *pair) follow() (*proc, *client) {
 			p.t.Fatalf("it ended: %v\n%s", f.cmd.ProcessState, f.out)
 		default:
 		}
-		return strings.Contains(f.out.String(), "cuttle serve: instance b on ")
+		return strings.Contains(f.out.String(), "cuttle serve: instance "+p.name+" on ")
 	})
 	return f, p.login(p.bOrigin, p.token)
 }
@@ -160,10 +206,10 @@ func (p *pair) status(c *client) (s api.InstanceStatus) {
 	return s
 }
 
-// edits is how often the program was edited that well's controller runs, -1 for none.
+// edits is how often the program was edited that its unit's controller runs, -1 for none.
 func (p *pair) edits(c *client) int {
 	for _, u := range p.status(c).Units {
-		if u.Unit != "well" || u.URL == "" {
+		if u.Unit != p.unit || u.URL == "" {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -181,9 +227,12 @@ func (p *pair) edits(c *client) int {
 
 // A git server that takes the go-ahead and refuses main: b runs the change, the builder keeps
 // trying and says so, and all is well once main is let in. When a person stops the push
-// instead, the card says that b can run the change, and the next approval takes it along.
+// instead, the card says that b can run the change, and it goes on when it is tried again.
 func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
-	p := newPair(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	p := newPair(t, "--runner-addr", addr)
+	p.staysWell()
+	p.reports(addr)
 	p.add(true, "b", "b.join")
 	p.join()
 	f, c := p.follow()
@@ -234,10 +283,15 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 		t.Errorf("the card after the stop: %s %+v", d.State, d.Remote)
 	}
 	allow()
+	p.again(b, id)
+	waitFor(t, "its push to get through", 2*time.Minute, func() bool { d := b.detail(id); return d.Remote.MainPushed && d.State == "unconfirmed" })
+	if main() != b.detail(id).Merge {
+		t.Errorf("tried again: main %s", main())
+	}
 	next, _ := p.approve(b)
-	waitFor(t, "the next approval to take it along", 2*time.Minute, func() bool { return b.detail(id).Remote.MainPushed && b.detail(next).State == "unconfirmed" })
-	if d := b.detail(id); d.State != "unconfirmed" || main() != b.detail(next).Merge {
-		t.Errorf("after the next approval: %s, main %s", d.State, main())
+	waitFor(t, "the next approval", 2*time.Minute, func() bool { return b.detail(next).State == "unconfirmed" })
+	if main() != b.detail(next).Merge {
+		t.Errorf("after the next approval: main %s", main())
 	}
 	waitFor(t, "well to run all three", 60*time.Second, func() bool { return p.edits(c) == 3 })
 }
@@ -246,7 +300,10 @@ func TestAnInstanceFollowsPastARefusedMain(t *testing.T) {
 // then. A stop after its start doesn't say what nobody knows. With the server back, a stop of a
 // push that had arrived is refused.
 func TestAStopAfterAnAnswerThatNeverCame(t *testing.T) {
-	p := newPair(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	p := newPair(t, "--runner-addr", addr)
+	p.staysWell()
+	p.reports(addr)
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -305,8 +362,10 @@ exec %[3]q "$@"
 		t.Errorf("the card after the stop: %s %+v", d.State, d.Remote)
 	}
 	os.Remove(gone)
+	p.again(b, id)
+	waitFor(t, "another push to settle it", 2*time.Minute, func() bool { d := b.detail(id); return d.Remote.MainPushed && d.State == "unconfirmed" })
 	next, _ := p.approve(b)
-	waitFor(t, "the next approval to settle it", 2*time.Minute, func() bool { return b.detail(id).Remote.MainPushed && b.detail(next).State == "unconfirmed" })
+	waitFor(t, "the next approval", 2*time.Minute, func() bool { return b.detail(next).State == "unconfirmed" })
 	waitFor(t, "well to run both", 60*time.Second, func() bool { return p.edits(c) == 2 })
 
 	id = lost(3)

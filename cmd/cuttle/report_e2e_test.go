@@ -47,7 +47,7 @@ func TestAnInstanceReports(t *testing.T) {
 
 	p.add(true, "b", "b.join")
 	p.join()
-	token := filepath.Join(p.tmp, "b.token")
+	token := p.reports(addr)
 	newToken := func() {
 		out := token + ".new"
 		p.run(true, "instance-token", "add", "--state", p.e2e.state, "--name", "b", "--out", out)
@@ -55,8 +55,6 @@ func TestAnInstanceReports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	newToken()
-	p.tell = []string{"--report", "http://" + addr, "--report-token-file", token}
 	f, c := p.follow()
 	// runs holds what the builder shows against the controller's own program.
 	runs := func(state string, number uint64, edits int) {
@@ -73,8 +71,13 @@ func TestAnInstanceReports(t *testing.T) {
 	// says is what the card of a request has of b, and the list says the same of on.
 	says := func(id, state, heard string, on bool) {
 		t.Helper()
+		ends := "unconfirmed"
+		if state == api.ChangeRefused {
+			ends = "stopped" // it goes to nobody after b
+		}
+		waitFor(t, id+" to be "+ends, time.Minute, func() bool { return string(b.detail(id).State) == ends })
 		d := b.detail(id)
-		if len(d.Reported) != 1 || d.Reported[0].On != "b" || d.Reported[0].State != state || d.Reported[0].Heard != heard || (len(d.ReportedOn) == 1) != on || d.State != "unconfirmed" {
+		if len(d.Reported) != 1 || d.Reported[0].On != "b" || d.Reported[0].State != state || d.Reported[0].Heard != heard || (len(d.ReportedOn) == 1) != on {
 			t.Errorf("%s, not %s and %s: %s %+v on %v", id, state, heard, d.State, d.Reported, d.ReportedOn)
 		}
 		var l api.ListResponse
@@ -92,11 +95,6 @@ func TestAnInstanceReports(t *testing.T) {
 	runs(api.ReportedRefused, 3, 1)
 	says(one, api.ChangeRuns, api.HeardNow, true)
 	says(two, api.ChangeRefused, api.HeardNow, false)
-	for _, id := range []string{one, two} {
-		if d := b.detail(id); d.State != "unconfirmed" {
-			t.Errorf("a report moved %s to %s", id, d.State)
-		}
-	}
 
 	// With --runner-addr the front takes no report, not even with the right token.
 	own, _ := os.ReadFile(token)

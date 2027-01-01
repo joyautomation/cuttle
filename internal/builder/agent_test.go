@@ -103,6 +103,10 @@ func TestEachWallOfADecisionHoldsAlone(t *testing.T) {
 			_, err := s.ApplyNow(e.ctx, c, res.ID, api.ApplyNowBody{Round: 1, Commit: "c", Tree: "t"})
 			return err
 		},
+		"Rollout": func(c api.Caller) error {
+			_, err := s.Rollout(e.ctx, c, res.ID, api.RolloutBody{Do: api.RolloutStop})
+			return err
+		},
 		"ApplyAgain": func(c api.Caller) error {
 			_, err := s.ApplyAgain(e.ctx, c, res.ID, api.ApplyAgainBody{})
 			return err

@@ -440,6 +440,39 @@ func (r *Repo) Merges(ctx context.Context, without string) ([]builder.Merge, err
 	return r.merges(ctx, without, nil)
 }
 
+// ByHand implements builder.Workspace.
+func (r *Repo) ByHand(ctx context.Context, from, to string) ([]api.HandCommit, error) {
+	if err := checkOID("from", from); err != nil {
+		return nil, err
+	}
+	if err := checkOID("to", to); err != nil {
+		return nil, err
+	}
+	out, err := r.run(ctx, nil, nil, "log", "--first-parent", "--no-show-signature", "-z", "--format=%H%n%P%n%an%n%s", to, "^"+from)
+	if err != nil {
+		return nil, err
+	}
+	var all []api.HandCommit
+	for _, rec := range strings.Split(string(out), "\x00") {
+		f := strings.SplitN(rec, "\n", 4)
+		if len(f) != 4 {
+			continue
+		}
+		c := api.HandCommit{Commit: f[0], Author: clean(f[2]), Subject: clean(f[3])}
+		if parent, _, _ := strings.Cut(f[1], " "); parent != "" {
+			paths, err := r.changedPaths(ctx, parent, c.Commit)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(paths, func(p changedPath) bool { return !strings.HasPrefix(p.path, ".cuttle/") }) {
+				continue
+			}
+		}
+		all = append(all, c)
+	}
+	return all, nil
+}
+
 // Touching implements builder.Workspace.
 func (r *Repo) Touching(ctx context.Context, without string, paths []string) ([]builder.Merge, error) {
 	if len(paths) == 0 {

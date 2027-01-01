@@ -139,3 +139,30 @@ func TestAFailedRevertGoesOn(t *testing.T) {
 		}
 	}
 }
+
+// Apart from a person's Try again only a push that is made again leaves apply-failed: one that main waits for.
+func TestOnlyAnOwedPushLeavesApplyFailed(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil func(r *Request)
+		ok    bool
+	}{
+		"pushed again":           {func(*Request) {}, true},
+		"it has its result":      {func(r *Request) { r.Apply = &contract.ApplyResult{} }, false},
+		"the server has it":      {func(r *Request) { r.Remote.MainPushed = true }, false},
+		"without a remote":       {func(r *Request) { r.Remote = nil }, false},
+		"its rollout has ended":  {func(r *Request) { r.Rollout.End = RolloutDone }, false},
+		"its rollout stands yet": {func(r *Request) { r.Rollout.Stop = &RolloutStop{} }, false},
+		"no rollout":             {func(r *Request) { r.Rollout = nil }, false},
+	} {
+		r := Request{State: ApplyFailed, Apply: &contract.ApplyResult{}, Remote: &RemoteGate{Trouble: "x", Detail: "x"},
+			Rollout: &Rollout{Tries: []RolloutTry{{Commit: "c"}}, Stop: &RolloutStop{}}}
+		r.PushAgain()
+		if r.Remote.Trouble != "" || r.Remote.Detail != "" {
+			t.Errorf("%s: %+v", name, r.Remote)
+		}
+		c.spoil(&r)
+		if r.pushedAgain() != c.ok {
+			t.Errorf("%s: %v", name, !c.ok)
+		}
+	}
+}
