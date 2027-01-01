@@ -125,14 +125,8 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 		}
 		return k, nil
 	}
-	away := append([]string{repo, state}, sandbox.HostPaths()...)
-	if root, err := gatebrowser.DefaultRoot(); err == nil {
-		away = append(away, root)
-	}
-	for _, p := range append([]string{*f.signingKey}, *f.builderKeys...) {
-		if err := remote.KeyPlace(p, away); err != nil {
-			return k, err
-		}
+	if err := keyPlaces(append([]string{*f.signingKey}, *f.builderKeys...), repo, state); err != nil {
+		return k, err
 	}
 	key, err := goahead.ReadPrivate(*f.signingKey)
 	if err != nil {
@@ -151,6 +145,20 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 	}
 	_, err = goahead.NewKeys(append([]goahead.PublicKey{key.Public()}, k.others...)...)
 	return k, err
+}
+
+// keyPlaces refuses a key file in one of own, serve's folders, or where a sandbox can read.
+func keyPlaces(files []string, own ...string) error {
+	away := append(own, sandbox.HostPaths()...)
+	if root, err := gatebrowser.DefaultRoot(); err == nil {
+		away = append(away, root)
+	}
+	for _, p := range files {
+		if err := remote.KeyPlace(p, away); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // noLimits is for the log of a machine where remote.LimitsHold says no.

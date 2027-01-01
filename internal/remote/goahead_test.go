@@ -1269,11 +1269,13 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, part, ok := strings.Cut(string(doc), "### A key was stolen or lost")
-	_, part, ok2 := strings.Cut(part, "```sh\ngit ")
-	lines, _, ok3 := strings.Cut(part, "```")
-	if !ok || !ok2 || !ok3 {
-		t.Fatal("the docs have no lines")
+	part, _, _ = strings.Cut(part, "\n## ")
+	blocks := strings.Split(part, "```")
+	if !ok || len(blocks) != 5 || !strings.HasPrefix(blocks[1], "sh\ngit ls-remote ") || !strings.HasPrefix(blocks[3], "sh\ngit ") {
+		t.Fatalf("the docs have other lines: %q", blocks)
 	}
+	look, push, _ := strings.Cut(strings.TrimPrefix(blocks[1], "sh\n"), "\n") // for several instances
+	lines := strings.TrimPrefix(blocks[3], "sh\ngit ")
 	for name, sys := range map[string]string{"one": oneInstance, "two": twoInstances} {
 		for _, lost := range []bool{false, true} { // the system repo's go-aheads too
 			t.Run(fmt.Sprint(name, " lost ", lost), func(t *testing.T) {
@@ -1316,6 +1318,40 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 			})
 		}
 	}
+	// Who stole the key has moved the server's main too: several instances need it back first.
+	t.Run("main was moved", func(t *testing.T) {
+		t.Parallel()
+		g := newGoFixture(t, twoInstances)
+		g.ok(g.r.CheckMain(ctx, g.main))
+		g.change("one")
+		mine := g.main
+		theirs := g.merge("f", "theirs")
+		g.server("fetch", "-q", g.sys, theirs)
+		g.server("update-ref", "refs/heads/main", theirs)
+		git(t, g.sys, "update-ref", "refs/heads/main", mine)
+		g.main = mine
+		var err error
+		if g.key, err = goahead.NewKey("plc-1", g.key.System); err != nil {
+			t.Fatal(err)
+		}
+		do := func(what, id string) error {
+			return typed(t, t.TempDir(), "set -e\n"+strings.NewReplacer("~/system.git", g.sys, "https://git.example.com/plant.git", "file://"+g.remote, "ID-THAT-IT-PRINTED", id).Replace(what))
+		}
+		g.ok(do(look, ""))
+		if do(push, mine) == nil || g.at(mainRef) != theirs {
+			t.Error("main was pushed over what nobody looked at")
+		}
+		g.ok(do(push, theirs))
+		g.ok(do("git "+lines, ""))
+		g.open()
+		if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil {
+			t.Fatalf("%q %v", warn, err)
+		}
+		g.change("two")
+		if r := g.has(g.main); r.Key != g.key.ID() || r.Number != 2 {
+			t.Errorf("%+v", r)
+		}
+	})
 	// They don't undo a step-down.
 	g := newGoFixture(t, twoInstances)
 	g.ok(g.r.CheckMain(ctx, g.main))

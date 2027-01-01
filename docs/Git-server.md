@@ -187,6 +187,18 @@ A thief needs the key **and** the right to push. Take the right away first, sinc
    **Only do this if no other builder has taken over since, and only after step 1.** Whoever may still push with the old key
    could put a go-ahead back.
 
+   With several instances, put the server's `main` right before that: the first go-ahead is refused while it isn't the same
+   commit as Cuttle's. The first line prints the commit that the server has. Look at it, in a clone of your own. The second
+   line puts Cuttle's `main` there, **also over commits that Cuttle doesn't have**, so first keep what you still need of them.
+   Git refuses it when the server has another commit by then than the one that you looked at.
+
+```sh
+git ls-remote https://git.example.com/plant.git refs/heads/main
+git --git-dir ~/system.git push --force-with-lease=refs/heads/main:ID-THAT-IT-PRINTED https://git.example.com/plant.git refs/heads/main:refs/heads/main
+```
+
+   Then remove the go-ahead:
+
 ```sh
 git --git-dir ~/system.git for-each-ref --format='delete %(refname)' refs/cuttle/go refs/cuttle/pending refs/cuttle/given-up |
   git --git-dir ~/system.git update-ref --stdin
@@ -221,7 +233,8 @@ builder. The instance's pages can [send them there](#let-the-builder-take-reques
 cuttle instance add plc-2 --repo ~/system.git --signing-key ~/keys/plc-1.key --out plc-2.join
 ```
 
-   Name every other builder's public file with `--builder-key`.
+   Name every other builder's public file with `--builder-key`. If `plc-2` may become the builder one day, that is also its
+   own, and every other instance has to join with a file that names it too.
 3. Carry the file to the new machine yourself, on a stick or with `scp`. Nothing in it is secret, but whoever can change it
    on the way chooses whom the instance obeys. **One file is for one machine**: two that join with it would both run its
    units, and Cuttle can't see that yet.
