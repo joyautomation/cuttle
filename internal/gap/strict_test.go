@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/joyautomation/reef/internal/swconf"
 )
 
 // A stand-in's capture counts for no layer of a site that is not the virtual lab's, whatever it shows.
@@ -128,6 +130,51 @@ func TestManyResultsInOneRun(t *testing.T) {
 		t.Fatalf("%v, %d results", err, len(res.Newest))
 	}
 	if d := time.Since(began); d > 20*time.Second { // each against each took minutes
+		t.Errorf("%v", d)
+	}
+}
+
+// A short list can name every VLAN many times, in one line or in many.
+func TestVlanListsAreBounded(t *testing.T) {
+	all := strings.TrimSuffix(strings.Repeat("1-4094,", 1000), ",")
+	if ids, ok := parseVlanList(all); !ok || len(ids) != 4094 {
+		t.Errorf("%d ids, %v", len(ids), ok)
+	}
+	if ids, ok := parseVlanList("30,1-3,2"); !ok || fmt.Sprint(ids) != "[30 1 2 3]" {
+		t.Errorf("%v %v", ids, ok)
+	}
+	many := strings.Repeat("vlan 1-4094\n", 1000)
+	d := designFS("argonaut: 1\nsite: {id: t}\ndevices:\n  s: {kind: switch, switch: {os: lantronix-webstax, mgmt: 192.0.2.2, config: s.tmpl}}\n", "tests: []\n", map[string]string{"s.tmpl": "vlan 7,8\n"})
+	caps := fstest.MapFS{}
+	putInv(caps, switchKind(webstaxOS), "s", stamp, invCap{files: map[string]string{"running-config.txt": many}, source: "192.0.2.2"})
+	rep, err := Run(d, caps, fstest.MapFS{}, mustTime(t, atBMC), MaxAges{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks, _ := expandVlanLists([]swconf.Block{{Header: "vlan 1-4094", Lines: strings.Split(strings.Repeat("x\n", 100), "\n")}})
+	if len(blocks) != 1 {
+		t.Errorf("a list past the limit gave %d blocks", len(blocks))
+	}
+	if rep.Summary.Open == 0 {
+		t.Error("nothing is open")
+	}
+	d["s.tmpl"] = &fstest.MapFile{Data: []byte(many)}
+	if _, err := LoadDesign(d); err == nil || !strings.Contains(err.Error(), "not a valid VLAN list") {
+		t.Errorf("a template past the limit: %.200v", err)
+	}
+}
+
+// Many blocks with one header are one block, and that costs no more than their lines.
+func TestOneHeaderManyTimes(t *testing.T) {
+	var b strings.Builder
+	for i := range 50000 {
+		fmt.Fprintf(&b, "interface x\n line %d\n", i)
+	}
+	began := time.Now()
+	if m := ConfigBlocks(b.String()); len(m) != 1 || len(m["interface_20x"].Lines) != 50000 {
+		t.Errorf("%d blocks", len(m))
+	}
+	if d := time.Since(began); d > 20*time.Second {
 		t.Errorf("%v", d)
 	}
 }

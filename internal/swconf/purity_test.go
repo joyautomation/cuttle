@@ -8,7 +8,7 @@ import (
 
 var purityRule = purity.Rule{
 	Allow: map[string]bool{
-		"bytes": true, "fmt": true, "time": true, "sort": true, "strconv": true, "strings": true, "text/template": true,
+		"bytes": true, "errors": true, "fmt": true, "regexp": true, "time": true, "sort": true, "strconv": true, "strings": true, "text/template": true, "text/template/parse": true,
 		"github.com/joyautomation/reef/internal/manifest": true,
 	},
 	SelfPrefix: "github.com/joyautomation/reef/internal/swconf",

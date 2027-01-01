@@ -5,11 +5,9 @@
 package swconf
 
 import (
-	"bytes"
 	"sort"
 	"strconv"
 	"strings"
-	"text/template"
 
 	"github.com/joyautomation/reef/internal/manifest"
 )
@@ -51,19 +49,6 @@ func FromIntent(name string, sw *manifest.Switch) Data {
 	}
 	sort.Slice(d.Ports, func(i, j int) bool { return d.Ports[i].Name < d.Ports[j].Name })
 	return d
-}
-
-// Render executes a template. An unknown field is an error, never an empty string.
-func Render(tmpl string, d Data) (string, error) {
-	tm, err := template.New("switch").Option("missingkey=error").Parse(tmpl)
-	if err != nil {
-		return "", err
-	}
-	var b bytes.Buffer
-	if err := tm.Execute(&b, d); err != nil {
-		return "", err
-	}
-	return b.String(), nil
 }
 
 // Block is one top-level section of a running-config: its header line and the set of lines

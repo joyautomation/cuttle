@@ -65,22 +65,27 @@ func ConfigBlocks(text string) map[string]swconf.Block { return blockMap(swconf.
 // alike) is merged, lines united.
 func blockMap(bs []swconf.Block) map[string]swconf.Block {
 	out := map[string]swconf.Block{}
+	lines := map[string]map[string]bool{} // of the headers that came more than once
 	for _, b := range bs {
 		k := EscapeSegment(b.Header)
-		if prev, ok := out[k]; ok {
-			seen := map[string]bool{}
-			for _, l := range prev.Lines {
-				seen[l] = true
-			}
-			for _, l := range b.Lines {
-				if !seen[l] {
-					prev.Lines = append(prev.Lines, l)
-				}
-			}
-			sort.Strings(prev.Lines)
-			out[k] = prev
+		prev, ok := out[k]
+		if !ok {
+			out[k] = b
 			continue
 		}
+		if lines[k] == nil {
+			lines[k] = map[string]bool{}
+			for _, l := range prev.Lines {
+				lines[k][l] = true
+			}
+		}
+		for _, l := range b.Lines {
+			lines[k][l] = true
+		}
+	}
+	for k, set := range lines {
+		b := out[k]
+		b.Lines = sortedMapKeys(set)
 		out[k] = b
 	}
 	return out
@@ -196,7 +201,7 @@ func switchDevice(in *Input, id string, d manifest.Device) []Finding {
 				if obs == "" {
 					obs = "absent"
 				}
-				obs += fmt.Sprintf(" (VLAN is present via %q)", l)
+				obs += fmt.Sprintf(" (VLAN is present via %q)", shorten(l, maxFieldLen))
 			}
 			add("config", w.Header, StatusDiffers, fr0, joinLines(w.Lines), obs, p, fileEv("running-config.txt"), CloserTool)
 		default:
@@ -234,6 +239,9 @@ func sortedBlockKeys(m map[string]swconf.Block) []string {
 // carries no names: a declared name that no `vlan N` block supplies still differs. via maps
 // the escaped header of a VLAN known only through a list to that list line. A list that does
 // not parse (a bad id, a reversed range) stays one block and is never read as membership.
+//
+// Only so many lines are made of a whole config, as a short list can name every VLAN many times. A list past
+// that isn't read either.
 func expandVlanLists(bs []swconf.Block) ([]swconf.Block, map[string]string) {
 	via := map[string]string{}
 	var out []swconf.Block
@@ -243,14 +251,10 @@ func expandVlanLists(bs []swconf.Block) ([]swconf.Block, map[string]string) {
 			own[EscapeSegment(b.Header)] = true
 		}
 	}
+	left := maxVlanLines
 	for _, b := range bs {
-		f := strings.Fields(b.Header)
-		if len(f) != 2 || f[0] != "vlan" || !isVlanList(f[1]) {
-			out = append(out, b)
-			continue
-		}
-		ids, ok := parseVlanList(f[1])
-		if !ok {
+		ids, isList := vlanList(b, &left)
+		if !isList || ids == nil {
 			out = append(out, b)
 			continue
 		}
@@ -265,10 +269,32 @@ func expandVlanLists(bs []swconf.Block) ([]swconf.Block, map[string]string) {
 	return out, via
 }
 
+// maxVlanLines is how many lines expandVlanLists makes: a block of its own, with some lines, for every VLAN
+// that there is, and that many times over.
+const maxVlanLines = 64 * 4094
+
+// vlanList says whether b is a list of VLANs, and gives its ids, or nil when it can't be read or takes more than
+// is left.
+func vlanList(b swconf.Block, left *int) (ids []int, isList bool) {
+	f := strings.Fields(b.Header)
+	if len(f) != 2 || f[0] != "vlan" || !isVlanList(f[1]) {
+		return nil, false
+	}
+	ids, ok := parseVlanList(f[1])
+	if n := len(ids) * (1 + len(b.Lines)); !ok || n > *left {
+		return nil, true
+	} else {
+		*left -= n
+	}
+	return ids, true
+}
+
 func isVlanList(s string) bool { return strings.ContainsAny(s, ",-") }
 
+// parseVlanList gives each id once, in the order of the list.
 func parseVlanList(s string) ([]int, bool) {
 	var ids []int
+	var seen [4095]bool
 	for _, part := range strings.Split(s, ",") {
 		lo, hi := part, part
 		if i := strings.Index(part, "-"); i >= 0 {
@@ -283,7 +309,10 @@ func parseVlanList(s string) ([]int, bool) {
 			return nil, false
 		}
 		for v := a; v <= b; v++ {
-			ids = append(ids, v)
+			if !seen[v] {
+				seen[v] = true
+				ids = append(ids, v)
+			}
 		}
 	}
 	return ids, len(ids) > 0
@@ -302,17 +331,15 @@ func allDigits(s string) bool {
 	return true
 }
 
-// invalidVlanLists names the `vlan` list-like headers that do not parse as a list of ids. In
+// invalidVlanLists names the `vlan` list-like headers that expandVlanLists doesn't read. In
 // a rendered template they are a design error: the same literal line on the switch would
 // otherwise match and pass.
 func invalidVlanLists(bs []swconf.Block) []string {
 	var bad []string
+	left := maxVlanLines
 	for _, b := range bs {
-		f := strings.Fields(b.Header)
-		if len(f) == 2 && f[0] == "vlan" && isVlanList(f[1]) {
-			if _, ok := parseVlanList(f[1]); !ok {
-				bad = append(bad, b.Header)
-			}
+		if ids, isList := vlanList(b, &left); isList && ids == nil {
+			bad = append(bad, b.Header)
 		}
 	}
 	return bad
