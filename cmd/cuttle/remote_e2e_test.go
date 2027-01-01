@@ -25,6 +25,18 @@ import (
 
 const e2eToken = "ghp_E2eSecretTokenValue0123456789abcdefgh"
 
+// gitServer makes the bare repository dir that a test uses as its git server, by git init or clone. A push
+// to it leaves no upkeep of git behind: from 2.47 on that runs detached, with a lock file in objects/ that
+// could come just as the test takes its folder away. A -c of the pushing side does not reach the server.
+func gitServer(t *testing.T, dir, how string, args ...string) {
+	t.Helper()
+	for _, a := range [][]string{append(append([]string{how, "-q", "--bare"}, args...), dir), {"--git-dir", dir, "config", "receive.autogc", "false"}} {
+		if out, err := exec.Command("git", a...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", a, err, out)
+		}
+	}
+}
+
 func gitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"--git-dir", dir}, args...)...)
@@ -45,9 +57,7 @@ func TestRemoteModeEndToEnd(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	gitServer(t, remoteDir, "init", "-b", "main")
 	tokenFile := filepath.Join(e.tmp, "remote.token")
 	if err := os.WriteFile(tokenFile, []byte(e2eToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -165,9 +175,7 @@ func TestARevertGoesPastCIEndToEnd(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	gitServer(t, remoteDir, "init", "-b", "main")
 	tokenFile := filepath.Join(e.tmp, "remote.token")
 	if err := os.WriteFile(tokenFile, []byte(e2eToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -48,9 +48,7 @@ func newPair(t *testing.T, more ...string) *pair {
 	e.script("naut", servingNaut(t))
 	p := &pair{e2e: e, server: filepath.Join(e.tmp, "remote.git"), state: filepath.Join(e.tmp, "b-state"),
 		tokenFile: filepath.Join(e.tmp, "remote.token"), gitLog: filepath.Join(e.tmp, "git.log")}
-	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", p.server).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	gitServer(t, p.server, "init", "-b", "main")
 	gitOut(t, e.repo, "push", "-q", p.server, "main:main") // the first one is by hand
 	keyDir := filepath.Join(e.tmp, "keys")
 	os.Mkdir(keyDir, 0o700)

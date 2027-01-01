@@ -39,7 +39,7 @@ func TestTheCommandsOnTheCardLetARevertThrough(t *testing.T) {
 				return strings.TrimSpace(string(out))
 			}
 			remoteDir := filepath.Join(e.tmp, "remote.git")
-			sh(e.tmp, "git init -q --bare -b main remote.git")
+			gitServer(t, remoteDir, "init", "-b", "main")
 			tokenFile := filepath.Join(e.tmp, "remote.token")
 			if err := os.WriteFile(tokenFile, []byte(e2eToken+"\n"), 0o600); err != nil {
 				t.Fatal(err)

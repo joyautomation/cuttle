@@ -28,9 +28,7 @@ func TestServeKilledAtEachStepOfASignedPush(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}]\nroles: [{role: builder, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	gitServer(t, remoteDir, "init", "-b", "main")
 	gitOut(t, e.repo, "push", "-q", remoteDir, "main:main")
 
 	// at names a step: a git of serve's whose arguments hold it, or a hook of the server's,
@@ -238,7 +236,7 @@ func TestServeWithoutTheKeyItHad(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}]\nroles: [{role: builder, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	gitOut(t, e.repo, "clone", "-q", "--bare", e.repo, remoteDir)
+	gitServer(t, remoteDir, "clone", e.repo)
 	keyFile, tokenFile := filepath.Join(e.tmp, "a.key"), filepath.Join(e.tmp, "remote.token")
 	if out, err := exec.Command(e.cuttle, "builder-key", "new", "--name", "a", "--out", keyFile).CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -290,7 +288,7 @@ func TestARestoredMachinesCardForcesNothing(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	gitOut(t, e.repo, "clone", "-q", "--bare", e.repo, remoteDir)
+	gitServer(t, remoteDir, "clone", e.repo)
 	keyFile, tokenFile := filepath.Join(e.tmp, "a.key"), filepath.Join(e.tmp, "remote.token")
 	if out, err := exec.Command(e.cuttle, "builder-key", "new", "--name", "a", "--out", keyFile).CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
@@ -384,7 +382,7 @@ func TestARestoredMachinesCardForcesNothing(t *testing.T) {
 func TestServeRefusesAServerWithoutGoAheads(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: [{unit: lift, on: a}]\nroles: [{role: builder, on: a}]\n")
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	gitOut(t, e.repo, "clone", "-q", "--bare", e.repo, remoteDir)
+	gitServer(t, remoteDir, "clone", e.repo)
 	gitOut(t, remoteDir, "config", "receive.advertiseAtomic", "false")
 	keyFile, tokenFile := filepath.Join(e.tmp, "a.key"), filepath.Join(e.tmp, "remote.token")
 	if out, err := exec.Command(e.cuttle, "builder-key", "new", "--name", "a", "--out", keyFile).CombinedOutput(); err != nil {
