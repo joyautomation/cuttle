@@ -87,6 +87,10 @@ describe('before the approval', () => {
 	it('gives the words of a refused go-ahead', () => {
 		expect(rolloutOf(fx('detail_not_signed'))!.notes[0]).toBe('It stopped before plc-2, as its go-ahead was refused: another builder took over: the git server has its go-ahead.');
 	});
+	it('says of one that is left out that nothing waits for it', () => {
+		expect(rolloutOf(fx('detail_not_signed'))!.lines.map((l) => `${l.name} ${l.text}`)).toEqual(['dev-1 has the change.', "plc-2 doesn't have it; it stopped here.",
+			'plc-3 has the change.', "plc-4 doesn't have it yet. The change goes on without waiting for it."]);
+	});
 	it('names at the end those that nobody heard', () => {
 		expect(unheardText(fx('detail_rolled_out'))).toMatch(/^It went to every instance, but when it ended plc-2 had not been heard since .+ and plc-4 was not heard at all\. So nobody/);
 		expect(unheardText(fx('detail_stopped'))).toBeUndefined();

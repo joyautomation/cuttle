@@ -45,11 +45,11 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 	// The instances that get it at their turn, in order. One with nothing to do gets it with the last of them.
 	const next = boxes.filter((b) => !has.has(b.name) && touched(b));
 	const lines = boxes.map((b): RolloutLine => {
-		const free = b.without ? ' Nobody waits for it.' : '';
-		if (s?.box === b.name && s.why !== 'by-hand') return { name: clean(b.name), text: (has.has(b.name) ? 'has the change; it stopped here.' : 'it stopped here.') + free, tone: 'bad' };
+		const free = b.without ? ' The change goes on without waiting for it.' : '';
+		if (s?.box === b.name && s.why !== 'by-hand') return { name: clean(b.name), text: (has.has(b.name) ? 'has the change; it stopped here.' : 'doesn\'t have it; it stopped here.') + free, tone: 'bad' };
 		if (has.has(b.name)) return { name: clean(b.name), text: `has the change.${free}`, tone: 'ok' };
 		if (!touched(b)) return { name: clean(b.name), text: 'has nothing to change, and is brought along with the last one.', tone: 'wait' };
-		return { name: clean(b.name), text: `${b.back ? 'still runs what this takes out.' : `waits${next[0] === b && !s ? ' and is next' : ''}.`}${free}`, tone: 'wait' };
+		return { name: clean(b.name), text: `${b.back ? 'still runs what this takes out.' : `${b.without ? 'doesn\'t have it yet' : `waits${next[0] === b && !s ? ' and is next' : ''}`}.`}${free}`, tone: 'wait' };
 	});
 	const count = boxes.length ? `On ${n} of ${boxes.length} instances` : 'On its way to the instances';
 	const notes: string[] = [];
