@@ -106,7 +106,7 @@ func TestInstanceCommand(t *testing.T) {
 		{[]string{"add", "b", "--repo", repo}, 2, "usage"}, {[]string{"join"}, 2, "usage"}, {[]string{"join", at("b.join")}, 2, "usage"},
 		{[]string{"confirm"}, 2, "usage"}, {append(add("b", "a"), "more"), 2, "usage"},
 		{good, 1, "exists"}, // never written over
-		{add("a", "a"), 1, "a is the builder"},
+		{add("a", "a"), 1, "a is the builder: "},
 		{add("d", "a"), 1, "doesn't name d"},
 		{add("b", "none"), 1, "no such file"},
 		{add("b", "thief"), 1, ""},
