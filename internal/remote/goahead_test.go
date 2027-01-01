@@ -1615,7 +1615,7 @@ func TestBeforeTheFirstGoAhead(t *testing.T) {
 	g.ok(g.repo.DropGoRef(ctx, "go"))
 	g.open()
 	watch()
-	if warn, err := g.r.StartSigning(ctx, g.main); err != nil || !strings.Contains(warn, "didn't make it") || calls != 1 {
+	if warn, err := g.r.StartSigning(ctx, g.main); err == nil || !strings.Contains(err.Error(), "didn't make it") || calls != 1 {
 		t.Errorf("the server has one that this repo lacks: told %d times, %q %v", calls, warn, err)
 	}
 	g.refused(g.r.PushMain(ctx, g.merge("f", "two")), "didn't make it")

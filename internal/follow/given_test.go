@@ -343,6 +343,31 @@ func TestGivenFromACopy(t *testing.T) {
 		t.Log("NOT TESTED: this file system shows no copy")
 	}
 
+	// The same without a go-ahead here. While the git server is silent the copied list stays, and once it says that it has none
+	// either, a new one is made by which nobody is first.
+	dir = filepath.Join(t.TempDir(), "repo")
+	os.Mkdir(dir, 0o700)
+	g = OpenGiven(dir)
+	start()
+	sh(`cp "$1/joined.json" "$1/x"; rm "$1/joined.json"; : > "$1/other"; mv "$1/x" "$1/joined.json"`)
+	if _, err := g.read(); errors.Is(err, errCopied) {
+		old := tree(t, dir)
+		for _, b := range []Before{{Named: []string{"a"}}, {Alone: true, Named: []string{"a"}}} {
+			if err := g.Start(func() (Before, error) { return b, nil }); err != nil {
+				t.Fatal(err)
+			}
+			if same := tree(t, dir) == old; same == b.Alone {
+				t.Errorf("alone %v: the same list %v", b.Alone, same)
+			}
+			give("d", false)
+		}
+		if s, err := g.read(); err != nil || !s.Any {
+			t.Errorf("%+v %v", s, err)
+		}
+	} else if !look(filepath.Join(dir, givenFile)).blind() {
+		t.Errorf("a copied list isn't seen: %v", err)
+	}
+
 	g = OpenGiven(t.TempDir())
 	start()
 	if err := g.Doubt(); err != nil {

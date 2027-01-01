@@ -224,6 +224,18 @@ git --git-dir ~/system.git fetch https://git.example.com/plant.git +refs/reef/go
    Not with the old key: the server's go-ahead may be the thief's, and with the old key Reef would take it for its own last
    one and sign the next change on top of it.
 
+   **If that start ends and says that the system repo is from a copy**, because the repo was made anew from the server beside
+   the old state folder, leave all this out: no start, and no `git fetch`. Remove the go-ahead with the lines below, and then,
+   before step 4, run this with your instance's name. It takes nothing from the server, and makes a list by which no file of
+   step 5 is a first one:
+
+```sh
+reef builder catch-up --repo ~/system.git --state ~/state --name plc-1
+```
+
+   If the repo was put back from an older copy, do [that part](#put-a-builder-back-from-a-copy) first, with the old key's `.pub`
+   file, so that it has the newest `main`.
+
    Then remove it:
 
 ```sh
