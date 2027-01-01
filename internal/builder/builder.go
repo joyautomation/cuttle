@@ -1607,7 +1607,13 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	if m, ok, err := b.WS.Merged(ctx, r.ID); err != nil {
 		return err
 	} else if ok {
-		// A restart came between the merge and the state write.
+		// A restart came between the merge and the state write. Or this card is from a copy of the state folder, and its
+		// change was merged long ago: then main has gone on, and its own version can have a unit here that has moved since.
+		if newer, err := b.wentOn(ctx, m); err != nil {
+			return err
+		} else if newer {
+			return b.endsMerged(r, m)
+		}
 		return b.toApplying(ctx, r, m)
 	}
 	if ids, err := r.RevertOf.IDs(); r.RevertOf != "" && (err != nil || len(ids) > 1) {
@@ -2052,6 +2058,34 @@ func (b *Builder) linksBefore(ctx context.Context, base, after, tmp string, chan
 		return nil, err
 	}
 	return system.LinksOf(tmp)
+}
+
+// wentOn reports whether main has more than the merge m and records of requests.
+func (b *Builder) wentOn(ctx context.Context, m string) (bool, error) {
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return false, err
+	}
+	since, err := b.changedSince(ctx, m, head)
+	return slices.ContainsFunc(since, func(p string) bool { return !strings.HasPrefix(p, ".reef/requests/") }), err
+}
+
+// endsMerged ends r, which main has as m with newer versions after it, without an apply. Never as failed: main has its change.
+func (b *Builder) endsMerged(r store.Request, m string) error {
+	res := contract.ApplyResult{Commit: m, Units: []contract.UnitApply{}, Error: "main has had this change already, with newer ones after it, so it wasn't applied again: the units go by main"}
+	b.Logf("builder: %s: %s", r.ID, res.Error)
+	b.stopTwin(r.ID)
+	_, err := b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
+		x.Merge, x.Record = m, m
+		x.SetResult(res)
+		x.Again = &store.Again{} // cut off before the next write, the start after that asks whether it was overtaken
+		noTrouble(x)
+		return nil
+	}))
+	if err == nil {
+		_, err = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error { x.EndAgain(); return nil }))
+	}
+	return err
 }
 
 func (b *Builder) toApplying(ctx context.Context, r store.Request, merge string) error {
