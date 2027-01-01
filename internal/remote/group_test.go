@@ -266,6 +266,7 @@ func TestTheExitCodeOfAGitThatWasEnded(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t, nil)
 			f.r.git = filepath.Join(t.TempDir(), "git")
+			f.r.looked.Store(true) // the stand-in is for what comes after the look
 			writeScript(t, f.r.git, "trap 'exit "+code+"' TERM\necho '! [remote rejected] main' >&2\nwhile :; do sleep 0.05; done\n")
 			f.r.cfg.GitTimeout = time.Second
 			_, err := f.r.run(ctx, "merge-base", "--is-ancestor", "a", "b")

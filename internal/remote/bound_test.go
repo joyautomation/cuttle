@@ -333,6 +333,7 @@ func TestGitsErrorsAreCut(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, nil)
 	f.r.git = filepath.Join(t.TempDir(), "git")
+	f.r.looked.Store(true) // the stand-in is for what comes after the look
 	for code, want := range map[int]int{0: 0, 7: maxErrors} {
 		writeScript(t, f.r.git, fmt.Sprintf("head -c 20000000 /dev/zero | tr '\\0' e >&2 || exit 9\necho out\nexit %d\n", code))
 		out, err := f.r.run(ctx, "x")

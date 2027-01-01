@@ -13,6 +13,7 @@ import (
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/links"
 	"github.com/joyautomation/reef/internal/nautdocs"
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/store"
 	"github.com/joyautomation/reef/internal/system"
@@ -557,7 +558,7 @@ func Protected(p string) bool {
 		strings.HasPrefix(base, ".env"):
 		return true
 	}
-	for _, d := range []string{".claude", ".reef", ".git", ".github", ".gitea", ".forgejo"} {
+	for _, d := range []string{".claude", ".reef", olddata.Dir, ".git", ".github", ".gitea", ".forgejo"} {
 		if strings.HasPrefix(low+"/", d+"/") || strings.Contains("/"+low+"/", "/"+d+"/") {
 			return true
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/reef/internal/adapter"
 	"github.com/joyautomation/reef/internal/adapter/claude"
 	"github.com/joyautomation/reef/internal/nautdocs"
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/store"
 )
 
@@ -67,7 +68,7 @@ func TestProtected(t *testing.T) {
 	for p, want := range map[string]bool{
 		"AGENTS.md": true, "units/x/AGENTS.md": true, "CLAUDE.md": true, ".claude/settings.json": true,
 		"units/x/.claude/x": true, ".mcp.json": true, ".gitattributes": true, "units/x/.gitignore": true,
-		".reef/requests/r.md": true, "units/x/.git/config": true, "system.yaml": false,
+		".reef/requests/r.md": true, olddata.Dir + "/requests/r.md": true, "units/x/" + olddata.Dir + "/a": true, "units/x/.git/config": true, "system.yaml": false,
 		".github/workflows/reef-gate.yml": true, ".GitHub/workflows/a.yml": true, ".gitea/workflows/a.yml": true,
 		".forgejo/workflows/a.yml": true, ".gitlab-ci.yml": true, "units/x/.github/a": true, ".githubx/a": false,
 		"units/x/programs/main.st": false, "units/claude/x.st": false,

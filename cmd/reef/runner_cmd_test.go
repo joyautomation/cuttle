@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/runner"
 )
 
@@ -33,6 +34,9 @@ func TestCheckBudgetFlags(t *testing.T) {
 func TestNewRunnerLocksFirst(t *testing.T) {
 	state, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := olddata.Take(state, olddata.Runner); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := runner.LockState(state)

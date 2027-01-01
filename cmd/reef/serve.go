@@ -32,6 +32,7 @@ import (
 	"github.com/joyautomation/reef/internal/gate"
 	"github.com/joyautomation/reef/internal/instance"
 	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/reconcile"
 	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/runnertoken"
@@ -538,6 +539,9 @@ func checkFront(addr, origin, signIn string) (frontAt, error) {
 // before anything else touches it, since a second serve here would clear the first one's
 // scratch and stop its units. The path it gives has no link in it: the sandbox accepts only that.
 func openState(state string) (string, *os.File, error) {
+	if err := olddata.Look(state, olddata.Serve); err != nil { // before its mode is touched
+		return "", nil, err
+	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return "", nil, fmt.Errorf("state directory: %w", err)
 	}
@@ -550,6 +554,9 @@ func openState(state string) (string, *os.File, error) {
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("state directory: %w", err)
+	}
+	if err := olddata.Take(p, olddata.Serve); err != nil {
+		return "", nil, err
 	}
 	lock, err := serve.LockState(p)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/runnertoken"
 )
 
@@ -49,6 +50,10 @@ func pat(args []string, stdout, stderr io.Writer) int {
 	if fi, err := os.Stat(*state); err != nil || !fi.IsDir() {
 		fmt.Fprintf(stderr, "reef pat: --state %s is not a directory\n", *state)
 		return 2
+	}
+	if err := olddata.Take(*state, olddata.Serve); err != nil {
+		fmt.Fprintln(stderr, "reef pat:", err)
+		return 1
 	}
 	now := time.Now()
 	switch args[0] {

@@ -223,7 +223,7 @@ type refs struct{ main, goAhead string }
 func (r *Remote) serverRefs(ctx context.Context) (refs, error) {
 	out, err := r.lsRemote(ctx, mainRef, goRef)
 	if err != nil {
-		return refs{}, refusal(err.(*gitErr))
+		return refs{}, err
 	}
 	var s refs
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {

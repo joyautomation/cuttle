@@ -44,6 +44,7 @@ func TestReefsOwnLimitIsNoRefusal(t *testing.T) {
 	} {
 		f := newFixture(t, nil)
 		f.r.git = filepath.Join(t.TempDir(), "git")
+		f.r.looked.Store(true) // the stand-in is for what comes after the look
 		writeScript(t, f.r.git, "cat >&2 <<'END'\n"+c.says+"\nEND\ncat <<'END'\n"+c.prints+"\nEND\nexit 1\n")
 		err := f.r.PushBranch(ctx, "r-20260101-0001", strings.Repeat("a", 40))
 		var no *builder.RefusedError
@@ -60,6 +61,7 @@ func TestAFileOverTheLimitIsNamed(t *testing.T) {
 		f := newFixture(t, nil)
 		f.r.scheme = scheme
 		f.r.git = filepath.Join(t.TempDir(), "git")
+		f.r.looked.Store(true) // the stand-in is for what comes after the look
 		writeScript(t, f.r.git, "echo 'error: git-http-push died of signal 25' >&2\nexit 1\n")
 		err := f.r.PushBranch(ctx, "r-20260101-0001", strings.Repeat("a", 40))
 		var no *builder.RefusedError
@@ -122,6 +124,7 @@ func TestAGitWithoutAnExitCodeIsNoRefusal(t *testing.T) {
 	}
 	f := newFixture(t, nil)
 	f.r.git = filepath.Join(t.TempDir(), "git")
+	f.r.looked.Store(true) // the stand-in is for what comes after the look
 	up := filepath.Join(t.TempDir(), "up")
 	writeScript(t, f.r.git, fmt.Sprintf("setsid sh -c 'echo > %s; sleep %d' &\nwhile [ ! -e %s ]; do sleep 0.01; done\necho '! [remote rejected] main' >&2\n",
 		up, int(2*endGrace/time.Second)+1, up))

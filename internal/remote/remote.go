@@ -24,11 +24,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/olddata"
 )
 
 // Config is one remote.
@@ -67,6 +69,7 @@ type Remote struct {
 	fetch    int           // and of one that fetches a whole version
 	objects  string        // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
 	pushLook time.Duration // how often a push's folder is looked at
+	looked   *atomic.Bool  // the server was seen to have no go-ahead of the old name (lsRemote)
 
 	trace func(argv, env []string) // tests: every git call
 }
@@ -117,7 +120,7 @@ func New(cfg Config) (*Remote, error) {
 	if _, err := readToken(cfg.TokenFile); err != nil {
 		return nil, err
 	}
-	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook}
+	r := &Remote{cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook, looked: new(atomic.Bool)}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
 			return nil, err
@@ -384,9 +387,21 @@ func tooLarge(errs string) bool {
 	return strings.HasPrefix(l, "error: git-") && strings.HasSuffix(l, " died of signal 25")
 }
 
-// lsRemote asks the server for the refs of these names.
+// lsRemote asks the server for the refs of these names, each line of the answer one of them. Every look asks for
+// the old go-aheads too, and refuses a server that has one: read by the new name alone it looks like one
+// that never had any, and the next go-ahead would be number 1.
 func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) {
-	return r.runLimited(ctx, r.look, lookBlocks, append([]string{"ls-remote", serverSide, r.cfg.URL}, names...)...)
+	out, err := r.runLimited(ctx, r.look, lookBlocks, append([]string{"ls-remote", serverSide, r.cfg.URL, olddata.Refs + "*"}, names...)...)
+	if err != nil {
+		return "", refusal(err.(*gitErr))
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if _, name, _ := strings.Cut(l, "\t"); olddata.IsRef(name) {
+			return "", stop("%s", olddata.Server())
+		}
+	}
+	r.looked.Store(true)
+	return out, nil
 }
 
 // refusal sorts git's failure text: what a retry can't fix is a refusal.
@@ -481,7 +496,7 @@ func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
 	}
 	out, err := r.lsRemote(ctx, mainRef)
 	if err != nil {
-		return "", refusal(err.(*gitErr))
+		return "", err
 	}
 	f := strings.Fields(out)
 	if len(f) == 0 {
@@ -516,7 +531,7 @@ func (r *Remote) MainHolds(ctx context.Context, commit string) (bool, error) {
 	}
 	out, err := r.lsRemote(ctx, mainRef)
 	if err != nil {
-		return false, refusal(err.(*gitErr))
+		return false, err
 	}
 	f := strings.Fields(out)
 	if len(f) == 0 {
@@ -587,6 +602,11 @@ func (r *Remote) DeleteBranch(ctx context.Context, id string) error {
 }
 
 func (r *Remote) push(ctx context.Context, refspec string) error {
+	if !r.looked.Load() { // the look at the start can have failed
+		if _, err := r.lsRemote(ctx, mainRef); err != nil {
+			return err
+		}
+	}
 	_, err := r.runPush(ctx, "--no-follow-tags", r.cfg.URL, refspec)
 	if err != nil {
 		return refusal(err.(*gitErr))

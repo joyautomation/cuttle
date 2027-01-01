@@ -33,6 +33,7 @@ import (
 	"github.com/joyautomation/reef/internal/budget"
 	"github.com/joyautomation/reef/internal/guest"
 	"github.com/joyautomation/reef/internal/modelproxy"
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/runner"
 	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/sandbox"
@@ -256,6 +257,9 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := olddata.Look(state, olddata.Runner); err != nil { // before its mode is touched
+		return nil, err
+	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, fmt.Errorf("state dir: %w", err)
 	}
@@ -264,6 +268,9 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 	}
 	// The sandbox binds only paths with no symlink in them.
 	if state, err = filepath.EvalSymlinks(state); err != nil {
+		return nil, err
+	}
+	if err := olddata.Take(state, olddata.Runner); err != nil {
 		return nil, err
 	}
 	// The lock comes first: a second runner on this state dir must touch

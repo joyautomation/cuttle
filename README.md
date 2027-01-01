@@ -587,6 +587,11 @@ shows no list and offers nothing to press. A **planned** request keeps its list,
 filed: the plan goes on when a version that knows plans runs again. Stop it first if it shouldn't. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
 version then saves it without its list, for good. Steps that are filed already go on as ordinary requests.
 
+Versions from before the app was named Reef are another matter: Reef doesn't take their data over. It
+refuses an old state folder, an old system repository and a git server with an old go-ahead, says so, and changes nothing in
+them. Start with a new state folder and a repository made by `reef init`. It can't tell an old system repository in which
+nothing was ever approved: make a new one there too.
+
 ## More
 
 - [Connect your own agent over MCP](docs/MCP-setup.md) (Claude Code, Claude Desktop, Codex)

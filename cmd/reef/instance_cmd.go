@@ -19,6 +19,7 @@ import (
 	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/system"
 )
@@ -212,11 +213,15 @@ func instanceJoin(file, state string, o follow.JoinOpts, stdout io.Writer) error
 	printJoin(stdout, j)
 	// Not on a builder's folder, nor any other that holds something.
 	if ents, err := os.ReadDir(state); err == nil {
-		ours := len(ents) == 0
+		joined, other := false, false
 		for _, e := range ents {
-			ours = ours || e.Name() == "follow" || len(ents) == 1 && e.Name() == "serve.lock"
+			joined = joined || e.Name() == "follow"
+			other = other || e.Name() != olddata.Marker && e.Name() != "serve.lock" // those two are of a join that was cut off
 		}
-		if !ours {
+		if err := olddata.Look(state, olddata.Serve); err != nil {
+			return err
+		}
+		if other && !joined {
 			return fmt.Errorf("%s holds something else: give a new folder", state)
 		}
 	}
@@ -257,6 +262,9 @@ func instanceJoin(file, state string, o follow.JoinOpts, stdout io.Writer) error
 }
 
 func instanceConfirm(state string, yes bool, stdin io.Reader, stdout io.Writer) error {
+	if err := olddata.Look(state, olddata.Serve); err != nil {
+		return err
+	}
 	d := follow.OpenDir(state)
 	c, err := d.Copy()
 	if err != nil {

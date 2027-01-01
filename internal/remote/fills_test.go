@@ -32,6 +32,7 @@ func TestAPushThatFillsTheDiskIsEnded(t *testing.T) {
 			f.r.pushLook = 50 * time.Millisecond
 			f.r.cfg.GitTimeout = time.Minute
 			f.r.git = filepath.Join(t.TempDir(), "git")
+			f.r.looked.Store(true) // the stand-in is for what comes after the look
 			wait, mark := "sleep 1", "REEF_MARK="+t.TempDir()
 			if c.most {
 				wait = "sleep 300"

@@ -17,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/runnertoken"
 )
@@ -68,6 +69,10 @@ func runnerToken(args []string, stdout, stderr io.Writer) int {
 	if fi, err := os.Stat(*state); err != nil || !fi.IsDir() {
 		fmt.Fprintf(stderr, "reef runner-token: --state %s is not a directory\n", *state)
 		return 2
+	}
+	if err := olddata.Take(*state, olddata.Serve); err != nil {
+		fmt.Fprintln(stderr, "reef runner-token:", err)
+		return 1
 	}
 	now := time.Now()
 	switch args[0] {

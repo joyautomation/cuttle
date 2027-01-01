@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/olddata"
 )
 
 // Limits on what ingest takes from an agent's tree.
@@ -186,6 +187,28 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 	return r, nil
 }
 
+// notOld refuses a repo that the old one wrote: it has its refs, or its records on main.
+func (r *Repo) notOld(ctx context.Context) error {
+	out, err := r.run(ctx, nil, nil, "for-each-ref", "--count=1", "--format=%(refname)", olddata.Refs)
+	if err != nil {
+		return err
+	}
+	if len(out) > 0 {
+		return olddata.Repo(r.dir)
+	}
+	// An empty repo has no main yet.
+	if out, err = r.run(ctx, nil, nil, "for-each-ref", "--format=%(objectname)", "refs/heads/main"); err != nil || len(out) == 0 {
+		return err
+	}
+	if out, err = r.run(ctx, nil, nil, "ls-tree", "--name-only", "--full-tree", strings.TrimSpace(string(out)), "--", olddata.Dir); err != nil {
+		return nil // a main that is damaged: Open says so, and what it can't read here is no reason not to start
+	}
+	if len(out) > 0 {
+		return olddata.Repo(r.dir)
+	}
+	return nil
+}
+
 // OpenToRead is Open for a look at a repo that another process may have open: it changes
 // nothing there, and the caller must not either.
 func OpenToRead(ctx context.Context, dir, scratch string) (*Repo, error) {
@@ -232,6 +255,9 @@ func OpenToRead(ctx context.Context, dir, scratch string) (*Repo, error) {
 	_ = out
 	if bare, err := r.line(ctx, "config", "--local", "--get", "core.bare"); err != nil || bare != "true" {
 		return nil, fmt.Errorf("gitws: %s: core.bare must be true", dir)
+	}
+	if err := r.notOld(ctx); err != nil {
+		return nil, err
 	}
 	// Attributes come from nowhere: refuse the one file git still reads.
 	if st, err := os.Lstat(filepath.Join(dir, "info", "attributes")); err == nil && (st.Size() > 0 || !st.Mode().IsRegular()) {

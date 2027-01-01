@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/runnertoken"
 )
 
@@ -52,6 +53,10 @@ func instanceToken(args []string, stdout, stderr io.Writer) int {
 	if fi, err := os.Stat(*state); err != nil || !fi.IsDir() {
 		fmt.Fprintf(stderr, "reef instance-token: --state %s is not a directory\n", *state)
 		return 2
+	}
+	if err := olddata.Take(*state, olddata.Serve); err != nil {
+		fmt.Fprintln(stderr, "reef instance-token:", err)
+		return 1
 	}
 	// An instance that follows has no use for one: it is made where it is checked.
 	if _, err := os.Lstat(*state + "/follow"); err == nil {
