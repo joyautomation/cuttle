@@ -558,8 +558,8 @@ Afterwards:
 - The other instances obey `plc-2` by themselves. To see them on its page, make each a token there with
   `reef instance-token add`, and give it the address of `plc-2` as its `--report`.
 - The role in `system.yaml` may still name the old builder. The signed go-ahead counts. A request can put it right.
-- To start it as an ordinary builder later (`--repo ~/state/follow/system.git`, without `--follow`), give it all flags of a builder.
-  They count, and the log says which ones aren't what the command was given.
+- To start it as an ordinary builder later (`--repo ~/state/follow/system.git`, without `--follow`), wait until a
+  change has gone through it: before that, such a start is refused. Give it all flags of a builder. They count, and the log says which ones aren't what the command was given.
 - Revoke the old builder's access to the git server, if the machine is gone for good.
 
 When the page says in red that nobody builds, `plc-2` is the builder and something it needs is gone, such as a key file. Put it

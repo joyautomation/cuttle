@@ -436,8 +436,24 @@ func TestAPromoteInPlace(t *testing.T) {
 	if now := gitOut(t, p.server, "rev-parse", "refs/reef/go"); now != first {
 		t.Errorf("a start signed %s after %s", now, first)
 	}
-	_, onB = p.fromCopy(f)
+	f, onB = p.fromCopy(f)
 	waitFor(t, "b to build from a copy", 90*time.Second, func() bool { return builds(onB) && runsAll(onB) })
+
+	// As an ordinary builder it starts only once a change has gone through it.
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	x := p.asBuilder(key)
+	select {
+	case <-x.done:
+	case <-time.After(60 * time.Second):
+		t.Fatalf("it started:\n%s", x.out)
+	}
+	if code := x.cmd.ProcessState.ExitCode(); code != 1 || !strings.Contains(x.out.String(), "Start it with --follow as before until one has") || runningIn(t, p.state) != 0 {
+		t.Errorf("%d %s", code, x.out)
+	}
+	if now := gitOut(t, p.server, "rev-parse", "refs/reef/go"); now != first {
+		t.Errorf("it signed %s after %s", now, first)
+	}
 }
 
 // Three real Reefs. b is held on an older version by a person, and can't become the builder until they let go. Then it
@@ -629,8 +645,49 @@ func TestAPromotedBuilderBuilds(t *testing.T) {
 	if err := os.Rename(p.server+".away", p.server); err != nil {
 		t.Fatal(err)
 	}
-	_, onB = p.fromCopy(f)
+	f, onB = p.fromCopy(f)
 	waitFor(t, "b to build from a copy", 60*time.Second, func() bool { return runs(onB) })
+
+	// And as an ordinary builder, by its own flags.
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	x := p.asBuilder(key)
+	waitFor(t, "b to start as an ordinary builder", 60*time.Second, func() bool { return strings.Contains(x.out.String(), "reef serve: instance b on ") })
+	if out := x.out.String(); !strings.Contains(out, "isn't what was given to reef builder promote: --remote-token-file. What this start was given counts") {
+		t.Errorf("its flags: %s", out)
+	}
+	onB = p.login(p.bOrigin, p.token)
+	var st api.InstanceStatus
+	waitFor(t, "its unit", 60*time.Second, func() bool {
+		code, b := onB.do("GET", "/_reef/api/instance", "", nil)
+		st = api.InstanceStatus{}
+		return code == http.StatusOK && json.Unmarshal(b, &st) == nil && len(st.Units) == 1 && st.Units[0].Healthy && st.Units[0].Commit == main
+	})
+	if st.Follows != nil || onB.detail(id).State != "applied" {
+		t.Errorf("as an ordinary builder: %+v", st)
+	}
+	p.e2e.origin, p.session = p.bOrigin, nil
+	start(t, "runner", nil, p.reef, "runner", "--server", p.bOrigin, "--token-file", token, "--naut", p.naut, "--state", filepath.Join(p.tmp, "r2-state"),
+		"--fake-agent", filepath.Join(p.bin, "agent-r"))
+	p.approve(onB)
+	waitFor(t, "its next change on the git server", 90*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != main })
+	if now := gitOut(t, p.server, "cat-file", "blob", "refs/reef/go:go.json"); !strings.Contains(now, `"builder":"b"`) || !strings.Contains(now, `"term":2`) {
+		t.Errorf("the go-ahead of it: %s", now)
+	}
+}
+
+// asBuilder starts b without --follow, over what it has as an instance that was promoted, with another token file.
+func (p *pair) asBuilder(key string, more ...string) *proc {
+	p.t.Helper()
+	token := filepath.Join(p.tmp, "second.token")
+	if err := os.WriteFile(token, []byte(e2eToken+"\n"), 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+	lo := unitPorts()
+	return start(p.t, "b as a builder", []string{"REEF_INSTANCE=b", "REEF_TOKEN=" + p.token, "PATH=" + filepath.Join(p.tmp, "gitbin") + ":" + os.Getenv("PATH")}, p.reef, append([]string{"serve",
+		"--repo", filepath.Join(p.state, "follow", "system.git"), "--state", p.state, "--addr", strings.TrimPrefix(p.bOrigin, "http://"), "--naut", p.naut,
+		"--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo + 20), "--remote", "file://" + p.server, "--remote-token-file", token,
+		"--remote-no-ci", "--signing-key", key, "--builder-key", p.key + ".pub"}, more...)...)
 }
 
 // fromCopy puts a copy of b's state in its place, and starts it: nothing may run, or build, before a person says that

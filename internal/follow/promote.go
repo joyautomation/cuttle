@@ -127,14 +127,21 @@ func (f *Follower) Main(ctx context.Context, repo Promoter) (string, error) {
 	return newest(ctx, repo, f.st.rec)
 }
 
-// Held refuses what can't be while a person holds the units here on an older version, and says who. To be called in
-// the loop.
+// Held refuses what can't be while a person holds the units here on an older version, or may do so, and says who or why.
+// To be called in the loop.
 func (f *Follower) Held() error {
-	if f.way.Held == nil {
-		return nil
+	switch {
+	case f.wayBad != "":
+		return fmt.Errorf("whether a person holds the units here on an older version can't be read (%s). Let go first: on this instance's page, or with reef instance let-go", f.wayBad)
+	case f.way.Held != nil:
+		return f.way.Held.first()
+	case f.hold != free:
+		return errNoUnit
 	}
-	return f.way.Held.first()
+	return nil
 }
+
+var errNoUnit = errors.New("no unit may start here yet: this instance's page says why")
 
 func (h *held) first() error {
 	return fmt.Errorf("%s holds units here on an older version, since %s. Let go first, with reef serve running: on this instance's page, or with reef instance let-go", h.By, h.At.Format(time.RFC3339))
@@ -200,7 +207,7 @@ func (f *Follower) mayPromote(key *goahead.PrivateKey) error {
 	case w.Held != nil:
 		return w.Held.first()
 	case f.hold != free:
-		return errors.New("no unit may start here yet: this instance's page says why")
+		return errNoUnit
 	}
 	f.setState(st)
 	return nil

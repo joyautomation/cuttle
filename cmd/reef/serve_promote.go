@@ -431,6 +431,18 @@ func (l *leading) start(ctx context.Context) bool {
 	return true
 }
 
+// early refuses a start without --follow where reef builder promote was, and no change has gone through since: with no
+// request of its own it would start the units on main, also where a change is halfway, or a unit didn't take it.
+func early(ctx context.Context, state string, d *deps) error {
+	if _, err := follow.OpenDir(state).Builds(); err != nil {
+		return nil // no promote was here
+	}
+	if own, err := merged(ctx, d); err != nil || own {
+		return err
+	}
+	return errors.New("reef builder promote was used on this state folder, and no change has gone through this instance since. Start it with --follow as before until one has: only then is it known here which version each unit may run. No unit was started")
+}
+
 // merged reports whether a request here has its merge on main.
 func merged(ctx context.Context, d *deps) (bool, error) {
 	head, err := d.Head(ctx)
