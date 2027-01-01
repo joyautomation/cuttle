@@ -352,3 +352,58 @@ func TestAPromoteInPlace(t *testing.T) {
 		t.Errorf("a start signed %s after %s", now, first)
 	}
 }
+
+// A promoted builder does a builder's work: a request goes through it to the git server under its own go-ahead. Its next
+// start, with --follow still, is that of a builder with merged changes, and keeps what its unit runs.
+func TestAPromotedBuilderBuilds(t *testing.T) {
+	t.Setenv("REEF_TEST_ROLLOUT_TIMES", "window=2s,least=1s,grace=40s,look=200ms")
+	p := newPair(t)
+	key := filepath.Join(filepath.Dir(p.key), "b")
+	p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
+	p.run(true, "instance", "add", "b", "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, "b.join"))
+	p.join()
+	p.staysWell()
+	f, onB := p.follow()
+	waitFor(t, "b to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 })
+	syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
+	<-p.builder.done
+	var out bytes.Buffer
+	if code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server,
+		"--remote-token-file", p.tokenFile, "--by", "ann", "--remote-no-ci"}, strings.NewReader("b\n"), &out, &out); code != 0 {
+		t.Fatalf("%d %s\n%s", code, out.String(), f.out)
+	}
+	before := gitOut(t, p.server, "rev-parse", "main")
+
+	token := filepath.Join(p.tmp, "runner.token")
+	p.run(true, "runner-token", "add", "--state", p.state, "--name", "r", "--out", token)
+	start(t, "runner", nil, p.reef, "runner", "--server", p.bOrigin, "--token-file", token, "--naut", p.naut, "--state", filepath.Join(p.tmp, "r-state"),
+		"--fake-agent", p.script("agent-r", strings.ReplaceAll(agentEdits, "units/lift/", "units/well/")))
+	p.e2e.origin, p.frontToken = p.bOrigin, p.token // requests are filed on b now
+	id, _ := p.approve(onB)
+	waitFor(t, "the change on the git server", 90*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != before })
+	main := gitOut(t, p.server, "rev-parse", "main")
+	rec := gitOut(t, p.server, "cat-file", "blob", "refs/reef/go:go.json")
+	if !strings.Contains(rec, `"builder":"b"`) || !strings.Contains(rec, `"term":2`) || !strings.Contains(rec, main) {
+		t.Errorf("the go-ahead of the change: %s", rec)
+	}
+	runs := func(c *client) bool {
+		code, b := c.do("GET", "/_reef/api/instance", "", nil)
+		var st api.InstanceStatus
+		if code != http.StatusOK || json.Unmarshal(b, &st) != nil {
+			return false
+		}
+		return st.Follows == nil && st.Promoted != nil && len(st.Units) == 1 && st.Units[0].Healthy && st.Units[0].Commit == main
+	}
+	waitFor(t, "b to run the change", 60*time.Second, func() bool { return runs(onB) && onB.detail(id).State == "applied" })
+
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	f, onB = p.follow()
+	waitFor(t, "b to build again", 60*time.Second, func() bool { return runs(onB) })
+	if d := onB.detail(id); d.State != "applied" {
+		t.Errorf("after a start: %+v", d)
+	}
+	if now := gitOut(t, p.server, "cat-file", "blob", "refs/reef/go:go.json"); now != rec {
+		t.Errorf("a start signed %s after %s", now, rec)
+	}
+}

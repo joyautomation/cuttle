@@ -249,10 +249,10 @@ func alone(ctx context.Context, dir *follow.Dir, state string, o promoteOpts, se
 	case err != nil:
 		return none, err
 	case already:
-		if err := dir.SaveBuilds(o.builds); err != nil {
+		if err := dir.SaveBuilds(mended(dir, o.builds)); err != nil {
 			return none, err
 		}
-		return follow.Answer{Done: true, Text: fmt.Sprintf("%s is the builder already, since term %d. The newest go-ahead is its number %d", r.Builder, r.Term, r.Number)}, nil
+		return follow.Answer{Done: true, Text: fmt.Sprintf("%s is the builder already, since term %d, and from its next start it builds with the files and the CI that you gave now. The newest go-ahead is its number %d", r.Builder, r.Term, r.Number)}, nil
 	}
 	return follow.Answer{Done: true, Text: isNow(r)}, nil
 }

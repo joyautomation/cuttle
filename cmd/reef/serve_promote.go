@@ -208,6 +208,15 @@ func (l *leading) watch(ctx context.Context) {
 	}
 }
 
+// mended is x for an instance that is the builder already, where the command only puts right what it builds with: who
+// named it, and when, stays as it was.
+func mended(dir *follow.Dir, x follow.Builds) follow.Builds {
+	if was, err := dir.Builds(); err == nil {
+		x.By, x.At = was.By, was.At
+	}
+	return x
+}
+
 // heed does what a asks.
 func (l *leading) heed(ctx context.Context, a follow.Ask) follow.Answer {
 	ans := follow.Answer{ID: a.ID}
@@ -231,6 +240,10 @@ func (l *leading) promote(ctx context.Context, a follow.Ask, ans *follow.Answer)
 	if !ok {
 		return false, errNotYet
 	}
+	is, _ := l.mine(ctx)
+	if is {
+		a.Builds = mended(l.dir, a.Builds)
+	}
 	b, err := l.ready(ctx, a.Builds)
 	if err != nil {
 		return false, err
@@ -240,7 +253,7 @@ func (l *leading) promote(ctx context.Context, a follow.Ask, ans *follow.Answer)
 			b.close()
 		}
 	}()
-	if is, _ := l.mine(ctx); a.Seen != "" || is {
+	if a.Seen != "" || is {
 		// It makes nobody the builder, and has to be there as soon as this instance is.
 		if err := l.dir.SaveBuilds(a.Builds); err != nil {
 			return false, fmt.Errorf("what it builds with can't be saved, and nothing was signed: %w", err)

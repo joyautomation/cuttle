@@ -158,6 +158,9 @@ func runServe(args []string) int {
 		return 2
 	}
 	keys, err := rf.keys(name, *repo, *state)
+	if errors.As(err, new(otherKey)) {
+		err = fmt.Errorf("%w (REEF_INSTANCE)", err)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 2

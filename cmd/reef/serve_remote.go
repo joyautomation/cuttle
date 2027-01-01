@@ -115,6 +115,13 @@ type signingKeys struct {
 	others []goahead.PublicKey
 }
 
+// otherKey is the error for another instance's key.
+type otherKey struct{ of, name string }
+
+func (e otherKey) Error() string {
+	return fmt.Sprintf("--signing-key is the key of %s, and this instance is %s", e.of, e.name)
+}
+
 // keys reads the key files, for the instance name. state and repo are serve's own folders:
 // a key in one of them, or where a sandbox can read, is refused.
 func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
@@ -133,7 +140,7 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 		return k, err
 	}
 	if key.Builder != name {
-		return k, fmt.Errorf("--signing-key is the key of %s, and this instance is %s", key.Builder, name)
+		return k, otherKey{key.Builder, name}
 	}
 	k.key = key
 	for _, p := range *f.builderKeys {
