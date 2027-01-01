@@ -241,7 +241,7 @@ func (b *box) open() *Follower {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	f := &Follower{Dir: d, Server: &steps{b, rd}, Repo: &repoSteps{repo, b}, Plant: b.plant, Poll: time.Millisecond,
+	f := &Follower{Dir: d, Server: &steps{b, rd}, Repo: &repoSteps{repo, b}, Own: repo, Plant: b.plant, Poll: time.Millisecond,
 		Logf: func(s string, a ...any) { b.log = append(b.log, fmt.Sprintf(s, a...)) }}
 	b.plant.export = f.Export
 	b.plant.system = func(c string) (*system.System, error) {

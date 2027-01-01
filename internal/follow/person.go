@@ -193,6 +193,19 @@ func (d *Dir) Builders() []goahead.PublicKey {
 	return slices.Clone(id.builders)
 }
 
+// Follows is the builder that the instance here obeyed last, "" when it has obeyed none yet. joined: one has joined here.
+func (d *Dir) Follows() (builder string, joined bool, err error) {
+	id, err := d.identity()
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", true, err
+	}
+	st, err := d.load(id)
+	return st.rec.Builder, true, err
+}
+
 // Name is the name of the instance that joined here.
 func (d *Dir) Name() (string, error) {
 	id, err := d.identity()

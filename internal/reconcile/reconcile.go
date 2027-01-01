@@ -537,7 +537,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			// OK: the instance would note that every unit runs Commit. No put-back can be under way here,
 			// which StartBack would not tell of: Reef was killed in that one, so its apply has no result,
 			// and is tried again instead.
-			ua.OK, ua.NotTried, ua.Error = false, true, "not tried again: the unit didn't take it before"
+			ua.OK, ua.NotTried, ua.Error = false, true, req.NotTried(unit)
 			return r.putBack(ctx, ua, old, &Kept{})
 		}
 		back := req.Back[unit]
@@ -558,7 +558,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		// It stays on its version, and starts on it with the link cut.
 		ua = r.restart(ctx, ua, unit, cur, cur)
 		ua.OK, ua.NotTried = false, true
-		ua.Error = strings.TrimSuffix("not tried again: the unit didn't take it before; "+ua.Error, "; ")
+		ua.Error = strings.TrimSuffix(req.NotTried(unit)+"; "+ua.Error, "; ")
 		ua.RolledBack = ua.Commit == cur && r.Host.Running()[unit] == cur
 		return ua
 	case cur == req.Stay[unit]:
@@ -567,7 +567,7 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			return last
 		}
 		ua.RolledBack, ua.NotTried = true, true
-		return fail(errors.New("not tried again: the unit didn't take it before"))
+		return fail(errors.New(req.NotTried(unit)))
 	case first:
 		return r.restart(ctx, ua, unit, req.Commit, cur)
 	case cur == req.Commit:

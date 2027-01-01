@@ -214,11 +214,14 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdout io.Writer) 
 		return err
 	}
 	if was != "" {
-		who, err := leaderOf(context.Background(), was)
+		last, err := savedIn(context.Background(), was)
+		_, named := last.For(j.Instance)
 		switch {
 		case err != nil:
 			return err
-		case who == "" || who == j.Instance:
+		case last.Builder != "" && (last.System != j.System || !named): // a wrong path
+			return fmt.Errorf("%s isn't the system repo of the builder that %s was: the newest go-ahead saved there is of another system, or doesn't name %s", was, j.Instance, j.Instance)
+		case last.Builder == "" || last.Builder == j.Instance:
 			return fmt.Errorf("%s is still the builder, by what is saved in %s. If another one took over, start reef serve here once as before, with --builder-key <the new builder's .pub file>: it sees that on the git server", j.Instance, was)
 		}
 		if _, err := os.Stat(filepath.Join(state, "serve.lock")); err != nil {
@@ -251,6 +254,15 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdout io.Writer) 
 	done, err := d.Join(j, o)
 	if err != nil {
 		return err
+	}
+	if was != "" {
+		moved, err := runnertoken.SetAside(dir)
+		if len(moved) > 0 {
+			fmt.Fprintf(stdout, "\nThe tokens that runners, services and agents had here don't count any more, and their files were moved aside: %s. If %s is made the builder again, make new ones.\n", strings.Join(moved, ", "), j.Instance)
+		}
+		if err != nil {
+			return fmt.Errorf("%s has joined, and the tokens of its time as the builder can't be moved aside: %w. Run the same command again", j.Instance, err)
+		}
 	}
 	fmt.Fprintf(stdout, "\n%s has joined. It obeys no go-ahead older than number %d", j.Instance, done.Number)
 	if done.Kept {

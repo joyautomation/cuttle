@@ -258,11 +258,14 @@ func (f *Follower) heldTo(ctx context.Context) (to, back map[string]string, err 
 	if err != nil {
 		return nil, nil, err
 	}
+	keeps := f.keeps()
 	for _, n := range units {
 		u := f.st.Units[n]
 		switch s, ok := f.way.Held.Units[n]; {
 		case ok:
 			to[n] = s.Commit
+		case keeps && u.Good != "" && !f.same(ctx, u.Good, now.Commit, n):
+			to[n] = u.Good
 		case u.Refused == now.Commit && u.Good != "":
 			to[n] = u.Good
 		default:

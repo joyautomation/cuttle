@@ -24,6 +24,7 @@ import (
 	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/runnertoken"
 )
 
 func TestBuilderPromoteCommand(t *testing.T) {
@@ -648,9 +649,53 @@ func TestAPromotedBuilderBuilds(t *testing.T) {
 	f, onB = p.fromCopy(f)
 	waitFor(t, "b to build from a copy", 60*time.Second, func() bool { return runs(onB) })
 
-	// And as an ordinary builder, by its own flags.
+	// Who builds can't be read: the unit runs on, and the page says it, not the log each second.
 	f.cmd.Process.Signal(syscall.SIGTERM)
 	<-f.done
+	own := filepath.Join(p.state, "follow", "system.git")
+	good := gitOut(t, own, "rev-parse", "refs/reef/go")
+	gitOut(t, own, "update-ref", "refs/reef/go", main)
+	f, onB = p.follow()
+	const unread = "Whether this instance is the builder can't be read"
+	waitFor(t, "b to say that it can't read who builds", 60*time.Second, func() bool {
+		st, at := p.unitOf(onB)
+		return at == main && st.Follows != nil && strings.Contains(st.Follows.CantBuild, unread)
+	})
+	time.Sleep(3 * askEach)
+	if n := strings.Count(f.out.String(), unread); n != 1 {
+		t.Errorf("the log says it %d times", n)
+	}
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	refused := func(why string) {
+		t.Helper()
+		x := p.asBuilder(key)
+		select {
+		case <-x.done:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("it runs: %s", x.out)
+		}
+		if out := x.out.String(); !strings.Contains(out, why) || !strings.Contains(out, "No unit was started") || runningIn(t, p.state) != 0 {
+			t.Errorf("no %q in %s", why, out)
+		}
+	}
+	gitOut(t, own, "update-ref", "refs/reef/go", main) // b may have mended it: the git server has it
+	refused("nobody can say which instance builds")
+	gitOut(t, own, "update-ref", "refs/reef/go", good)
+	with := filepath.Join(p.state, "follow", "builder.json")
+	was, err := os.ReadFile(with)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(with, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("what reef builder promote saved here can't be read")
+	if err := os.WriteFile(with, was, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// And as an ordinary builder, by its own flags.
 	x := p.asBuilder(key)
 	waitFor(t, "b to start as an ordinary builder", 60*time.Second, func() bool { return strings.Contains(x.out.String(), "reef serve: instance b on ") })
 	if out := x.out.String(); !strings.Contains(out, "isn't what was given to reef builder promote: --remote-token-file. What this start was given counts") {
@@ -1024,12 +1069,25 @@ func TestTheOldBuilderComesBack(t *testing.T) {
 		t.Errorf("a join over it: %s", said)
 	}
 
+	// Another repo than that of this folder's builder, which also says that b builds.
+	if said := p.run(false, "instance", "join", filepath.Join(p.tmp, "a.join"), "--state", p.e2e.state, "--was-builder", p.otherRepo()); !strings.Contains(said, "isn't the system repo of the builder that a was") {
+		t.Errorf("a join with another repo: %s", said)
+	}
+	p.run(true, "runner-token", "add", "--state", p.e2e.state, "--name", "r", "--out", filepath.Join(p.tmp, "old.token"))
+
+	joined := back(true)
+	if old, _ := filepath.Glob(filepath.Join(p.e2e.state, "runners.json.replaced-*")); len(old) != 1 || !strings.Contains(joined, filepath.Base(old[0])) || !strings.Contains(joined, "make new ones") {
+		t.Errorf("its old tokens: %v %s", old, joined)
+	}
+	if ts, err := runnertoken.List(p.e2e.state); err != nil || len(ts) != 0 {
+		t.Errorf("they still count: %v %v", ts, err)
+	}
 	q := *p
 	q.name, q.unit, q.state = "a", "lift", p.e2e.state
-	q.token = regexp.MustCompile(`REEF_TOKEN=(\S+)`).FindStringSubmatch(back(true))[1]
+	q.token = regexp.MustCompile(`REEF_TOKEN=(\S+)`).FindStringSubmatch(joined)[1]
 	q.tell = []string{"--report", p.bOrigin, "--report-token-file", filepath.Join(p.tmp, "a.token")}
 	q.jar, _ = cookiejar.New(nil)
-	_, onA := q.follow()
+	fa, onA := q.follow()
 	waitFor(t, "a to follow b", 60*time.Second, func() bool { st := q.status(onA); return st.Follows.Builder == "b" && q.edits(onA) == 0 })
 	if b, err := os.ReadFile(lift()); err != nil || string(b) != values {
 		t.Errorf("lift's saved values: %q %v", b, err)
@@ -1042,6 +1100,32 @@ func TestTheOldBuilderComesBack(t *testing.T) {
 	if now := gitOut(t, p.server, "rev-parse", "refs/reef/go"); now != before {
 		t.Error("something was signed")
 	}
+
+	// As its service file said before: its units would go back to its old main. Damaged files open no way around that.
+	stop(fa)
+	plain := func(want string) {
+		t.Helper()
+		x := start(t, "a without --follow", []string{"REEF_INSTANCE=a", "REEF_TOKEN=" + p.frontToken}, p.reef, append([]string{"serve", "--repo", p.repo,
+			"--state", p.e2e.state, "--addr", fmt.Sprintf("127.0.0.1:%d", freePort(t)), "--naut", p.naut}, p.build[2:]...)...)
+		select {
+		case <-x.done:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("it runs: %s", x.out)
+		}
+		said := x.out.String()
+		if !strings.Contains(said, want) || !strings.Contains(said, "Start it with --follow") || !strings.Contains(said, "No unit was started") {
+			t.Errorf("no %q in %s", want, said)
+		}
+		if n := pidsIn(t, p.e2e.state); len(n) != 0 {
+			t.Errorf("controllers run: %v", n)
+		}
+	}
+	plain("this instance follows b")
+	saved := filepath.Join(p.e2e.state, "follow", "follow.json")
+	if err := os.WriteFile(saved, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain("what it follows can't be read")
 }
 
 type readerFunc func([]byte) (int, error)

@@ -91,7 +91,7 @@ test('a page that is open when its instance becomes the builder turns into the b
 
 test('a builder that was replaced says so, with no request open', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-1', runners: [], units: [], taken_over: 'plc-2 is the builder now (term 2): this Reef puts nothing on the git server any more' } }));
+	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-1', runners: [], units: [], taken_over: 'plc-2 is the builder now (term 2): this Reef puts nothing on the git server any more. An instance can still obey this one: its own page says which builder it obeys' } }));
 	await page.goto(fake.front + '/_reef/');
 	await expect(page.locator('.ahead')).toContainText('NO LONGER THE BUILDER. plc-2 is the builder now (term 2)');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

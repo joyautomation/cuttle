@@ -27,10 +27,20 @@ type ApplyRequest struct {
 	// Stay is the commit that a unit starts on instead of Commit, which it didn't take before.
 	// Commit isn't tried on it, and its outcome isn't OK. One that runs its Stay isn't touched.
 	Stay map[string]string
+	// Why says of a unit in Stay why Commit isn't tried on it, where it isn't that the unit didn't take it before.
+	Why map[string]string
 	// To, when it isn't nil, names exactly the units that the apply may touch, each with the version that it is
 	// brought to in the place of Commit. Every other unit stays as it is, whatever Commit says of it, and isn't
 	// in the result. What a unit gets is compared with what it runs, so Prev, Changed and Stay don't count.
 	To map[string]string
+}
+
+// NotTried is what the outcome of a unit says that is in Stay.
+func (r ApplyRequest) NotTried(unit string) string {
+	if w := r.Why[unit]; w != "" {
+		return "not tried: " + w
+	}
+	return "not tried again: the unit didn't take it before"
 }
 
 // For is the commit that the unit is brought to.

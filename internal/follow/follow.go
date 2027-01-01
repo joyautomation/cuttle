@@ -2,6 +2,7 @@ package follow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,6 +66,7 @@ type Follower struct {
 	Server Server
 	Repo   Repo
 	Plant  Plant
+	Own    Own           // nil: this instance never builds
 	Poll   time.Duration // between two questions to the server
 	Logf   func(format string, a ...any)
 
@@ -262,6 +264,7 @@ func (f *Follower) confirmed() bool {
 // begin is the start once the state may be used. word: a person has just said that it may.
 func (f *Follower) begin(ctx context.Context, word bool) {
 	f.hold = free
+	f.adopted(ctx)
 	c, cancel := context.WithTimeout(ctx, StartWait)
 	heard := f.ask(c) // a click waits for it: cut off, it would start the units on a version that isn't the newest
 	cancel()
@@ -758,13 +761,19 @@ func (f *Follower) apply(ctx context.Context) {
 		f.stay(ctx)
 		return
 	}
-	if !f.began || f.last == c {
-		req.Back, req.Stay = map[string]string{}, map[string]string{}
+	refused := map[string]string{} // of those in Stay: the others had no turn with c
+	keeps := f.keeps()
+	if !f.began || f.last == c || keeps {
+		req.Back, req.Stay, req.Why = map[string]string{}, map[string]string{}, map[string]string{}
 		for n, u := range f.st.Units {
 			switch {
 			case u.Good == "" || u.Good == c:
 			case u.Refused == c:
 				req.Stay[n] = u.Good
+				refused[n] = u.Good
+			case keeps && !f.same(ctx, u.Good, c, n):
+				req.Stay[n] = u.Good
+				req.Why[n] = "this instance is the builder, and can't bring a unit a change now"
 			default:
 				req.Back[n] = u.Good
 			}
@@ -780,7 +789,7 @@ func (f *Follower) apply(ctx context.Context) {
 	}
 	f.began, f.applied, f.last = true, true, c
 	f.tried, f.came = req, res
-	f.took(ctx, res, signed{c, h}, func(string) string { return c }, req.Stay)
+	f.took(ctx, res, signed{c, h}, func(string) string { return c }, refused)
 }
 
 // took saves what the units did with an apply that was to bring each to what to gives. now is the version that is
@@ -813,7 +822,9 @@ func (f *Follower) took(ctx context.Context, res contract.ApplyResult, now signe
 		case want == c && x.Good != c && !untried: // a full disk, say, is no word against the version
 			x.Refused = c
 		}
-		if !u.OK {
+		if !u.OK && untried && u.NotTried {
+			f.Logf("reef serve: %s stays on %s, and hasn't had the version %s: %s", u.Unit, cmp.Or(u.Commit, "nothing"), want, u.Error)
+		} else if !u.OK {
 			f.Logf("reef serve: %s didn't take the version %s: %s", u.Unit, want, u.Error)
 		}
 		s.Units[u.Unit] = x

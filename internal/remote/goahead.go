@@ -316,7 +316,7 @@ func givenUp(number uint64) string { return "given-up/" + strconv.FormatUint(num
 
 const replacedOverOld = "%s was made the builder (term %d) over an old go-ahead: its number is %d, and this Reef's last one is number %d. This Reef puts nothing on the git server. Look at every instance's own page first: which builder each one obeys can differ"
 
-const replaced = "%s is the builder now (term %d): this Reef puts nothing on the git server any more"
+const replaced = "%s is the builder now (term %d): this Reef puts nothing on the git server any more. An instance can still obey this one: its own page says which builder it obeys"
 
 // settle gives the go-ahead that the server has, which the next one follows; the zero
 // value when there is none on the server and none was ever there. When the server's isn't

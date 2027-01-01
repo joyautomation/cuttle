@@ -27,6 +27,7 @@ import (
 	"github.com/joyautomation/reef/internal/instance"
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/serve"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const (
@@ -158,9 +159,25 @@ func (l *leading) cantBuild() string {
 	return ""
 }
 
+// waits is why an instance that is the builder doesn't build yet, where nothing is wrong with what it builds with.
+type waits struct {
+	error
+	held bool // a person has to let go, or to confirm a copy
+}
+
+// unread is that nobody can say whether an instance is the builder.
+type unread struct{ error }
+
 func (l *leading) failed(err error) {
 	text := "This instance is the builder, by the newest signed go-ahead, and it can't build: " + err.Error() +
 		". So nobody approves or sends a change now. The units run on. To put it right, run reef builder promote on this machine again, with the right files. Reef also tries again each minute"
+	if errors.As(err, new(unread)) {
+		text = "Whether this instance is the builder can't be read: " + err.Error() + ". If it is, nobody approves or sends a change now. The units run on. Reef tries again each minute"
+	}
+	if errors.As(err, new(waits)) {
+		text = "This instance is the builder, by the newest signed go-ahead, and it doesn't build yet: " + err.Error() +
+			". So nobody approves or sends a change now. The units stay as they are, and it builds by itself once that is over"
+	}
 	if l.cantBuild() != text {
 		l.logf("reef serve: WARNING: %s", text)
 	}
@@ -169,14 +186,17 @@ func (l *leading) failed(err error) {
 
 // mine reports whether this instance signed the newest go-ahead, by what is saved, or by what it has heard since this
 // start: after a kill in the middle of a promote only the git server may have it. saved: the system repo says so.
-func (l *leading) mine(ctx context.Context) (is, saved bool) {
-	who, err := remote.Leader(ctx, l.repo)
+// Neither holds once it obeys a later one of somebody else's: its own repo may not have heard of that.
+// An error says that what is saved can't be read, so that this instance may be the builder, whatever is says.
+func (l *leading) mine(ctx context.Context) (is, saved bool, err error) {
+	last, err := remote.Saved(ctx, l.repo)
 	if err != nil {
-		l.logf("reef serve: %v", err)
+		err = unread{err}
 	}
-	saved = err == nil && who == l.name
 	n := l.fo.News()
-	return saved || n.Builder == l.name && n.HeardAt != nil && n.Refused == "", saved
+	over := n.Builder != "" && n.Builder != l.name && n.Number > last.Number
+	saved = err == nil && last.Builder == l.name && !over
+	return saved || n.Builder == l.name && n.HeardAt != nil && n.Refused == "", saved, err
 }
 
 // watch takes up what a person asks, and has the instance build when it is the builder and doesn't yet. Until ctx ends.
@@ -184,20 +204,39 @@ func (l *leading) watch(ctx context.Context) {
 	t := time.NewTicker(askEach)
 	defer t.Stop()
 	var next time.Time
+	held := false // at the last try
 	for {
 		if a, ok := l.dir.TakeAsk(time.Now(), l.logf); ok {
 			if err := l.dir.Answer(l.heed(ctx, a)); err != nil {
 				l.logf("reef serve: the answer to reef builder promote can't be saved: %v", err)
 			}
 		}
+		if n := l.fo.News(); held && n.Held == nil && n.HoldUnread == "" && n.Waiting == "" {
+			held, next = false, time.Time{} // somebody let go
+		}
 		if l.now.Load() == nil && !time.Now().Before(next) {
-			if is, _ := l.mine(ctx); is {
+			switch is, _, err := l.mine(ctx); {
+			case is:
 				next = time.Now().Add(againEach)
-				if err := l.fo.Between(ctx, l.resume); errors.Is(err, errNotYet) {
-					next = time.Time{} // the page says what the units wait for
-				} else if err != nil && ctx.Err() == nil {
+				if err := l.fo.Between(ctx, l.resume); err != nil && ctx.Err() == nil {
+					if is, _, no := l.mine(ctx); !is && no == nil { // that was heard on the way
+						next = time.Time{}
+						break
+					}
 					l.failed(err)
+					// A look cuts off a question to the git server, and a hold can last for days.
+					if w := (waits{}); errors.As(err, &w) && !w.held {
+						next = time.Time{}
+					} else {
+						held = w.held
+					}
 				}
+			case ctx.Err() != nil:
+			case err != nil: // nobody may be left to build, so it isn't for the log alone
+				next = time.Now().Add(againEach)
+				l.failed(err)
+			default: // never, or not any more
+				l.bad.Store(nil)
 			}
 		}
 		select {
@@ -243,7 +282,7 @@ func (l *leading) promote(ctx context.Context, a follow.Ask, ans *follow.Answer)
 	if !ok {
 		return false, errNotYet
 	}
-	is, _ := l.mine(ctx)
+	is, _, _ := l.mine(ctx)
 	if is {
 		a.Builds = mended(l.dir, a.Builds)
 	}
@@ -276,7 +315,7 @@ func (l *leading) promote(ctx context.Context, a follow.Ask, ans *follow.Answer)
 		return false, nil
 	}
 	if err != nil {
-		if is, _ := l.mine(ctx); is {
+		if is, _, _ := l.mine(ctx); is {
 			l.failed(err)
 		}
 		return false, err
@@ -322,6 +361,17 @@ func (l *leading) settle(ctx context.Context, b *building) error {
 	return b.sign(ctx)
 }
 
+// noted is the plant as the builder's half brings changes to it: what each unit did is noted for a start at which this
+// instance can't build (follow.Built).
+type noted struct {
+	contract.Applier
+	fo *follow.Follower
+}
+
+func (p noted) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
+	return p.fo.Built(ctx, req, func() (contract.ApplyResult, error) { return p.Applier.Apply(ctx, req) })
+}
+
 // turn changes the role, with the units as they run. It can't fail.
 func (l *leading) turn(ctx context.Context, b *building, p builder.StartPlan, res contract.ApplyResult) {
 	b.take()
@@ -333,6 +383,7 @@ func (l *leading) turn(ctx context.Context, b *building, p builder.StartPlan, re
 // builds runs b, which has the units.
 func (l *leading) builds(ctx context.Context, b *building) {
 	l.left()
+	b.svc.Builder.Applier = noted{l.inst, l.fo}
 	b.run(ctx, l.loop)
 	l.now.Store(b)
 	l.bad.Store(nil)
@@ -348,9 +399,12 @@ func (l *leading) builds(ctx context.Context, b *building) {
 
 // resume has an instance build that is the builder already: after a kill in the middle of a promote, or at a start.
 func (l *leading) resume(ctx context.Context) (end bool, err error) {
+	if err := l.fo.Held(); err != nil {
+		return false, waits{err, true}
+	}
 	req, res, ok := l.fo.Took()
 	if !ok {
-		return false, errNotYet
+		return false, waits{errors.New("the units here haven't had their turn with the version that is approved for them"), false}
 	}
 	x, err := l.dir.Builds()
 	if err != nil {
@@ -365,7 +419,7 @@ func (l *leading) resume(ctx context.Context) (end bool, err error) {
 			b.close()
 		}
 	}()
-	if _, saved := l.mine(ctx); !saved {
+	if _, saved, _ := l.mine(ctx); !saved {
 		if _, _, err := l.fo.Promote(ctx, b.o.Keys.key, l.repo, b.o.Remote.(*remote.Remote), func(f follow.Found) error {
 			return fmt.Errorf("the newest go-ahead is of %s by now", f.Record.Builder)
 		}); err != nil {
@@ -383,7 +437,10 @@ func (l *leading) resume(ctx context.Context) (end bool, err error) {
 // the units than the go-ahead does. false: it isn't one, or can't build, and the units start as those of an instance that
 // follows, by the go-ahead that it signed itself.
 func (l *leading) start(ctx context.Context) bool {
-	if _, saved := l.mine(ctx); !saved {
+	if _, saved, err := l.mine(ctx); err != nil && ctx.Err() == nil {
+		l.failed(err)
+		return false
+	} else if !saved {
 		return false
 	}
 	x, err := l.dir.Builds()
@@ -396,7 +453,7 @@ func (l *leading) start(ctx context.Context) bool {
 		l.failed(err)
 		return false
 	}
-	if own, err := merged(ctx, b.deps); err != nil || !own {
+	if own, err := merged(ctx, b.deps, x.At); err != nil || !own {
 		if err != nil {
 			l.failed(err)
 		}
@@ -411,6 +468,17 @@ func (l *leading) start(ctx context.Context) bool {
 		case <-time.After(l.fo.Poll):
 		}
 	}
+	// What is saved here is read by now: another one may have taken over.
+	if _, saved, err := l.mine(ctx); err != nil || !saved {
+		b.close()
+		return false
+	}
+	// The units of a builder go to main, and a person's hold would end without a word.
+	if err := l.fo.Held(); err != nil {
+		l.failed(waits{err, true})
+		b.close()
+		return false
+	}
 	if err := b.sign(ctx); err != nil {
 		l.failed(err)
 		b.close()
@@ -418,7 +486,7 @@ func (l *leading) start(ctx context.Context) bool {
 	}
 	b.take()
 	was := l.roles.turn(versions{b.deps.Export, b.deps.Repo})
-	if err := b.start(ctx, plantStart{l.inst, l.nauts, b.deps.Leader}); errors.Is(err, contract.ErrCutOff) {
+	if err := b.start(ctx, noted{plantStart{l.inst, l.nauts, b.deps.Leader}, l.fo}); errors.Is(err, contract.ErrCutOff) {
 		b.close()
 		return true
 	} else if err != nil {
@@ -431,20 +499,56 @@ func (l *leading) start(ctx context.Context) bool {
 	return true
 }
 
-// early refuses a start without --follow where reef builder promote was, and no change has gone through since: with no
-// request of its own it would start the units on main, also where a change is halfway, or a unit didn't take it.
-func early(ctx context.Context, state string, d *deps) error {
-	if _, err := follow.OpenDir(state).Builds(); err != nil {
-		return nil // no promote was here
+// early refuses a start without --follow on the state folder of an instance that joined, but for one that was made the
+// builder and has brought a change to its units since. The others would start their units on a main that is older than what
+// they ran, or that a unit here didn't take. For that one it gives what notes the applies (noted); nil: nobody joined here.
+func early(ctx context.Context, state, name string, d *deps, logf func(string, ...any)) (*follow.Follower, error) {
+	const how = "Start it with --follow, as before. No unit was started"
+	dir := follow.OpenDir(state)
+	follows, joined, err := dir.Follows()
+	if !joined {
+		return nil, nil
 	}
-	if own, err := merged(ctx, d); err != nil || own {
-		return err
+	if err != nil {
+		return nil, fmt.Errorf("an instance joined on this state folder, and what it follows can't be read (%w). "+how, err)
 	}
-	return errors.New("reef builder promote was used on this state folder, and no change has gone through this instance since. Start it with --follow as before until one has: only then is it known here which version each unit may run. No unit was started")
+	leader, err := d.Leader(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w. "+how, err)
+	}
+	if follows == name && leader != "" {
+		follows = leader // in its own repo it may have seen later who took over
+	}
+	if follows != name {
+		if follows == "" {
+			follows = "another builder"
+		}
+		return nil, fmt.Errorf("this instance follows %s, and without --follow its units would go back to an old version. "+how, follows)
+	}
+	x, err := dir.Builds()
+	if err != nil {
+		return nil, fmt.Errorf("what reef builder promote saved here can't be read: %w. "+how, err)
+	}
+	if own, err := merged(ctx, d, x.At); err != nil {
+		return nil, err
+	} else if !own {
+		return nil, errors.New("reef builder promote was used on this state folder, and no change has gone through this instance since. Start it with --follow as before until one has: only then is it known here which version each unit may run. No unit was started")
+	}
+	fo := &follow.Follower{Dir: dir, Repo: d.Repo, Own: d.Repo, Logf: logf}
+	if err := fo.Open(); err != nil {
+		return nil, err
+	}
+	if !fo.Ready(ctx) {
+		return nil, fmt.Errorf("no unit was started. %s", fo.News().Waiting)
+	}
+	if err := fo.Held(); err != nil {
+		return nil, fmt.Errorf("%w. "+how, err)
+	}
+	return fo, nil
 }
 
-// merged reports whether a request here has its merge on main.
-func merged(ctx context.Context, d *deps) (bool, error) {
+// merged reports whether main has a change that brought units something since then.
+func merged(ctx context.Context, d *deps, since time.Time) (bool, error) {
 	head, err := d.Head(ctx)
 	if err != nil {
 		return false, nil // no main yet: a promote was cut off before it
@@ -454,9 +558,16 @@ func merged(ctx context.Context, d *deps) (bool, error) {
 		return false, err
 	}
 	for _, r := range all {
-		if r.Merge != "" && d.Repo.Holds(ctx, head, r.Merge) {
+		if brought(r, since) && d.Repo.Holds(ctx, head, r.Merge) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// brought reports whether r was merged, with a result that says what units did with it. Before that, as when serve was
+// killed in the first apply, only the follower's state knows what each unit ran. since is when this instance was made the
+// builder: one that had been the builder before, and then followed another one, has older requests too.
+func brought(r store.Request, since time.Time) bool {
+	return r.Merge != "" && r.Apply != nil && len(r.Apply.Units) > 0 && r.Decision != nil && !r.Decision.At.Before(since)
 }

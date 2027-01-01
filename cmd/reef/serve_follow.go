@@ -139,7 +139,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	if err != nil {
 		return fail(1, fmt.Errorf("this instance's own repo: %w. Move it away, and run reef instance join again", err))
 	}
-	fo.Repo = repo
+	fo.Repo, fo.Own = repo, repo
 	naut, err := realPath(o.naut)
 	if err != nil {
 		return fail(1, fmt.Errorf("naut: %w", err))

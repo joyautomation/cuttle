@@ -204,7 +204,8 @@ func runServe(args []string) int {
 		return 1
 	}
 	defer b.deps.Store.Close()
-	if err := early(ctx, *state, b.deps); err != nil {
+	fo, err := early(ctx, *state, name, b.deps, b.tokens.Logf)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
@@ -265,7 +266,11 @@ func runServe(args []string) int {
 		}
 		dev = devRunner{BaseURL: "http://" + devAddr, Token: tok, NautPath: sb.Naut, NautVersion: nautVer, Script: script, State: devState}
 	}
-	err = b.start(ctx, plantStart{inst, nauts, b.deps.Leader})
+	var plant contract.Applier = plantStart{inst, nauts, b.deps.Leader}
+	if fo != nil {
+		plant, b.svc.Builder.Applier = noted{plant, fo}, noted{inst, fo}
+	}
+	err = b.start(ctx, plant)
 	if errors.Is(err, contract.ErrCutOff) {
 		return 0 // told to stop during the start: the next one does it
 	}

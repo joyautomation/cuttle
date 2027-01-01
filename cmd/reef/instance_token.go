@@ -17,6 +17,7 @@ import (
 	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/runnertoken"
 )
@@ -130,14 +131,20 @@ func saidToBuild(ctx context.Context, state string) (who, me string, err error) 
 
 // leaderOf is remote.Leader for a repo that serve may have open.
 func leaderOf(ctx context.Context, repo string) (string, error) {
+	r, err := savedIn(ctx, repo)
+	return r.Builder, err
+}
+
+// savedIn is the newest go-ahead saved in repo, zero for none.
+func savedIn(ctx context.Context, repo string) (none goahead.Record, err error) {
 	scratch, err := os.MkdirTemp("", "reef-who-builds-")
 	if err != nil {
-		return "", err
+		return none, err
 	}
 	defer os.RemoveAll(scratch)
 	r, err := gitws.OpenToRead(ctx, repo, scratch)
 	if err != nil {
-		return "", err
+		return none, err
 	}
-	return remote.Leader(ctx, r)
+	return remote.Saved(ctx, r)
 }
