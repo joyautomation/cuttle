@@ -87,7 +87,7 @@ git clone https://github.com/joyautomation/reef.git $DEMO/reef
 **With a release:** put the newest version from the [releases page](https://github.com/joyautomation/reef/releases) in `v`. The clone is of the same version: it names the Nautilus commit, and has the README and docs that go with it.
 
 ```sh manual
-v=v0.1.3 a=amd64
+v=v0.2.0 a=amd64
 u=https://github.com/joyautomation/reef/releases/download/$v
 (cd $HOME/reef-dl && curl -fsSLO $u/reef_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS && tar -xzf reef_${v}_linux_$a.tar.gz) &&
@@ -371,7 +371,7 @@ This is for a release, not for a build from source. Stop Reef first (the block i
 has the `export` lines of steps 1 and 2 (`PATH`, `DEMO`). Put the new version in `v`:
 
 ```sh manual
-v=v0.1.3 a=amd64
+v=v0.2.0 a=amd64
 u=https://github.com/joyautomation/reef/releases/download/$v
 (cd $HOME/reef-dl && curl -fsSLO $u/reef_${v}_linux_$a.tar.gz && curl -fsSLO $u/SHA256SUMS &&
   sha256sum -c --ignore-missing SHA256SUMS && tar -xzf reef_${v}_linux_$a.tar.gz) &&
