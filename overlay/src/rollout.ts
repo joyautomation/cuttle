@@ -56,7 +56,7 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 	if (s) {
 		notes.push(stopText(s, own));
 		if (s.why === 'by-hand' && s.next) notes.push(has.has(s.next) ? `${clean(s.next)} was on its way just then, and got the change.` : `If ${clean(s.next)} was on its way just then, it may still get the change.`);
-		if (d.rollout_offer?.revert_lost && s.revert) notes.push(`${clean(s.revert)} isn't approved any more. This stays stopped until somebody approves a revert of it or, with no revert open, tries it again.`);
+		if (d.rollout_offer?.revert_lost && s.revert) notes.push(`${clean(s.revert)} isn't approved now. This stays stopped until somebody approves a revert of it or tries it again.`);
 		notes.push('Nothing else lands until this is tried again or reverted.');
 	} else if (next.length) notes.push('The next instance gets it once the one before has run it well for a while. Until the last one has it, nothing else lands but a revert of this.');
 	const o = d.rollout_offer, can: RolloutView['can'] = {};

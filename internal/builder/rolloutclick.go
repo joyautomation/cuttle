@@ -95,7 +95,8 @@ func (b *Builder) mayRollout(ctx context.Context, all []store.Request, r store.R
 			return "it is on its way to the units here", nil
 		case r.State == store.ApplyFailed && o.Stop.Why != rollout.ByHand && !neverApplied(r):
 			return "the units here come first: try it again on them", nil
-		case openRevert(all, r.ID) != "":
+		// One whose approval stopped this, and that has none now, holds nothing up: approved again it stops this again.
+		case openRevert(all, r.ID) != "" && (o.Stop.Revert == "" || b.newTry(r)):
 			return openRevert(all, r.ID) + " is reverting it", nil
 		case !b.newTry(r):
 			return "", nil

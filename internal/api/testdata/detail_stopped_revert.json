@@ -407,6 +407,8 @@
   "rollout_offer": {
     "seen": "2-1796900760000000000",
     "revert_lost": true,
-    "not_again": "r-20261210-0009 is reverting it"
+    "can": [
+      "again"
+    ]
   }
 }

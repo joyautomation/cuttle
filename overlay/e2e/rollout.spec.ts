@@ -81,3 +81,23 @@ test('long names stay on the page', async ({ page }) => {
 	await expect(card.getByLabel(PLAN)).toContainText('subject_');
 	await fits(page);
 });
+
+test('stopped by the approval of its revert, which has none now: it says so and can be tried again', async ({ page }) => {
+	const card = await open(page, 'r-stopped-revert'), way = card.getByLabel(WAY);
+	await expect(way).toContainText('admin approved r-20261210-0009, which takes this out, so it stopped.');
+	await expect(way).toContainText("r-20261210-0009 isn't approved now.");
+	await expect(way.getByRole('button', { name: 'Try again' })).toBeVisible();
+	await fits(page); await shot(page, WAY, 'stopped-revert');
+});
+
+test('a go-ahead that was refused is a stop with its words', async ({ page }) => {
+	const card = await open(page, 'r-not-signed'), way = card.getByLabel(WAY);
+	await expect(way).toContainText('It stopped before plc-2, as its go-ahead was refused: another builder took over');
+	await fits(page); await shot(page, WAY, 'not-signed');
+});
+
+test('at the end it names those that nobody heard', async ({ page }) => {
+	const card = await open(page, 'r-unheard'), note = card.getByRole('note', { name: 'Not heard at the end' });
+	await expect(note).toContainText('plc-4 was not heard at all');
+	await fits(page); await shot(page, 'Not heard at the end', 'unheard');
+});

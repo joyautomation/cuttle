@@ -63,14 +63,30 @@ func TestARevertThatLosesItsApproval(t *testing.T) {
 	w.notApprovedAnyMore(rv)
 	w.turns(20 * time.Minute)
 	w.brought("a " + h)
-	if o := w.offer(h); !o.RevertLost || !strings.Contains(o.NotAgain, rv+" is reverting it") {
+	if o := w.offer(h); !o.RevertLost || !slices.Contains(o.Can, api.RolloutAgain) || o.NotAgain != "" {
 		t.Errorf("%+v", o)
 	}
-	_, err := w.service().Reject(w.ctx, front, rv, api.RejectBody{Reason: "no"})
-	w.ok(err)
+	// It goes on, and the revert that is in review still stops it again when it is approved.
 	w.press(h, api.RolloutAgain)
+	w.until(func() bool { return slices.Contains(w.get(h).Rollout.Has, "b") })
+	w.ok(w.approves(rv, ""))
+	w.stopped(h, "", rollout.ByHand)
+	if o := w.offer(h); slices.Contains(o.Can, api.RolloutAgain) {
+		t.Errorf("while its revert is approved: %+v", o)
+	}
 	w.turns(20 * time.Minute)
-	w.brought("a "+h, "b "+h, "c "+h)
+	w.brought("a "+h, "b "+h, "a "+rv, "b "+rv, "c "+rv)
+}
+
+// A person stopped it and a revert is in review: that wasn't the revert's stop, so it is waited for as before.
+func TestARevertInReviewOfAStoppedOne(t *testing.T) {
+	w := newWorld(t)
+	h := w.on("a")
+	w.press(h, api.RolloutStop)
+	rv := w.revertInReview(h)
+	if o := w.offer(h); o.NotAgain != rv+" is reverting it" || o.RevertLost {
+		t.Errorf("%+v", o)
+	}
 }
 
 // Approved once more it takes the change out, as if nothing had been.
@@ -161,6 +177,12 @@ func TestAKillBetweenTheStopAndTheApproval(t *testing.T) {
 	if s := w.get(h).Rollout.Stop; s == nil || s.Revert != rv {
 		t.Errorf("%+v", s)
 	}
+	if o := w.offer(h); !o.RevertLost || !slices.Contains(o.Can, api.RolloutAgain) {
+		t.Errorf("%+v", o)
+	}
+	w.press(h, api.RolloutAgain)
+	w.turns(20 * time.Minute)
+	w.brought("a "+h, "b "+h, "c "+h)
 }
 
 // The first push of a change was refused, and nobody was told of it. The git server's main gets it all the same, by somebody's

@@ -81,8 +81,8 @@ describe('before the approval', () => {
 	it('says that the approval of a revert stopped it, and that this one has none any more', () => {
 		const v = rolloutOf(fx('detail_stopped_revert'))!;
 		expect(v.notes[0]).toBe('admin approved r-20261210-0009, which takes this out, so it stopped.');
-		expect(v.notes).toContain("r-20261210-0009 isn't approved any more. This stays stopped until somebody approves a revert of it or, with no revert open, tries it again.");
-		expect(rolloutOf({ ...fx('detail_stopped_revert'), rollout_offer: { seen: 'x' } })!.notes.join()).not.toContain('any more');
+		expect(v.notes).toContain("r-20261210-0009 isn't approved now. This stays stopped until somebody approves a revert of it or tries it again.");
+		expect(rolloutOf({ ...fx('detail_stopped_revert'), rollout_offer: { seen: 'x' } })!.notes.join()).not.toContain('approved now');
 	});
 	it('gives the words of a refused go-ahead', () => {
 		expect(rolloutOf(fx('detail_not_signed'))!.notes[0]).toBe('It stopped before plc-2, as its go-ahead was refused: another builder took over: the git server has its go-ahead.');
