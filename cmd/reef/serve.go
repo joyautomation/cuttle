@@ -29,6 +29,7 @@ import (
 	"github.com/joyautomation/reef/internal/links"
 	"github.com/joyautomation/reef/internal/olddata"
 	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/sandbox"
@@ -209,7 +210,16 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
+	if fo == nil { // else the follower's state has the marker, and early looked at it
+		if err := b.own(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, "reef serve:", err)
+			return 1
+		}
+	}
 	if err := b.sign(ctx); err != nil {
+		if errors.As(err, new(*remote.AheadError)) {
+			err = fmt.Errorf(notStarted+"%w. The repo here is from a copy, or somebody else has the key. Run reef builder catch-up (see \"Put a builder back from a copy\" in docs/Git-server.md)", err)
+		}
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}

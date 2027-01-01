@@ -701,17 +701,17 @@ func TestNothingSavedAndOursIsThere(t *testing.T) {
 		g.ok(g.repo.DropGoRef(ctx, "go"))
 		g.open()
 		g.log = nil
-		if warn, err := g.r.StartSigning(ctx, g.main); err != nil || !strings.Contains(warn, "didn't make it") {
+		warn, err := g.r.StartSigning(ctx, g.main)
+		if sys == twoInstances { // no start at all
+			g.refused(err, "didn't make it")
+		} else if err != nil || !strings.Contains(warn, "didn't make it") {
 			t.Errorf("%q %v", warn, err)
 		}
 		g.refused(g.r.PushMain(ctx, g.merge("f", "two")), "didn't make it")
 		if g.at(goRef) != there {
 			t.Error("it was signed over")
 		}
-		line := g.log[0][strings.Index(g.log[0], "git --git-dir"):strings.Index(g.log[0], " . Or")]
-		if err := typed(t, t.TempDir(), line); err != nil {
-			t.Fatal(err)
-		}
+		git(t, g.sys, "fetch", "-q", g.remote, "+"+goRef+":"+goRef)
 		g.ok(g.r.PushMain(ctx, g.main))
 		g.has(g.main)
 	}
@@ -1178,16 +1178,10 @@ func TestARestoredMachineIsNotAChangeByHand(t *testing.T) {
 			}
 			says("didn't make it")
 			g.logged("restored from a copy")
-			// The two lines in the log, one after the other, put it right.
-			line := func(end string) string {
-				l := g.log[len(g.log)-1]
-				l, _, _ = strings.Cut(l[strings.Index(l, "git --git-dir"):], end)
-				g.log = nil
-				return l
-			}
-			g.ok(typed(t, t.TempDir(), line(" . Or")))
+			g.logged("reef builder catch-up")
+			git(t, g.sys, "fetch", "-q", g.remote, "+"+goRef+":"+goRef) // the go-ahead alone, as a catch-up that was killed leaves it
 			says("this Reef signed it")
-			g.ok(typed(t, t.TempDir(), line("\n")))
+			git(t, g.sys, "fetch", "-q", g.remote, mainRef+":"+mainRef)
 			g.ok(g.r.CheckMain(ctx, on))
 			git(t, g.sys, "update-ref", "refs/heads/main", old)
 			if sys == twoInstances {

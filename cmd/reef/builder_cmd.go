@@ -27,7 +27,7 @@ import (
 )
 
 func init() {
-	register("builder", "make this instance the builder, for when the builder is lost (promote)", func(args []string) int {
+	register("builder", "make this instance the builder, for when the builder is lost (promote), or bring one up to date that was put back from a copy (catch-up)", func(args []string) int {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return builderCmd(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -48,6 +48,11 @@ func builderCmd(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	usage := func() int {
 		fmt.Fprintln(stderr, promoteUsage)
 		return 2
+	}
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, catchUpUsage)
+	} else if args[0] == "catch-up" {
+		return catchUpCmd(ctx, args[1:], stdin, stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "promote" {
 		return usage()

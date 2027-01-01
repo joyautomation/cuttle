@@ -161,14 +161,14 @@ copy, or a person who may push. Only the git server's own rules do.
 ### When the go-ahead on the server isn't Reef's last one
 
 Reef never writes over a go-ahead that it doesn't expect. It says so on the card, and the log has the whole text with the
-git command to use. The units keep running.
+command to use. The units keep running.
 
 | What Reef says | What it can be | What to do |
 |---|---|---|
 | the go-ahead is gone | somebody deleted the ref, or the server was restored | First make sure that no other builder has taken over. Then put it back with the command in the log. With one instance and no `--builder-key`, Reef does it by itself |
 | it is an older one | the server was restored from a copy | the same |
 | no key held here signed it | somebody else wrote there | Find out who can push. Then the same |
-| it has this Reef's own key, and this Reef didn't make it | this machine or its system repo was restored from a copy | Take the server's over with the command in the log. Reef then says that the server's `main` is newer than the one here. Stop `serve`, take that over too with the next command in the log, and start it again |
+| it has this Reef's own key, and this Reef didn't make it, or the server's `main` is newer and this Reef signed it | this machine or its system repo was restored from a copy | [Put a builder back from a copy](#put-a-builder-back-from-a-copy). With several instances, `serve` ends before it starts a unit |
 | the same | **somebody has a copy of the key** | See below |
 | the go-ahead saved in the system repo doesn't hold with the keys given | `serve` was given a new key | See below |
 | another instance is the builder now | it has taken over, with its own key | This Reef pushes nothing any more. It can [follow the new one](#make-it-the-builder-when-the-builder-is-lost) |
@@ -707,6 +707,41 @@ To end it, delete that file in the backup, not in the state folder. The refusal 
 ```sh
 find <backup> -samefile ~/state/exports/<export>/units/<unit>/retain.json
 ```
+
+### Put a builder back from a copy
+
+A builder's system repo from a copy doesn't know what was approved after it was made. A unit can have moved to another instance
+since, and two controllers would then drive the same outputs. So with more than one instance, `serve` starts no unit, and leaves
+controllers that still run as they are, when:
+
+- the git server has a go-ahead, or a `main`, that this builder signed and that the repo doesn't know, or
+- the repo shows that it is from a copy. Then `serve` doesn't start either while the git server is away.
+
+Stop `serve` as a service, so that it isn't started again and again, and run on that machine:
+
+```sh
+reef builder catch-up --repo ~/system.git --state ~/state \
+  --remote https://github.com/you/system.git --remote-token-file ~/keys/remote.token --signing-key ~/keys/plc-1.key.pub
+```
+
+Give each other builder's public key too, with `--builder-key`. The command shows the number of the last go-ahead here and on
+the git server, the two versions of `main`, and the requests whose cards the copy lacks. Once you have typed the instance's
+name, which says that no other machine runs as it, it takes the go-ahead and `main` over. It never signs, and never sends
+anything to the git server. If it is cut off, run it again. Then start `serve`.
+
+It refuses when the git server is behind, when somebody moved `main` there by hand, and when `main` here has a change that the
+git server's hasn't. Nothing is changed then, and nothing here puts that right by itself: find out first which of the two is
+right.
+
+- **Another instance was made the builder since:** nothing is taken over, and your word alone is saved. Better,
+  [have this one follow it](#make-it-the-builder-when-the-builder-is-lost).
+- **A change was halfway:** the units here start on `main`, also if it wasn't their turn yet.
+- **Nothing was ever signed** (no `--signing-key`): `reef builder catch-up --repo ~/system.git --state ~/state --name plc-1`.
+- **The git server is gone for good:** there is no command for that yet, and the units stay down.
+
+What `serve` sees of a copy is in the table above: a disk image, a snapshot and hard links moved into place are **not** seen, and
+then only the git server can tell. Nor is a repo from a copy beside an empty state folder, or one from before the first start
+with this version of Reef and more than one instance.
 
 ### Put a machine back from a disk image or a snapshot
 

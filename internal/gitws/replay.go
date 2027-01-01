@@ -437,7 +437,15 @@ func (r *Repo) Merged(ctx context.Context, id string) (string, bool, error) {
 // Merges implements builder.Workspace: the commits on main that name a request and who
 // approved it.
 func (r *Repo) Merges(ctx context.Context, without string) ([]builder.Merge, error) {
-	return r.merges(ctx, without, nil)
+	return r.merges(ctx, "refs/heads/main", without, nil)
+}
+
+// MergesBetween is Merges for the version to, which needn't be main, down to from.
+func (r *Repo) MergesBetween(ctx context.Context, from, to string) ([]builder.Merge, error) {
+	if err := checkOID("to", to); err != nil {
+		return nil, err
+	}
+	return r.merges(ctx, to, from, nil)
 }
 
 // ByHand implements builder.Workspace.
@@ -478,11 +486,11 @@ func (r *Repo) Touching(ctx context.Context, without string, paths []string) ([]
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	return r.merges(ctx, without, append([]string{"--"}, paths...)) // literal: env says so
+	return r.merges(ctx, "refs/heads/main", without, append([]string{"--"}, paths...)) // literal: env says so
 }
 
-func (r *Repo) merges(ctx context.Context, without string, specs []string) ([]builder.Merge, error) {
-	revs := []string{"refs/heads/main"}
+func (r *Repo) merges(ctx context.Context, of, without string, specs []string) ([]builder.Merge, error) {
+	revs := []string{of}
 	if without != "" {
 		if !oidPattern.MatchString(without) {
 			return nil, errors.New("gitws: bad commit")
