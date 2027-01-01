@@ -214,22 +214,59 @@ func (h *NautHost) client() *http.Client {
 }
 
 // Reads implements reconcile.Linker: nothing when nothing is linked here.
-func (h *NautHost) Reads(ctx context.Context, commit string) (map[string][]string, error) {
+func (h *NautHost) Reads(ctx context.Context, commit string) (reads, drops map[string][]string, err error) {
 	if h.LinkBroker == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	dir, err := h.export(ctx, commit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer removeExport(dir)
-	out := map[string][]string{}
-	for u, f := range boundIn(dir) {
+	reads, drops = map[string][]string{}, map[string][]string{}
+	then := boundIn(dir)
+	for u, f := range then {
 		for _, r := range f.Reads {
-			out[u] = append(out[u], r.From)
+			reads[u] = append(reads[u], r.From)
 		}
 	}
-	return out, nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for u, run := range h.linked {
+		if run.off || run.reads == nil {
+			continue
+		}
+		for _, r := range run.reads.Reads {
+			if _, cut := run.cut[r.From]; !cut && !readsAll(then[u], r, run.reads) {
+				drops[u] = append(drops[u], r.From)
+			}
+		}
+	}
+	return reads, drops, nil
+}
+
+// readsAll says whether f still reads all of r, which is of was: each tag as the same type, and of a
+// structure each field. f is nil for nothing.
+func readsAll(f *links.File, r links.Read, was *links.File) bool {
+	if f == nil {
+		return false
+	}
+	i := slices.IndexFunc(f.Reads, func(n links.Read) bool { return n.From == r.From })
+	if i < 0 {
+		return false
+	}
+	for _, t := range r.Tags {
+		if !slices.ContainsFunc(f.Reads[i].Tags, func(n links.Tag) bool { return n.Tag == t.Tag && n.Type == t.Type }) {
+			return false
+		}
+		if s := was.Type(t.Type); s != nil {
+			now := f.Type(t.Type)
+			if now == nil || slices.ContainsFunc(s.Fields, func(x links.Field) bool { return !slices.Contains(now.Fields, x) }) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Linked implements reconcile.Linker.

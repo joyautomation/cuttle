@@ -92,8 +92,9 @@ type Keeper interface {
 // Linker is an optional part of a Host: its units read tags of each other, and a link whose owner has other
 // tags than the reader wants is cut when the reader starts.
 type Linker interface {
-	// Reads gives, by unit, the units that it reads at commit. Nil when nothing is linked here.
-	Reads(ctx context.Context, commit string) (map[string][]string, error)
+	// Reads gives, by unit, the units that it reads at commit, and those of which it reads something now,
+	// over a link that isn't cut, that it doesn't read at commit any more. Nil when nothing is linked here.
+	Reads(ctx context.Context, commit string) (reads, drops map[string][]string, err error)
 	// Linked are the units that unit, which runs, reads over a link that isn't cut.
 	Linked(unit string) []string
 	// HoldCut has these links, by reader, cut at each start of it until the next call.
@@ -269,14 +270,15 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 
 // linkOrder gives the order in which the units are brought to the commit: an owner before the units that
 // read it, so that each of those is compared with what it will read; units that read each other, and all
-// others, by name. But the readers whose link the change breaks, as its card said, come before all: first
+// others, by name. But one that stops reading something of an owner comes before that owner, which may not
+// have it any more. And the readers whose link the change breaks, as its card said, come before all: first
 // has them, and their links are held cut until let is called. Nothing here ever fails an apply.
 func (r *Reconciler) linkOrder(ctx context.Context, req contract.ApplyRequest, names []string, want map[string]bool, running map[string]string) (order []string, first map[string]bool, let func()) {
 	lk, ok := r.Host.(Linker)
 	if !ok {
 		return names, nil, func() {}
 	}
-	reads, err := lk.Reads(ctx, req.Commit)
+	reads, drops, err := lk.Reads(ctx, req.Commit)
 	if err != nil {
 		log.Printf("cuttle: reconcile: what the units read of each other at %s can't be told, so they go by name: %v", short(req.Commit), err)
 	}
@@ -288,17 +290,26 @@ func (r *Reconciler) linkOrder(ctx context.Context, req contract.ApplyRequest, n
 			order = append(order, u)
 		}
 	}
+	droppedBy := map[string][]string{}
+	for _, u := range names {
+		for _, o := range drops[u] {
+			droppedBy[o] = append(droppedBy[o], u)
+		}
+	}
 	var visit func(u string)
 	visit = func(u string) {
 		if seen[u] {
 			return
 		}
 		seen[u] = true
+		for _, rd := range droppedBy[u] {
+			visit(rd)
+		}
 		if want[u] {
 			owners := slices.Clone(reads[u])
 			slices.Sort(owners)
 			for _, o := range owners {
-				if want[o] {
+				if want[o] && !slices.Contains(drops[u], o) {
 					visit(o)
 				}
 			}

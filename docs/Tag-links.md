@@ -97,6 +97,9 @@ doesn't fit. Its tags are marked as not connected, and `__Online` is FALSE. The 
 - **A reader that runs is never restarted for it.** When its owner changes under it, the front page says so in red and names the tags.
 - **A revert that breaks a link restarts the reader first**, with the link cut. Then the owner follows. The card
   says which links those are before the approval. If the owner doesn't take the revert and goes back, the reader starts once more, linked again.
+- **A revert that takes a tag away from both sides** restarts the reader first, without the read, and then the owner. If the
+  reader doesn't take the revert and goes back to its old version, the owner follows all the same. For the seconds until the
+  reader starts once more with the link cut, it works with a tag that the owner no longer has, and `__Online` is TRUE.
 - **A change that mends a link** and restarts only the owner leaves the link cut until the reader's next start. The
   front page says that it fits again.
 - **An owner that runs and doesn't answer within 5 s** counts as one that doesn't fit: the link is cut. One that doesn't run

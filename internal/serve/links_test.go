@@ -351,6 +351,52 @@ func TestALinkIsHeldCut(t *testing.T) {
 	}
 }
 
+// What a unit reads now and no more at the commit: the order of an apply goes by it.
+func TestWhatAReaderDrops(t *testing.T) {
+	tags := func(typ string, tags ...string) links.Read {
+		r := links.Read{From: "own"}
+		for _, n := range tags {
+			r.Tags = append(r.Tags, links.Tag{Tag: n, Type: typ})
+		}
+		return r
+	}
+	file := func(r links.Read, fields ...links.Field) *links.File {
+		return &links.File{Reads: []links.Read{{From: "x"}, r}, Types: []links.Type{{Name: "P", Fields: fields}}}
+	}
+	run, hz, wide := links.Field{Name: "Run", Type: "BOOL"}, links.Field{Name: "Hz", Type: "INT"}, links.Field{Name: "Hz", Type: "DINT"}
+	for name, c := range map[string]struct {
+		was, now *links.File
+		all      bool
+	}{
+		"the same":          {file(tags("INT", "T")), file(tags("INT", "T")), true},
+		"one more":          {file(tags("INT", "T")), file(tags("INT", "U", "T")), true},
+		"one less":          {file(tags("INT", "T", "U")), file(tags("INT", "T")), false},
+		"another type":      {file(tags("INT", "T")), file(tags("DINT", "T")), false},
+		"another owner":     {file(tags("INT", "T")), file(links.Read{From: "two", Tags: tags("INT", "T").Tags}), false},
+		"nothing":           {file(tags("INT", "T")), nil, false},
+		"the same fields":   {file(tags("P", "S"), run, hz), file(tags("P", "S"), hz, run), true},
+		"one field more":    {file(tags("P", "S"), run), file(tags("P", "S"), run, hz), true},
+		"one field less":    {file(tags("P", "S"), run, hz), file(tags("P", "S"), run), false},
+		"a field's type":    {file(tags("P", "S"), run, hz), file(tags("P", "S"), run, wide), false},
+		"no such structure": {file(tags("P", "S"), run), &links.File{Reads: []links.Read{tags("P", "S")}}, false},
+	} {
+		if got := readsAll(c.now, c.was.Reads[1], c.was); got != c.all {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	p := plant{"c1": {"own": {has: "T INT"}, "two": {has: "T DINT"}, "rd": {reads: []string{"own: T INT", "two: T INT"}}}, "c2": {"own": {}, "two": {}, "rd": {}}}
+	h, _, ctx := plantHost(t, p)
+	startAll(t, h, ctx, "c1", "own", "two", "rd")
+	for commit, want := range map[string]map[string][]string{"c1": {}, "c2": {"rd": {"own"}}} { // the link to two is cut
+		if _, drops, err := h.Reads(ctx, commit); err != nil || !reflect.DeepEqual(drops, want) {
+			t.Errorf("%s: drops %v %v, want %v", commit, drops, err, want)
+		}
+	}
+	if reads, drops, err := h.Reads(ctx, "c9"); err == nil || reads != nil || drops != nil {
+		t.Errorf("no such commit: %v %v %v", reads, drops, err)
+	}
+}
+
 // The saved values are no part of a version, and every other file is.
 func TestFilesSum(t *testing.T) {
 	dir := t.TempDir()
@@ -478,7 +524,7 @@ func TestThePlainCheck(t *testing.T) {
 // with it against an owner that doesn't fit.
 func TestAnApplyThatBreaksALink(t *testing.T) {
 	old, now := fakeUnit{has: "T INT"}, fakeUnit{has: "T DINT"}
-	rd := fakeUnit{reads: []string{"own: T INT"}}
+	rd, two := fakeUnit{reads: []string{"own: T INT"}}, fakeUnit{has: "T INT, U INT"}
 	ring := func(has string, reads string) fakeUnit { return fakeUnit{has: has, reads: []string{reads}} }
 	for name, c := range map[string]struct {
 		p    plant
@@ -486,12 +532,17 @@ func TestAnApplyThatBreaksALink(t *testing.T) {
 		cut  map[string][]string // afterwards
 		runs map[string]string
 		same []string // runs on untouched
+		last string   // the unit that was started last, "" for either
 		ok   bool
 	}{
 		"it goes well":        {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": now, "rd": rd}}, cuts: map[string][]string{"rd": {"own"}}, cut: map[string][]string{"rd": {"own"}}, runs: map[string]string{"own": "c2", "rd": "c2"}, ok: true},
 		"the owner goes back": {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": {has: "T DINT", file: "sick"}, "rd": rd}}, cuts: map[string][]string{"rd": {"own"}}, cut: map[string][]string{"rd": nil}, runs: map[string]string{"own": "c1", "rd": "c2"}},
 		"the reader does":     {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": now, "rd": {reads: rd.reads, file: "sick"}}}, cuts: map[string][]string{"rd": {"own"}}, cut: map[string][]string{"rd": {"own"}}, runs: map[string]string{"own": "c2", "rd": "c1"}},
 		"no word of it":       {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": now, "rd": rd}}, cut: map[string][]string{"rd": nil}, runs: map[string]string{"own": "c2", "rd": "c2"}, same: []string{"rd"}, ok: true},
+		"both take it away":   {p: plant{"c1": {"own": two, "rd": {reads: []string{"own: T INT, U INT"}}}, "c2": {"own": {has: "U INT"}, "rd": {reads: []string{"own: U INT"}}}}, cut: map[string][]string{"rd": nil}, runs: map[string]string{"own": "c2", "rd": "c2"}, last: "own", ok: true},
+		"the last one":        {p: plant{"c1": {"own": two, "rd": rd}, "c2": {"own": {has: "U INT"}, "rd": {}}}, runs: map[string]string{"own": "c2", "rd": "c2"}, last: "own", ok: true},
+		"another instead":     {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": {has: "U INT"}, "rd": {reads: []string{"own: U INT"}}}}, cut: map[string][]string{"rd": nil}, runs: map[string]string{"own": "c2", "rd": "c2"}, last: "rd", ok: true},
+		"it keeps the read":   {p: plant{"c1": {"own": two, "rd": {reads: []string{"own: T INT, U INT"}}}, "c2": {"own": {has: "U INT"}, "rd": {reads: []string{"own: U INT"}, file: "sick"}}}, cut: map[string][]string{"rd": {"own"}}, runs: map[string]string{"own": "c2", "rd": "c1"}, last: "rd"},
 		"a ring, from cold":   {p: plant{"c2": {"a": ring("T INT", "b: T INT"), "b": ring("T INT", "a: T INT")}}, cut: map[string][]string{"a": nil, "b": nil}, runs: map[string]string{"a": "c2", "b": "c2"}, ok: true},
 		"a ring, one wrong":   {p: plant{"c2": {"a": ring("T INT", "b: T INT"), "b": ring("T DINT", "a: T INT")}}, cut: map[string][]string{"a": {"b"}, "b": nil}, runs: map[string]string{"a": "c2", "b": "c2"}, ok: true},
 	} {
@@ -533,6 +584,13 @@ func TestAnApplyThatBreaksALink(t *testing.T) {
 			}
 			h.mu.Lock()
 			defer h.mu.Unlock()
+			if c.last != "" {
+				for u := range c.p["c2"] {
+					if h.began[u].After(h.began[c.last]) {
+						t.Errorf("%s was started after %s", u, c.last)
+					}
+				}
+			}
 			if h.holds != nil {
 				t.Error("the links are still held cut")
 			}

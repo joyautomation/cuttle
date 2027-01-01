@@ -20,14 +20,15 @@ import (
 type linkHost struct {
 	*fakeHost
 	reads    map[string][]string
+	drops    map[string][]string
 	readsErr error
 	linked   map[string][]string
 	held     map[string][]string
 	moved    map[string]int // how many looks say that a unit would be linked otherwise
 }
 
-func (l *linkHost) Reads(context.Context, string) (map[string][]string, error) {
-	return l.reads, l.readsErr
+func (l *linkHost) Reads(context.Context, string) (reads, drops map[string][]string, err error) {
+	return l.reads, l.drops, l.readsErr
 }
 func (l *linkHost) Linked(u string) []string { return l.linked[u] }
 func (l *linkHost) HoldCut(c map[string][]string) {
@@ -71,6 +72,7 @@ func TestTheOrderByLinks(t *testing.T) {
 		units   string
 		run     map[string]string
 		reads   cuts
+		drops   cuts
 		err     error
 		linked  cuts
 		cuts    cuts
@@ -95,6 +97,15 @@ func TestTheOrderByLinks(t *testing.T) {
 		"the reader stays":             {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), stay: map[string]string{"b": "old"}, want: "hold b:[a], stop b, start b old, stop a, start a new, hold", bad: "b"},
 		"the history isn't here":       {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cutsErr: errors.New("x"), changed: all("a"), want: "stop a, start a new"},
 		"the reader doesn't take it":   {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), healthy: sick("b"), want: "hold b:[a], stop b, start b new, stop b, start b old, stop a, start a new, hold", bad: "b"},
+		"one that stops reading":       {units: "a b", run: old("a", "b"), drops: cuts{"b": {"a"}}, changed: all("a", "b"), want: "stop b, start b new, stop a, start a new"},
+		"it goes on with other tags":   {units: "a b", run: old("a", "b"), reads: cuts{"b": {"a"}}, drops: cuts{"b": {"a"}}, changed: all("a", "b"), want: "stop b, start b new, stop a, start a new"},
+		"and its name is before":       {units: "a b", run: old("a", "b"), reads: cuts{"a": {"b"}}, drops: cuts{"a": {"b"}}, changed: all("a", "b"), want: "stop a, start a new, stop b, start b new"},
+		"two that stop, by name":       {units: "a b c", run: old("a", "b", "c"), drops: cuts{"c": {"a"}, "b": {"a"}}, changed: all("a", "b", "c"), want: "stop b, start b new, stop c, start c new, stop a, start a new"},
+		"a chain that stops":           {units: "a b c", run: old("a", "b", "c"), drops: cuts{"b": {"a"}, "c": {"b"}}, changed: all("a", "b", "c"), want: "stop c, start c new, stop b, start b new, stop a, start a new"},
+		"a ring that stops":            {units: "a b", run: old("a", "b"), drops: cuts{"b": {"a"}, "a": {"b"}}, changed: all("a", "b"), want: "stop b, start b new, stop a, start a new"},
+		"it stops one, reads another":  {units: "a b c", run: old("a", "b", "c"), reads: cuts{"b": {"c"}}, drops: cuts{"b": {"a"}}, changed: all("a", "b", "c"), want: "stop c, start c new, stop b, start b new, stop a, start a new"},
+		"it stops, and only the owner": {units: "a b", run: old("a", "b"), drops: cuts{"b": {"a"}}, changed: all("a"), want: "stop a, start a new"},
+		"it stops and goes back":       {units: "a b", run: old("a", "b"), drops: cuts{"b": {"a"}}, changed: all("a", "b"), healthy: sick("b"), moved: map[string]int{"b": 1}, want: "stop b, start b new, stop b, start b old, stop a, start a new, stop b, start b old", bad: "b"},
 		"once more":                    {units: "a b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, changed: all("a"), healthy: sick("a"), moved: map[string]int{"b": 1}, want: "hold b:[a], stop b, start b new, stop a, start a new, stop a, start a old, hold, stop b, start b new", bad: "a"},
 		"once, whatever it says":       {units: "a", run: old("a"), changed: all("a"), moved: map[string]int{"a": 5}, want: "stop a, start a new, stop a, start a new"},
 		"one that wasn't started":      {units: "a b", run: old("a", "b"), changed: all("a"), moved: map[string]int{"b": 1}, want: "stop a, start a new"},
@@ -102,7 +113,7 @@ func TestTheOrderByLinks(t *testing.T) {
 		"an owner that is taken away ": {units: "b", run: old("a", "b"), linked: cuts{"b": {"a"}}, cuts: cuts{"b": {"a"}}, want: "stop a"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := &linkHost{fakeHost: newHost(strings.Fields(c.units)...), reads: c.reads, readsErr: c.err, linked: c.linked, moved: map[string]int{}}
+			h := &linkHost{fakeHost: newHost(strings.Fields(c.units)...), reads: c.reads, drops: c.drops, readsErr: c.err, linked: c.linked, moved: map[string]int{}}
 			for u, v := range c.run {
 				h.run[u] = v
 			}
