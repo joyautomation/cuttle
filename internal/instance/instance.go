@@ -79,7 +79,7 @@ func (i *Instance) host() string {
 // contract.Applier the builder calls after a merge.
 func (i *Instance) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
 	res, err := i.Rec.Apply(ctx, req)
-	if err == nil && res.OK {
+	if err == nil && res.OK && req.To == nil { // with To, no commit is what every unit runs
 		if err := i.saveLast(req.Commit); err != nil {
 			fmt.Fprintln(os.Stderr, "cuttle: noting the commit that every unit runs:", err)
 		}
@@ -228,7 +228,7 @@ func (i *Instance) Status(ctx context.Context) api.InstanceStatus {
 			faults = i.Nauts.LinkFaults(hctx, u)
 			cancel()
 		}
-		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u), Links: faults, Kept: i.Nauts.Kept(u)}
+		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u), Links: faults, Reads: i.Nauts.Linked(u), Kept: i.Nauts.Kept(u)}
 		if ua, ok := i.Rec.LastApply(u); ok {
 			ua := ua
 			st.LastApply = &ua

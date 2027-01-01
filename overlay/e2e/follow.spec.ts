@@ -31,3 +31,34 @@ test('what is wrong comes first', async ({ page }) => {
 	await expect(page.locator('.ahead')).toHaveCount(4);
 	await expect(page.locator('.ahead').first()).toContainText('No unit is started. The state folder is from a copy');
 });
+
+const A = 'a'.repeat(40), runs = (unit: string) => ({ unit, commit: follows.commit, healthy: true, url: '' });
+test('going back and letting go take two clicks each, and name what the page showed', async ({ page }) => {
+	const back = { leaves: follows.commit, units: [{ unit: 'tank', to: A }], changes: ['Raise the limit of the tank to 92 percent'] };
+	const held = { by: 'admin', at: '2026-12-31T18:00:00Z', left: follows.commit, units: [{ unit: 'tank', to: A }] };
+	const sent: string[] = [];
+	const lost = { unit: 'tank', action: 'restart', ok: true, error: '', commit: A, at: '2026-12-31T18:00:05Z', lost: { n: 2, at: '2026-12-31T18:00:00Z', lines: [{ kind: 'lost-gone', names: ['HighLevelAlarmDelaySeconds_Setpoint_For_The_North_Tank'] }, { kind: 'lost-type', names: ['LevelSP'] }] } };
+	const inst = (more: { held?: object; go_back?: object }) => ({ instance: 'plc-2', runners: [], units: [more.held ? { ...runs('tank'), commit: A, last_apply: lost } : runs('tank'), { ...runs('lift-station'), reads: ['tank'] }], follows: { ...follows, ...more } });
+	await open(page, {});
+	await expect(page.getByRole('group', { name: 'Go back' })).toHaveCount(0);
+	await page.route('**/_cuttle/api/instance', (r) => r.fulfill({ json: inst({ go_back: back }) }));
+	for (const op of ['go-back', 'let-go']) await page.route(`**/_cuttle/api/instance/${op}`, (r) => { sent.push(`${op} ${r.request().postData()}`); return r.fulfill({ json: inst(op === 'go-back' ? { held } : { go_back: back }) }); });
+	await page.reload();
+	await page.getByRole('button', { name: /^Go back: leave/ }).click();
+	await expect(page.getByText('It leaves: "Raise the limit of the tank to 92 percent".')).toBeVisible();
+	await expect(page.getByText('lift-station stays as it is and reads tags of tank.')).toBeVisible();
+	await expect(page.getByText('also brings back what you leave')).toBeVisible();
+	const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	await fits();
+	await page.screenshot({ path: test.info().outputPath('before.png'), fullPage: true });
+	expect(sent).toEqual([]);
+	await page.getByRole('button', { name: 'Go back now' }).click();
+	await expect(page.getByText("THIS MACHINE DOESN'T FOLLOW APPROVED VERSIONS. admin went back")).toBeVisible();
+	await expect(page.getByRole('note', { name: "Saved values that tank didn't take over" })).toContainText('2 saved values were not taken over by tank.');
+	await fits();
+	await page.screenshot({ path: test.info().outputPath('held.png'), fullPage: true });
+	await page.getByRole('button', { name: 'Let go' }).click();
+	await page.getByRole('button', { name: 'Let go and follow' }).click();
+	await expect(page.getByRole('group', { name: 'Go back' })).toBeVisible();
+	expect(sent).toEqual([`go-back {"commit":"${follows.commit}"}`, `let-go {"commit":"${follows.commit}"}`]);
+});

@@ -88,12 +88,13 @@ func (b *Builder) goesBack(ctx context.Context, x rollout.Box, commit string, ra
 	})
 }
 
-// ranWell is the version of each of units that the instance says it runs, and is healthy with.
+// ranWell is the version of each of units that the instance says it runs, and is healthy with. None while a person holds
+// it: it isn't on what was approved then.
 func (b *Builder) ranWell(ctx context.Context, instance string, units []string) map[string]string {
 	var now map[string]rollout.Unit
 	if instance == b.Instance {
 		now = b.Fleet.Own(ctx)
-	} else if s := b.Fleet.Seen(instance); s.Heard && !s.Twice {
+	} else if s := b.Fleet.Seen(instance); s.Heard && !s.Twice && s.Held == nil && !s.HoldUnread {
 		now = s.Units
 	}
 	var ran map[string]string
@@ -153,8 +154,15 @@ func (b *Builder) boxesOf(ctx context.Context, commit string, takes taken, last 
 		wanted := next.UnitsOn(i.Name)
 		// One that is on its way to the bad change says that it runs the version before it still.
 		toBad := named && slices.Contains(takes.bad, signed)
+		// One that is held gets what was signed for it as soon as somebody lets go there, so that counts too.
+		held, stays := false, false
+		if i.Name != b.Instance {
+			if h := b.Fleet.Seen(i.Name).Held; h != nil {
+				held, stays = true, !b.endsHold(ctx, i.Name, h.Left, commit)
+			}
+		}
 		for _, u := range wanted {
-			if b.alters(ctx, runs[u], commit, u) || toBad && b.alters(ctx, signed, commit, u) {
+			if b.alters(ctx, runs[u], commit, u) || (toBad || held && named) && b.alters(ctx, signed, commit, u) {
 				x.Runs = append(x.Runs, u)
 			}
 		}
@@ -173,6 +181,9 @@ func (b *Builder) boxesOf(ctx context.Context, commit string, takes taken, last 
 					x.Stops = append(x.Stops, u)
 				}
 			}
+		}
+		if stays { // it never runs commit, so nobody waits for it
+			x.Runs, x.Stops = nil, nil
 		}
 		slices.Sort(x.Runs)
 		slices.Sort(x.Stops)
@@ -238,14 +249,16 @@ func (b *Builder) alters(ctx context.Context, from, to, unit string) bool {
 	if err != nil {
 		return true
 	}
-	own, root := reconcile.Touches(ChangedByUnit(paths), unit)
-	return own || root
+	return reconcile.Alters(ChangedByUnit(paths), unit)
 }
 
 // newRollout is the rollout of a request whose merge begins its way to the instances, nil without boxes.
-func (b *Builder) newRollout(merge string, boxes []rollout.Box) *store.Rollout {
+func (b *Builder) newRollout(merge string, boxes []rollout.Box, d *store.Decision) *store.Rollout {
 	if len(boxes) == 0 {
 		return nil
+	}
+	if d != nil {
+		withKnown(boxes, d.Holds)
 	}
 	return &store.Rollout{Tries: []store.RolloutTry{{Commit: merge, Boxes: boxes, At: b.now().UTC()}}}
 }

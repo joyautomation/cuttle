@@ -195,6 +195,10 @@ func reportOf(fo *follow.Follower, st api.InstanceStatus, naut string) report.Re
 	case n.Trouble != "":
 		p.State = report.Trouble
 	}
+	if h := st.Follows.Held; h != nil {
+		p.Held = &report.Held{By: h.By, At: h.At, Left: h.Left}
+	}
+	p.HoldUnread = st.Follows.HoldUnread != ""
 	for _, u := range st.Units {
 		p.Units = append(p.Units, report.Unit{Unit: u.Unit, Commit: u.Commit, Healthy: u.Healthy, Refused: refused[u.Unit]})
 	}

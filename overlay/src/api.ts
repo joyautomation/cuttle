@@ -1,4 +1,4 @@
-import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, LostResponse, ErrorBody, InstanceEvent, ListResponse, Where, Steer } from './types';
+import type { ApplyOffer, DiagramResponse, LogicDiagramResponse, Detail, EventsResponse, LostResponse, ErrorBody, InstanceEvent, KnownHold, ListResponse, Where, Steer } from './types';
 
 /** The cuttle front's origin: where this module was loaded from. A module
  * script has no document.currentScript, so use import.meta.url. */
@@ -21,6 +21,9 @@ export const UPLOAD_LIMIT = 5 * 60_000;
 export const WITHDRAW_LIMIT = 150_000;
 /** Ending a wait for CI or for the push then also deletes the branch on the git server, 2 min more, before it answers. */
 export const STOP_WAIT_LIMIT = 270_000;
+
+/** It waits for an apply that is under way. */
+export const HOLD_LIMIT = 150_000;
 
 /** The call was given up. It may or may not have reached Cuttle. */
 export class NoAnswer extends Error {
@@ -46,7 +49,7 @@ export interface Client {
 	comment(id: string, text: string, round?: number): Promise<Detail>;
 	/** override: the hash in Detail.override, to approve a revert although its checks failed. put_back: the ticks in LostResponse
 	 * of the old and the new initial values that the units start with. */
-	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[]; by_hand?: string }): Promise<Detail>;
+	approve(id: string, v: { round: number; commit: string; tree: string; override?: string; put_back?: string[]; by_hand?: string; holds?: KnownHold[] }): Promise<Detail>;
 	reject(id: string, reason: string): Promise<Detail>;
 	/** Approves the list of steps that the round proposed, as the person left it. It approves no change, and files the first step. */
 	approvePlan(id: string, round: number, steps: string[]): Promise<Detail>;
@@ -60,7 +63,7 @@ export interface Client {
 	/** Puts a change that some unit didn't take on the plant once more. result is the number of the result that the card showed. */
 	applyAgain(id: string, result: number): Promise<Detail>;
 	/** Stops a change on its way from one instance to the next, or has it go on. seen is the offer's. */
-	rollout(id: string, what: 'stop' | 'without' | 'again', seen: string): Promise<Detail>;
+	rollout(id: string, what: 'stop' | 'without' | 'again', seen: string, holds?: KnownHold[]): Promise<Detail>;
 	/** Takes on someone else's queued request; text is the picker's own words, all their runner gets. */
 	pickup(id: string, text: string): Promise<Detail>;
 	drop(id: string): Promise<Detail>;
@@ -69,6 +72,8 @@ export interface Client {
 	/** Ends a request that is in its checks, or approved and not merged. round is the one the card showed: in its checks, or approved. */
 	withdraw(id: string, phase: 'checks' | 'merge', round: number, reason: string): Promise<Detail>;
 	instance(): Promise<InstanceEvent>;
+	/** On an instance that follows the builder: leaves the newest change, or lets go again. commit: the one that the page showed. */
+	hold(what: 'go-back' | 'let-go', commit: string): Promise<InstanceEvent>;
 	/** The model of what the unit's task runs (Show logic). From a unit's page the unit is the page's own. */
 	logicDiagram(task: string, signal?: AbortSignal): Promise<LogicDiagramResponse>;
 	/** The models of one .ld/.fbd/.sfc file of the request, before and after (FileDiff.diagram marks them). */
@@ -124,13 +129,14 @@ export function makeClient(base: string, fetchFn: typeof fetch = fetch, onUnauth
 		fileStep: (id, step, last) => act(`/requests/${enc(id)}/plan-step`, json({ step, last })),
 		applyNow: (id, o) => act(`/requests/${enc(id)}/apply-now`, json({ round: o.round, commit: o.commit, tree: o.tree, at: o.at, why: o.why ?? '', along: o.along, starts: o.starts, named: o.named })),
 		applyAgain: (id, result) => act(`/requests/${enc(id)}/apply-again`, json({ result })),
-		rollout: (id, what, seen) => act(`/requests/${enc(id)}/rollout`, json({ do: what, seen })),
+		rollout: (id, what, seen, holds) => act(`/requests/${enc(id)}/rollout`, json({ do: what, seen, ...(holds ? { holds } : {}) })),
 		revert: (id, together) => act(`/requests/${enc(id)}/revert`, together ? json({ together }) : {}),
 		pickup: (id, text) => act(`/requests/${enc(id)}/pickup`, json({ text })),
 		drop: (id) => act(`/requests/${enc(id)}/drop`, {}),
 		stop: (id, phase) => act(`/requests/${enc(id)}/stop`, json({ phase }), STOP_WAIT_LIMIT),
 		withdraw: (id, phase, round, reason) => act(`/requests/${enc(id)}/stop`, json({ phase, round, reason }), WITHDRAW_LIMIT),
 		instance: () => call('/instance'),
+		hold: (what, commit) => act(`/instance/${what}`, json({ commit }), HOLD_LIMIT),
 		logicDiagram: (task, signal) => call(`/logic/diagram?task=${enc(task)}`, { signal }),
 		diagram: (id, path, signal) => call(`/requests/${enc(id)}/diagram?path=${enc(path)}`, { signal }),
 	};

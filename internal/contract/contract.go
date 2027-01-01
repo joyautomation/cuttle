@@ -27,6 +27,18 @@ type ApplyRequest struct {
 	// Stay is the commit that a unit starts on instead of Commit, which it didn't take before.
 	// Commit isn't tried on it, and its outcome isn't OK. One that runs its Stay isn't touched.
 	Stay map[string]string
+	// To, when it isn't nil, names exactly the units that the apply may touch, each with the version that it is
+	// brought to in the place of Commit. Every other unit stays as it is, whatever Commit says of it, and isn't
+	// in the result. What a unit gets is compared with what it runs, so Prev, Changed and Stay don't count.
+	To map[string]string
+}
+
+// For is the commit that the unit is brought to.
+func (r ApplyRequest) For(unit string) string {
+	if r.To != nil {
+		return r.To[unit]
+	}
+	return r.Commit
 }
 
 // Action is what the runtime did to a unit.

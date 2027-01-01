@@ -620,6 +620,74 @@ func TestAnApplyThatBreaksALink(t *testing.T) {
 	}
 }
 
+// An apply that takes just some units back to an older version, each to its own. A reader that isn't among them isn't
+// touched, whatever its owner has now, and the page says so. One that is, is compared with what runs at its start.
+func TestUnitsGoBackByThemselves(t *testing.T) {
+	const fits = contract.LinkNotHeard // the fakes publish nothing
+	rd := func(reads ...string) fakeUnit { return fakeUnit{reads: reads} }
+	for name, c := range map[string]struct {
+		old, now plant // of one version each: own, rd
+		to       []string
+		was, cut []string // rd's cut links before and after
+		why      string   // what the page says of its link then
+	}{
+		"the owner lacks it then":     {old: plant{"": {"own": {has: "T DINT"}, "rd": rd("own: U INT")}}, now: plant{"": {"own": {has: "T INT"}, "rd": rd("own: T INT")}}, to: []string{"own"}, why: contract.LinkUnfit + " T"},
+		"the owner has it again":      {old: plant{"": {"own": {has: "T INT"}, "rd": rd("own: U INT")}}, now: plant{"": {"own": {has: "T DINT"}, "rd": rd("own: T INT")}}, to: []string{"own"}, was: []string{"own"}, cut: []string{"own"}, why: contract.LinkCutFits},
+		"the reader wants what went":  {old: plant{"": {"own": {has: "T INT"}, "rd": rd("own: T INT")}}, now: plant{"": {"own": {has: "U INT"}, "rd": rd("own: U INT")}}, to: []string{"rd"}, cut: []string{"own"}, why: contract.LinkCut + " T"},
+		"the reader fits again":       {old: plant{"": {"own": {}, "rd": rd("own: T INT")}}, now: plant{"": {"own": {has: "T INT"}, "rd": rd("own: T DINT")}}, to: []string{"rd"}, was: []string{"own"}, why: fits},
+		"both, and it reads another":  {old: plant{"": {"own": {has: "T INT"}, "rd": rd("own: T INT")}}, now: plant{"": {"own": {has: "U INT"}, "rd": rd("own: U INT")}}, to: []string{"own", "rd"}, why: fits},
+		"both, and it reads the same": {old: plant{"": {"own": {has: "T INT"}, "rd": rd("own: T INT")}}, now: plant{"": {"own": {has: "T INT, U INT"}, "rd": {reads: []string{"own: T INT"}, file: "x"}}}, to: []string{"own", "rd"}, why: fits},
+		"both, and it was cut before": {old: plant{"": {"own": {has: "T DINT"}, "rd": rd("own: T INT")}}, now: plant{"": {"own": {has: "T INT"}, "rd": {reads: []string{"own: T INT"}, file: "x"}}}, to: []string{"own", "rd"}, cut: []string{"own"}, why: contract.LinkCut + " T"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := plant{"c1": c.old[""], "c2": c.now[""]}
+			p["c1"]["by"], p["c2"]["by"] = fakeUnit{}, fakeUnit{has: "X INT"} // it has an older version too, and nobody names it
+			h, r, ctx := plantHost(t, p)
+			h.LinkBroker = ""
+			at, _ := testBroker(t, "")
+			h.LinkBroker = "tcp://" + at
+			startAll(t, h, ctx, "c2", "own", "rd", "by")
+			if got := h.cutOf(t, "rd"); !slices.Equal(got, c.was) {
+				t.Fatalf("before: cut %q, want %q", got, c.was)
+			}
+			roots, want, to := map[string]string{}, h.Running(), map[string]string{}
+			for u := range want {
+				roots[u] = h.rootOf(u)
+			}
+			for _, u := range c.to {
+				to[u], want[u] = "c1", "c1"
+			}
+			res, err := r.Apply(ctx, contract.ApplyRequest{Commit: "c2", To: to})
+			if err != nil || !res.OK || len(res.Units) != len(to) {
+				t.Fatalf("%+v %v", res, err)
+			}
+			if got := h.Running(); !maps.Equal(got, want) {
+				t.Errorf("runs %v, want %v", got, want)
+			}
+			for u, was := range roots {
+				if (h.rootOf(u) == was) == slices.Contains(c.to, u) {
+					t.Errorf("%s was touched: %v", u, h.rootOf(u) != was)
+				}
+			}
+			if got := h.cutOf(t, "rd"); !slices.Equal(got, c.cut) {
+				t.Errorf("cut %q, want %q", got, c.cut)
+			}
+			h.mu.Lock()
+			if len(c.to) == 2 && h.began["rd"].Before(h.began["own"]) { // it may have been started before it too
+				t.Error("the reader's run is from before its owner's")
+			}
+			h.mu.Unlock()
+			got := ""
+			for end := time.Now().Add(12 * time.Second); got != "own "+c.why && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+				got = whys(h.LinkFaults(ctx, "rd"))
+			}
+			if got != "own "+c.why {
+				t.Errorf("the page says %q, want %q", got, c.why)
+			}
+		})
+	}
+}
+
 func (h *NautHost) rootOf(unit string) string {
 	h.mu.Lock()
 	defer h.mu.Unlock()

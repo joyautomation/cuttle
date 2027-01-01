@@ -161,6 +161,8 @@ export function start(frontPort, unitPort, opts = {}) {
 	for (const [id, from] of [['r-rolling', 'detail_rolling_out'], ['r-stopped', 'detail_stopped'], ['r-stopped-above', 'detail_stopped_commit_above']]) add(id, fixture(from));
 	for (const [id, from] of [['r-stopped-revert', 'detail_stopped_revert'], ['r-not-signed', 'detail_not_signed'], ['r-unheard', 'detail_rolled_out']]) add(id, fixture(from));
 	add('r-stopped-silent', fixture('detail_stopped'), { rollout: { tries: fixture('detail_stopped').rollout.tries, has: ['dev-1', 'plc-2'], stop: { box: 'plc-2', why: 'silent', at: '2026-12-10T11:06:00Z' } }, rollout_offer: { seen: '2-5', can: ['without', 'again'] } });
+	add('r-held-plan', fixture('detail_held_plan'), { can: ['approve'] });
+	for (const [id, from] of [['r-held', 'detail_held'], ['r-held-end', 'detail_held_end']]) add(id, fixture(from));
 	add('r-planwords', fixture('detail_undo_several'), { override: undefined, rollout_plan: { ...fixture('detail_undo_several').rollout_plan, ends: W('ends'),
 		boxes: [{ name: W('box'), own: true, runs: [W('unit')] }, { name: W('other'), runs: [W('unit')], trouble: 'no-token' }], by_hand: [{ commit: 'a'.repeat(40), author: W('author'), subject: W('subject') }], by_hand_units: [W('handunit')] } });
 	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });

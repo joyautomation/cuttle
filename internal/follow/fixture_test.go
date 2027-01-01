@@ -398,10 +398,36 @@ type plant struct {
 }
 
 func (p *plant) EndLeftovers(context.Context) { p.ended++ }
+func (p *plant) Running() map[string]string   { return maps.Clone(p.runs) }
+
+// bring is an apply with To: it touches just those units.
+func (p *plant) bring(req contract.ApplyRequest) (contract.ApplyResult, error) {
+	res := contract.ApplyResult{Commit: req.Commit, OK: true}
+	for _, u := range slices.Sorted(maps.Keys(req.To)) {
+		x := contract.UnitApply{Unit: u, Action: contract.ActionStart, OK: !p.bad[req.To[u]], Commit: req.To[u]}
+		if !x.OK {
+			res.OK = false
+			x.Commit = cmp.Or(p.runs[u], req.Back[u])
+			x.RolledBack = x.Commit != ""
+		}
+		if x.Commit != "" {
+			if err := p.export(ctx, x.Commit, p.b.t.TempDir()); err != nil {
+				return contract.ApplyResult{}, err
+			}
+			p.runs[u] = x.Commit
+		}
+		res.Units = append(res.Units, x)
+		p.b.at("applied one")
+	}
+	return res, nil
+}
 
 func (p *plant) Apply(_ context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
 	p.b.at("applying")
 	p.reqs = append(p.reqs, req)
+	if req.To != nil {
+		return p.bring(req)
+	}
 	sys, err := p.system(req.Commit)
 	if err = errors.Join(err, p.fails); err != nil {
 		return contract.ApplyResult{}, err

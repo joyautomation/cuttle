@@ -43,6 +43,19 @@ func TestWhatAReportSaysToARollout(t *testing.T) {
 		}
 	}
 
+	at := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
+	for _, h := range []*rollout.Hold{{By: "ann", At: at, Left: old}, nil} {
+		seq++
+		p := good(seq)
+		if p.HoldUnread = h == nil; h != nil {
+			p.Held = &Held{By: h.By, At: h.At, Left: h.Left}
+		}
+		d.send("b", p)
+		if s := d.Seen("b"); s.HoldUnread != (h == nil) || !reflect.DeepEqual(s.Held, h) {
+			t.Errorf("held by %+v: %+v, unread: %v", h, s.Held, s.HoldUnread)
+		}
+	}
+
 	d.at = d.at.Add(silentAfter - time.Second)
 	if !d.Seen("b").Heard {
 		t.Error("silent too early")

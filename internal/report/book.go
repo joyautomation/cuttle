@@ -360,6 +360,10 @@ func (b *Book) News(ctx context.Context) []api.ReportedInstance {
 			r.Number, r.State, r.Cuttle, r.Naut = e.Report.Obeys.Number, e.Report.State, e.Report.Cuttle, e.Report.Naut
 			r.Heard, r.At = e.heard(now)
 			r.Twice, r.Back, r.ClockOff = e.isTwice(now), e.isBack(now), e.clockOff()
+			if h := e.Report.Held; h != nil {
+				r.Held = &api.ReportedHold{By: h.By, At: h.At, Left: h.Left}
+			}
+			r.HoldUnread = e.Report.HoldUnread
 			var homes map[string]string
 			if ok {
 				homes = b.homes(ctx, commit, sg)

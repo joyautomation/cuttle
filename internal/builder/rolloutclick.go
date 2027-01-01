@@ -28,7 +28,7 @@ func rolloutSeen(o *store.Rollout) string {
 // again. A stop for any other reason ends by going on where it stood.
 func refusedBy(s rollout.Stop, own string) bool {
 	switch s.Why {
-	case rollout.ByHand, rollout.NoToken, rollout.Silent, rollout.NotSigned:
+	case rollout.ByHand, rollout.NoToken, rollout.Silent, rollout.NotSigned, rollout.HeldThere, rollout.Unread:
 		return false
 	}
 	return s.Box != own
@@ -52,7 +52,10 @@ func (b *Builder) RolloutOffer(ctx context.Context, r store.Request) (*api.Rollo
 		}
 		if why == "" {
 			offer.Can = append(offer.Can, do)
-			offer.NewTry = offer.NewTry || do == api.RolloutAgain && b.newTry(r)
+			if do == api.RolloutAgain {
+				offer.NewTry = b.newTry(r)
+				offer.Holds, _ = b.holdsAgain(ctx, all, r)
+			}
 		} else if do == api.RolloutAgain && o.Stopped() {
 			offer.NotAgain = why
 		}
@@ -99,8 +102,9 @@ func (b *Builder) mayRollout(ctx context.Context, all []store.Request, r store.R
 		// One whose approval stopped this, and that has none now, holds nothing up: approved again it stops this again.
 		case openRevert(all, r.ID) != "" && (o.Stop.Revert == "" || b.newTry(r)):
 			return openRevert(all, r.ID) + " is reverting it", nil
-		case !b.newTry(r):
-			return "", nil
+		}
+		if _, why := b.holdsAgain(ctx, all, r); why != "" || !b.newTry(r) {
+			return why, nil
 		}
 		return b.above(ctx, r)
 	}
@@ -195,7 +199,7 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 	if err := look(); err != nil {
 		return store.Request{}, err
 	}
-	now, commit := b.now().UTC(), ""
+	now, commit, known := b.now().UTC(), "", b.knownHolds(body.Holds)
 	if fresh {
 		trailers := [][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Tried-Again-By", oneLine(by)}}
 		// It is refused if main has moved since head. Nothing goes out by it: a Cuttle that ends right here leaves
@@ -238,6 +242,9 @@ func (b *Builder) Rollout(ctx context.Context, id, by string, body api.RolloutBo
 			if fresh {
 				o.Tries, o.Has = append(o.Tries, store.RolloutTry{Commit: commit, Boxes: boxes, By: by, At: now}), nil
 			}
+		}
+		if body.Do == api.RolloutAgain {
+			withKnown(o.Tries[len(o.Tries)-1].Boxes, known)
 		}
 		o.Stop = nil
 		return nil

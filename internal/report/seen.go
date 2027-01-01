@@ -25,6 +25,10 @@ func (b *Book) Seen(instance string) rollout.Seen {
 	// Trouble is only that nothing newer comes: it says nothing against what runs.
 	s.Heard, s.OK = how == api.HeardNow, p.State == OK || p.State == Trouble
 	s.Boot, s.Term, s.Number, s.Hash = p.Boot, p.Obeys.Term, p.Obeys.Number, p.Obeys.Hash
+	if h := p.Held; h != nil {
+		s.Held = &rollout.Hold{By: h.By, At: h.At, Left: h.Left}
+	}
+	s.HoldUnread = p.HoldUnread
 	s.Units = map[string]rollout.Unit{}
 	for _, u := range p.Units {
 		s.Units[u.Unit] = rollout.Unit{Commit: u.Commit, Healthy: u.Healthy, Refused: u.Refused}

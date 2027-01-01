@@ -48,6 +48,9 @@ const (
 	Logic      Action = "logic"       // GET  /logic/diagram?unit=&task=
 	Stream     Action = "stream"      // GET  /stream
 	Instance   Action = "instance"    // GET  /instance
+	// Hold is leaving the newest change on an instance that follows a builder, and letting go again: POST
+	// /instance/go-back and /instance/let-go.
+	Hold Action = "hold"
 	// ReadUnit is reading a unit's own controller: tags, alarms, the
 	// running program. It has no route: only the MCP server's tools do it.
 	ReadUnit Action = "read-unit"
@@ -83,6 +86,7 @@ var methods = map[Action]string{
 	Logic:      http.MethodGet,
 	Stream:     http.MethodGet,
 	Instance:   http.MethodGet,
+	Hold:       http.MethodPost,
 	ReadUnit:   http.MethodGet,
 }
 
@@ -120,7 +124,7 @@ const (
 // rights is the rule table Twin origins get nothing.
 var rights = map[Kind]map[Action]bool{
 	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true,
-		Approve: true, ApplyNow: true, ApplyAgain: true, Rollout: true, Reject: true, Plan: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true},
+		Approve: true, ApplyNow: true, ApplyAgain: true, Rollout: true, Reject: true, Plan: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true, Hold: true},
 	// A live unit's pages may create and list requests. Stream is the
 	// list's live updates for the requests panel, and carries only
 	// request.state to a unit page (api.Visible). Logic is "Show logic":

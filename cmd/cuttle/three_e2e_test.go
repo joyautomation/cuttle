@@ -31,8 +31,14 @@ type trio struct {
 
 func newTrio(t *testing.T, bStaysWell bool) *trio {
 	t.Helper()
+	return newTrioOf(t, threeSystem, []string{"well", "tank"}, bStaysWell)
+}
+
+// newTrioOf is newTrio with that system, whose agent edits all of these units.
+func newTrioOf(t *testing.T, system string, units []string, bStaysWell bool) *trio {
+	t.Helper()
 	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
-	p := newPairOf(t, threeSystem, []string{"well", "tank"}, "--runner-addr", addr)
+	p := newPairOf(t, system, units, "--runner-addr", addr)
 	jar, _ := cookiejar.New(nil)
 	q := *p
 	q.name, q.unit, q.state, q.jar = "c", "tank", filepath.Join(p.tmp, "c-state"), jar

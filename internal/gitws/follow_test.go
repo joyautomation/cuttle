@@ -8,8 +8,10 @@ import (
 	"hash/adler32"
 	"math/rand/v2"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -474,5 +476,59 @@ func TestAPacksIndexMovesLast(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(own, "pack-q.idx")); !os.IsNotExist(err) {
 		t.Errorf("the index is there: %v", err)
+	}
+}
+
+// A change has the title of its merge, and one to another unit isn't listed.
+func TestTitles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "r.git")
+	if err := Init(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(t.Context(), dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(in string, args ...string) string {
+		t.Helper()
+		c := exec.Command("git", args...)
+		c.Stdin = strings.NewReader(in)
+		c.Env = []string{"PATH=/usr/bin:/bin", "GIT_DIR=" + dir, "HOME=/nonexistent", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	version := func(title, tank, pump string, parents ...string) string {
+		dirOf := func(s string) string {
+			return git("100644 blob "+git(s, "hash-object", "-w", "--stdin")+"\tf\n", "mktree")
+		}
+		units := git("040000 tree "+dirOf(pump)+"\tpump\n040000 tree "+dirOf(tank)+"\ttank\n", "mktree")
+		args := []string{"commit-tree", git("040000 tree "+units+"\tunits\n", "mktree"), "-m", title}
+		for _, p := range parents {
+			args = append(args, "-p", p)
+		}
+		return git("", args...)
+	}
+	v1 := version("one", "1", "1")
+	v2 := version("Raise the limit", "2", "1", v1, version("the agent's own words", "2", "1", v1))
+	v3 := version("Another pump", "2", "3", v2)
+	v4 := version("Lower it", "4", "3", v3)
+	for _, c := range []struct {
+		from, unit string
+		most       int
+		want       []string
+	}{
+		{v1, "tank", 5, []string{"Lower it", "Raise the limit"}}, {v1, "tank", 1, []string{"Lower it"}},
+		{v2, "pump", 5, []string{"Another pump"}}, {v4, "tank", 5, nil},
+	} {
+		if got, err := r.Titles(t.Context(), c.from, v4, c.unit, c.most); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s from %s: %q, %v, want %q", c.unit, c.from, got, err, c.want)
+		}
+	}
+	if _, err := r.Titles(t.Context(), "--all", v4, "tank", 5); err == nil {
+		t.Error("an option passed as a version")
 	}
 }

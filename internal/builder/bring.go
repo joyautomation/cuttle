@@ -204,9 +204,19 @@ func (b *Builder) firstPush(ctx context.Context, r store.Request) (func(), error
 	p := b.planOf(r)
 	g := &grant{commit: p.Commit, landed: landed}
 	if len(p.Boxes) > 0 && len(haveIt(landed, p.Commit)) == 0 {
+		seen := map[string]rollout.Seen{} // nobody has it, so nobody is looked at, but for who may not be told
+		for _, x := range p.Boxes {
+			seen[x.Name] = b.lookAt(ctx, p.Commit, x)
+		}
+		if ctx.Err() != nil {
+			return done, ctx.Err()
+		}
 		var w rollout.Watch
-		if s := w.Next(b.now(), p, landed, nil); s.Do == rollout.Bring { // nobody has it, so nobody is looked at
+		switch s := w.Next(b.now(), p, landed, seen); s.Do {
+		case rollout.Bring:
 			g.to = s.Boxes
+		case rollout.Halt: // the builder itself has nothing to do for it, and without anybody the push would be refused
+			g.to = []string{b.Instance}
 		}
 	}
 	b.setGrant(g)
@@ -282,8 +292,11 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		if x.Name == b.Instance {
 			seen[x.Name] = b.ownSeen(ctx, *r, x, landed)
 		} else {
-			seen[x.Name] = b.Fleet.Seen(x.Name)
+			seen[x.Name] = b.lookAt(ctx, p.Commit, x)
 		}
+	}
+	if ctx.Err() != nil { // a git call that was cut off counts as a difference
+		return ctx.Err()
 	}
 	switch s := b.watched.Next(b.now(), p, landed, seen); s.Do {
 	case rollout.Halt:
@@ -295,10 +308,16 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		b.newerSince = time.Time{}
 		// A person who has it go on right away has it waited for anew.
 		b.watched = rollout.Watch{}
-		return b.endTry(*r, func(o *store.Rollout, now time.Time) { o.Stop = &store.RolloutStop{Stop: s.Stop, At: now} })
+		return b.endTry(*r, func(o *store.Rollout, now time.Time) {
+			o.Stop = &store.RolloutStop{Stop: s.Stop, At: now}
+			if s.Stop.Why == rollout.HeldThere {
+				o.Stop.Hold = seen[s.Stop.Box].Held
+			}
+		})
 	case rollout.Done:
 		return b.endTry(*r, func(o *store.Rollout, _ time.Time) {
 			o.End, o.Unwell = store.RolloutDone, s.Unwell
+			o.Held = heldAtEnd(p.Boxes, seen, s.Unheard)
 			for _, n := range s.Unheard {
 				u := store.RolloutUnheard{Name: n}
 				if at := seen[n].At; !at.IsZero() {

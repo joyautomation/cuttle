@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -302,7 +303,7 @@ func TestOriginRulesReachService(t *testing.T) {
 			t.Errorf("rollout from %q: %d", o, r.StatusCode)
 		}
 	}
-	if r := post("/_cuttle/api/requests/r1/rollout", frontO, step); r.StatusCode != 200 || svc.rolled != (api.RolloutBody{Do: "again", Seen: "1-7"}) {
+	if r := post("/_cuttle/api/requests/r1/rollout", frontO, step); r.StatusCode != 200 || !reflect.DeepEqual(svc.rolled, api.RolloutBody{Do: "again", Seen: "1-7"}) {
 		t.Fatalf("front rollout: %d %+v", r.StatusCode, svc.rolled)
 	}
 	// A page from before the results had numbers names none.
@@ -1017,5 +1018,71 @@ func TestTheLostValuesAreForASignedInPersonOnly(t *testing.T) {
 	b, _ := io.ReadAll(r.Body)
 	if r.StatusCode != 200 || !strings.Contains(string(b), "71.5") || r.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %q %s", r.StatusCode, r.Header.Get("Cache-Control"), b)
+	}
+}
+
+type fakeHere struct{ got []string }
+
+func (h *fakeHere) GoBack(_ context.Context, by, leaves string) error {
+	h.got = append(h.got, "go-back "+by+" "+leaves)
+	return nil
+}
+func (h *fakeHere) LetGo(_ context.Context, by, left string) error {
+	h.got = append(h.got, "let-go "+by+" "+left)
+	return &api.Error{Code: api.CodeWrongState, Message: "not held"}
+}
+
+// "Go back" and "Let go" are for a person on the front of a following instance, and nobody else.
+func TestHoldIsForAPersonOnTheFront(t *testing.T) {
+	s, _, f := setup(t)
+	here := &fakeHere{}
+	body := func() io.Reader { return strings.NewReader(`{"commit":"c1"}`) }
+	for _, op := range []string{"go-back", "let-go"} {
+		path := "/_cuttle/api/instance/" + op
+		f.Here = nil
+		if r := do(t, s, f, "POST", path, frontO, body(), nil, true); r.StatusCode != 409 {
+			t.Errorf("%s on a builder: %d", op, r.StatusCode)
+		}
+		f.Here = here
+		for name, c := range map[string]struct {
+			method, origin string
+			hdr            map[string]string
+			session        bool
+			want           int
+		}{
+			"a unit's page":  {"POST", unitO, nil, true, 403},
+			"a twin":         {"POST", twinO, nil, true, 403},
+			"another site":   {"POST", "https://evil.example", nil, true, 403},
+			"no origin":      {"POST", "", nil, true, 403},
+			"a GET":          {"GET", frontO, nil, true, 403},
+			"no session":     {"POST", frontO, nil, false, 401},
+			"a token":        {"POST", frontO, map[string]string{"Authorization": "Bearer x"}, true, 401},
+			"no req header":  {"POST", frontO, map[string]string{ReqHeader: "0"}, true, 403},
+			"an unknown key": {"POST", frontO, nil, true, 400},
+		} {
+			b := body()
+			if name == "an unknown key" {
+				b = strings.NewReader(`{"commit":"c1","by":"eve"}`)
+			}
+			if r := do(t, s, f, c.method, path, c.origin, b, c.hdr, c.session); r.StatusCode != c.want {
+				t.Errorf("%s, %s: %d, want %d", op, name, r.StatusCode, c.want)
+			}
+		}
+	}
+	if len(here.got) != 0 {
+		t.Fatalf("done: %v", here.got)
+	}
+	if r := do(t, s, f, "POST", "/_cuttle/api/instance/go-back", frontO, body(), nil, true); r.StatusCode != 200 {
+		t.Errorf("go back: %d", r.StatusCode)
+	}
+	if r := do(t, s, f, "POST", "/_cuttle/api/instance/let-go", frontO, body(), nil, true); r.StatusCode != 409 {
+		t.Errorf("let go: %d", r.StatusCode)
+	}
+	if got := strings.Join(here.got, ", "); got != "go-back dana c1, let-go dana c1" {
+		t.Errorf("done: %s", got)
+	}
+	// The page can't be put in a frame, where a click could be stolen.
+	if r := do(t, s, f, "GET", "/_cuttle/", "", nil, nil, true); !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Errorf("the page's policy: %q", r.Header.Get("Content-Security-Policy"))
 	}
 }
