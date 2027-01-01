@@ -51,6 +51,27 @@ type Box struct {
 	Back bool `json:"back,omitempty"`
 	// Without: a person said to go on without waiting for it.
 	Without bool `json:"without,omitempty"`
+	// Knows is the hold there that a person had read of when they approved the change or tried it again.
+	Knows *Hold `json:"knows,omitempty"`
+}
+
+// Hold is a person's "Go back" at an instance: it stays on what it ran before Left until somebody lets go there, or
+// a go-ahead has other files for it.
+type Hold struct {
+	By   string    `json:"by"`
+	At   time.Time `json:"at"` // by the clock there
+	Left string    `json:"left"`
+}
+
+// KnownHold is a hold that a card showed to the person who let a change go.
+type KnownHold struct {
+	Name string `json:"name"`
+	Hold
+}
+
+// Is reports whether h and o are the same click.
+func (h *Hold) Is(o *Hold) bool {
+	return h != nil && o != nil && h.By == o.By && h.Left == o.Left && h.At.Equal(o.At)
 }
 
 func (b Box) touched() bool { return len(b.Runs)+len(b.Stops) > 0 }
@@ -74,6 +95,13 @@ type Seen struct {
 	Term, Number uint64
 	Hash         string
 	Units        map[string]Unit
+	// Held: a person holds its units on what they ran before a version. HoldUnread: it can't read whether that is so,
+	// and runs nothing new.
+	Held       *Hold
+	HoldUnread bool
+	// Blocked is why the change may not go there as things are: HeldThere or Unread, "" for nothing. The builder
+	// works it out, as it takes the files.
+	Blocked Why
 }
 
 // Unit is one unit of Seen.
@@ -98,6 +126,8 @@ const (
 	Twice     Why = "twice"
 	NotSigned Why = "not-signed" // its go-ahead was refused for good. Next never says this
 	Disagrees Why = "disagrees"  // the go-ahead names an instance before its turn
+	HeldThere Why = "held"       // a person went back there, and nobody who let the change go knew of it, or it doesn't end that
+	Unread    Why = "hold-unread"
 )
 
 // Stop is where and why a change stopped. It is saved with the request before anything else is signed.
@@ -202,6 +232,23 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 	if len(landed.Commits) == 0 { // nobody has a version to stay on
 		return Step{Do: Bring, Boxes: all}
 	}
+	// Of the Back ones one that is blocked comes last: it keeps nobody on the bad change.
+	if i := slices.IndexFunc(turn, func(b Box) bool { return b.Back }); i >= 0 {
+		j := i
+		for j < len(turn) && turn[j].Back {
+			j++
+		}
+		rank := func(b Box) int {
+			switch {
+			case has(b):
+				return 0
+			case seen[b.Name].Blocked == "":
+				return 1
+			}
+			return 2
+		}
+		slices.SortStableFunc(turn[i:j], func(a, b Box) int { return rank(a) - rank(b) })
+	}
 	next := slices.IndexFunc(turn, func(b Box) bool { return !has(b) })
 	if next < 0 {
 		next = len(turn)
@@ -280,6 +327,11 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 	if len(step.Boxes) > 0 {
 		return step
 	}
+	if next < len(turn) {
+		if why := seen[turn[next].Name].Blocked; why != "" {
+			return Step{Do: Halt, Stop: Stop{Box: turn[next].Name, Why: why}}
+		}
+	}
 	switch {
 	case next < len(turn) && slices.ContainsFunc(turn[next+1:], func(b Box) bool { return !has(b) }):
 		return Step{Do: Bring, Boxes: []string{turn[next].Name}}
@@ -315,6 +367,9 @@ func against(commit string, landed Landed, b Box, s Seen, passed bool) (stop *St
 	}
 	if !passed {
 		return nil, ""
+	}
+	if s.Blocked != "" {
+		return &Stop{b.Name, "", s.Blocked}, ""
 	}
 	for _, u := range b.Runs {
 		switch s.Units[u].Commit {
@@ -384,6 +439,8 @@ func (w *Watch) look(now time.Time, p Plan, landed Landed, b Box, s Seen, more b
 		return halt(Twice, "")
 	case !s.Heard:
 		return late(Silent, "")
+	case s.Blocked != "":
+		return halt(s.Blocked, "")
 	case s.Hash != landed.Hash || s.Term != landed.Term || s.Number != landed.Number:
 		if x.wasWell && x.hash == landed.Hash || s.Term > landed.Term || s.Term == landed.Term && s.Number >= landed.Number {
 			return halt(WentBack, "")

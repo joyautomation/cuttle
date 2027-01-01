@@ -283,7 +283,7 @@ export interface Detail {
 	apply_again?: AgainOffer; apply_runs?: AgainOffer['units'];
 	rollout?: Rollout;
 	/** what a person can do about it now: seen goes back with the click; not_again: why it can't be tried again */
-	rollout_offer?: { seen: string; revert_lost?: boolean; new_try?: boolean; can?: ('stop' | 'without' | 'again' | string)[]; not_again?: string };
+	rollout_offer?: { seen: string; revert_lost?: boolean; new_try?: boolean; can?: ('stop' | 'without' | 'again' | string)[]; not_again?: string; holds?: (PlanHold & { name: string })[] };
 	/** in review: how it would go from one instance to the next */
 	rollout_plan?: RolloutPlan;
 	/** what the instances of apply.elsewhere say of the change, for a person at the front; reported_on: as in Summary */
@@ -321,13 +321,20 @@ export interface Waiting {
 }
 /** An instance that a change goes to: the units that it starts or alters there, and those that it takes away. new: it wasn't in the system before; back: it
  * has what this revert takes out; without: a person said not to wait for it. */
-export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; ran?: Record<string, string>; back?: boolean; without?: boolean }
-export interface RolloutStop { box?: string; unit?: string; why: string; by?: string; at: string; next?: string; revert?: string; said?: string }
+export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; ran?: Record<string, string>; back?: boolean; without?: boolean; knows?: Hold }
+/** a person's "Go back" at an instance, by the clock there */
+export interface Hold { by: string; at: string; left: string }
+export type KnownHold = Hold & { name: string };
+/** title: of the change that was left; does: this gives it no other files than that one, is just what it runs, or ends the hold with other files */
+export type PlanHold = Hold & { title?: string; does: 'stays' | 'itself' | 'ends' | string };
+export interface RolloutStop { box?: string; unit?: string; why: string; by?: string; at: string; next?: string; revert?: string; said?: string; hold?: Hold }
 /** How a merged change goes from one instance to the next. Only the last try counts; its first box is the builder. end is absent until it is over. */
 export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; by?: string; at: string }[]; stop?: RolloutStop; end?: 'done' | 'reverted' | 'never'; has?: string[]; unheard?: { name: string; since?: string }[];
 	/** at the end: left out by a person, heard again, and not well with the change */
-	unwell?: { name: string; unit?: string; what: 'other-version' | 'down' | 'unwell' | 'still-runs' | 'trouble' | string; runs?: string }[] }
-export interface RolloutPlanBox { name: string; own?: boolean; back?: boolean; runs?: string[]; stops?: string[]; trouble?: 'no-token' | 'twice' | 'silent' | string }
+	unwell?: { name: string; unit?: string; what: 'other-version' | 'down' | 'unwell' | 'still-runs' | 'trouble' | string; runs?: string }[];
+	/** at the end: on what it ran before, as a person holds it; without by it can't read whether anybody does */
+	held?: { name: string; by?: string; at?: string }[] }
+export interface RolloutPlanBox { name: string; own?: boolean; back?: boolean; runs?: string[]; stops?: string[]; trouble?: 'no-token' | 'twice' | 'silent' | 'hold-unread' | string; held?: PlanHold }
 export interface HandCommit { commit: string; author?: string; subject?: string }
 export interface RolloutPlan { boxes: RolloutPlanBox[]; window_s: number; back_s: number; ends?: string; /** it takes out a revert, so nobody goes first */ brings_back?: boolean; by_hand?: HandCommit[]; by_hand_more?: number; by_hand_units?: string[]; by_hand_shared?: boolean }
 export interface RolloutBrief { has: number; of: number; stopped?: boolean; stopped_at?: string }
@@ -416,7 +423,7 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
  * newer: its last report can't be read here. unread: what was signed for it can't be read, so nothing is compared. out: the system doesn't name it any more. number: the go-ahead that it obeys; newest: the newest one. */
 export interface ReportedInstance {
 	name: string; heard: 'now' | 'once' | 'never' | string; at?: string; newer?: boolean; unread?: boolean; out?: boolean; number?: number; newest: number;
-	twice?: boolean; back?: boolean; clock_off?: number;
+	twice?: boolean; back?: boolean; clock_off?: number; held?: { by: string; at: string; left: string }; hold_unread?: boolean;
 	state?: 'ok' | 'refused' | 'waiting' | 'trouble' | string; cuttle?: string; naut?: string; units: ReportedUnit[];
 }
 export interface ReportedUnit { unit: string; state: 'runs' | 'unhealthy' | 'other' | 'refused' | 'down' | 'extra' | 'alone' | 'alone-unhealthy' | string; commit?: string; on?: string;
@@ -435,7 +442,14 @@ export interface Follows {
 	waiting?: string; refused?: string; trouble?: string; next_try?: string; reports?: { taken_at?: string; trouble?: string };
 	/** it passes the requests of its pages on to the builder */
 	requests?: boolean;
+	/** there while a person can leave the newest change here. changes: the titles of what is left */
+	go_back?: { leaves: string; units: GoBackUnit[]; changes?: string[] };
+	/** a person went back: the instance doesn't follow what is approved until somebody lets go. down: units that the change touched too and that didn't run it */
+	held?: { by: string; at: string; left: string; units: GoBackUnit[]; down?: string[] };
+	/** why nobody can say whether units are held: new versions wait */
+	hold_unread?: string;
 }
+export interface GoBackUnit { unit: string; to: string }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }
 /** Who has a revert put on the plant once more; there until the new result is. */

@@ -297,6 +297,40 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
   mistake. What the old one had saved doesn't come along.
 
+### Go back at the machine
+
+When a change does harm and nobody can wait for a revert, a person on the front page of the instance itself can leave it with
+**Go back**. It needs no builder and no git server. Before the second click the page says which change is left, which
+units go back to which version, and whether the builder is told.
+
+- **Only the units that the newest version changed here, and that run it now, go back,** each to what it ran before. Every other unit,
+  and one that is down or new, stays as it is, and the page names it.
+- They restart for it and go on with the values that are saved now. What the older version doesn't know isn't used.
+- A unit that goes back can read tags of another one, or be read by it. One that goes back is compared with the units that it reads, and
+  its link to one that doesn't have those tags is cut. One that stays isn't touched: its page says when what it reads is gone or has
+  another type, or that a link which was cut would fit again. It gets the link back at its next start.
+- **From then on the machine doesn't follow approved versions,** and its page says so in red. New go-aheads are still
+  fetched and checked. Pressing **Let go** ends that. So does an approved change that gives this instance other files: for
+  any unit of it, a file that all units read, or a unit more or less. A change for other instances only, or the same change tried again, doesn't.
+- It survives a restart. The builder's front page shows who went back and when, if the instance [reports](#let-the-builder-show-what-it-runs).
+- Only a person who is signed in on the instance's front page can do it: no agent, no token, and no page of a unit.
+
+**If nobody can reach that page,** let go on the machine itself, as the user that runs Cuttle. It shows who holds the units and asks
+before it does anything. `cuttle serve` can run meanwhile, and takes it up by itself at its next look at the git server:
+
+```sh
+cuttle instance let-go --state ~/state --by "Ana"
+```
+
+Your name and the time are saved on that machine, as with a click on the page.
+
+**If Cuttle can't read whether a person holds the units** (`back.json` in the state folder is damaged), it doesn't guess: each unit
+starts on the version that it ran last, and new versions wait until somebody lets go. A unit that the newest go-ahead has taken away
+from this instance doesn't start: another one may run it by now. If the file is gone altogether, Cuttle can't tell
+that there was one, and follows what is approved.
+
+**An older Cuttle doesn't know of "Go back".** Put back on such a machine, it ignores the hold and runs the newest approved version.
+
 **A go-ahead that follows a refused one can be refused too, by every instance and also when it is right in itself:** what it
 builds on doesn't hold. That is so when a term has two builders' keys, or goes down. The page names the number and says why. The
 units run on, and nothing after it is obeyed until the instance joins with a file that names a newer go-ahead:
@@ -314,6 +348,17 @@ one instance after the other, in the order of `system.yaml`, and waits until tha
 end: heard, on the new version, and healthy, for each unit that the change touches. `--rollout-window` on the builder sets
 that time, from 1 minute to 24 hours. Instances that have nothing to do for the change get it with the last one, and a new
 one gets it at once, as it has no version to stay on. The card shows the order before the approval, and then who has the change.
+
+**While a person holds an instance** with [Go back](#go-back-at-the-machine), the card says so before the approval, and what the change does there:
+
+- **It gives the instance nothing else than the version that the person left:** the hold stays, and nobody waits for that instance. At the end
+  the card names it, as it doesn't run the change.
+- **It is what the units there run now,** as with the revert of what was left: the hold ends by itself, and nothing restarts for it.
+- **It gives the instance other files:** the change ends the hold, and your approval says that you have read that. If somebody goes back
+  after the card was shown, the change stops before that instance. **Try again** then says who holds it, and ends that hold.
+
+A change also stops when somebody goes back from that change itself. Then **Try again** isn't offered until somebody lets go there; or revert the
+change. It stops as well at an instance that can't read whether anybody holds it. None of these can be left out with **Go on without**.
 
 **This needs the reports.** An instance without a report token can't say how it does, so a change that has work for it stops
 there at once. If your instances run already, give each of them a token before you update the builder, as under

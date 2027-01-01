@@ -53,6 +53,10 @@ func (b *Builder) planBoxes(ctx context.Context, r store.Request, commit, head s
 		return out, err
 	}
 	// Without landMu: a card doesn't wait for a push.
+	all, err := b.Store.List()
+	if err != nil {
+		return out, err
+	}
 	boxes, err := b.boxesOf(ctx, commit, takes, func() (rollout.Landed, error) { return b.Fleet.Landed(ctx) })
 	if err != nil { // also a git call that was cut off, which counts as a difference
 		return out, err
@@ -61,6 +65,8 @@ func (b *Builder) planBoxes(ctx context.Context, r store.Request, commit, head s
 		y := api.RolloutPlanBox{Name: x.Name, Own: x.Name == b.Instance, Back: x.Back, Runs: x.Runs, Stops: x.Stops}
 		if !y.Own && len(x.Runs)+len(x.Stops) > 0 { // nobody waits for the others
 			switch s := b.Fleet.Seen(x.Name); {
+			case s.HoldUnread && s.Heard:
+				y.Trouble = string(rollout.Unread)
 			case !s.CanReport:
 				y.Trouble = string(rollout.NoToken)
 			case s.Twice:
@@ -68,6 +74,9 @@ func (b *Builder) planBoxes(ctx context.Context, r store.Request, commit, head s
 			case !s.Heard:
 				y.Trouble = string(rollout.Silent)
 			}
+		}
+		if !y.Own {
+			y.Held = b.planHold(ctx, all, commit, x, b.Fleet.Seen(x.Name))
 		}
 		out = append(out, y)
 	}

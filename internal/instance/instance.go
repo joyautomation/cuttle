@@ -79,7 +79,7 @@ func (i *Instance) host() string {
 // contract.Applier the builder calls after a merge.
 func (i *Instance) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
 	res, err := i.Rec.Apply(ctx, req)
-	if err == nil && res.OK {
+	if err == nil && res.OK && req.To == nil { // with To, no commit is what every unit runs
 		if err := i.saveLast(req.Commit); err != nil {
 			fmt.Fprintln(os.Stderr, "cuttle: noting the commit that every unit runs:", err)
 		}

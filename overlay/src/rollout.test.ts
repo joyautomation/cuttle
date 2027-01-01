@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { briefText, rolloutOf, rolloutPlanOf, stopText, unheardText } from './rollout';
+import { briefText, endedHolds, rolloutOf, rolloutPlanOf, stopText, unheardText } from './rollout';
 import type { Detail } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -42,7 +42,7 @@ describe('a change on its way from one instance to the next', () => {
 		expect(v.notes[0]).toContain('could not be worked out');
 	});
 	it('has words for each reason, and shows nothing of a name as markup or control characters', () => {
-		for (const why of ['by-hand', 'own-failed', 'no-token', 'silent', 'not-taken', 'refused', 'unwell', 'went-back', 'twice', 'disagrees', 'new-one'])
+		for (const why of ['by-hand', 'own-failed', 'no-token', 'silent', 'not-taken', 'refused', 'unwell', 'went-back', 'twice', 'disagrees', 'held', 'hold-unread', 'new-one'])
 			expect(stopText({ why, box: 'b\u202e', at: '' }, 'a')).toMatch(/^[^\u202e]+\.$/);
 	});
 	it('fits a row', () => {
@@ -149,5 +149,34 @@ describe('before the approval', () => {
 	});
 	it('says what became of the one that was on its way at a stop', () => {
 		expect(rolloutOf(fx('detail_stopped'))!.notes[1]).toBe('plc-2 was on its way just then, and got the change.');
+	});
+});
+
+describe('an instance that a person holds', () => {
+	const at = '2026-12-10T09:40:00Z', left = '7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b';
+	it('is said before the approval, with what the change does to it', () => {
+		const d = fx('detail_held_plan'), v = rolloutPlanOf(d)!, t = Object.fromEntries(v.lines.map((l) => [l.name, l.text]));
+		expect(t['plc-2']).toMatch(/^changes booster\. It is held by Ana since .+ on the version before "Add a low level alarm"\. This ends that, and brings "Add a low level alarm" there too\.$/);
+		expect(t['plc-3']).toMatch(/^changes tank\. It is held by Ana since .+ on an older version\. This is what it runs, so that ends by itself, and nothing restarts there for it\.$/);
+		expect(t['plc-4']).toMatch(/^is held by Ana since .+, and stays so: this gives it nothing new, and nobody waits for it\.$/);
+		expect(v.troubles).toHaveLength(1);
+		expect(v.troubles[0].text).toMatch(/^The change will stop at plc-5: .+ Press Let go on plc-5's own front page\./);
+		expect(v.troubles[0].command).toBe('cuttle instance let-go --state <its state folder> --by <your name>');
+	});
+	it('only those that the change ends go along with the click', () => {
+		const boxes = fx('detail_held_plan').rollout_plan!.boxes.flatMap((b) => (b.held ? [{ name: b.name, ...b.held }] : []));
+		expect(boxes).toHaveLength(3);
+		expect(endedHolds(boxes)).toEqual([{ name: 'plc-2', by: 'Ana', at, left }]);
+		expect(endedHolds(boxes.slice(1))).toBeUndefined();
+		expect(endedHolds(undefined)).toBeUndefined();
+	});
+	it('stops the change, and trying again says what that ends', () => {
+		const v = rolloutOf(fx('detail_held'))!;
+		expect(v.notes[0]).toMatch(/^It stopped at plc-2: Ana went back there on .+, so its units are held on what they ran before\.$/);
+		expect(v.can.again).toMatch(/^plc-2 is held by Ana since .+ This ends that, and brings "Add a low level alarm" there too\. It goes on from where it stopped/);
+		expect(stopText({ why: 'hold-unread', box: 'plc-2', at }, 'dev-1')).toMatch(/Press Let go on plc-2's own front page\. .+cuttle instance let-go --state/);
+	});
+	it('is named at the end', () => {
+		expect(unheardText(fx('detail_held_end'))).toMatch(/^It was sent to every instance, but when it ended plc-3 was held by Ana since .+ and plc-4 couldn't read whether somebody holds it\. So they don't run this\.$/);
 	});
 });

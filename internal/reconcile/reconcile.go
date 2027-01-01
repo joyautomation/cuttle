@@ -204,29 +204,41 @@ func Touches(all map[string][]string, unit string) (own, root bool) {
 	return TouchesRuntime(all[unit]), !rootSafe(all[""])
 }
 
-// Apply converges this instance to req.Commit. It is idempotent: a unit
-// already running Commit is reported as ActionNone.
+// Alters says whether a unit gets another version, or restarts, by all: what differs between what it runs and what
+// it is brought to, as Touches has it. The rollout at the builder and the hold of an instance both go by it.
+func Alters(all map[string][]string, unit string) bool {
+	own, root := Touches(all, unit)
+	return own || root
+}
+
+// Apply converges this instance to req.Commit, or just the units in req.To to what that has for each. It is
+// idempotent: a unit that runs its commit already is reported as ActionNone.
 func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	sys, err := r.Host.System(req.Commit)
-	if err != nil && r.ending() {
-		return contract.ApplyResult{}, contract.ErrCutOff
-	}
-	if err != nil {
-		return contract.ApplyResult{}, fmt.Errorf("reading system.yaml at %s: %w", req.Commit, err)
-	}
-	want := map[string]bool{}
-	for _, u := range sys.UnitsOn(r.Instance) {
-		want[u] = true
-	}
-	running := r.Host.Running()
-	units := map[string]bool{}
-	for u := range want {
-		units[u] = true
-	}
-	for u := range running {
-		units[u] = true
+	// want are the units to have here, and units those that the apply may touch.
+	want, units, running := map[string]bool{}, map[string]bool{}, map[string]string{}
+	if req.To != nil {
+		req.Prev, req.Changed, req.Stay = "", nil, nil
+		for u := range req.To {
+			want[u], units[u] = true, true
+		}
+		running = r.Host.Running()
+	} else {
+		sys, err := r.Host.System(req.Commit)
+		if err != nil && r.ending() {
+			return contract.ApplyResult{}, contract.ErrCutOff
+		}
+		if err != nil {
+			return contract.ApplyResult{}, fmt.Errorf("reading system.yaml at %s: %w", req.Commit, err)
+		}
+		for _, u := range sys.UnitsOn(r.Instance) {
+			want[u], units[u] = true, true
+		}
+		running = r.Host.Running()
+		for u := range running {
+			units[u] = true
+		}
 	}
 	names := make([]string, 0, len(units))
 	for u := range units {
@@ -242,7 +254,9 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 		if r.ending() {
 			return contract.ApplyResult{}, contract.ErrCutOff
 		}
-		ua := r.applyUnit(ctx, req, u, want[u], running, first[u])
+		one := req
+		one.Commit = req.For(u)
+		ua := r.applyUnit(ctx, one, u, want[u], running, first[u])
 		if !ua.OK && r.ending() {
 			return contract.ApplyResult{}, contract.ErrCutOff
 		}
@@ -278,10 +292,7 @@ func (r *Reconciler) linkOrder(ctx context.Context, req contract.ApplyRequest, n
 	if !ok {
 		return names, nil, func() {}
 	}
-	reads, drops, err := lk.Reads(ctx, req.Commit)
-	if err != nil {
-		log.Printf("cuttle: reconcile: what the units read of each other at %s can't be told, so they go by name: %v", short(req.Commit), err)
-	}
+	reads, drops := readsOf(ctx, lk, req, names)
 	cuts := r.cuts(ctx, lk, req, want, running)
 	first, seen := map[string]bool{}, map[string]bool{}
 	for _, u := range names {
@@ -326,31 +337,52 @@ func (r *Reconciler) linkOrder(ctx context.Context, req contract.ApplyRequest, n
 	return order, first, sync.OnceFunc(func() { lk.HoldCut(nil) })
 }
 
+// readsOf is Linker.Reads for these units, each at the commit that it is brought to.
+func readsOf(ctx context.Context, lk Linker, req contract.ApplyRequest, names []string) (reads, drops map[string][]string) {
+	reads, drops = map[string][]string{}, map[string][]string{}
+	type said struct{ reads, drops map[string][]string }
+	at := map[string]said{}
+	for _, u := range names {
+		c := req.For(u)
+		s, ok := at[c]
+		if !ok {
+			var err error
+			if s.reads, s.drops, err = lk.Reads(ctx, c); err != nil {
+				log.Printf("cuttle: reconcile: what the units read of each other at %s can't be told, so they go by name: %v", short(c), err)
+			}
+			at[c] = s
+		}
+		reads[u], drops[u] = s.reads[u], s.drops[u]
+	}
+	return reads, drops
+}
+
 // cuts are, by reader, the owners whose link the change breaks: both run, the link isn't cut yet, and this apply
 // restarts the owner. Any other runs on with what it has.
 func (r *Reconciler) cuts(ctx context.Context, lk Linker, req contract.ApplyRequest, want map[string]bool, running map[string]string) map[string][]string {
 	if r.Cuts == nil {
 		return nil
 	}
-	said := map[string]map[string][]string{} // by the commit that an owner runs
+	said := map[[2]string]map[string][]string{} // by the commit that an owner runs and the one that it gets
 	out := map[string][]string{}
 	for reader := range running {
 		if !want[reader] {
 			continue
 		}
 		for _, o := range lk.Linked(reader) {
-			from := running[o]
-			if from == "" || from == req.Commit || from == req.Stay[o] || !want[o] {
+			from, to := running[o], req.For(o)
+			if from == "" || from == to || from == req.Stay[o] || !want[o] {
 				continue
 			}
-			if _, ok := said[from]; !ok {
-				m, err := r.Cuts(ctx, from, req.Commit)
+			way := [2]string{from, to}
+			if _, ok := said[way]; !ok {
+				m, err := r.Cuts(ctx, from, to)
 				if err != nil {
-					log.Printf("cuttle: reconcile: which links break between %s and %s can't be told, so each reader finds out when it starts: %v", short(from), short(req.Commit), err)
+					log.Printf("cuttle: reconcile: which links break between %s and %s can't be told, so each reader finds out when it starts: %v", short(from), short(to), err)
 				}
-				said[from] = m
+				said[way] = m
 			}
-			if slices.Contains(said[from][reader], o) && r.restarts(ctx, req, o, from) {
+			if slices.Contains(said[way][reader], o) && r.restarts(ctx, req, o, from) {
 				out[reader] = append(out[reader], o)
 			}
 		}
@@ -364,7 +396,7 @@ func (r *Reconciler) restarts(ctx context.Context, req contract.ApplyRequest, un
 	all := req.Changed
 	if from != req.Prev {
 		var err error
-		if all, err = r.changes(ctx, from, req.Commit); err != nil {
+		if all, err = r.changes(ctx, from, req.For(unit)); err != nil {
 			return true
 		}
 	}

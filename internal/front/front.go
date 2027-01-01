@@ -48,6 +48,8 @@ type Front struct {
 	Origins func() authz.Origins
 	// Instance answers GET /instance (the runtime owns it).
 	Instance func(ctx context.Context) api.InstanceStatus
+	// Here is "Go back" and its end on an instance that follows a builder. Nil on a builder: both are refused.
+	Here Here
 	// Assets serves /_cuttle/overlay.js and the rest of the overlay (nil: 404).
 	Assets http.Handler
 	// Heartbeat is the SSE comment interval, default 15s.
@@ -83,6 +85,12 @@ type Front struct {
 	loginTold    time.Time
 	streams      int           // open /stream subscriptions
 	creates      chan struct{} // create semaphore
+}
+
+// Here is what a person can do at a following instance itself: follow.Follower.
+type Here interface {
+	GoBack(ctx context.Context, by, leaves string) error
+	LetGo(ctx context.Context, by, left string) error
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -143,6 +151,8 @@ func (f *Front) routes() []route {
 		{"/_cuttle/api/requests/{id}", noBearer(f.request)},
 		{"/_cuttle/api/requests/{id}/{op}", noBearer(f.requestOp)},
 		{"/_cuttle/api/instance", noBearer(f.instance)},
+		{"/_cuttle/api/instance/go-back", noBearer(f.hold(Here.GoBack))},
+		{"/_cuttle/api/instance/let-go", noBearer(f.hold(Here.LetGo))},
 		{"/_cuttle/api/logic/diagram", noBearer(f.logicDiagram)},
 		{"/_cuttle/api/stream", noBearer(f.stream)},
 		{"/_cuttle/api/", noBearer(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })},
@@ -831,6 +841,32 @@ func (f *Front) instance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, f.Instance(r.Context()))
+}
+
+// hold is POST /instance/go-back and /let-go. It answers with the instance as it is then: the units move after that.
+func (f *Front) hold(do func(h Here, ctx context.Context, by, commit string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if f.preflight(w, r) {
+			return
+		}
+		c, ok := f.check(w, r, authz.Hold)
+		if !ok {
+			return
+		}
+		var b api.HoldBody
+		if !decode(w, r, &b) {
+			return
+		}
+		if f.Here == nil {
+			writeErr(w, &api.Error{Code: api.CodeWrongState, Message: "this is a builder: take a change back with a revert"})
+			return
+		}
+		if err := do(f.Here, r.Context(), c.User, b.Commit); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, f.Instance(r.Context()))
+	}
 }
 
 // stream is GET /stream: SSE, with a heartbeat comment. Subscribe has

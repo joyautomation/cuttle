@@ -43,6 +43,10 @@ type Repo interface {
 	HasCommit(ctx context.Context, commit string) bool
 	Homes(ctx context.Context, commit string) (map[string]map[string]bool, error)
 	Export(ctx context.Context, commit, dst string) error
+	// Changes lists the paths that differ between two versions, by unit.
+	Changes(ctx context.Context, from, to string) (map[string][]string, error)
+	// Titles are those of the changes to a unit that to has and from hasn't, the newest first, at most most.
+	Titles(ctx context.Context, from, to, unit string, most int) ([]string, error)
 }
 
 // Plant is what the follower drives.
@@ -50,6 +54,8 @@ type Plant interface {
 	Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error)
 	// EndLeftovers ends the controllers that a killed serve left running.
 	EndLeftovers(ctx context.Context)
+	// Running are the units that run, each with its version.
+	Running() map[string]string
 }
 
 // Follower keeps the units of one instance on what the builder has signed for it. Set all
@@ -69,8 +75,17 @@ type Follower struct {
 	lacks   bool   // that one left a unit down, or didn't try the version on it
 	began   bool   // the first apply has come: nothing of an earlier serve runs
 
-	fmu sync.Mutex // an export asks st for a hash at any time; only this package's loop changes it
+	fmu sync.Mutex // an export asks st and way for a hash at any time; only this package's loop changes them
 	st  state
+	way way
+
+	wayBad string // why backFile can't be used: new versions wait then
+	moved  bool   // the units had their turn for the hold, since this start and since the click
+
+	clicks  chan click
+	cmu     sync.Mutex
+	waiting int    // clicks that the loop hasn't done
+	cutAsk  func() // ends the question to the server that is under way
 
 	tipDone string // the server's go-ahead that is the one obeyed
 	tipBad  string // the one that was refused, or failed
@@ -122,7 +137,7 @@ func (f *Follower) Open() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w. Run cuttle instance join again", f.Dir.file(identityFile), err)
 	}
-	f.id = id
+	f.id, f.clicks = id, make(chan click)
 	return nil
 }
 
@@ -180,6 +195,8 @@ func (f *Follower) Start(ctx context.Context) {
 		return
 	}
 	f.setState(st)
+	f.openWay()
+	f.showWay(ctx)
 	if st.Marker.blind() || f.Dir.look(f.Dir.file(st.Marker.Name)).blind() {
 		f.Logf("cuttle serve: WARNING: this file system doesn't show whether the state folder was put back from a copy. Before you put one back, read \"Put an instance back from a copy\" in docs/Git-server.md")
 	}
@@ -225,7 +242,7 @@ func (f *Follower) confirmed() bool {
 func (f *Follower) begin(ctx context.Context, word bool) {
 	f.hold = free
 	c, cancel := context.WithTimeout(ctx, StartWait)
-	heard := f.ask(c)
+	heard := f.askUnlessClicked(c)
 	cancel()
 	if ctx.Err() != nil {
 		return
@@ -243,6 +260,7 @@ func (f *Follower) begin(ctx context.Context, word bool) {
 			f.tell(func(n *api.Follows) { n.WithoutServer = true })
 		}
 	}
+	f.heedLetGo(ctx)
 	f.apply(ctx)
 }
 
@@ -256,6 +274,8 @@ func (f *Follower) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case c := <-f.clicks:
+			f.clicked(ctx, c)
 		}
 	}
 }
@@ -270,13 +290,15 @@ func (f *Follower) turn(ctx context.Context) {
 		}
 		return
 	case hearHold:
-		if f.ask(ctx) || f.Dir.isConfirmed(f.st) && f.confirmed() {
+		if f.askUnlessClicked(ctx) || f.Dir.isConfirmed(f.st) && f.confirmed() {
 			f.hold = free
+			f.heedLetGo(ctx)
 		} else {
 			return
 		}
 	default:
-		f.ask(ctx)
+		f.heedLetGo(ctx)
+		f.askUnlessClicked(ctx)
 	}
 	f.apply(ctx)
 }
@@ -612,6 +634,11 @@ func (f *Follower) moves(ctx context.Context, c string, sys *system.System) erro
 // obey saves that r is the go-ahead obeyed. From then on nothing older is, whatever happens
 // to this process before a unit has it.
 func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, next goahead.State, files map[string]string) error {
+	// A hold that the go-ahead before this one ended goes first: a later one can have the files again that the
+	// person left.
+	if err := f.endHold(ctx); err != nil {
+		return err
+	}
 	s := f.st.clone()
 	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
 	need := map[string]string{}
@@ -645,6 +672,7 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 	}
 	f.setState(s)
 	f.Logf("cuttle serve: obeying the go-ahead number %d of %s, by %s: version %s", r.Number, r.At, r.Builder, c)
+	f.showWay(ctx)
 	return nil
 }
 
@@ -667,7 +695,7 @@ func (f *Follower) setState(s state) {
 // were signed, each time. It is serve.ExportFunc.
 func (f *Follower) Export(ctx context.Context, commit, dst string) error {
 	f.fmu.Lock()
-	h, ok := f.st.Files[commit]
+	h, ok := f.hashOf(commit)
 	f.fmu.Unlock()
 	if !ok {
 		return fmt.Errorf("no go-ahead here has the version %s", commit)
@@ -683,6 +711,17 @@ func (f *Follower) apply(ctx context.Context) {
 	if f.applied || !f.st.obeys() || f.hold != free || ctx.Err() != nil {
 		return
 	}
+	defer f.showWay(ctx)
+	if f.wayBad != "" {
+		f.stay(ctx)
+		return
+	}
+	if err := f.endHold(ctx); err != nil {
+		f.trouble(err)
+		if f.began {
+			return
+		}
+	}
 	c, h, _ := target(f.st.rec, f.id.instance)
 	req := contract.ApplyRequest{Commit: c}
 	if !f.began {
@@ -692,7 +731,13 @@ func (f *Follower) apply(ctx context.Context) {
 			f.trouble(fmt.Errorf("the saved version %s can't be read, so no unit is started: %w", c, err))
 			return
 		}
-		f.Plant.EndLeftovers(ctx)
+		if f.way.Held == nil {
+			f.Plant.EndLeftovers(ctx)
+		}
+	}
+	if f.way.Held != nil {
+		f.stay(ctx)
+		return
 	}
 	if !f.began || f.last == c {
 		req.Back, req.Stay = map[string]string{}, map[string]string{}
@@ -714,11 +759,20 @@ func (f *Follower) apply(ctx context.Context) {
 		f.trouble(fmt.Errorf("applying %s: %w", c, err))
 		return
 	}
-	f.began, f.applied, f.last, f.lacks = true, true, c, false
+	f.began, f.applied, f.last = true, true, c
+	f.took(ctx, res, signed{c, h}, func(string) string { return c }, req.Stay)
+}
+
+// took saves what the units did with an apply that was to bring each to what to gives. now is the version that is
+// obeyed.
+func (f *Follower) took(ctx context.Context, res contract.ApplyResult, now signed, to func(unit string) string, stay map[string]string) {
+	f.lacks = false
+	c, was := now.Commit, f.st
 	s := f.st.clone()
+	var took []string
 	for _, u := range res.Units {
-		x := s.Units[u.Unit]
-		untried := u.Untouched || u.NotTried && req.Stay[u.Unit] == ""
+		x, want := s.Units[u.Unit], to(u.Unit)
+		untried := u.Untouched || u.NotTried && stay[u.Unit] == ""
 		if !u.OK && u.Action != contract.ActionStop && (untried || !u.RolledBack) {
 			f.lacks = true
 		}
@@ -728,15 +782,27 @@ func (f *Follower) apply(ctx context.Context) {
 			continue
 		case u.Action == contract.ActionStop:
 			continue
+		case u.OK && want != c: // held: what it didn't take stays known
+			x.Good = want
+			if h, ok := f.hashOf(want); ok {
+				s.Files[want] = h
+			}
 		case u.OK:
 			x = unit{Good: c}
-		case x.Good != c && !untried: // a full disk, say, is no word against the version
+			took = append(took, u.Unit)
+		case want == c && x.Good != c && !untried: // a full disk, say, is no word against the version
 			x.Refused = c
 		}
 		if !u.OK {
-			f.Logf("cuttle serve: %s didn't take the version %s: %s", u.Unit, c, u.Error)
+			f.Logf("cuttle serve: %s didn't take the version %s: %s", u.Unit, want, u.Error)
 		}
 		s.Units[u.Unit] = x
+	}
+	// Before the state: see backFile.
+	if f.wayBad == "" && f.way.Held == nil {
+		if err := f.noteStep(ctx, now, was, took); err != nil {
+			f.trouble(fmt.Errorf("what the units ran before the version %s can't be saved, so there is no going back from it here: %w", c, err))
+		}
 	}
 	// Not saved, it is still what the units run, and the next save has it. A start before
 	// that tries the version once more on each unit, with the way back that was saved before.

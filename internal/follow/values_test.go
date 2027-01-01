@@ -92,6 +92,30 @@ func (p *realPlant) saves(b string) {
 	}
 }
 
+// processes gives what starts a cuttle serve on the box's state, with the real reconciler and the stand-in.
+func (b *box) processes(port int) func() (*Follower, *realPlant) {
+	t := b.t
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "naut")
+	if err := os.WriteFile(bin, []byte(standIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := serve.NewPool(port, port+50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() (*Follower, *realPlant) {
+		f := b.open()
+		repo := f.Repo.(*repoSteps)
+		sup := serve.NewSupervisor(pool)
+		t.Cleanup(sup.StopAll)
+		p := &realPlant{t: t, NautHost: &serve.NautHost{Naut: bin, StateDir: b.state, Export: f.Export, Changes: repo.Changes, Gaps: repo.Gaps, Sup: sup, Ctx: ctx, Repeat: true}}
+		p.r = &reconcile.Reconciler{Host: p, Instance: "b", Changes: repo.Changes, HealthWait: 20 * time.Second}
+		f.Plant = p
+		return f, p
+	}
+}
+
 // An instance that follows another keeps the hashes of the last good version and the new one alone, so it
 // can't read the files of one that Cuttle was killed in. V has its own values back all the same.
 func TestOwnValuesPastAVersionThatWasCutOff(t *testing.T) {
@@ -103,25 +127,7 @@ func TestOwnValuesPastAVersionThatWasCutOff(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBox(t)
-			bin := filepath.Join(t.TempDir(), "naut")
-			if err := os.WriteFile(bin, []byte(standIn), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			pool, err := serve.NewPool(19700, 19750)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// process is a cuttle serve on the box's state.
-			process := func() (*Follower, *realPlant) {
-				f := b.open()
-				repo := f.Repo.(*repoSteps)
-				sup := serve.NewSupervisor(pool)
-				t.Cleanup(sup.StopAll)
-				p := &realPlant{t: t, NautHost: &serve.NautHost{Naut: bin, StateDir: b.state, Export: f.Export, Changes: repo.Changes, Gaps: repo.Gaps, Sup: sup, Ctx: ctx, Repeat: true}}
-				p.r = &reconcile.Reconciler{Host: p, Instance: "b", Changes: repo.Changes, HealthWait: 20 * time.Second}
-				f.Plant = p
-				return f, p
-			}
+			process := b.processes(19700)
 			v := b.version(map[string]string{"units/tank/nautilus.yaml": with})
 			b.sign(nil)
 			f, p := process()
@@ -152,5 +158,53 @@ func TestOwnValuesPastAVersionThatWasCutOff(t *testing.T) {
 				t.Errorf("%+v, undone %+v, started on %s", p.last, p.last.Undone, got)
 			}
 		})
+	}
+}
+
+// "Go back" with the reconciler of cuttle serve: the unit goes on with the values that are saved then, a start while it
+// is held has it on the older version, and after the letting go it has the newest one.
+func TestGoBackWithTheRealReconciler(t *testing.T) {
+	const tank = "name: tank\nretain: {}\n"
+	const first, then = `{"tags":{"SP":71.5}}`, `{"tags":{"SP":62}}`
+	b := newBox(t)
+	process := b.processes(19760)
+	f, p := process()
+	on := func(when, version, values string) {
+		t.Helper()
+		if got := p.Running()["tank"]; got != version {
+			t.Fatalf("%s: runs %q, want %q: %+v\n%s", when, got, version, p.last, strings.Join(b.log, "\n"))
+		}
+		if got, _ := os.ReadFile(p.file()); string(got) != values {
+			t.Errorf("%s: started on %s", when, got)
+		}
+	}
+	v1 := b.version(map[string]string{"units/tank/nautilus.yaml": tank})
+	b.sign(nil)
+	f.Start(ctx)
+	p.saves(first)
+	v2 := b.version(map[string]string{"units/tank/nautilus.yaml": tank + "# two\n"})
+	b.sign(nil)
+	b.turn(f)
+	on("the new version", v2, first)
+	p.saves(then)
+
+	b.must(b.goBack(f, v2))
+	on("gone back", v1, then)
+	if !p.last.OK || p.last.Action != contract.ActionRestart {
+		t.Errorf("%+v", p.last)
+	}
+	p.Sup.StopAll()
+	f, p = process()
+	f.Start(ctx)
+	on("a start while it is held", v1, then)
+	b.must(b.letGo(f, v2))
+	on("let go", v2, then)
+
+	// The older version isn't well any more: the unit goes on with the one that it ran.
+	p.sick, p.r.HealthWait = v1, 700*time.Millisecond
+	b.must(b.goBack(f, v2))
+	on("it can't go back", v2, then)
+	if p.last.OK || !p.last.RolledBack || f.News().Held == nil {
+		t.Errorf("%+v, held: %+v", p.last, f.News().Held)
 	}
 }

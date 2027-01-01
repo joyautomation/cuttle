@@ -111,6 +111,11 @@ func TestReportOf(t *testing.T) {
 			t.Errorf("%s: %+v", want, p)
 		}
 	}
+	at := time.Unix(1, 0)
+	p := reportOf(&follow.Follower{}, api.InstanceStatus{Follows: &api.Follows{Held: &api.HeldHere{By: "ann", At: at, Left: "c1"}, HoldUnread: "x"}}, "")
+	if p.Held == nil || *p.Held != (report.Held{By: "ann", At: at, Left: "c1"}) || !p.HoldUnread {
+		t.Errorf("held: %+v", p)
+	}
 }
 
 func TestKnownTo(t *testing.T) {

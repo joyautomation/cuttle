@@ -1,6 +1,6 @@
 package main
 
-// cuttle instance add|join|confirm: how an instance comes to follow the builder.
+// cuttle instance add|join|confirm|let-go: how an instance comes to follow the builder, and to follow it again.
 
 import (
 	"bufio"
@@ -9,8 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +24,7 @@ import (
 )
 
 func init() {
-	register("instance", "let another instance follow this builder (add on the builder; join, confirm on the instance)", func(args []string) int {
+	register("instance", "let another instance follow this builder (add on the builder; join, confirm, let-go on the instance)", func(args []string) int {
 		return instanceCmd(args, os.Stdin, os.Stdout, os.Stderr)
 	})
 }
@@ -32,6 +34,7 @@ func instanceCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: cuttle instance add <name> --repo <system repo> --signing-key <file> [--builder-key <other builder's .pub file>] --out <file>   (on the builder)")
 		fmt.Fprintln(stderr, "       cuttle instance join <file> --state <dir> [--new-keys] [--old-file]   (on the instance, with cuttle serve stopped)")
 		fmt.Fprintln(stderr, "       cuttle instance confirm --state <dir> [--yes]   (on the instance, after its state was put back from a copy)")
+		fmt.Fprintln(stderr, "       cuttle instance let-go --state <dir> --by <your name> [--yes]   (on the instance: ends a person's \"Go back\", when nobody can reach its page)")
 		return 2
 	}
 	if len(args) == 0 {
@@ -79,6 +82,16 @@ func instanceCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				return errUsage
 			}
 			return instanceConfirm(*state, *yes, stdin, stdout)
+		}
+	case "let-go":
+		state := fs.String("state", "", "this instance's state folder")
+		by := fs.String("by", "", "who you are: it is saved with the time")
+		yes := fs.Bool("yes", false, "don't ask")
+		run = func() error {
+			if *state == "" || *by == "" {
+				return errUsage
+			}
+			return instanceLetGo(*state, *by, *yes, stdin, stdout)
 		}
 	default:
 		return usage()
@@ -268,5 +281,35 @@ func instanceConfirm(state string, yes bool, stdin io.Reader, stdout io.Writer) 
 		return err
 	}
 	fmt.Fprintln(stdout, "Confirmed. cuttle serve takes it up by itself, or when it starts.")
+	return nil
+}
+
+// instanceLetGo does what "Let go" on the instance's page does. serve may run meanwhile, and takes it up by itself.
+func instanceLetGo(state, by string, yes bool, stdin io.Reader, stdout io.Writer) error {
+	d := follow.OpenDir(state)
+	h, err := d.Holds()
+	if err != nil {
+		return err
+	}
+	if h.Unread != "" {
+		fmt.Fprintf(stdout, "instance: %s\nWhether a person holds its units on an older version can't be read: %s.\n", h.Instance, h.Unread)
+	} else {
+		fmt.Fprintf(stdout, "instance: %s\nheld by:  %s, since %s\nleft:     version %s\n", h.Instance, h.By, h.At.Format(time.RFC3339), h.Left)
+		for _, u := range slices.Sorted(maps.Keys(h.Units)) {
+			fmt.Fprintf(stdout, "unit:     %s stays on %s\n", u, h.Units[u])
+		}
+	}
+	fmt.Fprintln(stdout, "Let go, and every unit here is brought to the newest approved version. Those that change for it restart.")
+	if !yes {
+		fmt.Fprintf(stdout, "To let go, type the name of the instance, %s: ", h.Instance)
+		l, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil && l == "" || strings.TrimSpace(l) != h.Instance {
+			return errors.New("not let go: nothing was changed")
+		}
+	}
+	if err := d.AskLetGo(h, by, time.Now()); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "Asked. cuttle serve takes it up by itself at its next look at the git server, or when it starts, and its log says so.")
 	return nil
 }

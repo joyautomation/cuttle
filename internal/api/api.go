@@ -15,6 +15,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 )
@@ -620,6 +621,8 @@ type ApproveBody struct {
 	// ByHand is the first of Detail.RolloutPlan.ByHand, "" for none. With another one on main by now the
 	// answer is wrong_state, and nothing is approved.
 	ByHand string `json:"by_hand,omitempty"`
+	// Holds are those of Detail.RolloutPlan that the change ends. It stops at an instance that is held by any other.
+	Holds []rollout.KnownHold `json:"holds,omitempty"`
 }
 
 // ApplyNowBody is POST /requests/{id}/apply-now: the ApplyOffer that the card showed. If
@@ -661,7 +664,29 @@ type RolloutOffer struct {
 	NotAgain string `json:"not_again,omitempty"`
 	// NewTry: trying it again begins at the first instance, and each has its whole window once more.
 	NewTry bool `json:"new_try,omitempty"`
+	// Holds are those that trying it again ends. They go back in RolloutBody.
+	Holds []PlanHoldAt `json:"holds,omitempty"`
 }
+
+// PlanHold is a person's "Go back" at an instance, and what a change does to it.
+type PlanHold struct {
+	rollout.Hold
+	Title string `json:"title,omitempty"` // of the change that was left, when it is known
+	Does  string `json:"does"`
+}
+
+// PlanHoldAt is a PlanHold with its instance.
+type PlanHoldAt struct {
+	Name string `json:"name"`
+	PlanHold
+}
+
+// The values of PlanHold.Does.
+const (
+	HoldStays      = "stays"  // the change gives the instance no other files than the version that was left: it never runs there
+	HoldEndsItself = "itself" // the change is what the units there run
+	HoldEnds       = "ends"   // the change ends it and gives them other files
+)
 
 // RolloutPlan is how a change in review would go from one instance to the next. At the approval it is worked out again.
 type RolloutPlan struct {
@@ -693,8 +718,10 @@ type RolloutPlanBox struct {
 	// waits for it, and it gets the change with the last one.
 	Runs  []string `json:"runs,omitempty"`
 	Stops []string `json:"stops,omitempty"`
-	// Trouble is why the change would stop at it as things are: no-token, twice or silent (rollout.Why).
+	// Trouble is why the change would stop at it as things are: no-token, twice, silent or hold-unread (rollout.Why).
 	Trouble string `json:"trouble,omitempty"`
+	// Held is there while a person holds its units on what they ran before a version.
+	Held *PlanHold `json:"held,omitempty"`
 }
 
 // HandCommit is a commit on main that somebody made with git.
@@ -709,6 +736,8 @@ type HandCommit struct {
 type RolloutBody struct {
 	Do   string `json:"do"`
 	Seen string `json:"seen"`
+	// Holds are those of RolloutOffer, with "again".
+	Holds []rollout.KnownHold `json:"holds,omitempty"`
 }
 
 // RejectBody is POST /requests/{id}/reject.
@@ -873,6 +902,10 @@ type ReportedInstance struct {
 	Twice bool `json:"twice,omitempty"`
 	// Back: it obeys an older go-ahead than it did before, or did so in the last minutes.
 	Back bool `json:"back,omitempty"`
+	// Held: a person there went back from a version, and it doesn't follow what is approved until somebody lets go.
+	Held *ReportedHold `json:"held,omitempty"`
+	// HoldUnread: it can't read whether it is held, so it runs nothing new.
+	HoldUnread bool `json:"hold_unread,omitempty"`
 	// ClockOff is how many minutes its clock is ahead of the builder's, when that is much.
 	ClockOff int `json:"clock_off,omitempty"`
 	// Unread: what was signed for it can't be read now, so nothing is compared with it.
@@ -886,6 +919,13 @@ type ReportedInstance struct {
 	Naut   string `json:"naut,omitempty"`
 	// Units are those that it should run and those that it says it does.
 	Units []ReportedUnit `json:"units"`
+}
+
+// ReportedHold is who went back on an instance, when by its clock, and from which version.
+type ReportedHold struct {
+	By   string    `json:"by"`
+	At   time.Time `json:"at"`
+	Left string    `json:"left"`
 }
 
 // The values of ReportedUnit.State, against the version that was signed last for the instance.
@@ -963,6 +1003,45 @@ type Follows struct {
 	Reports *Reports `json:"reports,omitempty"`
 	// Requests: this instance passes the requests of its pages on to the builder.
 	Requests bool `json:"requests,omitempty"`
+	// GoBack is there while a person can leave the newest change here.
+	GoBack *GoBackOffer `json:"go_back,omitempty"`
+	// Held is there while a person holds units here on what they ran before a change: they don't follow what is
+	// approved until somebody lets go, or a go-ahead has other files for this instance.
+	Held *HeldHere `json:"held,omitempty"`
+	// HoldUnread is why nobody can say whether units are held here. New versions wait then, until a person lets go.
+	HoldUnread string `json:"hold_unread,omitempty"`
+}
+
+// GoBackOffer is what "Go back" would do on a following instance.
+type GoBackOffer struct {
+	Leaves string       `json:"leaves"` // the version that is left: a click names it
+	Units  []GoBackUnit `json:"units"`  // those that it changed here. No other one is touched
+	// Changes are the titles of what is left, the newest first, the first MaxChanges of them. Empty: not known.
+	Changes []string `json:"changes,omitempty"`
+}
+
+// MaxChanges is how many titles a GoBackOffer has.
+const MaxChanges = 5
+
+// HoldBody is POST /instance/go-back and /instance/let-go.
+type HoldBody struct {
+	// Commit is GoBackOffer.Leaves, or HeldHere.Left, as the page showed it: "" to let go of a hold that can't be read.
+	Commit string `json:"commit"`
+}
+
+// GoBackUnit is a unit and the version that it goes back to, or is held on.
+type GoBackUnit struct {
+	Unit string `json:"unit"`
+	To   string `json:"to"`
+}
+
+// HeldHere is a person's "Go back" on a following instance.
+type HeldHere struct {
+	By    string       `json:"by"`
+	At    time.Time    `json:"at"`
+	Left  string       `json:"left"` // the version that was left: a click on "let go" names it
+	Units []GoBackUnit `json:"units"`
+	Down  []string     `json:"down,omitempty"` // units that it changed too and that didn't run it, so they weren't touched
 }
 
 // Reports is how a following instance's reports to the builder go.

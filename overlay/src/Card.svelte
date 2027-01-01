@@ -6,7 +6,7 @@
 	import { askedBeside, besideText, leftOutOf, type LeftOut, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
-	import { rolloutOf, rolloutPlanOf, unheardText } from './rollout';
+	import { endedHolds, rolloutOf, rolloutPlanOf, unheardText } from './rollout';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import Asked from './Asked.svelte';
 	import Plan from './Plan.svelte';
@@ -218,7 +218,7 @@
 	const unheard = $derived(d ? unheardText(d) : undefined);
 	const planned = $derived(d ? rolloutPlanOf(d) : undefined);
 	let sureRoll = $state(''); // the offer that the second step is about, and which click
-	const roll = (what: 'stop' | 'without' | 'again') => { const o = d?.rollout_offer; sureRoll = ''; return o && act(() => client.rollout(d!.id, what, o.seen)); };
+	const roll = (what: 'stop' | 'without' | 'again') => { const o = d?.rollout_offer; sureRoll = ''; return o && act(() => client.rollout(d!.id, what, o.seen, what === 'again' ? endedHolds(o.holds) : undefined)); };
 	// The second step is about one result: another one, or another request, asks again.
 	let sure = $state('');
 	const forDrawing = $derived(d ? drawingLine(d) : undefined);
@@ -264,8 +264,8 @@
 		if (sum?.parentElement instanceof HTMLDetailsElement) sum.parentElement.classList.add('tapped');
 	}
 	const approveWith = (override?: string) => {
-		const kept = draft, back = Object.values(kept.back);
-		return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', ...(override ? { override } : {}), ...(back.length ? { put_back: back } : {}), ...(d!.rollout_plan?.by_hand?.length ? { by_hand: d!.rollout_plan.by_hand[0].commit } : {}) })
+		const kept = draft, back = Object.values(kept.back), holds = endedHolds(d?.rollout_plan?.boxes.flatMap((b) => (b.held ? [{ name: b.name, ...b.held }] : [])));
+		return d && act(() => client.approve(d!.id, { round: d!.round, commit: d!.commit ?? '', tree: d!.tree ?? '', ...(override ? { override } : {}), ...(back.length ? { put_back: back } : {}), ...(d!.rollout_plan?.by_hand?.length ? { by_hand: d!.rollout_plan.by_hand[0].commit } : {}), ...(holds ? { holds } : {}) })
 			.then((r) => ((kept.back = {}), (kept.unticked = {}), r)));
 	};
 	const approve = () => approveWith();

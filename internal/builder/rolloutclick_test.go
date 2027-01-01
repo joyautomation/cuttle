@@ -31,7 +31,11 @@ func (w *world) press(id, do string) {
 	if o == nil || !slices.Contains(o.Can, do) {
 		w.t.Fatalf("%s isn't offered: %+v, %+v", do, o, w.get(id).Rollout)
 	}
-	_, err := w.service().Rollout(w.ctx, front, id, api.RolloutBody{Do: do, Seen: o.Seen})
+	body := api.RolloutBody{Do: do, Seen: o.Seen}
+	for _, h := range o.Holds {
+		body.Holds = append(body.Holds, rollout.KnownHold{Name: h.Name, Hold: h.Hold})
+	}
+	_, err := w.service().Rollout(w.ctx, front, id, body)
 	w.ok(err)
 }
 
@@ -64,7 +68,7 @@ func (w *world) wayOn() {
 		}
 		d, err := w.service().Get(w.ctx, front, r.ID)
 		w.ok(err)
-		if d.ApplyAgain == nil && (d.RolloutOffer == nil || len(d.RolloutOffer.Can) == 0 && !strings.Contains(d.RolloutOffer.NotAgain, "Revert this change")) {
+		if d.ApplyAgain == nil && (d.RolloutOffer == nil || len(d.RolloutOffer.Can) == 0 && !strings.Contains(d.RolloutOffer.NotAgain, "Revert this change") && !strings.Contains(d.RolloutOffer.NotAgain, "let go there first")) {
 			w.t.Fatalf("%s, %s: nothing brings it further, and the card offers and says nothing: %+v", r.ID, r.State, r.Rollout)
 		}
 	}

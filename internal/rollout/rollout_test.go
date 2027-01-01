@@ -664,3 +664,16 @@ func TestManyThatGoBack(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 }
+
+// Of those that go back first, one that may not be told keeps none of the others on the bad change. Let go of, it is next.
+func TestABlockedOneThatGoesBack(t *testing.T) {
+	x := newPlant(t, "a!", "b!", "c!", "d")
+	x.off["b"] = func(s *Seen) { s.Blocked = HeldThere }
+	x.brings(0, "a")
+	x.brings(least, "c")
+	x.ends(least, Halt, Stop{Box: "b", Why: HeldThere})
+	delete(x.off, "b")
+	x.w = Watch{}
+	x.brings(least, "b") // c had it before b, and that is no disagreement
+	x.brings(least, "a", "b", "c", "d")
+}

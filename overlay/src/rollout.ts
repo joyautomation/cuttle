@@ -1,11 +1,29 @@
 import { when } from './card';
 import { clean } from './safe';
-import type { Detail, Rollout, RolloutBox, RolloutBrief, RolloutPlanBox, RolloutStop } from './types';
+import type { Detail, KnownHold, PlanHold, Rollout, RolloutBox, RolloutBrief, RolloutPlanBox, RolloutStop } from './types';
 
 // A change that goes from one instance to the next: how far it is, why it stands still, and what a person can do.
 
 const names = (ns: string[]) => (ns.length < 2 ? ns.join('') : `${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
 const touched = (b: RolloutBox) => !!(b.runs?.length || b.stops?.length);
+
+const LET_GO = 'cuttle instance let-go --state <its state folder> --by <your name>';
+const UNREAD = (n: string) => `${n} can't read whether somebody holds its units on an older version, so it runs nothing new. Press Let go on ${n}'s own front page. If nobody can reach that page, run ${LET_GO} on that machine.`;
+
+/** What a click that ends holds sends along: those that the card said it ends. */
+export function endedHolds(hs?: (PlanHold & { name: string })[]): KnownHold[] | undefined {
+	const out = (hs ?? []).filter((h) => h.does === 'ends').map(({ name, by, at, left }) => ({ name, by, at, left }));
+	return out.length ? out : undefined;
+}
+
+/** Who holds an instance, and what a change does to that. */
+function holdText(h: PlanHold): string {
+	const what = h.title ? `"${clean(h.title)}"` : '';
+	const held = `is held by ${clean(h.by)} since ${when(h.at)} on ${what ? `the version before ${what}` : 'an older version'}`;
+	if (h.does === 'stays') return `${held}, and stays so: this gives it nothing new, and nobody waits for it.`;
+	if (h.does === 'itself') return `${held}. This is what it runs, so that ends by itself, and nothing restarts there for it.`;
+	return `${held}. This ends that, and brings ${what || 'what was left'} there too.`;
+}
 
 /** A row of the list. */
 export const briefText = (b: RolloutBrief): string =>
@@ -26,6 +44,8 @@ export function stopText(s: RolloutStop, own: string): string {
 		case 'went-back': return `It stopped at ${on}, which had this change and now follows another go-ahead.`;
 		case 'twice': return `It stopped at ${on}: two programs report under that name.`;
 		case 'not-signed': return `It stopped before ${on}, as its go-ahead was refused${s.said ? `: ${clean(s.said)}` : ''}`.trim().replace(/([^.!?])$/, '$1.');
+		case 'held': return `It stopped at ${on}: ${s.hold ? `${clean(s.hold.by)} went back there on ${when(s.hold.at)}` : 'somebody went back there'}, so its units are held on what they ran before.`;
+		case 'hold-unread': return `It stopped at ${on}. ${UNREAD(on)}`;
 		case 'disagrees': return `It stopped at ${on}, which was named before its turn.`;
 	}
 	return on ? `It stopped at ${on === own ? `${on}, the builder itself` : on}.` : 'It stopped.';
@@ -70,8 +90,9 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 	if (o?.can?.includes('without') && s?.box) can.without = `The others get the change without anybody knowing how ${clean(s.box)} does with it. ${clean(s.box)} gets it as soon as it is back.`;
 	if (o?.can?.includes('again')) {
 		const later = boxes.filter((b) => !has.has(b.name)).map((b) => clean(b.name));
-		can.again = o.new_try ? 'It goes out as a new version and starts again from the first instance: each has its whole waiting time once more. Units that run the same files already don\'t restart. An instance that refused it is given the same files once more.'
-			: `It goes on from where it stopped${later.length ? `, and then to ${names(later)}` : ''}, one instance after the other.`;
+		const ends = (o.holds ?? []).filter((h) => h.does === 'ends').map((h) => `${clean(h.name)} ${holdText(h)} `).join('');
+		can.again = ends + (o.new_try ? 'It goes out as a new version and starts again from the first instance: each has its whole waiting time once more. Units that run the same files already don\'t restart. An instance that refused it is given the same files once more.'
+			: `It goes on from where it stopped${later.length ? `, and then to ${names(later)}` : ''}, one instance after the other.`);
 	}
 	return { head: s ? `Stopped. ${count}.` : `${count}, on its way to the next.`, stopped: !!s, lines, notes, can };
 }
@@ -90,10 +111,11 @@ const illText = (x: Ill): string => {
 
 /** What a change that went to every instance leaves open, undefined for nothing. */
 export function unheardText(d: Detail): string | undefined {
-	const r = d.rollout?.end === 'done' ? d.rollout : undefined, u = r?.unheard ?? [], ill = r?.unwell ?? [];
+	const r = d.rollout?.end === 'done' ? d.rollout : undefined, u = r?.unheard ?? [], ill = r?.unwell ?? [], held = r?.held ?? [];
 	const out: string[] = [];
 	if (u.length) out.push(`${names(u.map((x) => `${clean(x.name)} ${x.since ? `had not been heard since ${when(x.since)}` : 'was not heard at all'}`))}. So nobody knows whether it runs well there.`);
 	if (ill.length) out.push(`${names(ill.map((x) => `${clean(x.name)} ${illText(x)}`))}. Nobody waited for ${ill.length > 1 ? 'them' : 'it'}, as it was not heard then. Look at ${ill.length > 1 ? 'their own pages' : 'its own page'}.`);
+	if (held.length) out.push(`${names(held.map((h) => (h.by ? `${clean(h.name)} was held by ${clean(h.by)}${h.at ? ` since ${when(h.at)}` : ''}` : `${clean(h.name)} couldn't read whether somebody holds it`)))}. So ${held.length > 1 ? 'they don\'t run' : 'it doesn\'t run'} this.`);
 	return out.length ? `It was sent to every instance, but when it ended ${out.join(' And ')}` : undefined;
 }
 
@@ -114,7 +136,7 @@ export function rolloutPlanOf(d: Detail): RolloutPlanView | undefined {
 	const work = (b: RolloutPlanBox) => !!(b.runs?.length || b.stops?.length), list = (ns?: string[]) => names((ns ?? []).map(clean));
 	const does = (b: RolloutPlanBox) => [b.runs?.length ? `changes ${list(b.runs)}` : '', b.stops?.length ? `stops ${list(b.stops)}` : ''].filter(Boolean).join(' and ');
 	const lines = p.boxes.map((b) => ({ name: clean(b.name), text: (b.own ? '(the builder) ' : '')
-		+ (!work(b) ? (b.own ? 'has nothing to change.' : 'has nothing to change, and is brought along with the last one.') : `${does(b)}.${b.back ? (p.ends ? ' It has what this takes out.' : ' It gets files again that it ran well before.') : ''}`) }));
+		+ (b.held?.does === 'stays' ? holdText(b.held) : !work(b) ? (b.own ? 'has nothing to change.' : 'has nothing to change, and is brought along with the last one.') : `${does(b)}.${b.back ? (p.ends ? ' It has what this takes out.' : ' It gets files again that it ran well before.') : ''}${b.held ? ` It ${holdText(b.held)}` : ''}`) }));
 	const notes: string[] = [];
 	const others = p.boxes.filter((b) => !b.own && work(b)), back = others.filter((b) => b.back), later = others.filter((b) => !b.back);
 	if (back.length) notes.push(`Those that ${p.ends ? 'have what this takes out go back' : 'get files again that they ran well before go'} first, each once the one before has been well for ${span(p.back_s)}. One of them that isn't well doesn't hold up the rest of them.`);
@@ -133,6 +155,7 @@ export function rolloutPlanOf(d: Detail): RolloutPlanView | undefined {
 		const n = clean(b.name);
 		if (b.trouble === 'no-token') return { text: `The change will stop at ${n}: it has no token to report with, so nobody would know how it does there. Make one on the builder with this command, take the file to ${n}, and start Cuttle there with --report and --report-token-file.`,
 			command: `cuttle instance-token add --state <the builder's state folder> --name ${n} --out ${n}.token` };
+		if (b.trouble === 'hold-unread') return { text: `The change will stop at ${n}: it can't read whether somebody holds its units on an older version, so it runs nothing new. Press Let go on ${n}'s own front page. If nobody can reach that page, run this on that machine:`, command: LET_GO };
 		if (b.trouble === 'twice') return { text: `The change will stop at ${n} as things are: two programs report under that name.` };
 		return { text: `${n} isn't heard from now. If that lasts, the change stops there.` };
 	});
