@@ -556,8 +556,14 @@ func TestTheLinesForMainsThatParted(t *testing.T) {
 			} else {
 				want = theirs
 				gitOut(t, p.repo, "fetch", "-q", p.server, "+refs/heads/main:refs/heads/main")
-				moved(t, filepath.Join(p.e2e.state, "requests", id+".json"), filepath.Join(p.e2e.state, id+".set-aside.json")) // it is halfway
 			}
+			// b never joined, so the change is on its way still, and catch-up has its card moved away whichever side is right.
+			said := p.catchesUp(false, "a\n")
+			mv := mvLine.FindStringSubmatch(said)
+			if mv == nil || !strings.Contains(said, id) {
+				t.Fatalf("%s", said)
+			}
+			moved(t, mv[1], mv[2])
 			p.catchesUp(true, "a\n")
 			p.startBuilder()
 			waitFor(t, "a's unit to run", 60*time.Second, func() bool { return runningIn(t, p.e2e.state) == 1 })
@@ -566,13 +572,11 @@ func TestTheLinesForMainsThatParted(t *testing.T) {
 				return gitOut(t, p.repo, "rev-parse", "main") == want && gitOut(t, p.server, "rev-parse", "main") == want &&
 					gitOut(t, p.repo, "rev-parse", "refs/reef/go") == gitOut(t, p.server, "rev-parse", "refs/reef/go")
 			})
-			if !here { // where the change here is right it goes on, and the next one waits for b's turn with it
-				c, again := p.fileText("something else altogether")
-				p.approveID(c, again)
-				waitFor(t, "a further change to be sent", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != want })
-				if n := gitOut(t, p.server, "merge-base", want, "main"); n != want {
-					t.Errorf("the next change isn't on top of it: %s", n)
-				}
+			c, again := p.fileText("something else altogether")
+			p.approveID(c, again)
+			waitFor(t, "a further change to be sent", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != want })
+			if n := gitOut(t, p.server, "merge-base", want, "main"); n != want {
+				t.Errorf("the next change isn't on top of it: %s", n)
 			}
 			if out := p.builder.out.String(); strings.Contains(out, "remote refused") {
 				t.Errorf("the git server refused something: %s", out)
