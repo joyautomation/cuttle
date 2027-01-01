@@ -216,6 +216,20 @@ func TestDeadlinePassedBeforeTheAgent(t *testing.T) {
 	}
 }
 
+// A deadline that has passed ends the round's context before roundCtx returns,
+// and not when its goroutine gets a turn: the agent could have started by then.
+func TestDeadlinePassedEndsTheRoundAtOnce(t *testing.T) {
+	for range 100 {
+		l := &lease{ctx: t.Context(), deadline: time.Now().Add(-time.Second), changed: make(chan struct{})}
+		ctx, done := l.roundCtx()
+		err := context.Cause(ctx)
+		done()
+		if !errors.Is(err, errDeadline) {
+			t.Fatalf("got %v", err)
+		}
+	}
+}
+
 // The deadline passes after the fetch and before the agent: it isn't started.
 func TestDeadlinePassesDuringTheUnpack(t *testing.T) {
 	t.Parallel()

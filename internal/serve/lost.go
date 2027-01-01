@@ -858,8 +858,19 @@ func lost(before savedState, after *savedState, said loadSaid, lastErr string, k
 	}
 	if has != nil {
 		for key, was := range had {
-			if _, still := has[key]; !still && !seen[key] {
+			if seen[key] {
+				continue
+			}
+			is, still := has[key]
+			if !still {
 				vs = append(vs, lostValue(contract.LostGone, key, was))
+				continue
+			}
+			// naut says nothing of a part that went: a variable of a block, or a block of an array.
+			for name, part := range goneParts(key, was, is) {
+				if !seen[name] {
+					vs = append(vs, lostValue(contract.LostGone, name, part))
+				}
 			}
 		}
 		for _, s := range before.Subst.Entries {
@@ -978,12 +989,12 @@ func savedMember(v json.RawMessage) (typ string, value json.RawMessage) {
 	return "", v
 }
 
-// find is all[key], or the part of a saved struct that key names below one.
+// find is all[key], or the part of a saved struct, block or array of blocks that key names below one.
 func find(all map[string]json.RawMessage, key string) (json.RawMessage, bool) {
 	if v, ok := all[key]; ok {
 		return v, true
 	}
-	i := strings.LastIndexByte(key, '.')
+	i := strings.LastIndexAny(key, ".[")
 	if i < 0 {
 		return nil, false
 	}
@@ -991,12 +1002,50 @@ func find(all map[string]json.RawMessage, key string) (json.RawMessage, bool) {
 	if !ok {
 		return nil, false
 	}
-	var m map[string]json.RawMessage
-	if json.Unmarshal(up, &m) != nil {
-		return nil, false
+	return partOf(parts(up), strings.TrimSuffix(key[i+1:], "]"))
+}
+
+// parts are those of a saved struct or block by name, and the blocks of a saved array by subscript; nil
+// for any other value.
+func parts(v json.RawMessage) (m map[string]json.RawMessage) {
+	if json.Unmarshal(v, &m) != nil {
+		return nil
 	}
-	v, ok := m[key[i+1:]]
-	return v, ok
+	return m
+}
+
+// partOf is m[name]. For naut a part with another case in its name is the same one.
+func partOf(m map[string]json.RawMessage, name string) (json.RawMessage, bool) {
+	if v, ok := m[name]; ok {
+		return v, true
+	}
+	for n, v := range m {
+		if strings.EqualFold(n, name) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+// goneParts are the parts of was, the value saved under key, that is doesn't have any more, by their names.
+func goneParts(key string, was, is json.RawMessage) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	now := parts(is)
+	if now == nil {
+		return out
+	}
+	for n, v := range parts(was) {
+		name := key + "." + n
+		if n != "" && n[0] >= '0' && n[0] <= '9' || strings.HasPrefix(n, "-") { // a subscript: no name begins so
+			name = key + "[" + n + "]"
+		}
+		if x, still := partOf(now, n); still {
+			maps.Copy(out, goneParts(name, v, x))
+		} else if !isNull(v) {
+			out[name] = v
+		}
+	}
+	return out
 }
 
 // clipped is v as naut's log gives a saved value.

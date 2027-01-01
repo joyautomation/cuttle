@@ -1,6 +1,7 @@
 package system
 
 import (
+	"cmp"
 	"encoding/json"
 	"io/fs"
 	"path"
@@ -20,7 +21,7 @@ import (
 // outside the gap to the next place (down from a tank's bottom port, say, with
 // the pump under the tank) isn't seen. It only warns.
 
-// IDScreenPipe is a warning: a pump or valve with no pipe, on a screen with pipes.
+// IDScreenPipe is a warning: a pump or valve with no pipe, on a screen with pipes. A unit's copy of one counts too.
 const IDScreenPipe = "cuttle/screen-unpiped"
 
 const (
@@ -32,6 +33,9 @@ const (
 	maxWalked      = 5000
 	pipeReach      = 12.0 // how near its box a free pipe end still meets a symbol
 )
+
+// pipedSymbols are naut's symbols that carry flow, each in a word.
+var pipedSymbols = map[string]string{"Pump": "pump", "PeristalticPump": "pump", "Valve": "valve"}
 
 type screenDoc struct {
 	screenPart
@@ -145,16 +149,18 @@ func (c *checker) screens(u, hmi string) {
 		rows := all.rows()
 		n := 0
 		for _, s := range all.Equipment {
-			if (s.Component != "Pump" && s.Component != "Valve") || s.Ports != nil && len(*s.Ports) == 0 || all.meets(s, rows) {
+			like := bad.sidecars[s.Component].like
+			kind := pipedSymbols[cmp.Or(like, s.Component)]
+			if kind == "" || s.Ports != nil && len(*s.Ports) == 0 || all.meets(s, rows) {
 				continue
 			}
-			if w, _ := s.size(); w <= 0 && own[s.Component] {
+			if w, _ := s.size(); w <= 0 && own[s.Component] && like == "" {
 				continue // the unit's own drawing: its size isn't known
 			}
 			if n++; n > maxPerScreen {
 				break
 			}
-			c.warn(u, f, IDScreenPipe, "%s %q has no pipe at any port; connect it with pipes where it carries flow, or give it \"ports\": [] if it is meant to stand alone", strings.ToLower(s.Component), clipText(s.ID, 80))
+			c.warn(u, f, IDScreenPipe, "%s %q has no pipe at any port; connect it with pipes where it carries flow, or give it \"ports\": [] if it is meant to stand alone", kind, clipText(s.ID, 80))
 		}
 	}
 }

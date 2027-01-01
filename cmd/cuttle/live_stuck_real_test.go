@@ -23,11 +23,12 @@ import (
 )
 
 // A task that hangs: the context and the tag tool both say its values are old.
-// The controller gives up on one loop after a million passes, not on two.
+// The controller gives up on one loop after a million passes, not on two. It hangs only after some
+// scans: naut waits at its start for the first one of each task.
 func TestAStuckTaskIsSaid(t *testing.T) {
 	var tool string
 	s := liveSectionFromUnit(t, func(dir, man string) string {
-		src := "PROGRAM Slow\nVAR i : DINT; END_VAR\nWHILE TRUE DO\n  i := 0;\n  WHILE i < 900000 DO i := i + 1; END_WHILE;\nEND_WHILE;\nLow := Level < 1.0;\nEND_PROGRAM\n"
+		src := "PROGRAM Slow\nVAR i : DINT; n : DINT; END_VAR\nn := n + 1;\nWHILE n > 5 DO\n  i := 0;\n  WHILE i < 900000 DO i := i + 1; END_WHILE;\nEND_WHILE;\nLow := Level < 1.0;\nEND_PROGRAM\n"
 		if err := os.WriteFile(filepath.Join(dir, "slow.st"), []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}

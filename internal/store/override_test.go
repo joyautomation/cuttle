@@ -224,6 +224,8 @@ func TestOverrideSaysWhatFailedAndWhyNot(t *testing.T) {
 		{"with tests and the system", []GateStep{bad(StepTest, "lift", "cuttle/test-failed", true), bad(StepCuttleCheck, "", "cuttle/remote-unresolved", true)}, ""},
 		{"with a failed build", []GateStep{bad(StepHMIBuild, "lift", "naut/hmi-build", false)}, "the build of the screens of lift failed"},
 		{"with a compile error", []GateStep{bad(StepCheck, "rig", "st/compile", true)}, "naut check of rig failed with an error that nobody can take upon themselves (st/compile)"},
+		{"with a rule that the older version didn't know", []GateStep{{Unit: "rig", Step: StepCheck, Finished: true, Naut: NautPin, ReqIDs: []string{},
+			Diagnostics: []Diagnostic{{Severity: SevError, ID: "retain/no-store", File: "units/rig/nautilus.yaml"}}}}, "(retain/no-store in units/rig/nautilus.yaml). File a change"},
 		{"with tests that broke off", []GateStep{bad(StepTest, "lift", "cuttle/test-failed", false)}, "the tests of lift gave no whole result"},
 		{"with another naut", []GateStep{other}, "Build naut from Nautilus " + NautPin[:12] + " in a clean clone"},
 	} {

@@ -173,8 +173,10 @@ func (h *NautHost) shows(t *testing.T, when string, want float64, online bool, w
 	}
 }
 
-func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) {
+// up starts units one after the other, and says how long each took to be healthy.
+func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) map[string]time.Duration {
 	t.Helper()
+	took := map[string]time.Duration{}
 	for _, u := range units {
 		if err := h.Start(ctx, u, "c1"); err != nil {
 			t.Fatal(err)
@@ -182,6 +184,8 @@ func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) {
 		for began := time.Now(); ; {
 			err := h.Health(ctx, u)
 			if err == nil {
+				took[u] = time.Since(began)
+				t.Logf("%s: healthy after %v", u, took[u].Round(10*time.Millisecond))
 				break
 			}
 			if time.Since(began) > 10*time.Second {
@@ -191,6 +195,7 @@ func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
+	return took
 }
 
 // faults waits until the page would say want of the reader's link, "" for nothing.
@@ -301,9 +306,11 @@ func linkNaut(t *testing.T) string {
 func TestRealLinkNotHeard(t *testing.T) {
 	naut := realNaut(t)
 	h, ctx := realHost(t, naut, linkedPlant(t, naut))
-	h.up(t, ctx, "own")
 	at, _ := testBroker(t, "")
 	h.LinkBroker = "tcp://" + at
+	h.LinksFit = func(context.Context, string) bool { return false } // so this start gets no broker
+	h.up(t, ctx, "own")
+	h.LinksFit = nil
 	h.up(t, ctx, "rd")
 	h.faults(t, ctx, contract.LinkNotHeard)
 	h.watch = &links.Watch{Broker: "tcp://" + at} // nobody has asked it yet: that it answers isn't known
@@ -381,7 +388,11 @@ func (h *NautHost) scans(t *testing.T, when string, last time.Duration) {
 	t.Helper()
 	before := map[string]unitState{}
 	for _, u := range []string{"own", "rd"} {
-		before[u], _ = h.stateOf(u)
+		s, err := h.stateOf(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[u] = s
 	}
 	began := time.Now()
 	time.Sleep(last)
@@ -391,8 +402,11 @@ func (h *NautHost) scans(t *testing.T, when string, last time.Duration) {
 			t.Fatal(err)
 		}
 		n, want := s.Scan.Count-before[u].Scan.Count, time.Since(began).Seconds()*1000/s.Scan.TargetMs
-		t.Logf("%s: %s: %.0f scans of %.0f, the longest ever %.1f ms, overruns %v, missed %v", when, u, n, want, s.Scan.MaxMs, s.Scan.Lateness.Overruns, s.Scan.Lateness.Missed)
-		if n < want*0.95 || s.Scan.Lateness.Overruns > 0 || s.Scan.Lateness.Missed > 0 {
+		// naut counts from its start on, where a machine that stands still for a moment counts too.
+		was, late := before[u].Scan.Lateness, s.Scan.Lateness
+		t.Logf("%s: %s: %.0f scans of %.0f, the longest ever %.1f ms, overruns %v, missed %v; before that overruns %v, missed %v", when, u, n, want, s.Scan.MaxMs,
+			late.Overruns-was.Overruns, late.Missed-was.Missed, was.Overruns, was.Missed)
+		if n < want*0.95 || late.Overruns > was.Overruns || late.Missed > was.Missed {
 			t.Errorf("%s: %s doesn't scan on time", when, u)
 		}
 	}
@@ -422,7 +436,16 @@ func TestRealLinkHungBrokerAtStart(t *testing.T) {
 	front, frozen := frontOf(t, at)
 	h.LinkBroker = "tcp://" + front
 	frozen.Store(true)
-	h.up(t, ctx, "own", "rd") // each has 10 s to be healthy, and Cuttle gives 30
+	// The reader's first scan waits up to 2 s for the broker, by naut's own bound, and Cuttle gives a unit 30 s.
+	// Once it took 4.7 s, with 49 scans missed before the first that counted, and the cause isn't known.
+	if took := h.up(t, ctx, "own", "rd")["rd"]; took > 3500*time.Millisecond {
+		s, err := h.stateOf("rd")
+		log, _ := os.ReadFile(h.logPath("rd"))
+		t.Logf("the reader started late: lateness %+v, %v\n%s", s.Scan.Lateness, err, log)
+		if took > 6*time.Second {
+			t.Errorf("a broker that hangs held the reader's start up for %v", took)
+		}
+	}
 	h.scans(t, "hung", 10*time.Second)
 	frozen.Store(false)
 	h.shows(t, "the broker answers", 72.5, true, 90*time.Second)
@@ -514,7 +537,7 @@ func TestRealLinkEveryType(t *testing.T) {
 
 // overLink runs an owner with a tag T<name> and a field S.F<name> for each name, of the type that
 // is says, set to what sets says in ST, and a reader that reads the field as the type in as. It
-// gives what the reader has and what the owner has.
+// gives what the reader has and what the owner has, and which of its tags naut marks.
 func overLink(t *testing.T, is, as, sets map[string]string) (got, want map[string]any) {
 	naut := realNaut(t)
 	dir := t.TempDir()
@@ -575,10 +598,10 @@ func overLink(t *testing.T, is, as, sets map[string]string) (got, want map[strin
 		if err != nil {
 			t.Fatal(err)
 		}
-		if unit == "rd" && len(s.Quality) > 0 {
-			t.Logf("quality: %v", s.Quality)
-		}
 		out := map[string]any{}
+		for n, q := range s.Quality {
+			out["quality of "+strings.TrimPrefix(n, prefix)] = q
+		}
 		for n, v := range s.Tags {
 			n, ok := strings.CutPrefix(n, prefix)
 			if !ok {
@@ -602,17 +625,31 @@ func overLink(t *testing.T, is, as, sets map[string]string) (got, want map[strin
 	return flat("rd", "W_"), flat("own", "")
 }
 
-// A field that the reader has as a narrower type than its owner comes whole. The checks and a
-// reader's start refuse it all the same, as they go by what naut check says (links.FieldsProgram).
+// A field that the reader has as a narrower type than its owner comes whole while its value fits. One that
+// doesn't fit isn't taken: the field stays as it was, and naut marks the tag. The checks and a reader's start
+// refuse such a link before that, as they go by what naut check says (links.FieldsProgram).
 func TestRealLinkNarrowField(t *testing.T) {
 	is := map[string]string{"A": "DINT", "B": "LREAL", "C": "INT", "D": "DINT", "E": "UINT", "G": "LREAL"}
 	as := map[string]string{"A": "INT", "B": "REAL", "C": "UINT", "D": "SINT", "E": "INT", "G": "LREAL"}
 	sets := map[string]string{"A": "70000", "B": "0.1", "C": "-5", "D": "300", "E": "65535", "G": "1.0E300"}
 	got, want := overLink(t, is, as, sets)
 	for _, n := range slices.Sorted(maps.Keys(is)) {
-		if g, w := got["S.F"+n], want["S.F"+n]; g == nil || !reflect.DeepEqual(g, w) {
-			t.Errorf("%s as %s: %v is read as %v", is[n], as[n], w, g)
+		w := want["S.F"+n]
+		if strings.Contains("ACDE", n) {
+			w = 0.0
 		}
+		if g := got["S.F"+n]; g == nil || !reflect.DeepEqual(g, w) {
+			t.Errorf("%s as %s: %v is read as %v, want %v", is[n], as[n], want["S.F"+n], g, w)
+		}
+	}
+	if got["quality of S"] != "bad" {
+		t.Errorf("the tag is marked %v", got["quality of S"])
+	}
+	for _, n := range []string{"A", "C", "D", "E"} {
+		delete(is, n)
+	}
+	if got, _ := overLink(t, is, as, sets); got["quality of S"] != nil {
+		t.Errorf("with fields that fit the tag is marked %v", got["quality of S"])
 	}
 }
 

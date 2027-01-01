@@ -251,6 +251,21 @@ func TestAStartFromANautThatIsTooOld(t *testing.T) {
 	}
 }
 
+// naut's file is read whole for its hash, so not where no link goes anywhere.
+func TestNautIsHashedOnlyForLinks(t *testing.T) {
+	for _, broker := range []string{"", "tcp://127.0.0.1:1"} {
+		h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT"}}})
+		h.LinkBroker = broker
+		startAll(t, h, ctx, "c1", "own")
+		h.sumMu.Lock()
+		n := len(h.sums)
+		h.sumMu.Unlock()
+		if sum := h.runOf("own").naut.sum; (sum != "") != (broker != "") || (n > 0) != (broker != "") {
+			t.Errorf("broker %q: the sum is %q, %d files were read", broker, sum, n)
+		}
+	}
+}
+
 // A controller that ends by itself is compared again at its next start.
 func TestACrashedReaderIsComparedAgain(t *testing.T) {
 	p := plant{"c1": {"own": {has: "T INT"}, "rd": {reads: []string{"own: T INT"}}}, "c2": {"own": {has: "T DINT"}}}
@@ -878,13 +893,20 @@ func TestAFieldsAnswerOfAnotherVersion(t *testing.T) {
 		return fieldsFit
 	})
 	h.LinkBroker = "" // nobody else asks
-	startAll(t, h, ctx, "c1", "own")
+	start := func(commit string) {
+		startAll(t, h, ctx, commit, "own")
+		sum := h.nautSum(h.Naut) // as with a broker, or nothing is asked at all
+		h.mu.Lock()
+		h.nauts["own"] = nautRun{h.Naut, sum}
+		h.mu.Unlock()
+	}
+	start("c1")
 	want, _ := wantABC()
 	got := make(chan map[string]bool)
 	go func() { got <- h.fields(ctx, "own", want) }()
 	<-asked
 	h.Stop("own")
-	startAll(t, h, ctx, "c2", "own")
+	start("c2")
 	close(gate)
 	if g := <-got; len(g) != 0 {
 		t.Errorf("%v", g)

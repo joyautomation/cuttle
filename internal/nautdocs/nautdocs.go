@@ -5,7 +5,7 @@ package nautdocs
 import _ "embed"
 
 // Commit of Nautilus that the pages are of, the one of overlay/diagram/NAUTILUS_PIN.
-const Commit = "ebe6bf2b0a9309fb394b4f6e626f272c30f058df"
+const Commit = "8f104cc144cb9f2133b2232af9846a66db30df14"
 
 // Functions is docs/functions.md: the languages, with every function and function block.
 //

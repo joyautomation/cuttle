@@ -37,7 +37,7 @@ const (
 	simHeader    = "Naut-Sim-Only"
 	defaultStart = 2 * time.Minute // naut builds the unit's screens before it answers
 	bannerStart  = "nautilus · "
-	needsNaut    = "Cuttle needs one built from Nautilus ebe6bf2b0 or newer"
+	needsNaut    = "Cuttle needs one built from Nautilus 8f104cc14 or newer"
 	unknownFlag  = "flag provided but not defined"
 
 	maxLine   = 4096 // of naut's output, the rest of a line is dropped

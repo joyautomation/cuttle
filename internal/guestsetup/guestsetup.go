@@ -34,7 +34,7 @@ const (
 	goSumARM64 = "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
 
 	nautRepo   = "https://github.com/joyautomation/nautilus.git"
-	nautCommit = "ebe6bf2b0a9309fb394b4f6e626f272c30f058df"
+	nautCommit = "8f104cc144cb9f2133b2232af9846a66db30df14"
 )
 
 // Script is the setup that installs the program at exe, which is the cuttle

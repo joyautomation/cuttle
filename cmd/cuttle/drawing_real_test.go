@@ -57,7 +57,7 @@ cat > units/lift/hmi/src/routes/+page.svelte <<'X'
 			}
 			for _, x := range g.Diagnostics {
 				t.Logf("round %d, %s: %s %s: %s", d.Round, g.Step, x.Severity, x.ID, x.Message)
-				if x.ID == "hmi/render-warning" && strings.Contains(x.Message, "far outside") {
+				if x.ID == "render/outside-drawing" && strings.Contains(x.Message, "far outside") {
 					n++
 				}
 			}
