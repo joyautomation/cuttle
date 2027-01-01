@@ -355,13 +355,31 @@ func TestARolloutBeginsWithTheMerge(t *testing.T) {
 				ck.add(time.Minute)
 			}
 			r := e.want(id, store.ApplyFailed)
-			if !r.Rollout.Stopped() || r.Rollout.Stop.Why != rollout.OwnFailed || r.Shown() != store.ApplyFailed {
+			// It was never pushed, so the next approval takes it along, and it doesn't hold that up.
+			if r.Rollout == nil || r.Rollout.End != store.RolloutNever || r.Shown() != store.ApplyFailed {
 				t.Fatalf("%s, %+v", r.Shown(), r.Rollout)
 			}
 			if !unknown {
+				r.Rollout.End = ""
 				begun(t, r)
-			} else if o := r.Rollout.Try(); o.Commit != r.Merge || o.Boxes != nil || r.Rollout.Stop.Box != "" {
+			} else if o := r.Rollout.Try(); o.Commit != r.Merge || o.Boxes != nil {
 				t.Errorf("%+v", r.Rollout)
+			}
+		})
+	}
+	// Somebody's hand brought it to the git server, or nobody can say: then it stands still, and a person decides.
+	for name, set := range map[string]func(*fakeRemote){"main is there": func(f *fakeRemote) { f.reached = Reached{Main: true} },
+		"not known": func(f *fakeRemote) { f.reachedErr = errors.New("no route to host") }} {
+		t.Run("given up, and "+name, func(t *testing.T) {
+			e, _, id, ck := start(t)
+			set(e.b.Remote.(*fakeRemote))
+			e.b.Store = &failApplying{Store: e.st, n: MaxErrors}
+			for range MaxErrors {
+				e.b.Step(e.ctx) //nolint:errcheck // it fails
+				ck.add(time.Minute)
+			}
+			if o := e.want(id, store.ApplyFailed).Rollout; !o.Stopped() || o.Stop.Why != rollout.OwnFailed {
+				t.Errorf("%+v", o)
 			}
 		})
 	}

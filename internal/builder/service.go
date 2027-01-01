@@ -624,7 +624,18 @@ func summary(r store.Request) api.Summary {
 		away = r.Apply.Elsewhere
 	}
 	return api.Summary{Elsewhere: away, ID: r.ID, Title: r.Title, State: r.Shown(), Round: latestN(r), CostUSD: spent(r), By: r.By, Via: r.Via, FromInstance: r.FromInstance,
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r), PlanNow: planNow(r)}
+		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, Unit: r.Where.Unit, FlagsCount: warningFlags(r.Flags), PickedBy: r.PickedBy, Plan: hasPlan(r), PlanNow: planNow(r), Rollout: rolloutBrief(r.Rollout)}
+}
+
+func rolloutBrief(o *store.Rollout) *api.RolloutBrief {
+	if !o.Open() {
+		return nil
+	}
+	v := &api.RolloutBrief{Stopped: o.Stopped()}
+	if v.Has, v.Of = o.Count(); v.Stopped {
+		v.StoppedAt = o.Stop.Box
+	}
+	return v
 }
 
 // mayRead is the right to read a request's card: Get's check, and
@@ -689,6 +700,12 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 			s.Logf("service: %s: whether it can be tried again is unread: %v", r.ID, err)
 		} else if d.ApplyAgain != nil {
 			d.Can = append(d.Can, api.CanApplyAgain)
+		}
+		if d.RolloutOffer, err = s.Builder.RolloutOffer(ctx, r); err != nil {
+			s.Logf("service: %s: what can be done about its way to the instances is unread: %v", r.ID, err)
+		}
+		if d.RolloutPlan, err = s.Builder.RolloutPlan(ctx, r); err != nil {
+			s.Logf("service: %s: how it would go to the instances is unread: %v", r.ID, err)
 		}
 		// During another try nothing is said: the card shows the one before, as it says.
 		if d.Again == nil {
@@ -941,10 +958,15 @@ func (s *Service) act(ctx context.Context, c api.Caller, may []authz.Kind, id st
 	if err != nil {
 		return api.Detail{}, err
 	}
+	return s.acted(ctx, c, r, to)
+}
+
+// acted is the answer to a call that brought r to the state to.
+func (s *Service) acted(ctx context.Context, c api.Caller, r store.Request, to store.State) (api.Detail, error) {
 	s.Builder.Wake()
 	d, err := s.detail(ctx, c, r)
 	if err != nil {
-		s.Logf("service: %s: %s done, its diff unread: %v", id, to, err)
+		s.Logf("service: %s: %s done, its diff unread: %v", r.ID, to, err)
 		return s.bare(c, r), nil
 	}
 	return d, nil
@@ -1104,27 +1126,59 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		}
 		stays = s.Builder.staysOf(ctx, r)
 	}
+	if r, err := s.get(id); err != nil {
+		return api.Detail{}, err
+	} else if r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil { // else the approval says what is wrong
+		if err := s.Builder.sawByHand(ctx, r, b.ByHand); err != nil {
+			return api.Detail{}, err
+		}
+	}
 	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)
 	var overrode *store.Overrode
 	var cut []string
-	d, err := s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
+	resume := func() {}
+	if err := only(c, decides...); err != nil {
+		return api.Detail{}, err
+	}
+	// From the stop to the write. Of two approvals at once the one that fails would else take away the stop of the
+	// other, and "Try again" on the change could clear it in between.
+	s.Builder.clickMu.Lock()
+	unlock := sync.OnceFunc(s.Builder.clickMu.Unlock)
+	defer unlock()
+	if r, err := s.get(id); err != nil {
+		return api.Detail{}, err
+	} else if notForPicker(c, &r) == nil && r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil {
+		if resume, err = s.Builder.stopFor(r, c.User); err != nil {
+			return api.Detail{}, err
+		}
+	}
+	defer func() {
+		if !approved {
+			resume()
+		}
+	}()
+	r, err := s.Store.Transition(id, store.Approved, func(r *store.Request) error {
 		if err := notForPicker(c, r); err != nil {
 			return err
 		}
 		if err := approve(r); err != nil {
 			return err
 		}
-		overrode, r.Stays, cut = r.Decision.Overrode, stays, r.CutLinks()
+		overrode, r.Stays, cut, r.Decision.ByHand = r.Decision.Overrode, stays, r.CutLinks(), b.ByHand
 		return nil
 	})
-	approved = err == nil
-	if err == nil && len(cut) > 0 {
+	if err != nil {
+		return api.Detail{}, err
+	}
+	approved = true
+	unlock()
+	if len(cut) > 0 {
 		s.Logf("service: %s: %s approved it although it breaks links: %s", id, oneLine(c.User), oneLine(strings.Join(cut, "; ")))
 	}
-	if err == nil && overrode != nil {
+	if overrode != nil {
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
 	}
-	return d, err
+	return s.acted(ctx, c, r, store.Approved)
 }
 
 // keepsBuilder refuses a commit whose system.yaml this Cuttle could not start on again: one
@@ -1168,6 +1222,12 @@ func (s *Service) ApplyNow(ctx context.Context, c api.Caller, id string, b api.A
 // on the plant once more.
 func (s *Service) ApplyAgain(ctx context.Context, c api.Caller, id string, b api.ApplyAgainBody) (api.Detail, error) {
 	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.ApplyAgain(ctx, id, c.User, b.Result) })
+}
+
+// Rollout implements api.Service: a person stops a change on its way from one instance to the next, or
+// has it go on.
+func (s *Service) Rollout(ctx context.Context, c api.Caller, id string, b api.RolloutBody) (api.Detail, error) {
+	return s.toPlant(ctx, c, id, func() (store.Request, error) { return s.Builder.Rollout(ctx, id, c.User, b) })
 }
 
 // toPlant asks both walls, then sends.

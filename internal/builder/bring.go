@@ -17,6 +17,9 @@ import (
 // take many minutes. It touches no unit here, and what it goes on from is what is saved with the request and the
 // go-ahead that landed, so a start of Cuttle goes on where the last one ended.
 
+// DefaultWindow is RolloutTimes.Window when nobody says another one.
+const DefaultWindow = 5 * time.Minute
+
 // RolloutTimes are the times of a change that goes from one instance to the next; zero values take the defaults.
 type RolloutTimes struct {
 	Window time.Duration // an instance has to be well with the change for this long (5 min)
@@ -29,7 +32,7 @@ func (t RolloutTimes) withDefaults() RolloutTimes {
 	for _, x := range []struct {
 		v   *time.Duration
 		def time.Duration
-	}{{&t.Window, 5 * time.Minute}, {&t.Least, time.Minute}, {&t.Grace, 10 * time.Minute}, {&t.Look, 5 * time.Second}} {
+	}{{&t.Window, DefaultWindow}, {&t.Least, time.Minute}, {&t.Grace, 10 * time.Minute}, {&t.Look, 5 * time.Second}} {
 		if *x.v == 0 {
 			*x.v = x.def
 		}
@@ -62,7 +65,7 @@ func nobody(string) bool   { return false }
 // its way or stopped that is nobody, but for the push that this Cuttle makes for it just now. It reads the store each
 // time, so a stop that was saved counts at once. The remote asks it under its own lock: it takes no lock that is held
 // during a call of the remote's.
-func (b *Builder) MayHave(_ context.Context, commit string, last rollout.Landed) (func(instance string) bool, error) {
+func (b *Builder) MayHave(ctx context.Context, commit string, last rollout.Landed) (func(instance string) bool, error) {
 	all, err := b.Store.List()
 	if err != nil {
 		return nil, err
@@ -78,7 +81,14 @@ func (b *Builder) MayHave(_ context.Context, commit string, last rollout.Landed)
 		}
 	}
 	switch {
-	case !open || on == nil && endsAll(all, commit):
+	case !open:
+		if out, err := b.neverOut(ctx, all, commit, last); err != nil {
+			return nil, err
+		} else if out != "" {
+			return nobody, nil
+		}
+		return everyone, nil
+	case on == nil && endsAll(all, commit):
 		return everyone, nil
 	case on == nil || on.Rollout.Stopped():
 		return nobody, nil
@@ -94,6 +104,39 @@ func (b *Builder) MayHave(_ context.Context, commit string, last rollout.Landed)
 		return nil, errors.New("builder: another go-ahead landed meanwhile, so who may have this version is worked out again")
 	}
 	return func(n string) bool { return slices.Contains(g.to, n) }, nil
+}
+
+// neverOut is a request whose change commit has, that was to go from one instance to the next, and that no instance was ever
+// told of, "" for none. The git server's main can hold it all the same, by somebody's hand. It goes out one after the other, with
+// the next change that is approved, and never to all at once.
+func (b *Builder) neverOut(ctx context.Context, all []store.Request, commit string, last rollout.Landed) (string, error) {
+	if len(last.Commits) == 0 || slices.ContainsFunc(all, func(r store.Request) bool { return r.Merge == commit && r.Rollout == nil }) {
+		return "", nil // nobody has a version to stay on, or no instance follows this builder with it
+	}
+	for _, r := range all {
+		if r.Rollout == nil || r.Rollout.End != store.RolloutNever || r.Merge == "" {
+			continue
+		}
+		in, err := b.after(ctx, commit, r.Merge)
+		if err != nil {
+			return "", err
+		}
+		for _, c := range last.Commits {
+			if !in {
+				break
+			}
+			told, err := b.after(ctx, c, r.Merge)
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			// A version that isn't here any more says nothing of the change. An error would hold up every push.
+			in = err != nil || !told
+		}
+		if in {
+			return r.ID, nil
+		}
+	}
+	return "", nil
 }
 
 // endsAll: commit is a revert that has no rollout of its own, as no instance follows this builder with it, and
@@ -225,6 +268,7 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		return err
 	}
 	if !canBring(*r) {
+		b.watched = rollout.Watch{}
 		return nil
 	}
 	if r.State == store.ApplyFailed && !slices.ContainsFunc(p.Boxes, func(x rollout.Box) bool { return x.Back && landed.Commits[x.Name] != p.Commit }) {
@@ -243,14 +287,40 @@ func (b *Builder) bringOn(ctx context.Context) error {
 	}
 	switch s := b.watched.Next(b.now(), p, landed, seen); s.Do {
 	case rollout.Halt:
+		if x := seen[s.Stop.Box]; s.Stop.Why == rollout.WentBack && (x.Term > landed.Term || x.Term == landed.Term && x.Number > landed.Number) {
+			if wait, err := b.landedSince(ctx, landed); wait || err != nil {
+				return err
+			}
+		}
+		b.newerSince = time.Time{}
+		// A person who has it go on right away has it waited for anew.
+		b.watched = rollout.Watch{}
 		return b.endTry(*r, func(o *store.Rollout, now time.Time) { o.Stop = &store.RolloutStop{Stop: s.Stop, At: now} })
 	case rollout.Done:
-		return b.endTry(*r, func(o *store.Rollout, _ time.Time) { o.End = store.RolloutDone })
+		return b.endTry(*r, func(o *store.Rollout, _ time.Time) {
+			o.End, o.Unwell = store.RolloutDone, s.Unwell
+			for _, n := range s.Unheard {
+				u := store.RolloutUnheard{Name: n}
+				if at := seen[n].At; !at.IsZero() {
+					at = at.UTC()
+					u.Since = &at
+				}
+				o.Unheard = append(o.Unheard, u)
+			}
+		})
 	case rollout.Bring:
 		if b.now().Before(b.bringDue) {
 			return nil
 		}
-		if err := b.bringTo(ctx, *r, landed, s.Boxes); err != nil {
+		at := whoseGoAhead(p, landed, s.Boxes)
+		err := b.bringTo(ctx, *r, landed, s.Boxes)
+		if no := (*RefusedError)(nil); errors.As(err, &no) { // asked again it would say the same
+			b.Logf("builder: %s: it stops before %s: %v", r.ID, at, err)
+			return b.endTry(*r, func(o *store.Rollout, now time.Time) {
+				o.Stop = &store.RolloutStop{Stop: rollout.Stop{Box: at, Why: rollout.NotSigned}, At: now, Said: CutText(no.Why)}
+			})
+		}
+		if err != nil {
 			b.bringTries++
 			poll := b.RemoteTimes.withDefaults().Poll
 			b.bringDue = b.now().Add(min(poll<<min(b.bringTries-1, 5), 30*poll))
@@ -259,6 +329,94 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		b.roundSaid, b.bringTries, b.bringDue = "", 0, time.Time{}
 	}
 	return nil
+}
+
+// whoseGoAhead is the instance that a go-ahead for these is about: the last one names all, also those that have the change.
+func whoseGoAhead(p rollout.Plan, landed rollout.Landed, to []string) string {
+	first := ""
+	for _, x := range p.Boxes {
+		if !slices.Contains(to, x.Name) || landed.Commits[x.Name] == p.Commit {
+			continue
+		}
+		if len(x.Runs)+len(x.Stops) > 0 {
+			return x.Name
+		}
+		if first == "" {
+			first = x.Name
+		}
+	}
+	return first
+}
+
+// landedSince looks at the git server once, for an instance that obeys a newer go-ahead than the last one that is known to have
+// landed: the answer to that push can have been lost. wait: it had landed, so the instance is judged anew. While the server
+// can't be asked it is an error, for as long as an instance may be silent.
+func (b *Builder) landedSince(ctx context.Context, was rollout.Landed) (wait bool, err error) {
+	b.landMu.Lock()
+	defer b.landMu.Unlock()
+	head, err := b.WS.Head(ctx)
+	if err != nil {
+		return true, err
+	}
+	short, cancel := context.WithTimeout(ctx, bringLimit)
+	defer cancel()
+	asked := b.Remote.CheckMain(short, head)
+	now, err := b.Fleet.Landed(ctx)
+	if err != nil {
+		return true, err
+	}
+	if !sameLanded(now, was) {
+		b.newerSince = time.Time{}
+		return true, nil
+	}
+	if no := (*RefusedError)(nil); asked == nil || errors.As(asked, &no) {
+		return false, nil
+	}
+	if b.newerSince.IsZero() {
+		b.newerSince = b.now()
+	}
+	if b.now().Sub(b.newerSince) >= b.RolloutTimes.withDefaults().Grace {
+		return false, nil
+	}
+	return true, fmt.Errorf("an instance obeys a go-ahead that isn't known here, and the git server can't be asked: %w", asked)
+}
+
+// stopFor stops h's way to the instances as by approves r, which takes h's change out: nobody gets it from then on,
+// whatever becomes of the approval. It is saved before the approval is: a Cuttle that ends between the two leaves a change
+// that stands still. undo takes it away again, when the approval came to nothing.
+func (b *Builder) stopFor(r store.Request, by string) (undo func(), err error) {
+	undo = func() {}
+	all, err := b.Store.List()
+	if err != nil {
+		return undo, err
+	}
+	h := endedBy(all, r)
+	if h == nil || h.Rollout.Stopped() || !canStop(*h) {
+		return undo, nil // before its push is through h has no revert that could be approved
+	}
+	at := b.now().UTC()
+	_, err = b.Store.Update(h.ID, func(x *store.Request) error {
+		if !x.Rollout.Open() || x.Rollout.Stopped() {
+			return errNoChange
+		}
+		x.Rollout.Stop = &store.RolloutStop{Stop: rollout.Stop{Why: rollout.ByHand}, By: by, At: at, Next: whoseTurn(x.Rollout), Revert: r.ID}
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		return undo, nil
+	}
+	return func() {
+		_, err := b.Store.Update(h.ID, func(x *store.Request) error {
+			if s := x.Rollout; !s.Stopped() || s.Stop.Revert != r.ID || !s.Stop.At.Equal(at) {
+				return errNoChange
+			}
+			x.Rollout.Stop = nil
+			return nil
+		})
+		if err != nil && !errors.Is(err, errNoChange) {
+			b.Logf("builder: %s: it stays stopped, though %s was not approved: %v", h.ID, r.ID, err)
+		}
+	}, err
 }
 
 // ownSeen is what the units here say, as a report that obeys the last go-ahead.
@@ -336,6 +494,6 @@ func (b *Builder) saveHas(r store.Request, landed rollout.Landed) error {
 }
 
 // WhoAtStart is MayHave before there is a Builder: the first look at the git server signs too.
-func WhoAtStart(s store.Store) func(context.Context, string, rollout.Landed) (func(string) bool, error) {
-	return (&Builder{Store: s}).MayHave
+func WhoAtStart(s store.Store, ws Workspace) func(context.Context, string, rollout.Landed) (func(string) bool, error) {
+	return (&Builder{Store: s, WS: ws}).MayHave
 }

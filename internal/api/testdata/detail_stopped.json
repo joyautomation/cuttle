@@ -396,12 +396,20 @@
       "unit": "pump",
       "why": "by-hand",
       "by": "admin",
-      "at": "2026-12-10T11:06:00Z"
+      "at": "2026-12-10T11:06:00Z",
+      "next": "plc-2"
     },
     "has": [
       "dev-1",
       "plc-2",
       "plc-3"
     ]
+  },
+  "rollout_offer": {
+    "seen": "2-1796900760000000000",
+    "can": [
+      "again"
+    ],
+    "new_try": true
   }
 }

@@ -149,6 +149,10 @@ func (*Service) ApplyAgain(context.Context, api.Caller, string, api.ApplyAgainBo
 	return api.Detail{}, no()
 }
 
+func (*Service) Rollout(context.Context, api.Caller, string, api.RolloutBody) (api.Detail, error) {
+	return api.Detail{}, no()
+}
+
 func (*Service) ApprovePlan(context.Context, api.Caller, string, api.PlanBody) (api.Detail, error) {
 	return api.Detail{}, no()
 }

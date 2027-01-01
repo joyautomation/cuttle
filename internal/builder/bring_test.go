@@ -207,6 +207,7 @@ func (w *world) turn() {
 	if err := w.b.bringOn(w.ctx); err != nil {
 		w.t.Fatal(err)
 	}
+	w.wayOn()
 	w.ck.add(15 * time.Second)
 }
 
@@ -577,7 +578,7 @@ func TestWhoMayHave(t *testing.T) {
 				t.Errorf("%q, %v", got, err)
 			}
 			if c.g == nil { // and at a start, before there is a Builder
-				if to, err := WhoAtStart(e.st)(e.ctx, c.commit, last); err != nil || to("a") != (c.want == "ab") {
+				if to, err := WhoAtStart(e.st, e.ws)(e.ctx, c.commit, last); err != nil || to("a") != (c.want == "ab") {
 					t.Errorf("at the start: %v", err)
 				}
 			}

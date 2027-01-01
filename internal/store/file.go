@@ -325,7 +325,7 @@ func (f *File) Transition(id string, to State, fn func(*Request) error) (Request
 		if to == Approved && (r.Decision == nil || r.Decision.Kind != Approve) {
 			return ErrNoApproval
 		}
-		if from == ApplyFailed && r.Again == nil {
+		if from == ApplyFailed && r.Again == nil && !r.pushedAgain() {
 			return ErrNoAgain
 		}
 		if to != Working && to != Gating {

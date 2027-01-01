@@ -26,21 +26,23 @@ func (b *Builder) freezeFor(ctx context.Context, r store.Request, commit string)
 	if !b.leads() {
 		return nil, nil
 	}
-	var bad []string
-	if r.RevertOf != "" {
-		all, err := b.Store.List()
-		if err != nil {
-			return nil, err
-		}
-		for _, h := range all {
-			if h.Rollout.Open() && endsRollout(r, h) {
-				for _, t := range h.Rollout.Tries {
-					bad = append(bad, t.Commit)
-				}
+	all, err := b.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	return b.freeze(ctx, commit, takesOut(all, r)...)
+}
+
+// takesOut are the versions of the changes on their way that r, a revert, takes out.
+func takesOut(all []store.Request, r store.Request) (bad []string) {
+	for _, h := range all {
+		if r.RevertOf != "" && h.Rollout.Open() && endsRollout(r, h) {
+			for _, t := range h.Rollout.Tries {
+				bad = append(bad, t.Commit)
 			}
 		}
 	}
-	return b.freeze(ctx, commit, bad...)
+	return bad
 }
 
 // freeze works out what commit does to each instance that it declares, for the try of a rollout that begins
@@ -55,6 +57,16 @@ func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]r
 	if !b.leads() || b.System == nil {
 		return nil, nil
 	}
+	return b.boxesOf(ctx, commit, bad, func() (rollout.Landed, error) {
+		// A push that brings the bad change to one more can be under way. Since this revert is approved none begins.
+		b.landMu.Lock()
+		defer b.landMu.Unlock()
+		return b.Fleet.Landed(ctx)
+	})
+}
+
+// boxesOf is freeze with last as the way to read the last go-ahead. commit can be a tree.
+func (b *Builder) boxesOf(ctx context.Context, commit string, bad []string, last func() (rollout.Landed, error)) ([]rollout.Box, error) {
 	next, err := b.System(commit)
 	if err != nil {
 		return nil, fmt.Errorf("reading system.yaml of the change: %w", err)
@@ -62,10 +74,7 @@ func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]r
 	if !slices.ContainsFunc(next.Instances, func(i system.Instance) bool { return i.Name != b.Instance }) {
 		return nil, nil
 	}
-	// A push that brings the bad change to one more can be under way. Since this revert is approved none begins.
-	b.landMu.Lock()
-	landed, err := b.Fleet.Landed(ctx)
-	b.landMu.Unlock()
+	landed, err := last()
 	if err != nil {
 		return nil, fmt.Errorf("reading the last go-ahead: %w", err)
 	}
@@ -79,8 +88,10 @@ func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]r
 			return nil, err
 		}
 		wanted := next.UnitsOn(i.Name)
+		// One that is on its way to the bad change says that it runs the version before it still.
+		toBad := named && slices.Contains(bad, signed)
 		for _, u := range wanted {
-			if b.alters(ctx, runs[u], commit, u) {
+			if b.alters(ctx, runs[u], commit, u) || toBad && b.alters(ctx, signed, commit, u) {
 				x.Runs = append(x.Runs, u)
 			}
 		}
@@ -89,9 +100,20 @@ func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]r
 				x.Stops = append(x.Stops, u)
 			}
 		}
+		if toBad {
+			sys, err := b.System(signed)
+			if err != nil {
+				return nil, fmt.Errorf("reading system.yaml of the version that %s has: %w", i.Name, err)
+			}
+			for _, u := range sys.UnitsOn(i.Name) {
+				if !slices.Contains(wanted, u) && !slices.Contains(x.Stops, u) {
+					x.Stops = append(x.Stops, u)
+				}
+			}
+		}
 		slices.Sort(x.Runs)
 		slices.Sort(x.Stops)
-		x.Back = named && slices.Contains(bad, signed) && len(x.Runs)+len(x.Stops) > 0
+		x.Back = toBad && len(x.Runs)+len(x.Stops) > 0
 		switch {
 		case i.Name == b.Instance: // it has the change before anybody is told of it
 			own = append(own, x)

@@ -34,6 +34,7 @@ const (
 	Approve    Action = "approve"     // POST /requests/{id}/approve
 	ApplyNow   Action = "apply-now"   // POST /requests/{id}/apply-now
 	ApplyAgain Action = "apply-again" // POST /requests/{id}/apply-again
+	Rollout    Action = "rollout"     // POST /requests/{id}/rollout
 	Reject     Action = "reject"      // POST /requests/{id}/reject
 	Plan       Action = "plan"        // POST /requests/{id}/plan, /plan-step and /plan-steer
 	Stop       Action = "stop"        // POST /requests/{id}/stop
@@ -68,6 +69,7 @@ var methods = map[Action]string{
 	Approve:    http.MethodPost,
 	ApplyNow:   http.MethodPost,
 	ApplyAgain: http.MethodPost,
+	Rollout:    http.MethodPost,
 	Reject:     http.MethodPost,
 	Plan:       http.MethodPost,
 	Stop:       http.MethodPost,
@@ -118,7 +120,7 @@ const (
 // rights is the rule table Twin origins get nothing.
 var rights = map[Kind]map[Action]bool{
 	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true,
-		Approve: true, ApplyNow: true, ApplyAgain: true, Reject: true, Plan: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true},
+		Approve: true, ApplyNow: true, ApplyAgain: true, Rollout: true, Reject: true, Plan: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true},
 	// A live unit's pages may create and list requests. Stream is the
 	// list's live updates for the requests panel, and carries only
 	// request.state to a unit page (api.Visible). Logic is "Show logic":
