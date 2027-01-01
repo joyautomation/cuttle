@@ -23,9 +23,14 @@ func said(s string) http.Handler {
 // opened is a stream that gave its first line.
 func opened(t *testing.T, s *httptest.Server, f *Front) *bufio.Reader {
 	t.Helper()
+	return openedAs(t, s, f.newSession())
+}
+
+func openedAs(t *testing.T, s *httptest.Server, id string) *bufio.Reader {
+	t.Helper()
 	req, _ := http.NewRequest("GET", s.URL+"/_reef/api/stream", nil)
 	req.Header.Set("Origin", frontO)
-	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: f.newSession()})
+	req.AddCookie(&http.Cookie{Name: session.Cookie(""), Value: id})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +124,10 @@ func TestTurnUnderLoad(t *testing.T) {
 	}
 	f.Turn(role("one"))
 	stop, all := make(chan struct{}), sync.WaitGroup{}
+	// A session for each, not for each request: a new one pushes the oldest out once there are maxSessions.
+	streams := f.newSession()
 	for range 4 {
+		mine := map[string]string{"Cookie": sessionCookie() + "=" + f.newSession()}
 		all.Go(func() {
 			for {
 				select {
@@ -128,7 +136,7 @@ func TestTurnUnderLoad(t *testing.T) {
 				default:
 				}
 				for _, p := range []string{"/_reef/api/instance", AgentPath} {
-					r := do(t, s, f, "GET", p, frontO, nil, nil, true)
+					r := do(t, s, f, "GET", p, frontO, nil, mine, false)
 					b, err := io.ReadAll(r.Body)
 					if r.Body.Close(); err != nil || r.StatusCode != 200 || strings.Contains(string(b), "one") == strings.Contains(string(b), "two") {
 						t.Errorf("%s: %d %q %v", p, r.StatusCode, b, err)
@@ -139,7 +147,7 @@ func TestTurnUnderLoad(t *testing.T) {
 		})
 	}
 	for i := range 200 {
-		b := opened(t, s, f)
+		b := openedAs(t, s, streams)
 		f.Turn(role([]string{"one", "two"}[i%2]))
 		ends(t, b)
 	}
