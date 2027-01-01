@@ -346,6 +346,8 @@ else lands until a person decides:**
 the change, and that reported then that it was healthy with them. Those come first, a minute apart. An instance that a newer change
 has altered since would get a mix that it never ran: it comes after them, and is waited for as with any other change. So is one that
 loses a unit by the revert, and every instance when the change itself went out with an older Cuttle, which didn't save what ran before.
+Until its turn an instance keeps the change, and the card of the revert says how long that is for the last one. One that nobody hears
+doesn't hold up the others that go back a minute apart; the revert stops at it once they all have it.
 
 **Commits that you put on `main` by hand** belong to no request, so nobody approved them and nobody waits for them: Cuttle signs such a commit for
 all instances at once, as it always did. While a change is on its way or stopped, nothing by hand goes out. The

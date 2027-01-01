@@ -77,7 +77,21 @@ describe('before the approval', () => {
 		const v = rolloutPlanOf({ ...d, rollout_plan: p })!;
 		expect(v.lines[1].text).toBe('changes booster. It gets files again that it ran well before.');
 		expect(v.notes[0]).toMatch(/^Those that get files again that they ran well before go first, each once/);
-		expect(v.notes).toHaveLength(2);
+		expect(v.notes).toHaveLength(3);
+	});
+	it('says how long the last instance keeps what a slow revert takes out', () => {
+		const d = fx('detail_undo_several'), { ends: _, by_hand: __, ...p } = d.rollout_plan!;
+		const last = (boxes: typeof p.boxes, more = {}) => rolloutPlanOf({ ...d, ...more, rollout_plan: { ...p, boxes } })!.notes.find((n) => n.startsWith('Until its turn'));
+		// the builder and plc-2 a minute each
+		expect(last(p.boxes)).toBe('Until its turn, an instance keeps what this takes out. plc-3 is the last one: about 2 minutes if all goes well, and longer if the change stops on the way.');
+		const slow = p.boxes.map((b) => ({ ...b, back: false }));
+		expect(last(slow)).toContain('plc-3 is the last one: about 10 minutes if');
+		// nobody waits for one with nothing to change, and it isn't the last
+		expect(last([slow[0], { name: 'plc-0' }, slow[1], slow[2], { name: 'plc-4' }])).toContain('plc-3 is the last one: about 10 minutes if');
+		expect(last(p.boxes.slice(0, 2))).toBeUndefined(); // all are quick
+		expect(last([{ name: 'dev-1', own: true }, slow[2]])).toBeUndefined(); // it gets it at once
+		expect(last(slow, { undo: undefined, revert_of: undefined })).toBeUndefined(); // no revert
+		expect(rolloutPlanOf(d)!.notes.some((n) => n.startsWith('Until its turn'))).toBe(false); // plc-3 never got it
 	});
 	it('names the commits when the order is not known, and says nothing when nobody follows', () => {
 		const d = fx('detail_undo_several');

@@ -70,6 +70,25 @@ func TestOneThatStaysOnWhatWasEverywhere(t *testing.T) {
 	w.allAt(rv)
 }
 
+// Nobody hears b. The others get back what they ran all the same, c after the short wait, and then the revert stops at b.
+func TestASilentOneDoesNotHoldUpTheWayBack(t *testing.T) {
+	w := newWorld(t)
+	h := w.outEverywhere(map[string]string{every: "h"})
+	w.turns(time.Hour)
+	rv := w.revertInReview(h)
+	w.off["b"] = silent
+	if got := w.backs(rv); !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("the card: %v", got)
+	}
+	w.ok(w.approves(rv, ""))
+	w.until(func() bool { return slices.Contains(w.named, "c "+rv) })
+	if apart := w.at["c "+rv].Sub(w.at["b "+rv]); apart < time.Minute || apart > 2*time.Minute {
+		t.Errorf("c came %v after b", apart)
+	}
+	w.isStopped(rv, "b", rollout.Silent)
+	w.allAt(rv)
+}
+
 func TestWhoGetsBackWhatItRanWell(t *testing.T) {
 	const well = "units/well/programs/main.st"
 	for name, c := range map[string]struct {
