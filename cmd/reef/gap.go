@@ -9,6 +9,7 @@ import (
 
 	"github.com/joyautomation/reef/internal/designtree"
 	"github.com/joyautomation/reef/internal/gap"
+	"github.com/joyautomation/reef/internal/plainfs"
 )
 
 func init() {
@@ -52,13 +53,18 @@ func runGap(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		}
 		at = t
 	}
-	for _, d := range []string{pos[0], *captures, *results} {
-		if st, err := os.Stat(d); err != nil || !st.IsDir() {
+	// Each of the three may come from someone else, so none is read but through plainfs.
+	var in [3]*plainfs.FS
+	for i, d := range []string{pos[0], *captures, *results} {
+		f, err := plainfs.Open(d)
+		if err != nil {
 			fmt.Fprintf(stderr, "reef: %s is not a directory\n", d)
 			return 2
 		}
+		defer f.Close()
+		in[i] = f
 	}
-	rep, err := gap.Run(os.DirFS(pos[0]), os.DirFS(*captures), os.DirFS(*results), at, gap.MaxAges{}, gap.WithUnitTrees(designtree.ForDir(pos[0])))
+	rep, err := gap.Run(in[0], in[1], in[2], at, gap.MaxAges{}, gap.WithUnitTrees(designtree.ForDir(pos[0])))
 	if err != nil {
 		fmt.Fprintf(stderr, "reef: %v\n", err)
 		return 2
