@@ -321,7 +321,8 @@ good. There is no flag for it. A script gives the name on stdin: `echo plc-2 | r
 
 It doesn't ask when the state in the folder is sound, also with `--new-keys`, nor when `--was-builder` names the repo in
 which that instance signed its last go-ahead as the builder. Then it does ask when that repo or its state folder is from a copy,
-or when the newest go-ahead saved there isn't signed with a key of the join file. **It can't see a disk image of the whole
+or when the newest go-ahead saved there isn't signed with a key of the join file. A copy of folders in which this version of
+Reef never ran as the builder isn't seen. **It can't see a disk image of the whole
 machine:** there, look yourself whether the old one still runs.
 
 **What it can't see:** one file that is used on two machines. The builder's page says when two of them report to it.
