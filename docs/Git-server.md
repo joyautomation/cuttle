@@ -558,6 +558,19 @@ cuttle instance confirm --state ~/state
 It sees this on ext4, xfs and btrfs. On any other file system it warns at every start that it can't tell. Tried in a virtual
 machine: a copied folder on ext4, and that ext4, xfs and btrfs don't raise a false alarm after a remount.
 
+**Make a backup of a state folder in use with `cp -a`, not with `cp -al`.** The hard links of `cp -al` give the file in which a
+running unit saves its values a second name, and Cuttle doesn't take such a file. Until naut saves again, which it does only
+when a saved value has changed, and that can take days:
+
+- the page says that the unit's saved values are not copied,
+- every change to that unit is refused, and the unit runs on as it was.
+
+To end it, delete that file in the backup, not in the state folder. The refusal names the file, and this finds its other name:
+
+```sh
+find <backup> -samefile ~/state/exports/<export>/units/<unit>/retain.json
+```
+
 ### Put a machine back from a disk image or a snapshot
 
 Cuttle can't see that this happened. It starts the units by itself, also when it can't reach the git server, and then on the

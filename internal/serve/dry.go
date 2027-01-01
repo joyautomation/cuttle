@@ -107,7 +107,7 @@ func (h *NautHost) DryBefore(unit, dir string) ([]byte, *DryAnswer) {
 	root, _, _ := h.RunOf(unit)
 	b, before, known := h.savedNow(unit, root)
 	if known != nil {
-		if known.Quiet && root != "" && saves(root) == savesNot && saves(dir) == savesSome {
+		if known.Quiet && root != "" && h.runSaves(unit) == savesNot && saves(dir) == savesSome {
 			return nil, &DryAnswer{Fresh: true}
 		}
 		return nil, known
@@ -117,7 +117,7 @@ func (h *NautHost) DryBefore(unit, dir string) ([]byte, *DryAnswer) {
 		return nil, dryFailed(contract.SavedTrouble)
 	case savesNot:
 		noStore := contract.LostNoStore
-		switch saves(root) {
+		switch h.runSaves(unit) {
 		case savesNot:
 			return nil, &DryAnswer{Quiet: true} // the values aren't in use now either
 		case savesUnknown:

@@ -480,10 +480,15 @@ func allGone(before savedState, noStore string) (*contract.Lost, []LostValue) {
 // savesNothing: the version that runs doesn't load what Cuttle keeps, nor save there. False when
 // its manifest can't be read.
 func (h *NautHost) savesNothing(unit string) bool {
+	return h.runSaves(unit) == savesNot
+}
+
+// runSaves is saves of the version that unit runs, as it was before the start: what the unit does to its
+// manifest since then changes nothing. Unknown when it doesn't run.
+func (h *NautHost) runSaves(unit string) savesAnswer {
 	h.mu.Lock()
-	root := h.roots[unit]
-	h.mu.Unlock()
-	return root != "" && saves(root) == savesNot
+	defer h.mu.Unlock()
+	return h.places[unit]
 }
 
 // Whether a version of a unit loads its saved values from the file that Cuttle takes from one run to
@@ -496,9 +501,9 @@ const (
 	savesSome
 )
 
-// saves reads the manifest in dir, a unit's folder.
+// saves reads the manifest in dir, a unit's folder. Of a unit that runs, runSaves has the answer.
 func saves(dir string) savesAnswer {
-	b, err := readRegular(filepath.Join(dir, "nautilus.yaml"))
+	b, err := readRun(dir, "nautilus.yaml", maxRegular)
 	if err != nil {
 		return savesUnknown
 	}
@@ -661,7 +666,7 @@ func (h *NautHost) firstSave(ctx context.Context, unit string) *savedState {
 	for root != "" && !h.Ending() {
 		if fi, err := os.Lstat(path); err == nil && (carried == nil || !os.SameFile(fi, carried) || !fi.ModTime().Equal(carried.ModTime())) {
 			var s savedState
-			if b, err := readSavedFile(path); err == nil && len(b) > 0 && parseSaved(b, &s) == nil {
+			if b, err := readRun(root, retainFile, MaxSaved); err == nil && len(b) > 0 && parseSaved(b, &s) == nil {
 				return &s
 			}
 		}
