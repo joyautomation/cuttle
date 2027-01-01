@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -241,7 +242,9 @@ func TestCatchUpCommand(t *testing.T) {
 		return gitOut(t, p.repo, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-p", old, "-m", text, tree)
 	}
 	theirs, ours := commit("theirs"), commit("ours")
-	goAhead := p.signsAt(theirs, 7)
+	p.signsAt(theirs, 6, strings.Repeat("0", 64))
+	says(1, "aren't those that were signed", "a\n", append(server, p.key+".pub")...)
+	goAhead := p.signsAt(theirs, 7, "")
 	gitOut(t, p.repo, "update-ref", "refs/heads/main", ours)
 	says(1, "so it can't be taken over", "a\n", append(server, p.key+".pub")...)
 	if gitOut(t, p.repo, "rev-parse", "main") != ours || gitOut(t, p.repo, "rev-parse", "refs/reef/go") == goAhead {
@@ -260,8 +263,9 @@ func TestCatchUpCommand(t *testing.T) {
 	says(0, "Nothing was ever signed here", "a\n", "--name", "a")
 }
 
-// signsAt has a's key sign version for both instances, as the go-ahead number, and puts both on the git server.
-func (p *pair) signsAt(version string, number uint64) string {
+// signsAt has a's key sign version for both instances, as the go-ahead number, and puts both on the git server. files is
+// the sum that it names, "" for the right one.
+func (p *pair) signsAt(version string, number uint64, files string) string {
 	t := p.t
 	t.Helper()
 	key, err := goahead.ReadPrivate(p.key)
@@ -272,10 +276,11 @@ func (p *pair) signsAt(version string, number uint64) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := repo.FilesSum(t.Context(), version)
+	sum, err := repo.FilesSum(t.Context(), version)
 	if err != nil {
 		t.Fatal(err)
 	}
+	files = cmp.Or(files, sum)
 	rec, sig, err := key.Sign(goahead.Record{Term: 1, Number: number, At: "2026-01-02T03:04:05Z", Complete: true,
 		Instances: []goahead.Instance{{Name: "a", Commit: version, Files: files}, {Name: "b", Commit: version, Files: files}}})
 	if err != nil {

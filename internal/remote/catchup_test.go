@@ -52,10 +52,10 @@ func TestTheServerIsAheadOfACopy(t *testing.T) {
 			// Saved as pending, and killed before or after its push: no copy.
 			git(t, g.sys, "update-ref", "refs/reef/pending", newGo)
 			git(t, g.sys, "update-ref", "refs/reef/go", oldGo)
-			starts(false)
-			if n, err := g.newer(); err != nil || n.Tip != "" || n.Main != "" {
+			if n, err := g.newer(); err != nil || n.Tip != "" || n.Main != "" || n.Record.Number != 2 {
 				t.Errorf("%+v %v", n, err)
 			}
+			starts(false) // which saves it as landed
 			// The whole repo is older.
 			git(t, g.sys, "update-ref", "-d", "refs/reef/pending")
 			git(t, g.sys, "update-ref", "refs/reef/go", oldGo)
