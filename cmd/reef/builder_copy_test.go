@@ -281,6 +281,22 @@ func TestCatchUpCommand(t *testing.T) {
 	if gitOut(t, p.repo, "rev-parse", "main") != ours || gitOut(t, p.repo, "rev-parse", "refs/reef/go") == goAhead {
 		t.Error("something was taken over")
 	}
+	// The lines of the docs for either side: the change here stays and goes to the server, or the server's main is taken here.
+	gitOut(t, p.repo, "push", "-q", "--force-with-lease=refs/heads/main:"+theirs, p.server, "refs/heads/main:refs/heads/main")
+	before := gitOut(t, p.repo, "rev-parse", "refs/reef/go")
+	says(0, "number 7", "a\n", append(server, p.key+".pub")...)
+	if gitOut(t, p.repo, "rev-parse", "main") != ours || gitOut(t, p.server, "rev-parse", "main") != ours {
+		t.Error("the change here didn't stay")
+	}
+	gitOut(t, p.repo, "update-ref", "refs/reef/go", before)
+	gitOut(t, p.server, "update-ref", "refs/heads/main", theirs)
+	gitOut(t, p.repo, "fetch", "-q", p.server, "+refs/heads/main:refs/heads/main")
+	says(0, "number 7", "a\n", append(server, p.key+".pub")...)
+	if gitOut(t, p.repo, "rev-parse", "main") != theirs {
+		t.Error("the server's main wasn't taken")
+	}
+	gitOut(t, p.repo, "update-ref", "refs/reef/go", before)
+
 	gitOut(t, p.repo, "update-ref", "refs/heads/main", old)
 	says(0, "number 7", "a\n", append(server, p.key+".pub")...)
 	if gitOut(t, p.repo, "rev-parse", "main") != theirs || gitOut(t, p.repo, "rev-parse", "refs/reef/go") != goAhead {
@@ -290,8 +306,7 @@ func TestCatchUpCommand(t *testing.T) {
 	for _, r := range []string{"refs/reef/go", "refs/reef/pending"} {
 		gitOut(t, p.repo, "update-ref", "-d", r)
 	}
-	says(1, "has no instance c", "c\n", "--name", "c")
-	says(0, "Nothing was ever signed here", "a\n", "--name", "a")
+	says(1, "has had a signing key here", "a\n", "--name", "a")
 }
 
 // signsAt has a's key sign version for both instances, as the go-ahead number, and puts both on the git server. files is

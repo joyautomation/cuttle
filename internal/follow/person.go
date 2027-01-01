@@ -1,6 +1,7 @@
 package follow
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,9 +29,12 @@ type JoinOpts struct {
 	NewKeys, OldFile bool
 	// WasBuilder: the folder is that of the builder which the instance was, so this machine is the one that ran as it.
 	WasBuilder bool
+	// WasDoubt is what the old builder's folder shows against that, where WasBuilder is given.
+	WasDoubt Doubt
 	// Answered is the Doubt that a person typed the instance's name under.
 	Answered Doubt
 	Now      time.Time
+	Step     func(string) // tests: called after each step that Join saves; nil: none
 }
 
 // Doubt is why another machine may run as the instance that joins. The zero value: there is no reason to think so.
@@ -59,6 +63,9 @@ func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
 	}
 	if p.doubt != (Doubt{}) && p.doubt != o.Answered {
 		return Joined{}, ErrDoubt
+	}
+	if o.Step != nil {
+		d.step = o.Step
 	}
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return Joined{}, err
@@ -163,6 +170,8 @@ func (d *Dir) plan(j Join, o JoinOpts) (joinPlan, error) {
 	} else if !d.isConfirmed(saved) { // Join makes a new marker, and the sign of a copy would be gone
 		doubt.Copy = d.restored(saved)
 	}
+	doubt.Taken = doubt.Taken || o.WasDoubt.Taken
+	doubt.Copy = cmp.Or(doubt.Copy, o.WasDoubt.Copy)
 	return joinPlan{s, b, old.hash, out, doubt}, nil
 }
 

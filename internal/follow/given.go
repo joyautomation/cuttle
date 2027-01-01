@@ -1,7 +1,6 @@
 package follow
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -58,38 +57,12 @@ func (g Given) read() (s givenSaved, err error) {
 }
 
 func (g Given) save(s givenSaved) error {
-	s.Kind, s.V = kindGiven, format
 	slices.Sort(s.Instances)
 	s.Instances = slices.Compact(s.Instances)
-	tmp, path := filepath.Join(g.dir, givenFile+".tmp"), filepath.Join(g.dir, givenFile)
-	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	// Made empty first: the list says what the file system knows of its own file, and a rename changes nothing of that.
-	if err := writeNew(tmp, nil); err != nil {
-		return err
-	}
-	s.Marker = look(tmp)
-	b, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(tmp, os.O_WRONLY|unix.O_NOFOLLOW, 0)
-	if err != nil {
-		return err
-	}
-	if _, err = f.Write(append(b, '\n')); err == nil {
-		err = f.Sync()
-	}
-	if err := errors.Join(err, f.Close()); err != nil {
-		return err
-	}
-	g.step(givenFile + " written")
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	g.step(givenFile + " renamed")
-	return syncDir(g.dir)
+	return (&Dir{path: g.dir, step: g.step, look: look}).replaceMarked(givenFile, func(self marker) any {
+		s.Kind, s.V, s.Marker = kindGiven, format, self
+		return s
+	})
 }
 
 // alone calls do while no other command, nor serve, changes the list.

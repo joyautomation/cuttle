@@ -210,11 +210,9 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
-	if fo == nil { // else the follower's state has the marker, and early looked at it
-		if err := b.own(ctx); err != nil {
-			fmt.Fprintln(os.Stderr, "reef serve:", err)
-			return 1
-		}
+	if err := b.own(ctx); err != nil { // also where early found a follower's state: its marker is none of the repo
+		fmt.Fprintln(os.Stderr, "reef serve:", err)
+		return 1
 	}
 	if err := b.sign(ctx); err != nil {
 		if errors.As(err, new(*remote.AheadError)) {

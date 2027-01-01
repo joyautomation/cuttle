@@ -1,0 +1,567 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/follow"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/store"
+)
+
+// What tells a builder that its repo or its state folder is from a copy, while no git server can say so.
+
+func copied(t *testing.T, from, to string) {
+	t.Helper()
+	if out, err := exec.Command("cp", "-a", from, to).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+}
+
+// startsNone waits until the start x ends by itself, and no controller runs in state.
+func (p *pair) startsNone(x *proc, state string, words ...string) {
+	p.t.Helper()
+	for end := time.Now().Add(60 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		n := runningIn(p.t, state)
+		select {
+		case <-x.done:
+			if said := x.out.String(); n != 0 || !containsAll(said, words...) {
+				p.t.Errorf("%d controllers run, or not said %q: %s", n, words, said)
+			}
+			return
+		default:
+		}
+		if n > 0 || time.Now().After(end) {
+			p.ends(x)
+			p.t.Fatalf("%d controllers run: %s", n, x.out)
+		}
+	}
+}
+
+func containsAll(s string, words ...string) bool {
+	for _, w := range words {
+		if !strings.Contains(s, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// A builder that was promoted keeps its repo in its state folder. The repo alone is put back from a copy, and the git server
+// is silent.
+func TestAPromotedBuildersRepoFromACopy(t *testing.T) {
+	t.Setenv("REEF_TEST_ROLLOUT_TIMES", "window=2s,least=1s,grace=40s,look=200ms")
+	p := newPair(t)
+	key, f, onB := p.promoted()
+	p.change(onB, 1, store.Applied)
+	p.ends(f)
+	runs := func(x *proc) {
+		t.Helper()
+		waitFor(t, "b's unit to run", 60*time.Second, func() bool {
+			select {
+			case <-x.done:
+				t.Fatalf("it ended: %s", x.out)
+			default:
+			}
+			return runningIn(t, p.state) == 1
+		})
+		p.ends(x)
+	}
+	runs(p.asBuilder(key))
+	runs(p.asBuilder(key)) // a sound one starts again and again
+	repo := filepath.Join(p.state, "follow", "system.git")
+	copied(t, repo, repo+".copy")
+	if err := os.RemoveAll(repo); err != nil {
+		t.Fatal(err)
+	}
+	copied(t, repo+".copy", repo)
+	if blindHere(repo) {
+		t.Skip("NOT TESTED: this file system shows no copy")
+	}
+	moved(t, p.server, p.server+".away")
+	p.startsNone(p.asBuilder(key), p.state, "from a copy", "reef builder catch-up")
+
+	// The way out.
+	moved(t, p.server+".away", p.server)
+	p.asked(true, "b\n", "builder", "catch-up", "--repo", repo, "--state", p.state, "--remote", "file://"+p.server,
+		"--remote-token-file", p.tokenFile, "--signing-key", key+".pub", "--builder-key", p.key+".pub")
+	runs(p.asBuilder(key))
+}
+
+// once starts a's serve, which may end by itself.
+func (p *pair) once() *proc {
+	p.t.Helper()
+	lo := unitPorts()
+	return start(p.t, "a once more", []string{"REEF_DEV_UNSAFE=1", "REEF_INSTANCE=a", "REEF_TOKEN=" + p.frontToken}, p.reef,
+		append([]string{"serve", "--repo", p.repo, "--state", p.e2e.state, "--addr", strings.TrimPrefix(p.origin, "http://"), "--naut", p.naut,
+			"--port-lo", fmt.Sprint(lo), "--port-hi", fmt.Sprint(lo + 20)}, p.build...)...)
+}
+
+func (p *pair) signed() {
+	p.t.Helper()
+	waitFor(p.t, "a go-ahead on the git server", 30*time.Second, func() bool {
+		return exec.Command("git", "--git-dir", p.server, "rev-parse", "-q", "--verify", "refs/reef/go").Run() == nil &&
+			exec.Command("git", "--git-dir", p.repo, "rev-parse", "-q", "--verify", "refs/reef/go").Run() == nil
+	})
+}
+
+// catchesUp runs catch-up with a's key.
+func (p *pair) catchesUp(ok bool, word string, more ...string) string {
+	p.t.Helper()
+	return p.asked(ok, word, append([]string{"builder", "catch-up", "--repo", p.repo, "--state", p.e2e.state, "--remote", "file://" + p.server,
+		"--remote-token-file", p.tokenFile, "--signing-key", p.key + ".pub"}, more...)...)
+}
+
+func (p *pair) runsAgain(units int) {
+	p.t.Helper()
+	p.startBuilder()
+	waitFor(p.t, "a's units to run", 60*time.Second, func() bool { return runningIn(p.t, p.e2e.state) == units })
+	p.ends(p.builder)
+}
+
+const oneInstanceSystem = "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\nroles: [{role: builder, on: a}]\n"
+
+// The copy of the repo is from when the system had one instance. A start with two has kept a marker since.
+func TestACopyFromWhenThereWasOneInstance(t *testing.T) {
+	p := newPairWith(t, oneInstanceSystem, []string{"lift"}, nil)
+	p.signed()
+	p.ends(p.builder)
+	record := filepath.Join(p.e2e.state, "builder-marker.json")
+	if _, err := os.Lstat(record); err == nil {
+		t.Error("one instance alone has a marker")
+	}
+	copied(t, p.repo, p.repo+".copy")
+	if err := follow.OpenRepoMark(p.repo, p.e2e.state).Renew(true); err != nil { // as a start with two does
+		t.Fatal(err)
+	}
+	p.runsAgain(1) // the record alone stops nothing
+	if err := os.RemoveAll(p.repo); err != nil {
+		t.Fatal(err)
+	}
+	copied(t, p.repo+".copy", p.repo)
+	moved(t, p.server, p.server+".away")
+	p.startsNone(p.once(), p.e2e.state, "from a copy")
+	moved(t, p.server+".away", p.server)
+	p.catchesUp(true, "a\n")
+	p.runsAgain(1)
+}
+
+// The repo is made anew by a plain clone, so no go-ahead is saved in it. A name is no way past the git server, nor past the
+// word for each unit.
+func TestANameIsNoWordForABuilderThatSigns(t *testing.T) {
+	p := newPair(t)
+	p.signed()
+	p.ends(p.builder)
+	p.cloneAnew()
+	moved(t, p.server, p.server+".away")
+	p.startsNone(p.once(), p.e2e.state, "from a copy")
+	name := []string{"builder", "catch-up", "--repo", p.repo, "--state", p.e2e.state, "--name", "a"}
+	if said := p.asked(false, "a\n", name...); !containsAll(said, "has had a signing key here", "--server-gone") {
+		t.Errorf("by name: %s", said)
+	}
+	p.startsNone(p.once(), p.e2e.state, "from a copy")
+	if said := p.catchesUp(true, "lift\n", "--server-gone"); !strings.Contains(said, "lift runs nowhere else") {
+		t.Errorf("with a word for each unit: %s", said)
+	}
+	p.runsAgain(1)
+}
+
+// cloneAnew has the builder's repo be a plain clone of the git server's.
+func (p *pair) cloneAnew() {
+	p.t.Helper()
+	if err := os.RemoveAll(p.repo); err != nil {
+		p.t.Fatal(err)
+	}
+	clone := exec.Command("git", "clone", "-q", "--bare", p.server, p.repo)
+	clone.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent"}
+	if out, err := clone.CombinedOutput(); err != nil {
+		p.t.Fatalf("%v %s", err, out)
+	}
+	if err := os.Chmod(p.repo, 0o700); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// For a builder that never had a key its name is enough. What the record says decides, and without its word the requests do.
+func TestCatchUpByName(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "system.git")
+	if err := gitws.Init(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	seedRepo(t, dir, map[string]string{"system.yaml": followedSystem})
+	for name, c := range map[string]struct {
+		signs, damaged, remote bool
+		id, want               string
+		no                     bool
+	}{
+		"no key":                           {id: "a", want: "No go-ahead is saved in this repo. The git server was not asked."},
+		"no key, with a git server":        {id: "a", remote: true, want: "Done."},
+		"another name":                     {id: "c", want: "has no instance c", no: true},
+		"a key":                            {id: "a", signs: true, want: "has had a signing key here", no: true},
+		"no word of it":                    {id: "a", damaged: true, want: "Done."},
+		"no word of it, with a git server": {id: "a", damaged: true, remote: true, want: "nothing here says that it never had a signing key", no: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			state := t.TempDir()
+			mark := follow.OpenRepoMark(dir, state)
+			if err := mark.Renew(c.signs); err != nil {
+				t.Fatal(err)
+			}
+			if err := mark.Renew(false); err != nil { // a start without the key
+				t.Fatal(err)
+			}
+			record := filepath.Join(state, "builder-marker.json")
+			if c.damaged {
+				if err := os.WriteFile(record, []byte("{"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.remote {
+				s, err := store.OpenState(state)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Create(store.Request{ID: "r-20260101-0001", State: store.Queued, Remote: &store.RemoteGate{}}); err != nil {
+					t.Fatal(err)
+				}
+				s.Close()
+			}
+			var out bytes.Buffer
+			code := builderCmd(t.Context(), []string{"catch-up", "--repo", dir, "--state", state, "--name", c.id}, strings.NewReader(c.id+"\n"), &out, &out)
+			if (code != 0) != c.no || !strings.Contains(out.String(), c.want) {
+				t.Errorf("%d %s", code, out.String())
+			}
+			if c.damaged && c.no { // its way out: the file is moved away, and a start finds no sign
+				if !strings.Contains(out.String(), record) {
+					t.Errorf("the file isn't named: %s", out.String())
+				}
+				if err := os.Rename(record, record+".away"); err != nil {
+					t.Fatal(err)
+				}
+				if why := mark.Copied(); why != "" {
+					t.Error(why)
+				}
+			}
+		})
+	}
+}
+
+// The state folder alone is put back, from a copy made after the last start, and a unit has moved to another instance since.
+// The requests in it know an older version, on which that unit is still here.
+func TestTheStateFolderAloneFromACopy(t *testing.T) {
+	p := newPair(t)
+	p.signed()
+	first := gitOut(t, p.server, "rev-parse", "main")
+	p.approve(p.login(p.origin, p.frontToken))
+	waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
+	p.ends(p.builder)
+	p.runsAgain(1)
+	copied(t, p.e2e.state, p.e2e.state+".copy")
+
+	// Made up: in real use it takes two approved changes, which take it out on a and put it in on b.
+	old := gitOut(t, p.repo, "rev-parse", "main")
+	sys := filepath.Join(t.TempDir(), "system.yaml")
+	if err := os.WriteFile(sys, []byte(strings.Replace(followedSystem, "{unit: lift, on: a}", "{unit: lift, on: b}", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tree := p.treeWith(old, "system.yaml", gitOut(t, p.repo, "hash-object", "-w", sys))
+	main := gitOut(t, p.repo, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-p", old, "-m", "lift goes to b", tree)
+	goAhead := p.signsAt(main, 9, "")
+	gitOut(t, p.repo, "update-ref", "refs/heads/main", main)
+	gitOut(t, p.repo, "update-ref", "refs/reef/go", goAhead)
+
+	if err := os.RemoveAll(p.e2e.state); err != nil {
+		t.Fatal(err)
+	}
+	copied(t, p.e2e.state+".copy", p.e2e.state)
+	if blindHere(p.repo) {
+		t.Skip("NOT TESTED: this file system shows no copy")
+	}
+	moved(t, p.server, p.server+".away")
+	p.startsNone(p.once(), p.e2e.state, "in the state folder, its files are copies")
+	moved(t, p.server+".away", p.server)
+	p.catchesUp(true, "a\n")
+	p.startBuilder()
+	time.Sleep(time.Second)
+	if n := runningIn(t, p.e2e.state); n != 0 {
+		t.Errorf("%d controllers run, and lift is b's", n)
+	}
+}
+
+// treeWith is the tree of commit with the file at path being blob.
+func (p *pair) treeWith(commit, path, blob string) string {
+	p.t.Helper()
+	sh := exec.Command("sh", "-ec", `git read-tree "$1"; git update-index --add --cacheinfo "100644,$2,$3"; git write-tree`, "sh", commit, blob, path)
+	sh.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent", "GIT_CONFIG_NOSYSTEM=1", "GIT_DIR=" + p.repo, "GIT_INDEX_FILE=" + filepath.Join(p.t.TempDir(), "index")}
+	out, err := sh.Output()
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// Nothing shows the copy, as after a disk image, and catch-up is cut off after a step. Once it has begun to move refs, no
+// start gets past it, also while the git server is silent.
+func TestACatchUpThatWasCutOffHasToBeEnded(t *testing.T) {
+	p := newPair(t)
+	p.ends(p.builder)
+	putBack, first := p.copyOf(), gitOut(t, p.server, "rev-parse", "main")
+	p.startBuilder()
+	p.approve(p.login(p.origin, p.frontToken))
+	waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
+	p.ends(p.builder)
+	main := gitOut(t, p.server, "rev-parse", "main")
+	away := p.server + ".away"
+	for _, at := range []string{"begun", "go-ahead", "main"} {
+		putBack()
+		if err := follow.OpenRepoMark(p.repo, p.e2e.state).Renew(true); err != nil {
+			t.Fatal(err)
+		}
+		p.catchUpCutAt(at)
+		moved(t, p.server, away)
+		p.startsNone(p.once(), p.e2e.state, "reef builder catch-up was cut off here")
+		if at == "go-ahead" { // the git server is gone for good meanwhile
+			p.catchesUp(true, "lift\n", "--server-gone")
+			p.runsAgain(1)
+		}
+		moved(t, away, p.server)
+	}
+	p.catchesUp(true, "a\n")
+	if gitOut(t, p.repo, "rev-parse", "main") != main {
+		t.Error("main wasn't taken")
+	}
+	p.runsAgain(1)
+}
+
+func (p *pair) catchUpCutAt(at string) {
+	p.t.Helper()
+	ended := make(chan bool)
+	go func() {
+		defer close(ended)
+		var out bytes.Buffer
+		err := catchUp(p.t.Context(), catchUpOpts{repo: p.repo, state: p.e2e.state, remote: "file://" + p.server, tokenFile: p.tokenFile, key: p.key + ".pub",
+			step: func(s string) {
+				if s == at {
+					runtime.Goexit()
+				}
+			}}, strings.NewReader("a\n"), &out)
+		p.t.Errorf("it went past %s: %v %s", at, err, out.String())
+	}()
+	<-ended
+}
+
+// One instance: the copy starts, with a warning, and a request made on it gets the id of one that the git server's main has.
+// Catch-up names it and its file, and with the file out of the way all goes on.
+func TestARequestMadeOnACopyBeforeCatchUp(t *testing.T) {
+	p := newPairWith(t, oneInstanceSystem, []string{"lift"}, nil)
+	p.signed()
+	p.ends(p.builder)
+	putBack, first := p.copyOf(), gitOut(t, p.server, "rev-parse", "main")
+	p.startBuilder()
+	id, _ := p.approve(p.login(p.origin, p.frontToken))
+	waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
+	p.ends(p.builder)
+	putBack()
+	old := gitOut(t, p.repo, "rev-parse", "main")
+	p.startBuilder()
+	if _, again := p.fileText("something else altogether"); again != id {
+		t.Fatalf("the test is wrong: %s, and the lost one is %s", again, id)
+	}
+	p.ends(p.builder)
+	said := p.catchesUp(false, "a\n")
+	mv := regexp.MustCompile(`with: mv (\S+) (\S+)\. `).FindStringSubmatch(said)
+	if mv == nil || !strings.Contains(said, id+" here: it is another one") || gitOut(t, p.repo, "rev-parse", "main") != old {
+		t.Fatalf("%s", said)
+	}
+	moved(t, mv[1], mv[2])
+	p.catchesUp(true, "a\n")
+	if _, err := os.Lstat(filepath.Join(p.e2e.state, "builder-marker.json")); err == nil {
+		t.Error("catch-up left a marker where one instance is alone")
+	}
+	p.startBuilder()
+	if _, anew := p.fileText("something else altogether"); anew == id {
+		t.Errorf("filed anew it gets the id %s again", anew)
+	}
+}
+
+// Which request in the store is the merged one, from before its merge.
+func TestWhichRequestWasMerged(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "system.git")
+	if err := gitws.Init(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := gitws.Open(t.Context(), dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "r-20260101-0001"
+	filed := time.Date(2026, 1, 1, 10, 0, 0, 5, time.UTC)
+	approved := filed.Add(time.Hour)
+	was := store.Request{ID: id, Title: "x", Text: "x", CreatedAt: filed, Decision: &store.Decision{Kind: store.Approve, At: approved}}
+	merge := func(record string) builder.Merge {
+		t.Helper()
+		seedRepo(t, dir, map[string]string{"system.yaml": followedSystem, ".reef/requests/" + id + ".md": record})
+		return builder.Merge{ID: id, Commit: gitOut(t, dir, "rev-parse", "main")}
+	}
+	whole := string(builder.Record(was))
+	good := merge(whole)
+	for name, c := range map[string]struct {
+		m       builder.Merge
+		filed   time.Time
+		decided time.Time // zero: not
+		updated time.Time
+		want    string
+	}{
+		"queued when the copy was made":   {good, filed, time.Time{}, filed.Add(time.Minute), ""},
+		"approved when it was made":       {good, filed, approved, approved.Add(time.Minute), ""},
+		"went on here":                    {good, filed, time.Time{}, approved.Add(time.Minute), "went on here"},
+		"approved here anew":              {good, filed, approved.Add(time.Minute), approved.Add(time.Minute), "went on here"},
+		"another":                         {good, filed.Add(time.Second), time.Time{}, filed.Add(time.Minute), "another one"},
+		"no time here":                    {good, time.Time{}, time.Time{}, filed, "another one"},
+		"no time of the last change here": {good, filed, time.Time{}, time.Time{}, "went on here"},
+		"no time there":                   {merge(strings.Replace(whole, `"at": "2026-01-01T10:00:00Z"`, `"at": ""`, 1)), filed, time.Time{}, filed, "can be another one"},
+		"not approved there":              {merge(strings.Replace(whole, `"decision": {`, `"decided": {`, 1)), filed, time.Time{}, filed, "can be another one"},
+		"no record":                       {builder.Merge{ID: "r-20260101-0002", Commit: good.Commit}, filed, time.Time{}, filed, "can be another one"},
+	} {
+		r := store.Request{ID: id, CreatedAt: c.filed, UpdatedAt: c.updated}
+		if !c.decided.IsZero() {
+			r.Decision = &store.Decision{At: c.decided}
+		}
+		if why := notMerged(t.Context(), repo, c.m, r); (why == "") != (c.want == "") || !strings.Contains(why, c.want) {
+			t.Errorf("%s: %q", name, why)
+		}
+	}
+}
+
+// Who gets a first marker: a start where another instance may run units, by system.yaml or by the key of another builder.
+func TestWhoKeepsAMarker(t *testing.T) {
+	t.Parallel()
+	other, err := goahead.NewKey("b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		system string
+		others []goahead.PublicKey
+		want   bool
+	}{
+		"one":                     {oneInstanceSystem, nil, false},
+		"one, with another's key": {oneInstanceSystem, []goahead.PublicKey{other.Public()}, true},
+		"two":                     {followedSystem, nil, true},
+	} {
+		dir, state := filepath.Join(t.TempDir(), "system.git"), t.TempDir()
+		if err := gitws.Init(t.Context(), dir); err != nil {
+			t.Fatal(err)
+		}
+		seedRepo(t, dir, map[string]string{"system.yaml": c.system})
+		repo, err := gitws.Open(t.Context(), dir, t.TempDir(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := &building{o: buildOpts{Name: "a", Repo: dir, State: state, Keys: signingKeys{key: other, others: c.others}}, deps: &deps{Repo: repo}, tokens: runnertoken.OpenRegistry(state)}
+		if err := b.own(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		m := follow.OpenRepoMark(dir, state)
+		if signed, known := m.Signed(); m.Kept() != c.want || signed != c.want || known != c.want {
+			t.Errorf("%s: kept %v, signed %v %v", name, m.Kept(), signed, known)
+		}
+	}
+}
+
+// The folders of a builder that was replaced are copied to another machine, or what is saved there is of no key that the file
+// gives: --was-builder alone is no word that this is the machine that ran as it.
+func TestACopyOfTheOldBuilderAsks(t *testing.T) {
+	p := newPair(t)
+	key, f, _ := p.promoted()
+	p.build = append(p.build, "--builder-key", key+".pub")
+	p.startBuilder()
+	waitFor(t, "a to see that it was replaced", 30*time.Second, func() bool { return strings.Contains(p.builder.out.String(), "b is the builder now (term 2)") })
+	p.ends(p.builder)
+	p.ends(f)
+	file := filepath.Join(p.tmp, "a.join")
+	p.run(true, "instance", "add", "a", "--repo", filepath.Join(p.state, "follow", "system.git"), "--signing-key", key+".pub", "--builder-key", p.key+".pub", "--out", file)
+	folders := func() (repo, state string) {
+		t.Helper()
+		dir := t.TempDir()
+		repo, state = filepath.Join(dir, "repo.git"), filepath.Join(dir, "state")
+		copied(t, p.repo, repo)
+		copied(t, p.e2e.state, state)
+		return repo, state
+	}
+	join := func(ok bool, word, file, repo, state string) string {
+		t.Helper()
+		return p.asked(ok, word, "instance", "join", file, "--state", state, "--was-builder", repo)
+	}
+
+	// Keys that don't fit, in the folders that a ran in.
+	j, err := follow.ReadJoin(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strange, err := goahead.NewKey("c", j.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.Builders = []goahead.PublicKey{strange.Public()}
+	j.First, j.Last.Key = true, strange.ID() // not even a file that says so helps
+	data, err := j.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	misfit := filepath.Join(p.tmp, "misfit.join")
+	if err := os.WriteFile(misfit, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if said := join(false, "", misfit, p.repo, p.e2e.state); !strings.Contains(said, asksTaken+"a.") {
+		t.Errorf("keys that don't fit: %s", said)
+	}
+
+	if blindHere(p.repo) {
+		t.Skip("NOT TESTED: this file system shows no copy")
+	}
+	repo, state := folders()
+	sign := func(when string, want bool) {
+		t.Helper()
+		if why := follow.OpenRepoMark(repo, state).Copied(); (why != "") != want {
+			t.Errorf("%s: the sign is %q", when, why)
+		}
+	}
+	if said := join(false, "b\n", file, repo, state); !strings.Contains(said, "This state folder is from a copy") {
+		t.Errorf("a copy: %s", said)
+	}
+	sign("refused", true)
+	for _, at := range []string{"marker written", "follow.json written", "state synced", "instance.json written", "instance.json renamed"} {
+		ended := make(chan bool)
+		go func() {
+			defer close(ended)
+			err := instanceJoin(file, state, repo, follow.JoinOpts{WasBuilder: true, Now: time.Now(), Step: func(s string) {
+				if s == at {
+					runtime.Goexit()
+				}
+			}}, strings.NewReader("a\n"), &bytes.Buffer{})
+			t.Errorf("it went past %s: %v", at, err)
+		}()
+		<-ended
+		sign("cut at "+at, true)
+	}
+	join(true, "a\n", file, repo, state)
+	sign("joined", false)
+	if follow.OpenRepoMark(repo, state).Kept() {
+		t.Error("the record is left, and a later promote would take its repo for a copy")
+	}
+	join(true, "", file, p.repo, p.e2e.state) // where it ran nobody is asked
+}

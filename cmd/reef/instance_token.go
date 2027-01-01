@@ -6,6 +6,7 @@ package main
 // The right is never changed on a token: another token takes its place.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -163,6 +164,27 @@ func ownIn(ctx context.Context, repo string) (x goahead.Record, err error) {
 		return nil
 	})
 	return x, err
+}
+
+// signedByOthers reports whether the newest go-ahead saved in repo isn't signed with any of these keys.
+func signedByOthers(ctx context.Context, repo string, with []goahead.PublicKey) (others bool, err error) {
+	keys, err := goahead.NewKeys(with...)
+	if err != nil {
+		return true, err
+	}
+	err = readIn(ctx, repo, func(r *gitws.Repo) error {
+		refs, err := r.GoRefs(ctx)
+		if err != nil {
+			return err
+		}
+		rec, sig, err := r.ReadGoAhead(ctx, cmp.Or(refs["replaced-by"], refs["go"]))
+		if err == nil {
+			_, oerr := keys.Open(rec, sig)
+			others = oerr != nil
+		}
+		return err
+	})
+	return others, err
 }
 
 func readIn(ctx context.Context, repo string, do func(r *gitws.Repo) error) error {

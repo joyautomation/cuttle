@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
@@ -25,25 +28,30 @@ import (
 // notStarted is before the reason of a start that ends before it touches a unit.
 const notStarted = "No unit was started, and controllers that still run were left as they are. "
 
-// own looks whether the builder's repo is from a copy, and keeps a new marker when nothing says so. Only where another
-// instance may run units: with one alone, nobody else can have them. It asks no server.
+// own looks whether the builder's repo or state folder is from a copy, and keeps a new marker when nothing says so. The first one
+// is made only where another instance may run units: with one alone, nobody else can have them. One that is there always
+// counts: the copy can be from when there was one instance. It asks no server.
 func (b *building) own(ctx context.Context) error {
-	head, err := b.deps.Repo.Head(ctx)
-	if err == nil && !remote.Several(ctx, b.deps.Repo, head) {
-		return nil
-	}
 	o := follow.OpenRepoMark(b.o.Repo, b.o.State)
 	if why := o.Copied(); why != "" {
-		return fmt.Errorf(notStarted+"This builder's system repo is from a copy: %s. Since then another instance may have got units that ran here. "+
+		return fmt.Errorf(notStarted+"This builder's system repo or its state folder is from a copy: %s. Since then another instance may have got units that ran here. "+
 			"Run reef builder catch-up, which asks the git server what is newer and asks you whether another machine runs as %s "+
 			"(see \"Put a builder back from a copy\" in docs/Git-server.md, also for a git server that is gone for good)", why, b.o.Name)
 	}
-	if err := o.Renew(); err != nil { // the old one still holds
+	if head, err := b.deps.Repo.Head(ctx); !o.Kept() && err == nil && !several(ctx, b.deps.Repo, head, len(b.o.Keys.others)) {
+		return nil
+	}
+	if err := o.Renew(b.o.Keys.key != nil); err != nil { // the old one still holds
 		b.tokens.Logf("reef serve: WARNING: the marker that tells a repo from a copy can't be renewed: %v", err)
 	} else if o.Blind() {
 		b.tokens.Logf("reef serve: WARNING: this file system doesn't show whether the system repo was put back from a copy. Before you put one back, read \"Put a builder back from a copy\" in docs/Git-server.md")
 	}
 	return nil
+}
+
+// several reports whether another instance may run units: by what the repo says, or by the key of another builder.
+func several(ctx context.Context, repo *gitws.Repo, head string, others int) bool {
+	return others > 0 || remote.Several(ctx, repo, head)
 }
 
 type catchUpOpts struct {
@@ -56,7 +64,7 @@ type catchUpOpts struct {
 const catchUpUsage = `usage: reef builder catch-up --repo <repo> --state <dir> --remote <url> --remote-token-file <file> --signing-key <file>.pub
          [--builder-key <file>.pub]...
 On a builder whose system repo or state folder was put back from a copy, with reef serve stopped. It takes over what the git
-server has from this builder, and never signs or pushes. For a system that never had a signing key:
+server has from this builder, and never signs or pushes. For a builder that never had a signing key:
          reef builder catch-up --repo <repo> --state <dir> --name <this instance>
 With --server-gone beside the first form, for a git server that is gone for good: it asks for each unit here whether that runs
 nowhere else, and then reef serve starts them on the version that the copy has.`
@@ -128,14 +136,17 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 		return serverGone(ctx, o, repo, repoDir, state, head, stdin, stdout)
 	}
 	var n remote.Newer
-	name := o.name
+	mark, name := follow.OpenRepoMark(repoDir, state), o.name
 	if name != "" {
 		refs, err := repo.GoRefs(ctx)
 		if err != nil {
 			return err
 		}
 		if len(refs) > 0 {
-			return errors.New("this builder has signed go-aheads: give --remote, --remote-token-file and --signing-key in place of --name")
+			return errors.New("this builder has signed go-aheads: " + notByName)
+		}
+		if err := neverSigned(mark, state); err != nil {
+			return err
 		}
 		if names, err := repo.InstancesAt(ctx, head); err != nil {
 			return err
@@ -145,7 +156,7 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 	} else if name, n, err = newer(ctx, o, repo, repoDir, state, head); err != nil {
 		return err
 	}
-	if err := sayCatchUp(ctx, stdout, repo, state, name, head, n); err != nil {
+	if err := sayCatchUp(ctx, stdout, repo, state, name, head, n, o.key != ""); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "\nNo other machine runs as %[1]s: the one that did is switched off, or its reef serve and its units are stopped for good.\nIf one still runs, two controllers will drive the same outputs. Type %[1]s: ", name)
@@ -154,12 +165,19 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 		fmt.Fprintln(stdout)
 		return errors.New("not confirmed: nothing was taken over")
 	}
-	// In this order: killed at any step, the next start finds the git server ahead, or the old marker, and starts nothing. The
-	// same command goes on from there. The list comes first: the copy's own one would call an instance new that joined since.
+	// In this order: killed before the first ref moves, nothing has changed but the list, and from then on the record says that
+	// this was cut off, and no start gets past it. The same command goes on from there. The list comes first: the copy's own
+	// one would call an instance new that joined since.
 	if err := follow.OpenGiven(repoDir).Doubt(); err != nil {
 		return fmt.Errorf("the list of the instances that got a join file: %w", err)
 	}
 	o.step("list")
+	if n.Tip != "" || n.Main != "" {
+		if err := mark.Begin(o.key != ""); err != nil {
+			return fmt.Errorf("that this has begun can't be saved, so nothing was taken over: %w", err)
+		}
+		o.step("begun")
+	}
 	if n.Tip != "" {
 		if err := repo.KeepGoAhead(ctx, n.Tip); err != nil {
 			return err
@@ -176,11 +194,50 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 		}
 		o.step("main")
 	}
-	if err := follow.OpenRepoMark(repoDir, state).Renew(); err != nil {
+	now, err := repo.Head(ctx)
+	if err != nil {
+		return err
+	}
+	// As at a start: one instance alone gets no first marker, since its units are nobody else's.
+	if mark.Kept() || several(ctx, repo, now, len(o.others)) {
+		err = mark.Renew(o.key != "")
+	} else {
+		err = mark.Drop()
+	}
+	if err != nil {
 		return fmt.Errorf("your word can't be saved, so run the same command again: %w", err)
 	}
 	o.step("marker")
 	fmt.Fprintln(stdout, "\nDone. Start reef serve again, as before. Nothing was signed, and nothing was sent to the git server.")
+	return nil
+}
+
+const notByName = "give --remote, --remote-token-file and --signing-key in place of --name, with the key that serve is started with from now on"
+
+// neverSigned refuses a builder that has, or may have, a signing key. Its units can have gone to another instance with a go-ahead
+// that only the git server knows, so a name alone is no word for it.
+func neverSigned(mark follow.RepoMark, state string) error {
+	signed, known := mark.Signed()
+	if signed {
+		return errors.New("reef serve has had a signing key here: " + notByName + ". If the git server is gone for good, add --server-gone")
+	}
+	if known {
+		return nil
+	}
+	// A record from before it said so, or none that can be read.
+	s, err := store.OpenState(state)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	all, err := s.List()
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(all, func(r store.Request) bool { return r.Remote != nil }) {
+		return fmt.Errorf("this builder has worked with a git server, and nothing here says that it never had a signing key: %s. "+
+			"If it surely never had one, move %s away and start reef serve", notByName, filepath.Join(state, "builder-marker.json"))
+	}
 	return nil
 }
 
@@ -248,15 +305,19 @@ func newer(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, state,
 }
 
 // sayCatchUp is what a person reads before they say that no other machine runs as name.
-func sayCatchUp(ctx context.Context, w io.Writer, repo *gitws.Repo, state, name, head string, n remote.Newer) error {
+func sayCatchUp(ctx context.Context, w io.Writer, repo *gitws.Repo, state, name, head string, n remote.Newer, asked bool) error {
 	fmt.Fprintf(w, "instance: %s\n", name)
 	switch {
 	case n.Over:
 		fmt.Fprintf(w, "%s was made the builder since (term %d, go-ahead number %d). Nothing is taken over from it here: this instance can follow it\n"+
 			"(see \"Make it the builder, when the builder is lost\" in docs/Git-server.md). If you start it as before, its units start on %s, as in the copy.\n", n.Record.Builder, n.Record.Term, n.Record.Number, head)
 		return nil
+	case n.Record.Number == 0 && !asked:
+		fmt.Fprintf(w, "No go-ahead is saved in this repo. The git server was not asked. Nothing is compared. main is %s.\n", head)
+		return nil
 	case n.Record.Number == 0:
-		fmt.Fprintf(w, "Nothing was ever signed here, so there is no go-ahead to compare. main is %s.\n", head)
+		fmt.Fprintf(w, "No go-ahead is saved in this repo, and the git server has none: either nothing was ever signed, or the go-aheads were\n"+
+			"removed for a key that was stolen or lost. Nothing is compared, and nothing is taken from the git server. main is %s.\n", head)
 		return nil
 	}
 	known := "none"
@@ -280,7 +341,8 @@ func sayCatchUp(ctx context.Context, w io.Writer, repo *gitws.Repo, state, name,
 	return missing(ctx, w, repo, state, head, n.Main)
 }
 
-// missing names the requests of the changes between the two versions, and what the request store here says of each.
+// missing names the requests of the changes between the two versions, and what the request store here says of each. It refuses
+// when one here isn't the merged one: with its id it would count as merged, and its change would be lost without a word.
 func missing(ctx context.Context, w io.Writer, repo *gitws.Repo, state, from, to string) error {
 	ms, err := repo.MergesBetween(ctx, from, to)
 	if err != nil || len(ms) == 0 {
@@ -296,12 +358,45 @@ func missing(ctx context.Context, w io.Writer, repo *gitws.Repo, state, from, to
 		return err
 	}
 	fmt.Fprintln(w, "The requests of those changes, newest first:")
+	var others []error
 	for _, m := range ms {
 		says := "not here any more: its card is lost, its change isn't"
 		if i := slices.IndexFunc(all, func(r store.Request) bool { return r.ID == m.ID }); i >= 0 {
 			says = "here as " + string(all[i].State) + ", from before it was merged"
+			if why := notMerged(ctx, repo, m, all[i]); why != "" {
+				says = "here as " + string(all[i].State) + ", and " + why
+				from := filepath.Join(state, "requests", m.ID+".json")
+				others = append(others, fmt.Errorf("the request %s here: %s. It would count as merged, and its own change would be lost. Nothing was changed. "+
+					"Its text is in %s. Move that file away, with: mv %s %s. Then run the same command again, start reef serve, and file the request anew",
+					m.ID, why, from, from, filepath.Join(state, m.ID+".set-aside.json")))
+			}
 		}
 		fmt.Fprintf(w, "  %s (%s)\n", m.ID, says)
 	}
-	return nil
+	return errors.Join(others...)
+}
+
+// notMerged is why r, a request in the store here, isn't the one that m brought, or not any more: "" for the same one, from
+// before its merge. The merge has the request's record, with when it was filed and when it was approved. What can't be read
+// counts as another one.
+func notMerged(ctx context.Context, repo *gitws.Repo, m builder.Merge, r store.Request) string {
+	var was struct {
+		At       string `json:"at"`
+		Decision *struct {
+			At time.Time `json:"at"`
+		} `json:"decision"`
+	}
+	b, err := repo.File(ctx, m.Commit, ".reef/requests/"+m.ID+".md", 16<<20)
+	head, _, ok := strings.Cut(strings.TrimPrefix(string(b), "---\n"), "\n---\n")
+	switch {
+	case err != nil || !ok || json.Unmarshal([]byte(head), &was) != nil || was.At == "" || was.Decision == nil || was.Decision.At.IsZero():
+		return "the merge doesn't say when its request was filed and approved, so it can be another one"
+	case r.CreatedAt.IsZero() || r.CreatedAt.UTC().Format("2006-01-02T15:04:05Z") != was.At:
+		return "it is another one, filed here later under the same id"
+	case r.Decision != nil && r.Decision.At.Equal(was.Decision.At):
+		return ""
+	case r.UpdatedAt.IsZero() || r.UpdatedAt.After(was.Decision.At):
+		return "it went on here after the merged one was approved"
+	}
+	return ""
 }

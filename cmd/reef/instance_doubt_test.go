@@ -246,7 +246,7 @@ func TestASecondMachineUnderTheSameName(t *testing.T) {
 // Real serves, and the steps of docs/Git-server.md for a key that was stolen: the builder's repo is lost and made anew
 // from the git server, which gives no go-ahead. No list is made before a go-ahead is saved here, also with the new key.
 //   - The state folder has the marker of the old repo: no start gets as far as the units, with either key. With the
-//     server's go-ahead removed, catch-up --name makes a list by which nobody is first.
+//     server's go-ahead removed, catch-up with the new key makes a list by which nobody is first.
 //   - It has none: with the server's go-ahead taken over, a start with the new key makes the list with every name, and
 //     signs and pushes nothing.
 //
@@ -261,6 +261,13 @@ func TestTheListOfARepoMadeAnew(t *testing.T) {
 	}
 }
 
+// catchesUpWith is catch-up with the key that is given, as somebody does whose old one was stolen.
+func (p *pair) catchesUpWith(ok bool, key string) string {
+	p.t.Helper()
+	return p.asked(ok, "a\n", "builder", "catch-up", "--repo", p.repo, "--state", p.e2e.state, "--remote", "file://"+p.server,
+		"--remote-token-file", p.tokenFile, "--signing-key", key+".pub")
+}
+
 func listOfARepoMadeAnew(t *testing.T, marker bool) {
 	p := newPair(t)
 	list := filepath.Join(p.repo, "joined.json")
@@ -268,17 +275,7 @@ func listOfARepoMadeAnew(t *testing.T, marker bool) {
 		t.Fatalf("a new system has no list: %v", err)
 	}
 	p.ends(p.builder)
-	if err := os.RemoveAll(p.repo); err != nil {
-		t.Fatal(err)
-	}
-	clone := exec.Command("git", "clone", "-q", "--bare", p.server, p.repo)
-	clone.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent"}
-	if out, err := clone.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
-	if err := os.Chmod(p.repo, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	p.cloneAnew()
 	refuses := "from a copy"
 	if !marker {
 		if err := os.Remove(filepath.Join(p.e2e.state, "builder-marker.json")); err != nil {
@@ -304,6 +301,9 @@ func listOfARepoMadeAnew(t *testing.T, marker bool) {
 	if marker {
 		p.endsWith(refuses)
 		noList("the new key")
+		if said := p.catchesUpWith(false, key); !strings.Contains(said, "isn't signed with a key that was given") {
+			t.Errorf("before the go-ahead is removed: %s", said)
+		}
 	} else {
 		p.startBuilder()
 		noList("the new key")
@@ -337,7 +337,9 @@ func listOfARepoMadeAnew(t *testing.T, marker bool) {
 		}
 	}
 	if marker {
-		p.asked(true, "a\n", "builder", "catch-up", "--repo", p.repo, "--state", p.e2e.state, "--name", "a")
+		if said := p.catchesUpWith(true, key); !strings.Contains(said, "No go-ahead is saved in this repo, and the git server has none") {
+			t.Errorf("%s", said)
+		}
 		nobodyFirst("after catch-up")
 	}
 	p.startBuilder()

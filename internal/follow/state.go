@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/joyautomation/reef/internal/goahead"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -234,6 +236,38 @@ func (d *Dir) replace(name string, b []byte) error {
 		return err
 	}
 	if err := writeNew(tmp, b); err != nil {
+		return err
+	}
+	d.step(name + " written")
+	if err := os.Rename(tmp, d.file(name)); err != nil {
+		return err
+	}
+	d.step(name + " renamed")
+	return syncDir(d.path)
+}
+
+// replaceMarked is replace for a file that says of itself what the file system knows of it. It is made empty first: a rename
+// changes nothing of that.
+func (d *Dir) replaceMarked(name string, with func(self marker) any) error {
+	tmp := d.file(name + ".tmp")
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := writeNew(tmp, nil); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(with(d.look(tmp)), "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(tmp, os.O_WRONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(append(b, '\n')); err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
 	d.step(name + " written")

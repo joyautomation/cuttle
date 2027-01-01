@@ -225,7 +225,7 @@ func TestWhatStartsWithoutTheServer(t *testing.T) {
 	}
 	is := func(on string, units ...string) {
 		t.Helper()
-		if got, us, err := startsWithout(t.Context(), repo, state, "a", head); err != nil || got != on || !slices.Equal(us, units) {
+		if got, us, err := startsWithout(t.Context(), repo, state, "a", head, false); err != nil || got != on || !slices.Equal(us, units) {
 			t.Errorf("%s %v %v", got, us, err)
 		}
 	}
@@ -243,4 +243,8 @@ func TestWhatStartsWithoutTheServer(t *testing.T) {
 	}
 	s.Close()
 	is(old, "fan", "lift", "pump")
+	// The git server answers and has nothing: then serve starts on main.
+	if got, us, err := startsWithout(t.Context(), repo, state, "a", head, true); err != nil || got != head || !slices.Equal(us, []string{"fan", "lift"}) {
+		t.Errorf("an empty server: %s %v %v", got, us, err)
+	}
 }

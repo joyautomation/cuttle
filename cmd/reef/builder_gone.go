@@ -61,7 +61,7 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	if err != nil {
 		return err
 	}
-	on, units, err := startsWithout(ctx, repo, state, name, head)
+	on, units, err := startsWithout(ctx, repo, state, name, head, silent == remote.Empty)
 	if err != nil {
 		return err
 	}
@@ -107,7 +107,7 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 		return fmt.Errorf("the list of the instances that got a join file: %w", err)
 	}
 	o.step("list")
-	if err := mark.Renew(); err != nil {
+	if err := mark.Renew(true); err != nil {
 		return fmt.Errorf("your word can't be saved, so run the same command again: %w", err)
 	}
 	o.step("marker")
@@ -118,7 +118,9 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 
 // startsWithout is the version that the next start of serve chooses without the git server, and the units it would start: also
 // those of main, for a start without --remote.
-func startsWithout(ctx context.Context, repo *gitws.Repo, state, name, head string) (on string, units []string, err error) {
+//
+// empty: the git server answers and has nothing, which serve can see too.
+func startsWithout(ctx context.Context, repo *gitws.Repo, state, name, head string, empty bool) (on string, units []string, err error) {
 	s, err := store.OpenState(state)
 	if err != nil {
 		return "", nil, err
@@ -135,7 +137,7 @@ func startsWithout(ctx context.Context, repo *gitws.Repo, state, name, head stri
 		}
 		return sys.UnitsOn(name), nil
 	}
-	p, err := builder.Start{Remote: noServer{}, Head: head, List: s.List,
+	p, err := builder.Start{Remote: noServer{empty: empty}, Head: head, List: s.List,
 		Merges: func() ([]builder.Merge, error) { return repo.Merges(ctx, "") },
 		Exists: func(c string) bool { return repo.HasCommit(ctx, c) },
 		Holds:  func(c, old string) bool { return repo.Holds(ctx, c, old) },
@@ -161,11 +163,27 @@ func startsWithout(ctx context.Context, repo *gitws.Repo, state, name, head stri
 	return p.Commit, slices.Compact(units), nil
 }
 
-// noServer is a remote that can't be asked. Only what builder.Start asks is there.
-type noServer struct{ builder.Remote }
+// noServer is a remote that can't be asked, or an empty one, which answers as remote.Remote does of it. Only what
+// builder.Start asks is there.
+type noServer struct {
+	builder.Remote
+	empty bool
+}
 
 var errNoServer = errors.New("the git server is gone")
 
-func (noServer) HeldHead(context.Context, string) (string, error) { return "", errNoServer }
-func (noServer) MainHolds(context.Context, string) (bool, error)  { return false, errNoServer }
-func (noServer) Announced(context.Context, string) (bool, error)  { return false, errNoServer }
+func (s noServer) says() error {
+	if s.empty {
+		return nil
+	}
+	return errNoServer
+}
+
+func (s noServer) HeldHead(_ context.Context, head string) (string, error) {
+	if s.empty {
+		return head, nil
+	}
+	return "", errNoServer
+}
+func (s noServer) MainHolds(context.Context, string) (bool, error) { return false, s.says() }
+func (s noServer) Announced(context.Context, string) (bool, error) { return false, s.says() }
