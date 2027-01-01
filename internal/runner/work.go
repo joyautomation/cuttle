@@ -283,6 +283,11 @@ func (l *lease) release(n int, why string) {
 // or when the lease ends.
 func (l *lease) roundCtx() (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(l.ctx)
+	// One that has passed already counts at once: the goroutine may get its
+	// first turn only after the agent has started.
+	if _, _, dl, _, _, _ := l.get(); time.Until(dl) <= 0 {
+		cancel(errDeadline)
+	}
 	go func() {
 		for {
 			_, _, dl, _, _, ch := l.get()
