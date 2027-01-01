@@ -52,7 +52,7 @@ func TestBuilderPromoteCommand(t *testing.T) {
 		{"join", at("b.join"), "--state", at("s")},
 	} {
 		var out bytes.Buffer
-		if code := instanceCmd(args, strings.NewReader(""), &out, &out); code != 0 {
+		if code := instanceCmd(args, strings.NewReader("b\n"), &out, &out); code != 0 {
 			t.Fatalf("%v: %s", args, out.String())
 		}
 	}
