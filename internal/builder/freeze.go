@@ -40,6 +40,9 @@ type taken struct {
 	// ran is what the units of each instance ran well before the changes that have been everywhere, by
 	// instance and unit. Empty with bad: who never got the newest one waits for the whole window then.
 	ran map[string]map[string][]string
+	// again: a revert is among it, so a version comes back that somebody took out. That it ran well says nothing
+	// then, as a person judged it after that, and nobody is Back.
+	again bool
 }
 
 func takesOut(all []store.Request, r store.Request) (x taken) {
@@ -48,7 +51,11 @@ func takesOut(all []store.Request, r store.Request) (x taken) {
 	}
 	x.ran = map[string]map[string][]string{}
 	for _, h := range all {
-		if h.Rollout == nil || !endsRollout(r, h) {
+		if !endsRollout(r, h) {
+			continue
+		}
+		x.again = x.again || h.RevertOf != ""
+		if h.Rollout == nil {
 			continue
 		}
 		for _, t := range h.Rollout.Tries {
@@ -170,7 +177,7 @@ func (b *Builder) boxesOf(ctx context.Context, commit string, takes taken, last 
 		slices.Sort(x.Runs)
 		slices.Sort(x.Stops)
 		x.Ran = b.ranWell(ctx, i.Name, x.Runs)
-		x.Back = toBad && len(x.Runs)+len(x.Stops) > 0 || b.goesBack(ctx, x, commit, takes.ran[i.Name])
+		x.Back = !takes.again && (toBad && len(x.Runs)+len(x.Stops) > 0 || b.goesBack(ctx, x, commit, takes.ran[i.Name]))
 		switch {
 		case i.Name == b.Instance: // it has the change before anybody is told of it
 			own = append(own, x)

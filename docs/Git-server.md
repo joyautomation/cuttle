@@ -346,6 +346,8 @@ else lands until a person decides:**
 the change, and that reported then that it was healthy with them. Those come first, a minute apart. An instance that a newer change
 has altered since would get a mix that it never ran: it comes after them, and is waited for as with any other change. So is one that
 loses a unit by the revert, and every instance when the change itself went out with an older Cuttle, which didn't save what ran before.
+**A revert that takes out another revert is never quick,** alone or with others: it brings back what somebody took out, and that it ran well before
+says nothing about that. This also holds while that other revert is on its way still. It goes to one instance after the other as any change does.
 Until its turn an instance keeps the change, and the card of the revert says how long that is for the last one. One that nobody hears
 doesn't hold up the others that go back a minute apart; the revert stops at it once they all have it.
 

@@ -327,7 +327,7 @@ export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; 
 	unwell?: { name: string; unit?: string; what: 'other-version' | 'down' | 'unwell' | 'still-runs' | 'trouble' | string; runs?: string }[] }
 export interface RolloutPlanBox { name: string; own?: boolean; back?: boolean; runs?: string[]; stops?: string[]; trouble?: 'no-token' | 'twice' | 'silent' | string }
 export interface HandCommit { commit: string; author?: string; subject?: string }
-export interface RolloutPlan { boxes: RolloutPlanBox[]; window_s: number; back_s: number; ends?: string; by_hand?: HandCommit[]; by_hand_more?: number; by_hand_units?: string[]; by_hand_shared?: boolean }
+export interface RolloutPlan { boxes: RolloutPlanBox[]; window_s: number; back_s: number; ends?: string; /** it takes out a revert, so nobody goes first */ brings_back?: boolean; by_hand?: HandCommit[]; by_hand_more?: number; by_hand_units?: string[]; by_hand_shared?: boolean }
 export interface RolloutBrief { has: number; of: number; stopped?: boolean; stopped_at?: string }
 export interface Summary {
 	id: string; title: string; state: State; round: number; cost_usd: number; by: string; elsewhere?: Elsewhere[];

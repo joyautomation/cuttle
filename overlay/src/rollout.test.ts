@@ -93,6 +93,14 @@ describe('before the approval', () => {
 		expect(last(slow, { undo: undefined, revert_of: undefined })).toBeUndefined(); // no revert
 		expect(rolloutPlanOf(d)!.notes.some((n) => n.startsWith('Until its turn'))).toBe(false); // plc-3 never got it
 	});
+	it('says of a revert of a revert that it brings something back, and not that the others never got it', () => {
+		const d = fx('detail_undo_several'), p = d.rollout_plan!;
+		const v = rolloutPlanOf({ ...d, rollout_plan: { ...p, brings_back: true, boxes: p.boxes.map((b) => ({ ...b, back: false })) } })!;
+		expect(v.notes[0]).toBe('This takes out a revert, so it brings back what somebody took out. It goes as slowly as any change, also to those that ran it well before.');
+		expect(v.notes[1]).toMatch(/^Each gets it once the one before has run it well for 5 minutes\./);
+		expect(v.notes[2]).toMatch(/too\.$/);
+		expect(v.notes.join(' ')).not.toContain('never got');
+	});
 	it('names the commits when the order is not known, and says nothing when nobody follows', () => {
 		const d = fx('detail_undo_several');
 		expect(rolloutPlanOf({ ...d, rollout_plan: { ...d.rollout_plan!, boxes: [] } })!.hand!.commits).toHaveLength(2);

@@ -118,6 +118,7 @@ export function rolloutPlanOf(d: Detail): RolloutPlanView | undefined {
 	const notes: string[] = [];
 	const others = p.boxes.filter((b) => !b.own && work(b)), back = others.filter((b) => b.back), later = others.filter((b) => !b.back);
 	if (back.length) notes.push(`Those that ${p.ends ? 'have what this takes out go back' : 'get files again that they ran well before go'} first, each once the one before has been well for ${span(p.back_s)}. One of them that isn't well doesn't hold up the rest of them.`);
+	if (p.brings_back && later.length) notes.push('This takes out a revert, so it brings back what somebody took out. It goes as slowly as any change, also to those that ran it well before.');
 	if (later.length) notes.push(`${back.length ? 'Each of the others' : 'Each'} gets it once the one before has run it well for ${span(p.window_s)}. If one doesn't, it stops there, and nobody after it gets the change.`);
 	if (!p.ends && later.length && (d.revert_of || d.undo)) { // everybody has what it takes out, and keeps it until its turn
 		const before = p.boxes.filter((b) => work(b) && b.name !== later.at(-1)!.name).reduce((n, b) => n + (b.back ? p.back_s : p.window_s), 0);
@@ -126,7 +127,7 @@ export function rolloutPlanOf(d: Detail): RolloutPlanView | undefined {
 	if (p.ends) {
 		const older = [...(d.undo?.with ?? []), ...(d.undo ? [d.undo.of] : [])].filter((r) => r.id !== p.ends);
 		if (older.length) notes.push(`It takes out more than ${clean(p.ends)}, which is on its way now: ${names(older.map((r) => `${clean(r.title)} (${clean(r.id)})`))} too.`
-			+ (later.length ? ` So it also changes ${list(later.map((b) => b.name))}, which never got ${clean(p.ends)}.` : ''));
+			+ (later.length && !p.brings_back ? ` So it also changes ${list(later.map((b) => b.name))}, which never got ${clean(p.ends)}.` : ''));
 	}
 	const troubles = others.filter((b) => b.trouble).map((b) => {
 		const n = clean(b.name);

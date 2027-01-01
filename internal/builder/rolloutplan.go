@@ -37,7 +37,9 @@ func (b *Builder) RolloutPlan(ctx context.Context, r store.Request) (*api.Rollou
 			return nil, err
 		}
 	}
-	p.Boxes, err = b.planBoxes(ctx, r, commit, head, takesOut(all, r))
+	takes := takesOut(all, r)
+	p.BringsBack = takes.again
+	p.Boxes, err = b.planBoxes(ctx, r, commit, head, takes)
 	if len(p.Boxes) == 0 && p.Ends == "" {
 		return nil, err
 	}
