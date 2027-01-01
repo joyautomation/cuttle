@@ -18,6 +18,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/builder"
 	"github.com/joyautomation/cuttle/internal/gitws"
 	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/cuttle/internal/rollout"
 )
 
 // With a signing key every push of main takes a go-ahead along: one signed record on
@@ -79,6 +80,7 @@ type signing struct {
 	now   func() time.Time
 	// others: another builder's key was given, so another builder can exist.
 	others bool
+	who    Who // nil: everyone (Order)
 
 	mu sync.Mutex // one push of a go-ahead, or look at one, at a time
 	// notTaken is why the server takes no go-ahead, as its last answer proved; "" when it
@@ -589,8 +591,9 @@ func (r *Remote) today(ctx context.Context, commit, why string, logf func(string
 
 // pushSigned is PushMain with a key: nil only when the server has main at commit and a
 // go-ahead that names it, or takes no go-ahead and there is one instance. Only the instances that
-// to has are brought to commit; the same commit again, with more of them, brings those there too.
-func (r *Remote) pushSigned(ctx context.Context, commit string, to may) error {
+// may have commit (Order) are brought to it, and with them every new one; the same commit again, when more of
+// them may, brings those there too. When none may, that is a refusal, also with main there already.
+func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 	s := r.sign
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -605,6 +608,19 @@ func (r *Remote) pushSigned(ctx context.Context, commit string, to may) error {
 	}
 	last, err := r.settle(ctx, srv, several)
 	if err == nil {
+		several = s.several(ctx, instances) // settle can have taken up another last one
+		if srv.main != commit && anyAt(last.rec.Instances, commit) {
+			// The change is on its way from one instance to the next, and somebody pushed main on by hand. The next
+			// go-ahead goes there alone: main isn't taken back. A look that fails leaves it to the push.
+			if in, err := r.mainReached(ctx, commit, srv.main); err == nil && in {
+				srv.main = commit
+			}
+		}
+		// Asked this late, a stop that was saved while the server was looked at still counts.
+		to, werr := s.mayHave(ctx, commit, last)
+		if werr != nil {
+			return werr
+		}
 		all := targets(last, commit, instances, to)
 		if srv.main == commit && last.names(all) {
 			return nil
@@ -639,7 +655,7 @@ func severalNeedIt(no *notTakenError) error {
 // with what it did.
 func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit string, all []goahead.Instance, several bool) error {
 	s := r.sign
-	if !anyAt(all, commit) {
+	if all == nil {
 		return stop("no instance may have this version yet, so main doesn't go to the git server")
 	}
 	if last.oid == "" && srv.main != commit {
@@ -704,8 +720,10 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 // work: the server's go-ahead is the last one of this Cuttle. One that is missing for a
 // main that both have is put there.
 //
-// It runs at every start and before each change, and knows nothing of who may have head. So a
-// go-ahead that brought head to some of the instances, or that names several versions, stays as it is.
+// It runs at every start and before each change, so it takes nothing further that has begun: a go-ahead
+// that names several versions stays as it is. Where nobody has head and the server has it as main, it goes to
+// those that may have it, and to nobody else: somebody pushed main by hand, or the server took main alone from
+// a push for some of them.
 func (r *Remote) ready(ctx context.Context, head string) error {
 	s := r.sign
 	s.mu.Lock()
@@ -720,9 +738,16 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 		return err
 	}
 	last, err := r.settle(ctx, srv, several)
-	all := targets(last, head, instances, everyone)
-	if err != nil || last.names(all) {
+	if err != nil {
 		return err
+	}
+	to, err := s.mayHave(ctx, head, last)
+	if err != nil {
+		return err
+	}
+	all := targets(last, head, instances, to)
+	if all == nil || last.names(all) {
+		return nil
 	}
 	if srv.main != head {
 		if last.oid == "" && several {
@@ -730,7 +755,10 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 		}
 		return nil
 	}
-	if anyAt(last.rec.Instances, head) || last.mixed() {
+	if last.mixed() {
+		if !anyAt(last.rec.Instances, head) {
+			s.logf("remote: the git server's main is %s, and no instance may have it yet: the go-ahead number %d stays as it is", head, last.rec.Number)
+		}
 		return nil
 	}
 	k, err := s.next(ctx, last, head, all)
@@ -1280,4 +1308,21 @@ func (r *Remote) Landed(ctx context.Context) (goahead.Record, error) {
 	}
 	k, err := s.mine(ctx, refs["go"])
 	return k.rec, err
+}
+
+// LandedFor is Landed for a change that goes from one instance to the next, the zero value for none.
+func (r *Remote) LandedFor(ctx context.Context) (rollout.Landed, error) {
+	s := r.sign
+	if s == nil {
+		return rollout.Landed{}, errors.New("remote: nothing is signed here")
+	}
+	refs, err := s.store.GoRefs(ctx)
+	if err != nil || refs["go"] == "" {
+		return rollout.Landed{}, err
+	}
+	k, err := s.mine(ctx, refs["go"])
+	if err != nil {
+		return rollout.Landed{}, err
+	}
+	return k.landed(), nil
 }

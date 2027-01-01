@@ -984,6 +984,24 @@ func TestViewOfAUnitOnAnotherInstance(t *testing.T) {
 	}
 }
 
+// Nor that one was that is on its way from one instance to the next, or stopped there.
+func TestViewOfARollout(t *testing.T) {
+	d := hostileDetail()
+	d.Apply, d.Rollout = &contract.ApplyResult{OK: true}, &store.Rollout{}
+	d.State = store.RollingOut
+	if v := viewRequest(d); v.State != store.RollingOut || v.Applied != nil {
+		t.Errorf("on its way: %s, applied %v", v.State, v.Applied)
+	}
+	d.State, d.Rollout.Stop = store.Stopped, &store.RolloutStop{}
+	if v := viewRequest(d); v.State != store.Stopped || v.Applied == nil || *v.Applied {
+		t.Errorf("stopped: %s, applied %v", v.State, v.Applied)
+	}
+	d.State, d.Rollout.End = store.Applied, store.RolloutDone
+	if v := viewRequest(d); v.Applied == nil || !*v.Applied {
+		t.Errorf("done: applied %v", v.Applied)
+	}
+}
+
 // Nor that a change to a unit that no instance runs was.
 func TestViewOfAUnitThatNobodyRuns(t *testing.T) {
 	d := hostileDetail()

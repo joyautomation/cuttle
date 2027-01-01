@@ -184,7 +184,8 @@ func (h *hub) events(id string, round int) []api.AgentEvent {
 func (h *hub) changed(c store.Change) {
 	n := latestN(c.New)
 	if c.Old == nil || c.Old.State != c.New.State || latestN(*c.Old) != n ||
-		c.Old.PickedBy != c.New.PickedBy || remoteStep(*c.Old) != remoteStep(c.New) || !reflect.DeepEqual(c.Old.Plan, c.New.Plan) {
+		c.Old.PickedBy != c.New.PickedBy || remoteStep(*c.Old) != remoteStep(c.New) || !reflect.DeepEqual(c.Old.Plan, c.New.Plan) ||
+		!reflect.DeepEqual(c.Old.Rollout, c.New.Rollout) {
 		h.publish(api.StreamEvent{Name: api.EventState, Unit: c.New.Where.Unit,
 			State: &api.StateEvent{ID: c.New.ID, State: c.New.Shown(), Round: n}})
 	}

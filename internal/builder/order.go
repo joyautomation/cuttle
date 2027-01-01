@@ -3,6 +3,7 @@ package builder
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -45,6 +46,9 @@ func (b *Builder) firstRevert(all []store.Request, waits func(store.Request) boo
 	for i, r := range all {
 		if r.RevertOf == "" || waits(r) || r.Ahead() && !r.AppliesAgain() {
 			continue
+		}
+		if r.State == store.Approved && behindRollout(all, r) != nil {
+			continue // that wait has no limit, and other checks go on during it
 		}
 		rank := 0
 		switch r.State {
@@ -168,6 +172,11 @@ func (b *Builder) pick(all []store.Request) (job *store.Request, heldBack []stri
 		case r.State == store.Queued:
 			fresh = append(fresh, r)
 		}
+	}
+	if h := rolling(all); h != nil {
+		// Only what takes its change out lands, and no record is committed.
+		approved = slices.DeleteFunc(approved, func(r store.Request) bool { return r.ID != h.ID && !endsRollout(r, *h) })
+		rejected = nil
 	}
 	if b.Remote != nil {
 		approved = b.remoteTurn(approved)
@@ -437,6 +446,12 @@ func (b *Builder) turnView(all []store.Request, id string) turnView {
 // its checks waits for: Cuttle does one thing at a time (pick). nil: nothing, or it
 // isn't one of these.
 func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting {
+	if r.State == store.Approved && !holdsMain(r) {
+		// While h still owes its push, and while its revert is under way, the lines below say so.
+		if h := behindRollout(all, r); h != nil && !holdsMain(*h) && (v.first == nil || !endsRollout(*v.first, *h)) {
+			return rolloutWait(r, *h)
+		}
+	}
 	switch {
 	case r.State == store.Approved && r.Remote != nil && (r.Remote.Phase != store.RemoteFailed || r.Remote.Trouble != ""):
 		return nil // the card says where it is on its way through the remote

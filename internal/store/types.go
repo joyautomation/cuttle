@@ -118,6 +118,8 @@ type Request struct {
 	// Remote is the request's trip through the BYO remote's CI,
 	// set only when serve runs with --remote.
 	Remote *RemoteGate `json:"remote,omitempty"`
+	// Rollout is set before the first push of a change that goes to several instances.
+	Rollout *Rollout `json:"rollout,omitempty"`
 }
 
 // PlanNow is what Cuttle does with an approved plan.

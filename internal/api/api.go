@@ -446,6 +446,7 @@ const (
 	WaitLocal      = "local"       // a revert on its way to the plant: a step failed on Cuttle's own machine
 	WaitHeld       = "held"        // a revert that a person sent onto the plant: another request is merged, and its push isn't through
 	WaitRound      = "round"       // an approval or a revert: a runner is at work on another request
+	WaitRollout    = "rollout"     // an approval or a revert: Request is on its way from one instance to the next, or stopped there
 )
 
 // Waiting is what a queued request, an approved one or one in its checks waits for. Text is Cuttle's, one line,
@@ -462,6 +463,8 @@ type Waiting struct {
 	// Owner is whose runner it waits for: who picked it up, or who filed
 	// it as personal.
 	Owner string `json:"owner,omitempty"`
+	// Request is the one that Text names, for a link. Only with WaitRollout.
+	Request string `json:"request,omitempty"`
 }
 
 // Change is how a file changed.
@@ -1023,7 +1026,8 @@ type FiledResponse struct {
 
 // RequestStatus is a service's view of its request: no text, diff, agent
 // output, attachment URL or person's words. apply-failed isn't always its last state: a person
-// can have the change put on the plant once more, and it is applying again then.
+// can have the change put on the plant once more, and it is applying again then. With several instances
+// it is applying until the last one has the change, and apply-failed while it stands still on the way.
 type RequestStatus struct {
 	ID          string      `json:"id"`
 	State       store.State `json:"state"`

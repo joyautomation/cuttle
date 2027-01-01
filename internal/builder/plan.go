@@ -301,8 +301,11 @@ func nextOf(wish store.Request, all []store.Request) planNext {
 		if openRevert(all, x.ID) != "" {
 			return planNext{i: n.i, stop: n.again, why: fmt.Sprintf("A revert of step %d is open. Decide it first.", i+1)}
 		}
-		if x.State.Terminal() {
+		if x.State.Terminal() && !x.Rollout.Open() {
 			continue
+		}
+		if x.State.Terminal() { // and its rollout hasn't ended
+			return planNext{i: n.i, stop: n.again, why: fmt.Sprintf("Step %d hasn't got to every instance yet. See its card.", i+1)}
 		}
 		why := fmt.Sprintf("Step %d is still open.", i+1)
 		if n.again {
@@ -338,6 +341,10 @@ func firstLeft(wish store.Request, all []store.Request) planNext {
 			return planNext{i: i, why: fmt.Sprintf("A revert of step %d is open. Decide it first.", i+1)}
 		case x.State == store.Rejected || x.State == store.Failed || x.Merge != "" && !onMain(all, *x, 20):
 			return planNext{i: i, file: true, again: true}
+		case x.State == store.Applied && x.Rollout.Stopped():
+			return planNext{i: i, stop: true, why: fmt.Sprintf("Step %d didn't get to every instance. See its card.", i+1)}
+		case x.State == store.Applied && x.Rollout.Open():
+			return planNext{i: i, why: fmt.Sprintf("Step %d is on its way from one instance to the next.", i+1)}
 		case x.State == store.Applied:
 		case x.State == store.ApplyFailed, x.State == store.Applying && x.AgainBy() != nil: // Try again: whoever pressed it may not want the rest
 			return planNext{i: i, stop: true, why: fmt.Sprintf("Step %d is on main, and the plant didn't take it. Try it again on its card, or revert it.", i+1)}
@@ -348,6 +355,11 @@ func firstLeft(wish store.Request, all []store.Request) planNext {
 		}
 	}
 	return planNext{i: len(wish.Plan.Steps), done: true, why: "Nothing is left to file."}
+}
+
+// underWay: Cuttle still does something for r by itself.
+func underWay(r store.Request) bool {
+	return !r.State.Terminal() || r.State == store.Applied && r.Rollout.Open() && !r.Rollout.Stopped()
 }
 
 // onMain: main has the change of r, as far as the requests tell. A revert that was itself taken
@@ -438,7 +450,7 @@ func (s *Service) planView(ctx context.Context, d *api.Detail, c api.Caller, r s
 	if only(c, onCard...) == nil && person(c) == nil {
 		n := nextOf(r, all)
 		v.Why = n.why
-		waits := !n.stop && !n.done && v.States[n.i] != "" && !by[r.Plan.Steps[n.i].Request].State.Terminal() // for that step's own end
+		waits := !n.stop && !n.done && v.States[n.i] != "" && underWay(*by[r.Plan.Steps[n.i].Request]) // for that step's own end
 		switch _, bad := s.troubles.Load(r.ID); {
 		case r.Plan.Now == store.PlanDone: // it offers nothing: when a step was taken out, the loop stops it first
 			v.Why = ""

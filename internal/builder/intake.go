@@ -5,7 +5,6 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/store"
 )
 
@@ -42,7 +41,7 @@ func (s *Service) Request(ctx context.Context, c api.Caller, id string) (api.Req
 		return api.RequestStatus{}, err
 	}
 	r.Normalize()
-	return api.RequestStatus{ID: r.ID, State: r.ShownV1(), Refs: r.Refs, MergeCommit: r.Merge, Apply: applyView(r.Apply)}, nil
+	return api.RequestStatus{ID: r.ID, State: r.ShownV1(), Refs: r.Refs, MergeCommit: r.Merge, Apply: applyView(r)}, nil
 }
 
 // cleanUnits are names that a change gave: a folder below units/, which can hold any letters.
@@ -55,12 +54,14 @@ func cleanUnits(from []string) []string {
 }
 
 // applyView drops the apply's error text: it may quote a unit's files.
-func applyView(a *contract.ApplyResult) *api.ApplyView {
+func applyView(r store.Request) *api.ApplyView {
+	a := r.Apply
 	if a == nil {
 		return nil
 	}
-	// ok says that every unit is well on the commit, which nobody here knows of one elsewhere.
-	v := &api.ApplyView{Commit: a.Commit, OK: a.OK && len(a.Elsewhere) == 0, Units: []api.UnitApplyView{}, Elsewhere: a.Elsewhere, Unassigned: cleanUnits(a.Unassigned)}
+	// ok says that every unit is well on the commit, which nobody here knows of one elsewhere, and
+	// which isn't so while an instance still waits for it.
+	v := &api.ApplyView{Commit: a.Commit, OK: a.OK && len(a.Elsewhere) == 0 && !r.Rollout.Open(), Units: []api.UnitApplyView{}, Elsewhere: a.Elsewhere, Unassigned: cleanUnits(a.Unassigned)}
 	for _, u := range a.Units {
 		v.Units = append(v.Units, api.UnitApplyView{Unit: u.Unit, Action: u.Action, OK: u.OK, Commit: u.Commit, RolledBack: u.RolledBack, Untouched: u.Untouched})
 	}
@@ -103,10 +104,10 @@ func (s *Service) Lifecycle(ctx context.Context, c api.Caller, id string) (api.L
 	if r.Merge != "" {
 		ev = append(ev, api.LifecycleEvent{Kind: api.LifeMerged, Commit: r.Merge})
 	}
-	if r.Apply != nil {
-		ok := r.Apply.OK && len(r.Apply.Elsewhere) == 0 // as in applyView
+	if r.Apply != nil && r.Shown() != store.RollingOut { // that isn't over
+		ok := r.Apply.OK && len(r.Apply.Elsewhere) == 0 && !r.Rollout.Open() // as in applyView
 		e := api.LifecycleEvent{Kind: api.LifeApplied, Commit: r.Apply.Commit, OK: &ok, Elsewhere: r.Apply.Elsewhere, Unassigned: cleanUnits(r.Apply.Unassigned)}
-		if r.Apply.NoneHere && r.Apply.OK && len(r.Apply.Elsewhere) > 0 || r.Shown() == store.Unconfirmed { // a failed try stays one
+		if r.Apply.NoneHere && r.Apply.OK && len(r.Apply.Elsewhere) > 0 && !r.Rollout.Open() || r.Shown() == store.Unconfirmed { // a failed try stays one
 			e.Kind, e.OK = api.LifeUnconfirmed, nil
 		}
 		ev = append(ev, e)

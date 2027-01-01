@@ -450,8 +450,8 @@ func viewRequest(d api.Detail) requestView {
 	if d.Apply != nil {
 		v.NotConfirmed = notConfirmed(d.Apply.Elsewhere)
 		v.NoneRuns = names(d.Apply.Unassigned)
-		if d.State != store.Unconfirmed && (!d.Apply.NoneHere || !d.Apply.OK) {
-			ok := d.Apply.OK && len(d.Apply.Elsewhere) == 0
+		if d.State != store.Unconfirmed && d.State != store.RollingOut && (!d.Apply.NoneHere || !d.Apply.OK) {
+			ok := d.Apply.OK && len(d.Apply.Elsewhere) == 0 && !d.Rollout.Open()
 			v.Applied = &ok
 		}
 		for _, u := range d.Apply.Units {
