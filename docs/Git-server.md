@@ -704,7 +704,8 @@ reef instance confirm --state ~/state
 
 | Put back how | Does it see it? |
 |---|---|
-| The state folder, copied with `cp`, `tar` or `rsync` | yes |
+| The state folder, copied with `cp`, `tar` or `rsync` into an empty place | yes |
+| The same, put back over the folder that is still there | yes for an instance that follows. **Not surely for a builder**: see [there](#put-a-builder-back-from-a-copy) |
 | A backup made of hard links (`cp -al`, `rsync --link-dest`), moved back into place | **no** |
 | The machine's system installed anew, with the old state | yes. A new container image with an `/etc/machine-id` of its own counts as that too: leave the file out of the image, or mount it |
 | **The whole disk from an image, a snapshot of the machine or of the file system** | **no** |
@@ -768,6 +769,11 @@ git --git-dir ~/system.git fetch https://github.com/you/system.git +refs/heads/m
 It also refuses while a request here is halfway whose change `main` has, with newer ones after it: going on with it would bring the
 units here back to an older version. The refusal names the file to move away, and only its card is lost.
 
+The same while a change here is on its way from one instance to the next, also when it has stopped there, and when `main` has
+nothing newer: nobody knows how far it got since the copy was made, and `serve` would go on with it. With its card the rest of its
+way is lost, also when only the repo was from a copy: an instance that didn't get the change gets it with the next one that you
+approve.
+
 A card that came back as still in review can be approved once more. When `main` has its change with newer ones after it, it ends
 at once, says so, and nothing is applied.
 
@@ -802,8 +808,18 @@ version**, the one that the builder has now. While the builder's number isn't hi
 instance keeps its own version.
 
 What `serve` sees of a copy is in the table above: a disk image, a snapshot and hard links moved into place are **not** seen, and
-then only the git server can tell. Nor is a repo from a copy beside an empty state folder, or one from before the first start
-with this version of Reef and more than one instance.
+then only the git server can tell. These aren't seen either:
+
+- A repo from a copy beside an empty state folder, or one from before the first start with this version of Reef and more than
+  one instance.
+- **A state folder from a copy that was made before that first start**, put back beside the repo that is still there.
+- **A builder's state folder that was put back over the one that is there**, with `rsync` for instance, when `serve` hasn't started
+  since the copy was made. Move the old folder away first, and put the copy into an empty place.
+
+In the last two, and **after a `catch-up` that was needed because the state folder alone was from a copy**, a start of `serve` while
+the git server is away can choose an older version, the newest one that the state folder knows. A unit that has moved to another
+instance since then starts here too. `catch-up` puts nothing right in the state folder. So until a new change has been approved and
+is on the git server, start `serve` only while the git server answers, and keep it from starting by itself with the machine.
 
 ### Put a machine back from a disk image or a snapshot
 

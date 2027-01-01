@@ -17,6 +17,7 @@ import (
 	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/rollout"
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/store"
 )
@@ -300,24 +301,36 @@ func TestCatchUpByName(t *testing.T) {
 }
 
 // The state folder alone is put back, from a copy made after the last start, and a unit has moved to another instance since.
-// The requests in it know an older version, on which that unit is still here. One of them was halfway when the copy was made, or
-// none was.
+// The requests in it know an older version, on which that unit is still here. One of them was halfway when the copy was made, at the
+// units here or on its way to the other instances, or none was.
 func TestTheStateFolderAloneFromACopy(t *testing.T) {
-	for _, halfway := range []bool{true, false} {
-		t.Run(map[bool]string{true: "a request halfway", false: "none halfway"}[halfway], func(t *testing.T) { stateFromACopy(t, halfway) })
+	for name, says := range map[string]string{"a request halfway": " is halfway here", "one on its way to b": " is on its way from one instance to the next here", "none halfway": ""} {
+		t.Run(name, func(t *testing.T) { stateFromACopy(t, says) })
 	}
 }
 
-func stateFromACopy(t *testing.T, halfway bool) {
+func stateFromACopy(t *testing.T, says string) {
+	halfway := says != ""
 	p := newPair(t)
 	p.signed()
 	first := gitOut(t, p.server, "rev-parse", "main")
 	id, _ := p.approve(p.login(p.origin, p.frontToken))
 	waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
+	if strings.Contains(says, "on its way") { // b never joined
+		c := p.login(p.origin, p.frontToken)
+		waitFor(t, "it to stop at b", 60*time.Second, func() bool { return c.detail(id).Rollout.Stopped() })
+	}
 	p.ends(p.builder)
 	p.runsAgain(1)
 	request := filepath.Join(p.e2e.state, "requests", id+".json")
-	saysHalfway(t, request, halfway)
+	if strings.Contains(says, "on its way") {
+		r := readRequest(t, request)
+		if r.State != store.Applied || !r.Rollout.Stopped() {
+			t.Fatalf("%s, %+v: this isn't the case that it is for", r.State, r.Rollout)
+		}
+	} else {
+		saysHalfway(t, request, halfway)
+	}
 	copied(t, p.e2e.state, p.e2e.state+".copy")
 
 	p.liftGoesToB()
@@ -331,7 +344,7 @@ func stateFromACopy(t *testing.T, halfway bool) {
 	moved(t, p.server, p.server+".away")
 	p.startsNone(p.once(), p.e2e.state, "in the state folder, its files are copies")
 	if halfway {
-		if said := p.catchesUp(false, "lift\n", "--server-gone"); !strings.Contains(said, id+" is halfway here") {
+		if said := p.catchesUp(false, "lift\n", "--server-gone"); !strings.Contains(said, id+says) {
 			t.Errorf("with the server gone: %s", said)
 		}
 	}
@@ -339,7 +352,7 @@ func stateFromACopy(t *testing.T, halfway bool) {
 	if halfway {
 		said := p.catchesUp(false, "a\n")
 		mv := mvLine.FindStringSubmatch(said)
-		if mv == nil || !strings.Contains(said, id+" is halfway here") || mv[1] != request {
+		if mv == nil || !strings.Contains(said, id+says) || mv[1] != request {
 			t.Fatalf("%s", said)
 		}
 		moved(t, mv[1], mv[2])
@@ -417,6 +430,18 @@ func (p *pair) liftGoesToB() {
 	gitOut(t, p.repo, "update-ref", "refs/reef/go", goAhead)
 }
 
+func readRequest(t *testing.T, file string) (r store.Request) {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err == nil {
+		err = json.Unmarshal(b, &r)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 // saysHalfway has the request in file be applying, with its push not noted yet, or applied: a serve that was told to end leaves
 // either.
 func saysHalfway(t *testing.T, file string, halfway bool) {
@@ -428,6 +453,10 @@ func saysHalfway(t *testing.T, file string, halfway bool) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if r, ok := x["rollout"].(map[string]any); ok { // it has been everywhere, or its push isn't noted
+		r["end"] = "done"
+		delete(r, "stop")
 	}
 	if x["state"] = "applied"; halfway {
 		x["state"] = "applying"
@@ -809,4 +838,97 @@ func TestCatchUpOnMainItself(t *testing.T) {
 	if err := overtaken(t.Context(), repo, state, on("a newer one")); err == nil || !strings.Contains(err.Error(), id+" is halfway here (applying)") {
 		t.Error(err)
 	}
+	// On its way to the instances it refuses whatever main has, also stopped, until that has ended.
+	for _, stop := range []*store.RolloutStop{nil, {Stop: rollout.Stop{Why: rollout.ByHand}}} {
+		for end, refuses := range map[store.RolloutEnd]bool{"": true, store.RolloutDone: false} {
+			s, err := store.OpenState(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Update(id, func(r *store.Request) error {
+				r.Rollout = &store.Rollout{Tries: []store.RolloutTry{{Commit: merge}}, Stop: stop, End: end}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+			if err := overtaken(t.Context(), repo, state, merge); (err != nil) != refuses || refuses && !strings.Contains(err.Error(), id+" is on its way") {
+				t.Errorf("stop %v, end %q: %v", stop, end, err)
+			}
+		}
+	}
+}
+
+// The state folder is put back from a copy that was made while a change was on its way, and b has had a newer one since, which is
+// halfway itself. Nothing shows the copy, so serve starts: the change goes no further, and b keeps what it has. Then catch-up
+// refuses until the card is away, and the next change brings everybody on.
+func TestAChangeOnItsWayInACopyTakesNobodyBack(t *testing.T) {
+	p := newTrio(t, true)
+	// The first change is for b alone, and each later one for c too.
+	p.script("agent", "#!/bin/sh\ncat >/dev/null\nw=units/well/programs/main.st\ngrep -q edited $w && echo '(* edited *)' >> units/tank/programs/main.st\n"+
+		"echo '(* edited *)' >> $w\necho '@cost 0.01'\n")
+	a := p.restart("10m")
+	old, _ := p.approve(a)
+	waitFor(t, "b to run the change", 90*time.Second, func() bool { return p.onB() == 1 })
+	p.ends(p.builder)
+	state, request := p.e2e.state, filepath.Join(p.e2e.state, "requests", old+".json")
+	if r := readRequest(t, request); !r.Rollout.Open() || r.Rollout.Stopped() {
+		t.Fatalf("%+v: this isn't the case that it is for", r.Rollout)
+	}
+	copied(t, state, state+".copy")
+	a = p.restart("2s")
+	waitFor(t, "its end", 60*time.Second, func() bool { return !a.detail(old).Rollout.Open() })
+	a = p.restart("10m")
+	p.approve(a)
+	waitFor(t, "b to run the newer one", 90*time.Second, func() bool { return p.onB() == 2 })
+	if n := p.onC(); n != 0 {
+		t.Fatalf("c has %d edits: this isn't the case that it is for", n)
+	}
+	p.ends(p.builder)
+
+	moved(t, state, state+".live")
+	copied(t, state+".copy", state)
+	if err := os.Remove(filepath.Join(state, "builder-marker.json")); err != nil {
+		t.Fatal(err)
+	}
+	signed := func() string { return gitOut(t, p.server, "rev-parse", "refs/reef/go") }
+	was := signed()
+	a = p.restart("2s")
+	stops := func(when string) {
+		t.Helper()
+		waitFor(t, "it to stop, "+when, 60*time.Second, func() bool {
+			if n := p.onB(); n == 1 {
+				t.Fatalf("%s: b was taken back to the older change", when)
+			}
+			return a.detail(old).Rollout.Stopped()
+		})
+		if s := a.detail(old).Rollout.Stop; s.Box != "b" || s.Why != rollout.NotSigned || !strings.Contains(s.Said, "which is newer and has this change") {
+			t.Errorf("%s: %+v", when, s)
+		}
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+			if n := p.onB(); n == 1 || signed() != was {
+				t.Fatalf("%s: b has %d edits, and the go-ahead is %s, was %s", when, n, signed(), was)
+			}
+		}
+	}
+	stops("at the start")
+	p.again(a, old)
+	stops("when it is let go on")
+	p.ends(p.builder)
+
+	said := p.catchesUp(false, "a\n")
+	mv := mvLine.FindStringSubmatch(said)
+	if mv == nil || !strings.Contains(said, old+" is on its way from one instance to the next here") || mv[1] != request {
+		t.Fatalf("%s", said)
+	}
+	moved(t, mv[1], mv[2])
+	p.catchesUp(true, "a\n")
+	a = p.restart("2s")
+	p.approve(a)
+	waitFor(t, "the next change to be everywhere", 2*time.Minute, func() bool {
+		if n := p.onB(); n == 1 {
+			t.Fatal("b was taken back to the older change")
+		}
+		return p.onB() == 3 && p.onC() == 2
+	})
 }

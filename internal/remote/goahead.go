@@ -701,6 +701,9 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 		if srv.main == commit && last.names(all) {
 			return nil
 		}
+		if err := r.takesBack(ctx, last, commit, all); err != nil {
+			return err
+		}
 		err = r.pushBoth(ctx, &srv, last, commit, all, several)
 	}
 	var bad *unsignableError
@@ -721,6 +724,22 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 		return nil
 	}
 	return r.today(ctx, commit, no.why, s.logf)
+}
+
+// takesBack refuses a push that would bring an instance from a newer version back to commit, which that one holds. A revert is a
+// commit of its own on top, and so is another try, so only a card that is older than the last go-ahead asks for this.
+func (r *Remote) takesBack(ctx context.Context, last known, commit string, all []goahead.Instance) error {
+	for _, i := range last.rec.Instances {
+		if i.Commit == commit || !slices.ContainsFunc(all, func(n goahead.Instance) bool { return n.Name == i.Name && n.Commit == commit }) {
+			continue
+		}
+		if newer, err := r.holds(ctx, i.Commit, commit); err != nil {
+			return err
+		} else if newer {
+			return stop("%s", builder.FurtherOn(i.Name, i.Commit))
+		}
+	}
+	return nil
 }
 
 func severalNeedIt(no *notTakenError) error {

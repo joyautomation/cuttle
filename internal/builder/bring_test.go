@@ -778,3 +778,29 @@ func TestALastGoAheadThatCannotBeRead(t *testing.T) {
 	w.want(h, store.Applied)
 	w.brought("a " + h)
 }
+
+// The state folder is from a copy made while h was on its way: a had it, and b came next. Since then h reached all, and n, for b's
+// tank alone, is on its way and at b. The card in the copy is still open, and it takes b back for nobody, also when a person lets
+// it go on.
+func TestAnOlderCardTakesNobodyBack(t *testing.T) {
+	w := newWorld(t)
+	h := w.approved(map[string]string{"units/lift/programs/main.st": "h", "units/well/programs/main.st": "h"})
+	w.turn()
+	w.brought("a " + h)
+	hm := w.get(h).Merge
+	n := w.env.onMain(map[string]string{"units/tank/programs/main.st": "n"})
+	w.letter[n] = "n"
+	w.landed = rollout.Landed{Term: 1, Number: w.landed.Number + 3, Hash: "live", Commits: map[string]string{"a": hm, "b": n, "c": hm}}
+	w.fr.remoteMain, w.named = n, nil
+	w.again()
+	w.turn()
+	w.stopped(h, "b", rollout.NotSigned)
+	if s := w.get(h).Rollout.Stop; !strings.Contains(s.Said, "b may run "+n) {
+		t.Errorf("%+v", s)
+	}
+	_, err := w.b.Store.Update(h, func(r *store.Request) error { r.Rollout.Stop = nil; return nil })
+	w.ok(err)
+	w.turns(30 * time.Minute)
+	w.stopped(h, "b", rollout.NotSigned)
+	w.brought()
+}

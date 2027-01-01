@@ -386,6 +386,9 @@ func moveAway(state, id string) string {
 // overtaken refuses while a request here would go on by itself at the next start with a version that is older than main: it was
 // halfway when the copy was made, and was merged, with others after it. Its apply would bring the units here back to its own
 // version, on which one can still be here that has moved since.
+//
+// And it refuses while the way of any change to the instances is open here, also a stopped one, which a person can let go on, and
+// also when main has nothing newer: nobody knows how far it got since, and serve would sign for the rest of it.
 func overtaken(ctx context.Context, repo *gitws.Repo, state, main string) error {
 	s, err := store.OpenState(state)
 	if err != nil {
@@ -402,6 +405,11 @@ func overtaken(ctx context.Context, repo *gitws.Repo, state, main string) error 
 	}
 	var old []error
 	for _, r := range all {
+		if r.Rollout.Open() {
+			old = append(old, fmt.Errorf("the request %s is on its way from one instance to the next here, and nobody knows how far it got since the copy was made. Going on with it could take an instance back to an older version. "+
+				"Nothing was changed. With its card the rest of its way is lost: an instance that didn't get the change gets it with the next one that you approve. %s", r.ID, moveAway(state, r.ID)))
+			continue
+		}
 		if r.State != store.Approved && r.State != store.Applying {
 			continue
 		}

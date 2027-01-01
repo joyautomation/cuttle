@@ -287,6 +287,16 @@ func (b *Builder) bringOn(ctx context.Context) error {
 			o.Stop = &store.RolloutStop{Stop: rollout.Stop{Box: b.Instance, Why: rollout.OwnFailed}, At: now}
 		})
 	}
+	if on, err := b.furtherOn(ctx, p.Commit, landed); err != nil {
+		return fmt.Errorf("%s: whether an instance is further on: %w", r.ID, err)
+	} else if on != "" {
+		b.watched = rollout.Watch{}
+		said := FurtherOn(on, landed.Commits[on])
+		b.Logf("builder: %s: it stops: %s", r.ID, said)
+		return b.endTry(*r, func(o *store.Rollout, now time.Time) {
+			o.Stop = &store.RolloutStop{Stop: rollout.Stop{Box: on, Why: rollout.NotSigned}, At: now, Said: said}
+		})
+	}
 	seen := map[string]rollout.Seen{}
 	for _, x := range p.Boxes {
 		if x.Name == b.Instance {
@@ -348,6 +358,24 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		b.roundSaid, b.bringTries, b.bringDue = "", 0, time.Time{}
 	}
 	return nil
+}
+
+// furtherOn is the first instance that was signed a version which holds commit and is newer, "" for none. While a change is on
+// its way no newer one is signed, so the card is older than the go-ahead: it is from a copy. Going on would take that one back.
+func (b *Builder) furtherOn(ctx context.Context, commit string, landed rollout.Landed) (string, error) {
+	for _, n := range slices.Sorted(maps.Keys(landed.Commits)) {
+		if c := landed.Commits[n]; c != commit {
+			if newer, err := b.after(ctx, c, commit); err != nil || newer {
+				return n, err
+			}
+		}
+	}
+	return "", nil
+}
+
+// FurtherOn is why an instance that may run version isn't brought to an older one.
+func FurtherOn(instance, version string) string {
+	return fmt.Sprintf("%s may run %s already, which is newer and has this change, so nothing takes it back to this version", instance, version)
 }
 
 // whoseGoAhead is the instance that a go-ahead for these is about: the last one names all, also those that have the change.
