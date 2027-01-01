@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/reconcile"
@@ -75,6 +77,7 @@ type NautHost struct {
 	mu      sync.Mutex
 	units   map[string]string      // unit -> commit it runs
 	roots   map[string]string      // unit -> the unit dir inside its export
+	places  map[string]savesAnswer // unit -> whether the version that it runs saves, by its files before the start
 	exports map[string]string      // unit -> the export dir this host made for the run
 	warned  map[string]string      // unit -> the last reason logged for not starting it
 	saved   map[string]*sync.Mutex // unit -> the lock on its saved file and the copies (saved.go)
@@ -106,6 +109,7 @@ func (h *NautHost) init() {
 	if h.units == nil {
 		h.units = map[string]string{}
 		h.roots = map[string]string{}
+		h.places = map[string]savesAnswer{}
 		h.exports = map[string]string{}
 		h.carried = map[string]os.FileInfo{}
 		h.read = map[string]bool{}
@@ -318,7 +322,8 @@ func (h *NautHost) clearRun(ctx context.Context, unit string) error {
 	if dir := h.recordedExport(unit); dir != "" {
 		l := h.savedLock(unit)
 		l.Lock()
-		err := h.dropExport(unit, filepath.Join(dir, "units", unit), dir)
+		root := filepath.Join(dir, "units", unit)
+		err := h.dropExport(unit, root, dir, saves(root))
 		l.Unlock()
 		if err != nil {
 			log.Printf("cuttle: %s: removing the last run's export: %v", unit, err)
@@ -423,6 +428,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		h.newLog(unit)
 	}
 	carried, _ := os.Lstat(filepath.Join(udir, retainFile))
+	place := saves(udir) // from here on the unit can write there
 	lock := h.lock(unit)
 	h.mu.Lock()
 	delete(h.nauts, unit) // link says which one this run has
@@ -452,7 +458,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		},
 		ExecFailed: func(path string) { failed = path },
 		Started: func() {
-			if saves(udir) == savesNot {
+			if place == savesNot {
 				h.setAside(unit, commit, false)
 			} else if kept.Remade {
 				h.setAside(unit, commit, true)
@@ -465,6 +471,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	}
 	h.mu.Lock()
 	h.units[unit], h.roots[unit], h.exports[unit], h.carried[unit] = commit, udir, dir, carried
+	h.places[unit] = place
 	h.read[unit], h.began[unit] = false, time.Now()
 	h.versions[unit] = version
 	h.mu.Unlock()
@@ -551,23 +558,35 @@ func readRegular(path string) ([]byte, error) { return readCapped(path, maxRegul
 // readSavedFile is readRegular for a file of saved values.
 func readSavedFile(path string) ([]byte, error) { return readCapped(path, MaxSaved) }
 
+// readCapped is for the files that are Cuttle's own, readRun for those in a unit's folder. It takes one that has a
+// second name: bringBack links a copy to the saved file, and a unit that is rolled back starts on that.
 func readCapped(path string, most int64) ([]byte, error) {
-	fi, err := os.Lstat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENXIO) { // a link, or a socket
+		return nil, notRegular(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readOpen(f, path, most)
+}
+
+func notRegular(path string) error { return fmt.Errorf("%s is not a regular file", path) }
+
+// readOpen reads f, which was opened at path, if it is a regular file that isn't larger than most.
+func readOpen(f *os.File, path string, most int64) ([]byte, error) {
+	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
+		return nil, notRegular(path)
 	}
 	tooBig := fmt.Errorf("%s is %w: more than %d bytes", path, errTooBig, most)
 	if fi.Size() > most {
 		return nil, tooBig
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 	// A file that grows after the look above must not be read past the cap.
 	b, err := io.ReadAll(io.LimitReader(f, most+1))
 	if err != nil {
@@ -601,10 +620,10 @@ func (h *NautHost) saveRunning(unit, root string) {
 	l.Lock()
 	defer l.Unlock()
 	h.mu.Lock()
-	now := h.roots[unit]
+	now, place := h.roots[unit], h.places[unit]
 	h.mu.Unlock()
 	if now == root { // only a run that goes on is said to be copied, or not
-		h.noteCopy(unit, h.saveRetain(unit, root))
+		h.noteCopy(unit, h.saveRetain(unit, root, place))
 	}
 }
 
@@ -615,12 +634,12 @@ var (
 	errNotWholeUnread = errors.New("is not whole JSON, and the copy made before can't be read")
 )
 
-// saveRetain copies the retain file of a run in root; the caller holds the unit's
-// savedLock. An error means root
+// saveRetain copies the retain file of a run in root, whose version has place; the caller holds the
+// unit's savedLock. An error means root
 // holds a retain file that we have no copy of.
-func (h *NautHost) saveRetain(unit, root string) error {
-	b, err := readSavedFile(filepath.Join(root, retainFile))
-	if errors.Is(err, os.ErrNotExist) && saves(root) == savesNot {
+func (h *NautHost) saveRetain(unit, root string, place savesAnswer) error {
+	b, err := readRun(root, retainFile, MaxSaved)
+	if errors.Is(err, os.ErrNotExist) && place == savesNot {
 		return nil // it has none to copy; what is still saved is an older version's
 	}
 	if err != nil {
@@ -636,7 +655,7 @@ func (h *NautHost) saveRetain(unit, root string) error {
 	if oerr == nil && bytes.Equal(old, b) {
 		return nil // the timer asks every few seconds, and unchanged is no new copy
 	}
-	if saves(root) == savesNot {
+	if place == savesNot {
 		return nil // naut didn't write it, and a version that saves would start from it
 	}
 	// A file that was not synced can be empty or cut off after a power cut.
@@ -707,8 +726,8 @@ func (h *NautHost) noteCopy(unit string, err error) {
 // export, or keeps it when the copy failed: it is then the only one. A file that
 // is not whole is not kept: a run starts on the copy, or on what is written over
 // it, and naut saves in one step, so it holds nothing that the copy lacks.
-func (h *NautHost) dropExport(unit, root, export string) error {
-	if err := h.saveRetain(unit, root); err != nil {
+func (h *NautHost) dropExport(unit, root, export string, place savesAnswer) error {
+	if err := h.saveRetain(unit, root, place); err != nil {
 		if !errors.Is(err, errNotWhole) && !errors.Is(err, errNotWholeUnread) {
 			log.Printf("cuttle: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
 			h.markKept(unit, export)
@@ -741,9 +760,10 @@ func (h *NautHost) retainPath(unit string) string {
 func (h *NautHost) Stop(unit string) error {
 	h.Sup.Stop("unit:" + unit)
 	h.mu.Lock()
-	root, export := h.roots[unit], h.exports[unit]
+	root, export, place := h.roots[unit], h.exports[unit], h.places[unit]
 	delete(h.units, unit)
 	delete(h.roots, unit)
+	delete(h.places, unit)
 	delete(h.exports, unit)
 	delete(h.carried, unit)
 	delete(h.linked, unit)
@@ -762,10 +782,10 @@ func (h *NautHost) Stop(unit string) error {
 	defer l.Unlock()
 	// Only a directory this host made under exports/ is ever removed.
 	if export == "" || filepath.Dir(export) != filepath.Join(h.StateDir, "exports") {
-		h.saveRetain(unit, root)
+		h.saveRetain(unit, root, place)
 		return nil
 	}
-	if err := h.dropExport(unit, root, export); err != nil {
+	if err := h.dropExport(unit, root, export, place); err != nil {
 		h.setTrial(unit, false) // no start follows
 		return h.plain(err)
 	}

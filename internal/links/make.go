@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 )
 
 // ImportArgs are naut's arguments that make the files, in a folder that has SitesFile. The tag that
@@ -143,6 +144,9 @@ func Clear(udir string) error {
 	return nil
 }
 
+// testHookLookedAt runs between the look at a file and its opening.
+var testHookLookedAt = func() {}
+
 func read(root *os.Root, name string) ([]byte, error) {
 	fi, err := root.Lstat(name)
 	if err != nil {
@@ -151,11 +155,16 @@ func read(root *os.Root, name string) ([]byte, error) {
 	if !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	f, err := root.Open(name)
+	testHookLookedAt()
+	// A unit that runs can put something else there after that look: it isn't waited for.
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if fi, err = f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, errors.Join(err, errors.New("not a regular file"))
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxMade+1))
 	if err == nil && len(b) > maxMade {
 		err = errors.New("too large")

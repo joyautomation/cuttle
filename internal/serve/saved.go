@@ -326,11 +326,11 @@ func (h *NautHost) TryKeep(unit string) error {
 	l.Lock()
 	defer l.Unlock()
 	h.mu.Lock()
-	root := h.roots[unit]
+	root, place := h.roots[unit], h.places[unit]
 	h.mu.Unlock()
 	var err error
 	if root != "" {
-		err = h.saveRetain(unit, root)
+		err = h.saveRetain(unit, root, place)
 		h.noteCopy(unit, err)
 		// naut writes whole files, so one that isn't was damaged, and the copy made before
 		// is the last good one. The change goes on and the unit starts from that, as it
@@ -727,11 +727,11 @@ func (h *NautHost) startedOnNothing(unit string, c savedCopy, u *contract.Undone
 	h.mu.Lock()
 	root := h.roots[unit]
 	h.mu.Unlock()
-	if _, err := os.Lstat(h.retainPath(unit)); root == "" || err == nil || saves(root) != savesSome {
+	if _, err := os.Lstat(h.retainPath(unit)); root == "" || err == nil || h.runSaves(unit) != savesSome {
 		return u
 	}
 	// Its folder can have a file all the same: the project's own, or the values that a person ticked.
-	with, err := readSavedFile(filepath.Join(root, retainFile))
+	with, err := readRun(root, retainFile, MaxSaved)
 	if err != nil {
 		with = nil
 	}

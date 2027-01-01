@@ -292,7 +292,7 @@ func replace(root *os.Root, name string, b []byte) error {
 	tmp := name + ".cuttle-new"
 	err := root.Remove(tmp) // and nothing is written through a link of that name
 	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		if err = root.WriteFile(tmp, b, 0o644); err == nil {
+		if err = writeNew(root, tmp, b); err == nil {
 			err = root.Rename(tmp, name)
 		}
 	}
@@ -318,3 +318,13 @@ func mapping(own []byte) (*yaml.Node, error) {
 }
 
 const manifestName = "nautilus.yaml"
+
+// writeNew writes b to a file that it makes, and to none that is there.
+func writeNew(root *os.Root, name string, b []byte) error {
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Close())
+}

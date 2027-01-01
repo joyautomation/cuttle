@@ -622,7 +622,7 @@ func TestARunThatIsMarkedIsNotRemoved(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, retainFile), []byte(stateA), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.h.dropExport("u", root, export); err != nil {
+	if err := s.h.dropExport("u", root, export, savesSome); err != nil {
 		t.Fatal(err)
 	}
 	s.keptAre("still there", stateA)

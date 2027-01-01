@@ -136,11 +136,12 @@ func TestDryBefore(t *testing.T) {
 		"saves again":                 {saved: some, runs: bare, change: keeps, load: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := &NautHost{StateDir: t.TempDir(), roots: map[string]string{}}
+			h := &NautHost{StateDir: t.TempDir(), roots: map[string]string{}, places: map[string]savesAnswer{}}
 			change := t.TempDir()
 			if c.runs != "-" {
 				h.roots["u"] = t.TempDir()
 				os.WriteFile(filepath.Join(h.roots["u"], "nautilus.yaml"), []byte(c.runs), 0o600)
+				h.places["u"] = saves(h.roots["u"])
 			}
 			if c.change != "-" {
 				os.WriteFile(filepath.Join(change, "nautilus.yaml"), []byte(c.change), 0o600)
