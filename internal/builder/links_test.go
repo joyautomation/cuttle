@@ -334,3 +334,16 @@ func TestLinksThatAreOff(t *testing.T) {
 		t.Errorf("the brief:\n%s", b)
 	}
 }
+
+// A round that is checked once more has each flag once, as the last checks say it.
+func TestTheFlagsOfLinksAreOfTheLastChecks(t *testing.T) {
+	r := store.Request{RevertOf: store.Reverts("r-20261209-0001"), Rounds: []store.Round{{N: 1, Gate: append(cutGate("new"), linkGate(system.IDLinksBroken, "old")...)}}}
+	two := withCuts(r, withCuts(r, []store.Flag{{Kind: store.FlagUnitRemoved}}))
+	if len(two) != 3 || two[0].Kind != store.FlagUnitRemoved || two[1].Severity != store.Amber || two[2].Severity != store.Red {
+		t.Errorf("%+v", two)
+	}
+	r.Rounds[0].Gate = nil
+	if left := withCuts(r, two); len(left) != 1 {
+		t.Errorf("%+v", left)
+	}
+}

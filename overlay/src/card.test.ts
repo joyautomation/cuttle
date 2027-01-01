@@ -1523,6 +1523,11 @@ describe('what a change makes a unit read of another one', () => {
 });
 
 describe('a revert that leaves a link broken', () => {
+	it('tells of one that was broken before, apart from those it breaks', () => {
+		const gate = { gate: [{ unit: '', step: 'cuttle-check', ok: true, req_ids: [], diagnostics: [
+			{ severity: 'warning', id: 'cuttle/links-broken', message: 'old' }, { severity: 'warning', id: 'cuttle/links-cut', message: 'new' }] }] } as unknown as Parameters<typeof screenNotices>[0];
+		expect(screenNotices(gate).map((n) => [n.message, !!n.cut])).toEqual([['old', false], ['new', true]]);
+	});
 	const d = (override: object, state = 'review') => ({ state, override }) as unknown as Parameters<typeof cutLinksOf>[0];
 	it('asks for a second step that carries the hash', () => {
 		expect(cutLinksOf(d({ hash: 'h', cut_links: ['units/scada: a'] }))).toEqual({ hash: 'h', links: ['units/scada: a'], more: 0 });
