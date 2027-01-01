@@ -28,9 +28,11 @@ var unitDenied = []string{
 	"setxattr", "lsetxattr", "setxattrat", "removexattr", "lremovexattr", "removexattrat",
 	"utime", "utimes", "futimesat",
 	"unshare",
-	// A session of its own. A unit's processes stay in the one that it started in:
-	// so a stop finds them all, and as long as one of them lives, the kernel gives
-	// the unit's number, which this filter allows, to no other process.
+	// A session of its own. A unit's processes stay in the one that it started in.
+	// So as long as one of them lives, the kernel gives the unit's number, which
+	// this filter allows, to no other process. And a stop can find them all, once
+	// serve stops by session: it goes by process group now, and a child can have
+	// one of its own.
 	"setsid",
 	// Memory, queues and semaphores that the user's programs share by a number
 	// or a name. Landlock knows nothing of them.

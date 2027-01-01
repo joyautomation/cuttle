@@ -108,9 +108,10 @@ type Start struct{ r, w *os.File }
 // Command is the command that runs s behind the wall. The caller sets Dir and
 // the outputs, adds to Env what the program needs, starts it, and then asks
 // Start.Wait whether the program runs. Env is empty and not nil: with nil the
-// program would get all of Reef's own, a token among it. Files for the program are appended to ExtraFiles: the first is taken.
-// SysProcAttr has to keep Setsid: in a session of its own the kernel
-// refuses the unit a place in serve's process group or another unit's.
+// program would get all of Reef's own, a token among it. Files for the
+// program are appended to ExtraFiles: the first is taken. SysProcAttr has to
+// keep Setsid: in a session of its own the kernel refuses the unit a place in
+// serve's process group or another unit's.
 func Command(ctx context.Context, s Spec) (*exec.Cmd, *Start, error) {
 	if err := s.check(); err != nil {
 		return nil, nil, err
