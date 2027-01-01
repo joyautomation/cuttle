@@ -474,6 +474,18 @@ func TestGoOnWithout(t *testing.T) {
 	}
 }
 
+// Only one that a person left out is named as not waited for: b had its window.
+func TestOneThatHadItsWindowIsNotCalledLeftOut(t *testing.T) {
+	x := newPlant(t, "a", "b", "c")
+	x.brings(0, "a")
+	x.brings(window, "b")
+	x.brings(window, "a", "b", "c")
+	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{Commit: "v2"} }
+	if s, _ := x.after(time.Hour); s.Do != Done || s.Unwell != nil {
+		t.Errorf("%+v", s)
+	}
+}
+
 func TestAGoAheadThatNamesOneBeforeItsTurn(t *testing.T) {
 	x := newPlant(t, "a", "b", "c")
 	x.sign("b")
