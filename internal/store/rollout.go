@@ -24,6 +24,9 @@ type Rollout struct {
 	Has []string `json:"has,omitempty"`
 	// Unheard are, at the end "done", the instances that have the change and that nobody heard then.
 	Unheard []RolloutUnheard `json:"unheard,omitempty"`
+	// Unwell are, at that end, those that a person had left out, and that were heard again and didn't run the change
+	// or weren't well with it.
+	Unwell []string `json:"unwell,omitempty"`
 }
 
 // RolloutUnheard is one instance that nobody heard, and since when, nil: that isn't known.

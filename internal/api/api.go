@@ -659,6 +659,8 @@ type RolloutOffer struct {
 	Can        []string `json:"can,omitempty"`
 	// NotAgain is why a stopped one can't be tried again.
 	NotAgain string `json:"not_again,omitempty"`
+	// NewTry: trying it again begins at the first instance, and each has its whole window once more.
+	NewTry bool `json:"new_try,omitempty"`
 }
 
 // RolloutPlan is how a change in review would go from one instance to the next. At the approval it is worked out again.

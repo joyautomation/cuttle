@@ -415,3 +415,62 @@ func TestAVersionThatIsNotHere(t *testing.T) {
 		t.Errorf("%q may have it", got)
 	}
 }
+
+// Two people approve the same revert at once. The one that fails doesn't take away the stop of the other.
+func TestTwoApprovalsAtOnce(t *testing.T) {
+	w := newWorld(t)
+	h := w.on("a")
+	rv := w.revertInReview(h)
+	second := make(chan error, 1)
+	then := func() { // the first has saved its stop
+		go func() { second <- w.approves(rv, "") }()
+		select {
+		case err := <-second:
+			second <- err
+		case <-time.After(300 * time.Millisecond): // it waits for the first
+		}
+	}
+	w.b.Store = racing{w.b.Store, &then}
+	first := w.approves(rv, "")
+	if err := <-second; (first == nil) == (err == nil) {
+		t.Fatalf("one of the two is right: %v, %v", first, err)
+	}
+	if r := w.get(rv); r.State != store.Approved {
+		t.Fatalf("the revert is %s", r.State)
+	}
+	if o := w.get(h).Rollout; !o.Stopped() || o.Stop.Revert != rv {
+		t.Errorf("the change isn't stopped: %+v", o)
+	}
+}
+
+// What an approval that came to nothing takes back is its own stop, and not one that somebody made meanwhile.
+func TestAnApprovalTakesBackItsOwnStopOnly(t *testing.T) {
+	w := newWorld(t)
+	h := w.on("a")
+	rv := w.get(w.revertInReview(h))
+	undo, err := w.b.stopFor(rv, "ann")
+	w.ok(err)
+	_, err = w.st.Update(h, func(r *store.Request) error {
+		r.Rollout.Stop = &store.RolloutStop{Stop: rollout.Stop{Why: rollout.ByHand}, By: "ben", At: r.Rollout.Stop.At.Add(time.Second), Revert: rv.ID}
+		return nil
+	})
+	w.ok(err)
+	undo()
+	if o := w.get(h).Rollout; !o.Stopped() || o.Stop.By != "ben" {
+		t.Errorf("%+v", o.Stop)
+	}
+}
+
+// One that was left out is back by the end and doesn't run the change: the end says so.
+func TestTheEndNamesOneThatWasLeftOutAndIsntWell(t *testing.T) {
+	w := newWorld(t)
+	h := w.on("b")
+	w.off["b"] = func(s *rollout.Seen) { s.Heard = false }
+	w.isStopped(h, "b", rollout.Silent)
+	w.press(h, api.RolloutWithout)
+	w.off["b"] = func(s *rollout.Seen) { s.OK = false }
+	w.until(func() bool { return !w.get(h).Rollout.Open() })
+	if o := w.get(h).Rollout; o.End != store.RolloutDone || len(o.Unheard) != 0 || !slices.Equal(o.Unwell, []string{"b"}) {
+		t.Errorf("%+v", o)
+	}
+}

@@ -333,9 +333,9 @@ A stop takes nothing back: the instances that have the change run it, and the ot
 else lands until a person decides:**
 
 - **Try again.** After a stop by a person, or for an instance that wasn't heard, it goes on where it stood. After a refusal it
-  goes out as a new version and starts from the first instance, as a unit never tries a version twice that it refused. If the push itself was stopped or refused, it is pushed once more.
+  goes out as a new version and starts from the first instance, each with its whole time once more, as a unit never tries a version twice that it refused. If the push itself was stopped or refused, it is pushed once more.
 - **Go on without** an instance that nobody hears. It gets the change all the same and takes it when it is back; the builder
-  only doesn't wait for it. A new try waits for it again.
+  only doesn't wait for it. If it is back by the end and doesn't run the change well, the card names it. A new try waits for it again.
 - **Revert it.** Those that have the change get the revert first, a minute apart when they are well, and then the others. The approval of the revert
   stops the change at once. If that approval is lost, as when `main` moved, the change stays stopped and its card says so.
 
@@ -344,6 +344,13 @@ all instances at once, as it always did. While a change is on its way or stopped
 card of a revert names the commits by hand that would go out with it, and its approval holds for exactly those. A commit by
 hand on top of a change whose push was refused, so that no instance was ever told of it, goes to nobody: both go out with the next request that is approved, one
 instance after the other.
+
+**Before you go back to an older Cuttle on the builder,** let a change that is on its way end, or revert it. A Cuttle from before
+the buttons above holds `main` for such a change, brings it to nobody else, has no button for it, and signs its revert for all
+instances at once. An even older one doesn't know that the change is on its way, and signs the next one for everybody.
+
+**Started without the git server or the signing key,** Cuttle moves nothing between the instances. The card of a change that is on
+its way says so, and it goes on once Cuttle is started with both.
 
 ### Let the builder show what it runs
 

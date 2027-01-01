@@ -298,7 +298,7 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		return b.endTry(*r, func(o *store.Rollout, now time.Time) { o.Stop = &store.RolloutStop{Stop: s.Stop, At: now} })
 	case rollout.Done:
 		return b.endTry(*r, func(o *store.Rollout, _ time.Time) {
-			o.End = store.RolloutDone
+			o.End, o.Unwell = store.RolloutDone, s.Unwell
 			for _, n := range s.Unheard {
 				u := store.RolloutUnheard{Name: n}
 				if at := seen[n].At; !at.IsZero() {

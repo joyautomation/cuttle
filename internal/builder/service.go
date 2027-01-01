@@ -1132,6 +1132,9 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	var overrode *store.Overrode
 	var cut []string
 	resume := func() {}
+	// Of two approvals at once the one that fails would else take away the stop of the other.
+	s.Builder.stopMu.Lock()
+	defer s.Builder.stopMu.Unlock()
 	if r, err := s.get(id); err != nil {
 		return api.Detail{}, err
 	} else if notForPicker(c, &r) == nil && r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil {

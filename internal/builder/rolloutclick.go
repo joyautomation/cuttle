@@ -52,6 +52,7 @@ func (b *Builder) RolloutOffer(ctx context.Context, r store.Request) (*api.Rollo
 		}
 		if why == "" {
 			offer.Can = append(offer.Can, do)
+			offer.NewTry = offer.NewTry || do == api.RolloutAgain && b.newTry(r)
 		} else if do == api.RolloutAgain && o.Stopped() {
 			offer.NotAgain = why
 		}

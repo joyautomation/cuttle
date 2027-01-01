@@ -12,20 +12,20 @@ const card = (over: Partial<NonNullable<Detail['rollout']>>, offer?: Detail['rol
 describe('a change on its way from one instance to the next', () => {
 	it('says who has it and who is next', () => {
 		const v = rolloutOf(card({}, { seen: '1-0', can: ['stop'] }))!;
-		expect(v.head).toBe('On 1 of 4 instances, on its way to the next.');
-		expect(v.lines.map((l) => `${l.name} ${l.text}`)).toEqual(['a has the change.', 'b waits and is next.', 'c has nothing to change, and is brought along with the last one.', 'e waits.']);
+		expect(v.head).toBe('Sent to 1 of 4 instances, on its way to the next.');
+		expect(v.lines.map((l) => `${l.name} ${l.text}`)).toEqual(['a was sent the change.', 'b waits and is next.', 'c has nothing to change, and is brought along with the last one.', 'e waits.']);
 		expect(v.can.stop).toContain('b may still get it');
 		expect([v.can.again, v.can.without]).toEqual([undefined, undefined]);
 	});
 	it('names who may still get it after a stop by hand', () => {
 		const v = rolloutOf(card({ stop: { why: 'by-hand', by: 'ana', at: '2026-12-31T10:05:00Z', next: 'b' } }, { seen: '1-5', can: ['again'] }))!;
-		expect(v.head).toBe('Stopped. On 1 of 4 instances.');
+		expect(v.head).toBe('Stopped. Sent to 1 of 4 instances.');
 		expect(v.notes).toEqual(['ana stopped it.', 'If b was on its way just then, it may still get the change.', 'Nothing else lands until this is tried again or reverted.']);
 		expect(v.can.again).toContain('and then to b, c and e');
 	});
 	it('says where and why it stopped, and offers to go on without a silent one', () => {
 		const v = rolloutOf(card({ has: ['a', 'b'], stop: { box: 'b', why: 'silent', at: '2026-12-31T10:05:00Z' } }, { seen: '1-5', can: ['without', 'again'] }))!;
-		expect(v.lines[1]).toEqual({ name: 'b', text: 'has the change; it stopped here.', tone: 'bad' });
+		expect(v.lines[1]).toEqual({ name: 'b', text: 'was sent the change; it stopped here.', tone: 'bad' });
 		expect(v.notes[0]).toBe("It stopped at b, which wasn't heard from for too long.");
 		expect(v.can.without).toContain('how b does with it');
 	});
@@ -46,9 +46,9 @@ describe('a change on its way from one instance to the next', () => {
 			expect(stopText({ why, box: 'b\u202e', at: '' }, 'a')).toMatch(/^[^\u202e]+\.$/);
 	});
 	it('fits a row', () => {
-		expect(briefText({ has: 1, of: 3 })).toBe('on 1 of 3 instances');
-		expect(briefText({ has: 2, of: 3, stopped: true, stopped_at: 'plc-2' })).toBe('stopped at plc-2, on 2 of 3 instances');
-		expect(briefText({ has: 2, of: 3, stopped: true })).toBe('stopped, on 2 of 3 instances');
+		expect(briefText({ has: 1, of: 3 })).toBe('sent to 1 of 3 instances');
+		expect(briefText({ has: 2, of: 3, stopped: true, stopped_at: 'plc-2' })).toBe('stopped at plc-2, sent to 2 of 3 instances');
+		expect(briefText({ has: 2, of: 3, stopped: true })).toBe('stopped, sent to 2 of 3 instances');
 	});
 });
 
@@ -88,11 +88,23 @@ describe('before the approval', () => {
 		expect(rolloutOf(fx('detail_not_signed'))!.notes[0]).toBe('It stopped before plc-2, as its go-ahead was refused: another builder took over: the git server has its go-ahead.');
 	});
 	it('says of one that is left out that nothing waits for it', () => {
-		expect(rolloutOf(fx('detail_not_signed'))!.lines.map((l) => `${l.name} ${l.text}`)).toEqual(['dev-1 has the change.', "plc-2 doesn't have it; it stopped here.",
-			'plc-3 has the change.', "plc-4 doesn't have it yet. The change goes on without waiting for it."]);
+		expect(rolloutOf(fx('detail_not_signed'))!.lines.map((l) => `${l.name} ${l.text}`)).toEqual(['dev-1 was sent the change.', "plc-2 wasn't sent it; it stopped here.",
+			'plc-3 was sent the change.', "plc-4 wasn't sent it yet. The change goes on without waiting for it."]);
+	});
+	it('says that a new try starts from the first instance, and one that goes on does not', () => {
+		const stop = { box: 'b', why: 'silent', at: '2026-12-31T10:10:00Z' } as NonNullable<Detail['rollout']>['stop'];
+		expect(rolloutOf(card({ stop }, { seen: 'x', can: ['again'], new_try: true }))!.can.again).toMatch(/new version and starts again from the first instance/);
+		expect(rolloutOf(card({ stop }, { seen: 'x', can: ['again'] }))!.can.again).toMatch(/^It goes on from where it stopped, and then to b, c and e, one instance after the other\.$/);
+	});
+	it('says when this Cuttle can move nothing', () => {
+		expect(rolloutOf(card({}))!.notes.join()).toContain('without its git server or its signing key');
+		expect(rolloutOf(card({}, { seen: 'x', can: ['stop'] }))!.notes.join()).not.toContain('signing key');
 	});
 	it('names at the end those that nobody heard', () => {
-		expect(unheardText(fx('detail_rolled_out'))).toMatch(/^It went to every instance, but when it ended plc-2 had not been heard since .+ and plc-4 was not heard at all\. So nobody/);
+		expect(unheardText(fx('detail_rolled_out'))).toMatch(/^It was sent to every instance, but when it ended plc-2 had not been heard since .+ and plc-4 was not heard at all\. So nobody knows whether it runs well there\. And plc-3, which nobody waited for, was heard again and did not run it well\./);
+		const ill = fx('detail_rolled_out');
+		delete ill.rollout!.unheard;
+		expect(unheardText(ill)).toMatch(/^It was sent to every instance, but when it ended plc-3, which/);
 		expect(unheardText(fx('detail_stopped'))).toBeUndefined();
 	});
 	it('says what became of the one that was on its way at a stop', () => {

@@ -129,6 +129,9 @@ type Step struct {
 	Left  time.Duration // with Wait: of the window; the whole of it while one isn't well
 	// Unheard, with Done: those that have the change and that nobody hears now, so nobody knows how they do.
 	Unheard []string
+	// Unwell, with Done: those that a person left out, that are heard now, and that don't run the change or aren't well
+	// with it. Nobody waited for them, so nothing else would say it.
+	Unwell []string
 }
 
 // Watch remembers since when each instance is well. It isn't saved: after a start of the builder
@@ -265,6 +268,8 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 	for _, b := range turn {
 		if s := seen[b.Name]; !s.Heard || s.Twice {
 			step.Unheard = append(step.Unheard, b.Name)
+		} else if b.Without && !well(p.Commit, b, s) {
+			step.Unwell = append(step.Unwell, b.Name)
 		}
 	}
 	return step
@@ -303,6 +308,12 @@ func against(commit string, landed Landed, b Box, s Seen, passed bool) (stop *St
 		}
 	}
 	return nil, down
+}
+
+// well reports whether b says that it runs commit and that nothing is wrong.
+func well(commit string, b Box, s Seen) bool {
+	return s.OK && !slices.ContainsFunc(b.Runs, func(u string) bool { return s.Units[u].Commit != commit || !s.Units[u].Healthy }) &&
+		!slices.ContainsFunc(b.Stops, func(u string) bool { return s.Units[u].Commit != "" })
 }
 
 // look is how long b has to be well still, or why the change stops there.

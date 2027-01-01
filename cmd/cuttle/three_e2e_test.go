@@ -92,6 +92,12 @@ func TestAChangeGoesFromOneInstanceToTheNext(t *testing.T) {
 	if o := a.detail(id).Rollout; !o.Open() || slices.Contains(o.Has, "c") {
 		t.Fatalf("while b is looked at: %+v", o)
 	}
+	// Of b's window of 10 s: c isn't told of it a moment after b runs it.
+	for end := time.Now().Add(6 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if o := a.detail(id).Rollout; slices.Contains(o.Has, "c") || onC() == 1 {
+			t.Fatalf("c was told before b's window was over: %+v", o)
+		}
+	}
 	a = restart("2s")
 	waitFor(t, "c to run it too", 90*time.Second, func() bool { return onC() == 1 })
 	waitFor(t, "its end", 60*time.Second, func() bool { o := a.detail(id).Rollout; return !o.Open() })
@@ -127,7 +133,7 @@ func TestAChangeGoesFromOneInstanceToTheNext(t *testing.T) {
 // what the next change does and has it reverted while b is looked at: c never runs it, and the change stands still from the approval on.
 func TestARebootAndARevertDuringAWindow(t *testing.T) {
 	p := newTrio(t, true)
-	a := p.restart("15s")
+	a := p.restart("30s") // b has to be back and heard within c's window
 	id, _ := p.approve(a)
 	waitFor(t, "c to run the change", 90*time.Second, func() bool { return p.onC() == 1 })
 	if o := a.detail(id).Rollout; !o.Open() {

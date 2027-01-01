@@ -146,6 +146,7 @@ type Builder struct {
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
 	savedBy   map[string]savedCheck          // what Saved said, per request in review (savedcheck.go)
+	stopMu    sync.Mutex                     // the stop of a change and the approval of its revert are one (stopFor); taken after putMu
 	putMu     sync.Mutex                     // a choice of values to put back and its approval are one (putback.go)
 	putLogged bool                           // that one can't be removed
 	savedDue  time.Time                      // when to look again at a request whose unit was started just now, or whose answer has a git error

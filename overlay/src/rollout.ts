@@ -9,7 +9,7 @@ const touched = (b: RolloutBox) => !!(b.runs?.length || b.stops?.length);
 
 /** A row of the list. */
 export const briefText = (b: RolloutBrief): string =>
-	b.stopped ? (b.stopped_at ? `stopped at ${clean(b.stopped_at)}, on ${b.has} of ${b.of} instances` : `stopped, on ${b.has} of ${b.of} instances`) : `on ${b.has} of ${b.of} instances`;
+	b.stopped ? (b.stopped_at ? `stopped at ${clean(b.stopped_at)}, sent to ${b.has} of ${b.of} instances` : `stopped, sent to ${b.has} of ${b.of} instances`) : `sent to ${b.has} of ${b.of} instances`;
 
 /** Why it stands still, as a sentence. */
 export function stopText(s: RolloutStop, own: string): string {
@@ -46,12 +46,12 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 	const next = boxes.filter((b) => !has.has(b.name) && touched(b));
 	const lines = boxes.map((b): RolloutLine => {
 		const free = b.without ? ' The change goes on without waiting for it.' : '';
-		if (s?.box === b.name && s.why !== 'by-hand') return { name: clean(b.name), text: (has.has(b.name) ? 'has the change; it stopped here.' : 'doesn\'t have it; it stopped here.') + free, tone: 'bad' };
-		if (has.has(b.name)) return { name: clean(b.name), text: `has the change.${free}`, tone: 'ok' };
+		if (s?.box === b.name && s.why !== 'by-hand') return { name: clean(b.name), text: (has.has(b.name) ? 'was sent the change; it stopped here.' : 'wasn\'t sent it; it stopped here.') + free, tone: 'bad' };
+		if (has.has(b.name)) return { name: clean(b.name), text: `was sent the change.${free}`, tone: 'ok' };
 		if (!touched(b)) return { name: clean(b.name), text: 'has nothing to change, and is brought along with the last one.', tone: 'wait' };
-		return { name: clean(b.name), text: `${b.back ? 'still runs what this takes out.' : `${b.without ? 'doesn\'t have it yet' : `waits${next[0] === b && !s ? ' and is next' : ''}`}.`}${free}`, tone: 'wait' };
+		return { name: clean(b.name), text: `${b.back ? 'still runs what this takes out.' : `${b.without ? 'wasn\'t sent it yet' : `waits${next[0] === b && !s ? ' and is next' : ''}`}.`}${free}`, tone: 'wait' };
 	});
-	const count = boxes.length ? `On ${n} of ${boxes.length} instances` : 'On its way to the instances';
+	const count = boxes.length ? `Sent to ${n} of ${boxes.length} instances` : 'On its way to the instances';
 	const notes: string[] = [];
 	if (s) {
 		notes.push(stopText(s, own));
@@ -60,21 +60,25 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 		notes.push('Nothing else lands until this is tried again or reverted.');
 	} else if (next.length) notes.push('The next instance gets it once the one before has run it well for a while. Until the last one has it, nothing else lands but a revert of this.');
 	const o = d.rollout_offer, can: RolloutView['can'] = {};
+	if (!o) notes.push('Cuttle can\'t move it now: it runs without its git server or its signing key. Start it with both, and this goes on.');
 	if (o?.not_again) notes.push(`It can't be tried again: ${clean(o.not_again)}.`);
 	if (o?.can?.includes('stop')) can.stop = next.length ? `No other instance gets it. ${clean(next[0].name)} may still get it if it is on its way there just now. Those that have it keep it.` : 'Those that have it keep it.';
 	if (o?.can?.includes('without') && s?.box) can.without = `The others get the change without anybody knowing how ${clean(s.box)} does with it. ${clean(s.box)} gets it as soon as it is back.`;
 	if (o?.can?.includes('again')) {
 		const later = boxes.filter((b) => !has.has(b.name)).map((b) => clean(b.name));
-		can.again = `It goes on from where it stopped${later.length ? `, and then to ${names(later)}` : ''}, one instance after the other. An instance that refused it is given the same files once more.`;
+		can.again = o.new_try ? 'It goes out as a new version and starts again from the first instance: each has its whole waiting time once more. Units that run the same files already don\'t restart. An instance that refused it is given the same files once more.'
+			: `It goes on from where it stopped${later.length ? `, and then to ${names(later)}` : ''}, one instance after the other.`;
 	}
 	return { head: s ? `Stopped. ${count}.` : `${count}, on its way to the next.`, stopped: !!s, lines, notes, can };
 }
 
 /** What a change that went to every instance leaves open, undefined for nothing. */
 export function unheardText(d: Detail): string | undefined {
-	const u = d.rollout?.end === 'done' ? d.rollout.unheard ?? [] : [];
-	if (!u.length) return undefined;
-	return `It went to every instance, but when it ended ${names(u.map((x) => `${clean(x.name)} ${x.since ? `had not been heard since ${when(x.since)}` : 'was not heard at all'}`))}. So nobody knows whether it runs well there.`;
+	const r = d.rollout?.end === 'done' ? d.rollout : undefined, u = r?.unheard ?? [], ill = (r?.unwell ?? []).map(clean);
+	const out: string[] = [];
+	if (u.length) out.push(`${names(u.map((x) => `${clean(x.name)} ${x.since ? `had not been heard since ${when(x.since)}` : 'was not heard at all'}`))}. So nobody knows whether it runs well there.`);
+	if (ill.length) out.push(`${names(ill)}, which nobody waited for, ${ill.length > 1 ? 'were' : 'was'} heard again and did not run it well. Look at ${ill.length > 1 ? 'their own pages' : 'its own page'}.`);
+	return out.length ? `It was sent to every instance, but when it ended ${out.join(' And ')}` : undefined;
 }
 
 const span = (s: number): string => { const [n, unit] = s >= 3600 && s % 3600 === 0 ? [s / 3600, 'hour'] : s >= 60 && s % 60 === 0 ? [s / 60, 'minute'] : [s, 'second']; return `${n} ${unit}${n === 1 ? '' : 's'}`; };

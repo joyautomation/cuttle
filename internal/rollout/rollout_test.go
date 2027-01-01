@@ -441,7 +441,21 @@ func TestGoOnWithout(t *testing.T) {
 		t.Errorf("%+v after %v", s, at)
 	}
 	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{Commit: "v1", Healthy: true} } // back, and not there yet
-	x.ends(0, Done, Stop{})
+	unwell := func(what string, want ...string) {
+		t.Helper()
+		if s, at := x.after(0); s.Do != Done || at != 0 || s.Unheard != nil || !slices.Equal(s.Unwell, want) {
+			t.Errorf("%s: %+v after %v", what, s, at)
+		}
+	}
+	unwell("on the version before", "b")
+	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{} }
+	unwell("down", "b")
+	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{Commit: "v2"} }
+	unwell("not healthy", "b")
+	x.off["b"] = func(s *Seen) { s.OK = false }
+	unwell("something is wrong with it", "b")
+	delete(x.off, "b")
+	unwell("well")
 
 	b := Box{Name: "b", Runs: []string{"u"}}
 	for _, why := range []Why{ByHand, NoToken, Silent, NotTaken, Refused, Unwell, WentBack, Twice, Disagrees} {
