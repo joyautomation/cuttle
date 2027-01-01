@@ -669,12 +669,12 @@
 				{/if}
 			{:else if broken && gate.ok}
 				<div class="flag red" role="group" aria-label="Broken links">
-					<p><b>This revert breaks links between units.</b> Their values can be zero or old. Another change has to mend them.</p>
+					<p><b>This revert breaks links between units.</b> No value comes over them until another change mends them.</p>
 					<ul>{#each broken.links as l}<li>{clip(clean(l))}</li>{/each}</ul>
 					{#if broken.more}<p>And {broken.more} more, in the checks above.</p>{/if}
 				</div>
 				{#if sure === broken.hash}
-					<p class="flag red" role="alert"><b>Approve with the broken links listed above?</b> Until they are mended, don't go by what those units show of the others.</p>
+					<p class="flag red" role="alert"><b>Approve with the broken links listed above?</b> Until they are mended, those units get nothing over them.</p>
 					<button class="reject" disabled={wait || settling} onclick={() => approveAnyway(broken.hash)}>Approve with broken links</button>
 					<button disabled={wait} onclick={() => (sure = '')}>Back</button>
 				{:else}

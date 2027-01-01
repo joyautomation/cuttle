@@ -20,7 +20,7 @@
      "lease": {"request": "r-20261209-0006", "round": 1}}
   ],
   "units": [
-    {"unit": "lift-station", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "tree": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "healthy": true, "port": 18100, "url": "http://127.0.0.1:18100/", "not_copied": {"why": "failed", "unread": true}, "links": [{"from": "overview", "why": "old_naut", "needs": "a naut newer than any that is released"}],
+    {"unit": "lift-station", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "tree": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "healthy": true, "port": 18100, "url": "http://127.0.0.1:18100/", "not_copied": {"why": "failed", "unread": true}, "links": [{"from": "overview", "why": "old_naut", "needs": "a naut newer than any that is released"}, {"from": "well-1", "why": "cut", "tags": ["Level"], "more": 2}],
      "last_apply": {"unit": "lift-station", "action": "restart", "ok": false, "error": "not stopped: no room on the disk for a copy of its saved values", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "rolled_back": true, "untouched": true, "at": "2026-12-09T18:12:00Z",
        "lost": {"n": 3, "at": "2026-12-09T18:11:58Z", "lines": [{"kind": "lost-type", "names": ["LevelSP"], "more": 1}]},
          "stays": {"n": 3, "at": "2026-12-09T18:11:58Z", "lines": [{"kind": "stays-init", "names": ["MinSpeedHz"], "more": 1}]},

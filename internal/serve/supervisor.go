@@ -183,12 +183,8 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		return "refused: cmd.Env is nil (children get an explicit allowlist, see Env)"
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-	}
+	var g procGroup
+	cmd.Cancel = func() error { return g.signal(syscall.SIGTERM) }
 	cmd.WaitDelay = spec.Grace
 	if spec.Log != "" {
 		if f := openLog(spec.Log); f != nil {
@@ -204,14 +200,13 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, lf)
 		// The child holds the lock; our copy would outlive it.
 		defer lf.Close()
-		if err := start(cmd, spec); err != nil {
+		if err := start(&g, cmd, spec); err != nil {
 			return err.Error()
 		}
 		lf.Close()
-	} else if err := start(cmd, spec); err != nil {
+	} else if err := start(&g, cmd, spec); err != nil {
 		return err.Error()
 	}
-	pgid := cmd.Process.Pid
 	// After the grace period, the whole group dies, whatever it was doing.
 	exited := make(chan struct{})
 	defer close(exited)
@@ -225,7 +220,7 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		defer t.Stop()
 		select {
 		case <-t.C:
-			syscall.Kill(-pgid, syscall.SIGKILL)
+			g.signal(syscall.SIGKILL) //nolint:errcheck // nobody may be left
 		case <-exited:
 		}
 	}()
@@ -233,10 +228,8 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 	if spec.Started != nil {
 		spec.Started()
 	}
-	err := cmd.Wait()
 	// Nothing the child started may outlive it.
-	syscall.Kill(-pgid, syscall.SIGKILL)
-	if err != nil {
+	if err := g.wait(cmd); err != nil {
 		return fmt.Sprint(err)
 	}
 	return "exited"
@@ -281,8 +274,8 @@ func (s *Supervisor) Statuses() []Status {
 	return out
 }
 
-func start(cmd *exec.Cmd, spec Spec) error {
-	err := cmd.Start()
+func start(g *procGroup, cmd *exec.Cmd, spec Spec) error {
+	err := g.start(cmd)
 	if err != nil && spec.ExecFailed != nil {
 		spec.ExecFailed(cmd.Path)
 	}

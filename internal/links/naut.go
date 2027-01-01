@@ -12,10 +12,10 @@ import (
 // connection and answers nothing. An older naut answers only after 30 s then, which is as long as a
 // unit has to become healthy: a sound one would be rolled back.
 //
-// Both are empty until naut has them: no naut is new enough, and all links are cut off. Before they
-// are set, Cuttle has to cut a link whose owner, at the version that it runs, lacks a tag that is
-// read or has it as another type: a revert can leave such a link (system.IDLinksCut), and naut reads
-// it as zero, or as it last was, with __Online TRUE.
+// Both are empty until naut has them: no naut is new enough, and all links are cut off. Nothing in Cuttle
+// has to come first any more: a link whose owner lacks a tag that is read, or has it as another type, is cut
+// when the reader starts (serve.NautHost), as naut would read it as zero, or as it last was, with __Online
+// TRUE.
 var (
 	needsVersion = ""          // its release, as v0.0.0
 	needsCommit  = time.Time{} // when the commit was made, for a naut that isn't a release

@@ -84,9 +84,34 @@ The checks refuse a request that does both, and say which half comes first. An o
 under its readers.
 
 **A revert is never held up by a link.** When it breaks one, by leaving a reader with a tag that is gone or has another type, the card
-names reader, tag and owner in red, and approving takes a second step that accepts it. Don't go by that reader's values of
-the owner until another request mends the link. Until then later requests get a warning for that link, and still fail the checks
+names reader, tag and owner in red, and approving takes a second step that accepts it. No value comes over that link
+until another request mends it. Until then later requests get a warning for that link, and still fail the checks
 for a new one. A later revert shows it too, and asks again only for a link that it breaks itself, or worse than it was.
+
+## When an owner doesn't have what is read
+
+naut takes a tag that the owner doesn't have, or has as another type, without a word: the reader sees zero, or the last value,
+and `__Online` is TRUE. So Cuttle compares both each time that a reader starts, and **cuts the link** to an owner that
+doesn't fit. Its tags are marked as not connected, and `__Online` is FALSE. The reader's other links go on.
+
+- **A reader that runs is never restarted for it.** When its owner changes under it, the front page says so in red and names the tags.
+- **A revert that breaks a link restarts the reader first**, with the link cut. Then the owner follows. The card
+  says which links those are before the approval. If the owner doesn't take the revert and goes back, the reader starts once more, linked again.
+- **A revert that takes a tag away from both sides** restarts the reader first, without the read, and then the owner. If the
+  reader doesn't take the revert and goes back to its old version, the owner follows all the same. For the seconds until the
+  reader starts once more with the link cut, it works with a tag that the owner no longer has, and `__Online` is TRUE.
+- **A change that mends a link** and restarts only the owner leaves the link cut until the reader starts again (see [below](#start-one-unit-again)). The
+  front page says that it fits again.
+- **An owner that runs and doesn't answer within 5 s** counts as one that doesn't fit: the link is cut. One that doesn't run
+  doesn't count: its link stays on. Once it runs, it is compared for the front page.
+- **The names of a structure's fields count to the letter.** In a program `Hz` and `hz` are one field. A link takes them for two, and
+  the reader would see zero. So Cuttle compares the names that the owner says, and the checks do too. When the
+  owner doesn't say them, the link is cut.
+- For the types of the fields, Cuttle asks naut, with one `naut check` on a copy of the owner's files for all that is read of it.
+  When that takes longer than the reader's start may wait, the link is cut, and the answer is there for the next start. It
+  is kept for each version of the owner and its naut in `links/` in the state folder. On the builder this runs in the checks' sandbox. **An instance that follows has no
+  sandbox:** there it runs as the units do, the same naut on the same signed version, with an empty home and nothing else in
+  its environment than `PATH`. It isn't given the saved values or the state folder, and it is ended when its time is over.
 
 ## When a value doesn't come
 
@@ -100,7 +125,18 @@ The front page says why, for each unit that reads another one:
 | the broker takes connections and doesn't answer | Restart the broker |
 | the owner doesn't run here | Start the owner, or see why it ended |
 | the owner doesn't publish | Look at the owner's log |
+| Cuttle cut the link, and some tags | The owner doesn't have them, or has another type there. File a request that mends one of the two |
+| the link was cut, and what runs now fits again | [Start the reader again](#start-one-unit-again) |
+| Cuttle cut the link, and the tags couldn't be compared | Look at the owner's log. Once it runs well, [start the reader again](#start-one-unit-again) |
+| the reader shows wrong values | The owner changed while the reader ran, and the link isn't cut. File a request that mends one of the two. To have the link cut until then, [start the reader again](#start-one-unit-again) |
+| `links_manifest.yaml` can't be read | Run `cuttle links` and commit what it makes |
 | they run different versions | Apply again. One of the two units stayed on an older version |
 
-To find that out, Cuttle itself connects to the broker while somebody has the page open, at most every 5 s. It publishes and
-subscribes to nothing.
+To find out why a value doesn't come, Cuttle itself connects to the broker, about every 5 s for as long as a unit
+that reads another one runs. It publishes and subscribes to nothing.
+
+### Start one unit again
+
+Cuttle has no button for it. File a request that adds a comment to `units/<reader>/links.yaml`: once it is approved, the reader
+restarts. A change to programs, tests or `.md` files alone may not restart it. Restarting
+`cuttle serve` does it too, and restarts every unit on that machine.

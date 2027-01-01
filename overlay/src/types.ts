@@ -19,6 +19,8 @@ export interface Diagnostic {
 	severity: 'error' | 'warning' | 'info'; id?: string; file?: string; line?: number; message: string; req_id?: string;
 	/** about a page that naut makes by itself */
 	stock?: boolean;
+	/** about a link whose owner doesn't have what is read */
+	link?: { reader: string; owner: string };
 }
 export interface GateResult {
 	unit: string; step: string; ok: boolean; req_ids: string[]; diagnostics: Diagnostic[];
@@ -381,7 +383,7 @@ export interface UnitStatus {
 }
 export interface KeptValues { file: string; size: number; at: string; started?: boolean; copy?: string; unread?: boolean; replaceable?: boolean }
 /** needs: the naut that links need, with old_naut */
-export interface LinkFault { from: string; needs?: string; why: 'no_broker' | 'old_naut' | 'broker_down' | 'broker_silent' | 'not_running' | 'not_heard' | 'versions' }
+export interface LinkFault { from: string; needs?: string; tags?: string[]; more?: number; why: 'no_broker' | 'old_naut' | 'broker_down' | 'broker_silent' | 'not_running' | 'not_heard' | 'versions' | 'cut' | 'cut_fits' | 'uncompared' | 'unfit' | 'unread' }
 export interface NotCopied { why: 'too_big' | 'failed' | 'damaged'; copy?: string; unread?: boolean }
 export interface RunnerBudget {
 	day: string; cap_usd: number; spent_usd: number; remaining_usd: number; resets_at: string; exhausted: boolean; error?: string;

@@ -35,7 +35,7 @@
 	let ahead = $state<AheadRevert[]>([]);
 	let older = $state<StartFailed[]>([]); // units that don't run what Cuttle started on
 	let unsaved = $state<UnitStatus[]>([]); // units whose saved values aren't copied now, or weren't when a run ended
-	let cut = $state<string[]>([]); // what units read of others and don't get
+	let cut = $state<{ text: string; bad: boolean }[]>([]); // what units read of others and don't get
 	const cutOf = (u?: UnitStatus[]) => (u ?? []).flatMap((x) => linkLines(x.unit, x.links ?? []));
 	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
@@ -105,7 +105,7 @@
 			<p class="now" role="status">{f.now}</p>
 		{/if}
 		{#if naut}<p class="ahead" role="status">{NAUT_MOVED[naut]}</p>{/if}
-		{#each cut as l (l)}<p class="ahead" role="status">{l}</p>{/each}
+		{#each cut as l (l.text)}<p class="ahead" role={l.bad ? 'alert' : 'status'}>{l.text}</p>{/each}
 		{#each uncopied as u (u)}<p class="ahead" role="status">{u}: {NO_COPY}</p>{/each}
 		{#each unsaved as u (u.unit)}
 			{#if u.not_copied}<p class="ahead" role="status">{clean(u.unit)}: {notCopied(u.not_copied)}</p>{/if}

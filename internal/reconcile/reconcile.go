@@ -89,6 +89,21 @@ type Keeper interface {
 	Lost(ctx context.Context, unit, commit string, k Kept) (lost, stays *contract.Lost, err error)
 }
 
+// Linker is an optional part of a Host: its units read tags of each other, and a link whose owner has other
+// tags than the reader wants is cut when the reader starts.
+type Linker interface {
+	// Reads gives, by unit, the units that it reads at commit, and those of which it reads something now,
+	// over a link that isn't cut, that it doesn't read at commit any more. Nil when nothing is linked here.
+	Reads(ctx context.Context, commit string) (reads, drops map[string][]string, err error)
+	// Linked are the units that unit, which runs, reads over a link that isn't cut.
+	Linked(unit string) []string
+	// HoldCut has these links, by reader, cut at each start of it until the next call.
+	HoldCut(cuts map[string][]string)
+	// LinksMoved says whether unit, which runs, would start with other links cut now. A link to a unit
+	// that doesn't run counts as it is. It never takes long.
+	LinksMoved(ctx context.Context, unit string) bool
+}
+
 // Kept is what a start did about the unit's saved state. The zero value: it ended before
 // it came to that, so the state is as the version before left it.
 type Kept struct {
@@ -120,9 +135,14 @@ type Reconciler struct {
 	// asked for a unit that doesn't run Prev. Without it, or without an answer, such a
 	// unit restarts.
 	Changes func(ctx context.Context, from, to string) (map[string][]string, error)
+	// Cuts gives, by reader, the units whose link to it is broken at to by what was approved between from
+	// and to. Those readers start before their owners, with the link cut. Nil, or an error: none does, and
+	// each reader finds out at its own start.
+	Cuts func(ctx context.Context, from, to string) (map[string][]string, error)
 
-	mu     sync.Mutex // one apply at a time
-	lastMu sync.Mutex // guards last, so /instance never waits on an apply
+	mu     sync.Mutex      // one apply at a time
+	began  map[string]bool // the units that the apply under way started
+	lastMu sync.Mutex      // guards last, so /instance never waits on an apply
 	last   map[string]contract.UnitApply
 	ran    map[string]string // the commit that each unit ran last
 }
@@ -214,12 +234,15 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 	}
 	sort.Strings(names)
 
+	r.began = map[string]bool{}
+	names, first, let := r.linkOrder(ctx, req, names, want, running)
+	defer let()
 	res := contract.ApplyResult{Commit: req.Commit, OK: true}
 	for _, u := range names {
 		if r.ending() {
 			return contract.ApplyResult{}, contract.ErrCutOff
 		}
-		ua := r.applyUnit(ctx, req, u, want[u], running)
+		ua := r.applyUnit(ctx, req, u, want[u], running, first[u])
 		if !ua.OK && r.ending() {
 			return contract.ApplyResult{}, contract.ErrCutOff
 		}
@@ -229,7 +252,153 @@ func (r *Reconciler) Apply(ctx context.Context, req contract.ApplyRequest) (cont
 		res.Units = append(res.Units, ua)
 		r.remember(ua, cmp.Or(req.Stay[u], req.Back[u]))
 	}
+	let()
+	for i := range res.Units {
+		ua := &res.Units[i]
+		if r.ending() || !r.relink(ctx, ua) {
+			continue
+		}
+		if !ua.OK && r.ending() {
+			return contract.ApplyResult{}, contract.ErrCutOff
+		}
+		res.OK = res.OK && ua.OK
+		r.remember(*ua, cmp.Or(req.Stay[ua.Unit], req.Back[ua.Unit]))
+	}
+	slices.SortFunc(res.Units, func(a, b contract.UnitApply) int { return cmp.Compare(a.Unit, b.Unit) })
 	return res, nil
+}
+
+// linkOrder gives the order in which the units are brought to the commit: an owner before the units that
+// read it, so that each of those is compared with what it will read; units that read each other, and all
+// others, by name. But one that stops reading something of an owner comes before that owner, which may not
+// have it any more. And the readers whose link the change breaks, as its card said, come before all: first
+// has them, and their links are held cut until let is called. Nothing here ever fails an apply.
+func (r *Reconciler) linkOrder(ctx context.Context, req contract.ApplyRequest, names []string, want map[string]bool, running map[string]string) (order []string, first map[string]bool, let func()) {
+	lk, ok := r.Host.(Linker)
+	if !ok {
+		return names, nil, func() {}
+	}
+	reads, drops, err := lk.Reads(ctx, req.Commit)
+	if err != nil {
+		log.Printf("cuttle: reconcile: what the units read of each other at %s can't be told, so they go by name: %v", short(req.Commit), err)
+	}
+	cuts := r.cuts(ctx, lk, req, want, running)
+	first, seen := map[string]bool{}, map[string]bool{}
+	for _, u := range names {
+		if len(cuts[u]) > 0 {
+			first[u], seen[u] = true, true
+			order = append(order, u)
+		}
+	}
+	droppedBy := map[string][]string{}
+	for _, u := range names {
+		for _, o := range drops[u] {
+			droppedBy[o] = append(droppedBy[o], u)
+		}
+	}
+	var visit func(u string)
+	visit = func(u string) {
+		if seen[u] {
+			return
+		}
+		seen[u] = true
+		for _, rd := range droppedBy[u] {
+			visit(rd)
+		}
+		if want[u] {
+			owners := slices.Clone(reads[u])
+			slices.Sort(owners)
+			for _, o := range owners {
+				if want[o] && !slices.Contains(drops[u], o) {
+					visit(o)
+				}
+			}
+		}
+		order = append(order, u)
+	}
+	for _, u := range names {
+		visit(u)
+	}
+	if len(cuts) == 0 {
+		return order, first, func() {}
+	}
+	lk.HoldCut(cuts)
+	return order, first, sync.OnceFunc(func() { lk.HoldCut(nil) })
+}
+
+// cuts are, by reader, the owners whose link the change breaks: both run, the link isn't cut yet, and this apply
+// restarts the owner. Any other runs on with what it has.
+func (r *Reconciler) cuts(ctx context.Context, lk Linker, req contract.ApplyRequest, want map[string]bool, running map[string]string) map[string][]string {
+	if r.Cuts == nil {
+		return nil
+	}
+	said := map[string]map[string][]string{} // by the commit that an owner runs
+	out := map[string][]string{}
+	for reader := range running {
+		if !want[reader] {
+			continue
+		}
+		for _, o := range lk.Linked(reader) {
+			from := running[o]
+			if from == "" || from == req.Commit || from == req.Stay[o] || !want[o] {
+				continue
+			}
+			if _, ok := said[from]; !ok {
+				m, err := r.Cuts(ctx, from, req.Commit)
+				if err != nil {
+					log.Printf("cuttle: reconcile: which links break between %s and %s can't be told, so each reader finds out when it starts: %v", short(from), short(req.Commit), err)
+				}
+				said[from] = m
+			}
+			if slices.Contains(said[from][reader], o) && r.restarts(ctx, req, o, from) {
+				out[reader] = append(out[reader], o)
+			}
+		}
+	}
+	return out
+}
+
+// restarts says whether files that the unit, which runs from, reads are others at the commit. When that can't be
+// told it is restarted.
+func (r *Reconciler) restarts(ctx context.Context, req contract.ApplyRequest, unit, from string) bool {
+	all := req.Changed
+	if from != req.Prev {
+		var err error
+		if all, err = r.changes(ctx, from, req.Commit); err != nil {
+			return true
+		}
+	}
+	own, root := Touches(all, unit)
+	return own || root
+}
+
+// relink starts a unit that this apply started once more, if it would have other links cut now: the owner
+// went back to the version that fits, or came up after its reader. It says whether it changed ua, which it
+// does when the unit isn't well on its version after that.
+func (r *Reconciler) relink(ctx context.Context, ua *contract.UnitApply) bool {
+	lk, ok := r.Host.(Linker)
+	if !ok || !r.began[ua.Unit] {
+		return false
+	}
+	cur := r.Host.Running()[ua.Unit]
+	if cur == "" || !lk.LinksMoved(ctx, ua.Unit) {
+		return false
+	}
+	log.Printf("cuttle: reconcile: %s starts once more: what it reads of others fits otherwise now", ua.Unit)
+	again := r.restart(ctx, contract.UnitApply{Unit: ua.Unit, OK: true, Commit: cur, At: time.Now()}, ua.Unit, cur, cur)
+	if again.OK || again.Untouched {
+		return false
+	}
+	if again.RolledBack && again.Commit == cur {
+		log.Printf("cuttle: WARNING: reconcile: %s runs as before and is well, and its second start for its links went wrong first: %s", ua.Unit, again.Error)
+		return false
+	}
+	why := "it was started once more for its links: " + again.Error
+	if ua.Error != "" {
+		why = ua.Error + "; " + why
+	}
+	ua.OK, ua.Error, ua.RolledBack = false, why, false
+	return true
 }
 
 // Wanted are the units that commit wants here, sorted.
@@ -312,7 +481,7 @@ func (r *Reconciler) LastApply(unit string) (contract.UnitApply, bool) {
 	return ua, ok
 }
 
-func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, unit string, wanted bool, running map[string]string) contract.UnitApply {
+func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, unit string, wanted bool, running map[string]string, first bool) contract.UnitApply {
 	ua := contract.UnitApply{Unit: unit, Action: contract.ActionNone, OK: true, Commit: running[unit], At: time.Now()}
 	cur, isRunning := running[unit]
 	fail := func(err error) contract.UnitApply {
@@ -353,6 +522,13 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 			return ua
 		}
 		return r.settle(ctx, ua, req.Commit, back, &k)
+	case first && cur == req.Stay[unit]:
+		// It stays on its version, and starts on it with the link cut.
+		ua = r.restart(ctx, ua, unit, cur, cur)
+		ua.OK, ua.NotTried = false, true
+		ua.Error = strings.TrimSuffix("not tried again: the unit didn't take it before; "+ua.Error, "; ")
+		ua.RolledBack = ua.Commit == cur && r.Host.Running()[unit] == cur
+		return ua
 	case cur == req.Stay[unit]:
 		// It runs what it is to stay on. What was said when it didn't take Commit stands.
 		if last, ok := r.LastApply(unit); ok && !last.OK {
@@ -360,6 +536,8 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		}
 		ua.RolledBack, ua.NotTried = true, true
 		return fail(errors.New("not tried again: the unit didn't take it before"))
+	case first:
+		return r.restart(ctx, ua, unit, req.Commit, cur)
 	case cur == req.Commit:
 		// Already there. An apply can follow the start that brought it there, as after a
 		// Cuttle that ended in the middle of one. What that start found the version didn't
@@ -434,6 +612,7 @@ func (r *Reconciler) changes(ctx context.Context, from, to string) (map[string][
 
 // start starts the unit, with a copy of its saved state if the host keeps any.
 func (r *Reconciler) start(ctx context.Context, unit, commit string, need bool) (Kept, error) {
+	r.began[unit] = true
 	if kp, ok := r.Host.(Keeper); ok {
 		return kp.StartKeep(ctx, unit, commit, need)
 	}
@@ -520,6 +699,7 @@ func (r *Reconciler) putBack(ctx context.Context, ua contract.UnitApply, prev st
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*r.healthWait()+time.Minute)
 	defer cancel()
 	r.stop(ua.Unit)
+	r.began[ua.Unit] = true
 	var err error
 	if kp, ok := r.Host.(Keeper); ok && k != nil {
 		var none bool

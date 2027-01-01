@@ -1,6 +1,8 @@
 package system
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -44,6 +46,10 @@ type LinksBefore struct {
 	Blind map[string][]string `json:"blind,omitempty"`
 	// Broken is what is wrong with the links already, each as CutText.
 	Broken []string `json:"broken,omitempty"`
+	// Unparsed has, by unit, a hash of each links.yaml that can't be read, with the files made from it.
+	// Nothing says what such a unit reads, so its fault is the one before only when all of them are as
+	// they were.
+	Unparsed map[string]string `json:"unparsed,omitempty"`
 	// Unknown are the units of which not all could be read. No rule goes by those.
 	Unknown []string `json:"unknown,omitempty"`
 }
@@ -77,6 +83,12 @@ func LinksOf(dir string) (*LinksBefore, error) {
 		if !info.ok || info.tagsUnread || info.badLinks {
 			out.Unknown = append(out.Unknown, u)
 		}
+		if info.badLinks {
+			if out.Unparsed == nil {
+				out.Unparsed = map[string]string{}
+			}
+			out.Unparsed[u] = c.linksSum("units/" + u)
+		}
 		if info.links != nil {
 			out.Files[u] = *info.links
 			for _, r := range info.links.Reads {
@@ -90,7 +102,7 @@ func LinksOf(dir string) (*LinksBefore, error) {
 		}
 		out.Tags[u] = sortedKeys(info.tags)
 	}
-	c.checkLinks(names, units, on, nil)
+	c.checkLinks(names, units, on, nil, nil)
 	for _, f := range c.findings {
 		if f.ID == IDLinksCut {
 			out.Broken = append(out.Broken, f.Message)
@@ -104,15 +116,21 @@ func CutText(unit, msg string) string { return clipText("units/"+unit+": "+msg, 
 
 // addLink is add for the rules about links.
 func (c *checker) addLink(unit, file, id, format string, a ...any) {
-	msg := CutText(unit, fmt.Sprintf(format, a...))
+	c.addMisfit("", "", unit, file, id, format, a...)
+}
+
+// addMisfit is addLink for an owner that lacks what reader reads of it.
+func (c *checker) addMisfit(reader, owner, unit, file, id, format string, a ...any) {
+	f := Finding{Unit: unit, File: file, ID: id, Message: CutText(unit, fmt.Sprintf(format, a...)), Reader: reader, Owner: owner}
 	switch {
-	case slices.Contains(c.broken, msg):
-		c.put(Finding{Warning: true, Unit: unit, File: file, ID: IDLinksBroken, Message: msg})
+	case slices.Contains(c.broken, f.Message):
+		f.Warning, f.ID = true, IDLinksBroken
 	case c.revert:
-		c.put(Finding{Warning: true, Unit: unit, File: file, ID: IDLinksCut, Message: msg})
+		f.Warning, f.ID = true, IDLinksCut
 	default:
-		c.add(unit, file, id, format, a...)
+		f.Message = clipText(fmt.Sprintf(format, a...), maxFinding)
 	}
+	c.put(f)
 }
 
 // loadLinks reads a unit's links.yaml, if it has one.
@@ -127,16 +145,35 @@ func (c *checker) loadLinks(u, dir string, info *unitInfo) {
 	}
 	if err != nil {
 		info.links, info.badLinks = nil, true
+		if was := c.unparsed[u]; was != "" && was != c.linksSum(dir) {
+			defer func(b []string) { c.broken = b }(c.broken)
+			c.broken = nil // the same words, about other files
+		}
 		c.addLink(u, p, IDLinks, "%s: %v", links.Name, err)
 	}
 }
 
+// linksSum is a hash of the links.yaml in dir and the files made from it, of each what is there.
+func (c *checker) linksSum(dir string) string {
+	h := sha256.New()
+	for _, n := range append([]string{links.Name}, links.Made...) {
+		b, err := c.read(dir + "/" + n)
+		if err != nil {
+			fmt.Fprintf(h, "%s: %v\n", n, err)
+			continue
+		}
+		fmt.Fprintf(h, "%s: %d\n%s\n", n, len(b), b)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // checkLinks holds each links.yaml against the units that it reads, and the change against what
-// was read before it. on is where system.yaml has each unit run.
-func (c *checker) checkLinks(names []string, units map[string]*unitInfo, on map[string]string, was *LinksBefore) {
+// was read before it. on is where system.yaml has each unit run. was is what the rules go by, and
+// before what the notes on the card do: a revert has only the second.
+func (c *checker) checkLinks(names []string, units map[string]*unitInfo, on map[string]string, was, before *LinksBefore) {
 	for _, u := range names {
 		if info := units[u]; info != nil && info.links != nil {
-			c.linksOf(u, info, units, on, was)
+			c.linksOf(u, info, units, on, was, before)
 		}
 	}
 	if was == nil {
@@ -160,14 +197,14 @@ func (c *checker) checkLinks(names []string, units map[string]*unitInfo, on map[
 				}
 			}
 			if len(gone) > 0 {
-				c.addLink(r.From, "units/"+r.From, IDLinksLater, "%s", withNames("the unit "+u+" reads tags of "+r.From+" that this change takes away. First a request that takes them out of units/"+u+"/"+links.Name+
+				c.addMisfit(u, r.From, r.From, "units/"+r.From, IDLinksLater, "%s", withNames("the unit "+u+" reads tags of "+r.From+" that this change takes away. First a request that takes them out of units/"+u+"/"+links.Name+
 					", and once that one is applied, another one that takes the tags away: ", gone, false))
 			}
 		}
 	}
 }
 
-func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, on map[string]string, was *LinksBefore) {
+func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, on map[string]string, was, before *LinksBefore) {
 	dir := "units/" + u
 	file := dir + "/" + links.Name
 	for _, m := range links.Made {
@@ -200,12 +237,12 @@ func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, 
 				marked = append(marked, n)
 			}
 		}
-		c.linkTags(u, file, twice, "these come over the link from "+r.From+", so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: ")
-		c.linkTags(u, file, marked, "a value that comes over a link is never kept over a restart. Take the mark away from: ")
+		c.linkTags("", u, file, twice, "these come over the link from "+r.From+", so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: ")
+		c.linkTags("", u, file, marked, "a value that comes over a link is never kept over a restart. Take the mark away from: ")
 		if o := units[r.From]; o != nil && o.ok && !o.tagsUnread && r.From != u {
 			c.linkedTags(u, file, r, o, was)
 		}
-		if was != nil && !slices.ContainsFunc(was.Files[u].Reads, func(b links.Read) bool { return reflect.DeepEqual(b, r) }) {
+		if before != nil && !slices.ContainsFunc(before.Files[u].Reads, func(b links.Read) bool { return reflect.DeepEqual(b, r) }) {
 			names := make([]string, len(r.Tags))
 			for i, t := range r.Tags {
 				names[i] = t.Tag
@@ -214,7 +251,7 @@ func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, 
 				u, count(len(r.Tags), "tag"), r.From, r.From), names, false), maxFinding)})
 		}
 		if !c.looksAt(dir, r) {
-			c.put(Finding{Warning: true, Note: was != nil && slices.Contains(was.Blind[u], r.From), Unit: u, File: file, ID: IDLinksOnline, Message: clipText(fmt.Sprintf(
+			c.put(Finding{Warning: true, Note: before != nil && slices.Contains(before.Blind[u], r.From), Unit: u, File: file, ID: IDLinksOnline, Message: clipText(fmt.Sprintf(
 				"nothing in %s looks at %s. While it is FALSE, from the first scan on, the values of %s are old or were never there, and one that hangs shows only after about 45 s. "+
 					"Say what holds then. A link's values aren't proven: logic that protects people or equipment doesn't belong on it", u, r.Online(), r.From), maxFinding)})
 		}
@@ -260,26 +297,31 @@ func (c *checker) linkedTags(u, file string, r links.Read, o *unitInfo, was *Lin
 			fresh = append(fresh, t.Tag)
 		}
 	}
-	c.linkTags(u, file, none, "neither nautilus.yaml nor a tag file of "+r.From+" declares these tags: ")
-	c.linkTags(u, file, onward, r.From+" itself reads these over a link. Read them from the unit that has them: ")
+	c.linkTags(r.From, u, file, none, "neither nautilus.yaml nor a tag file of "+r.From+" declares these tags: ")
+	c.linkTags("", u, file, onward, r.From+" itself reads these over a link. Read them from the unit that has them: ")
 	if len(fresh) > 0 {
 		c.addLink(u, file, IDLinksLater, "%s", withNames("these tags of "+r.From+" are new with this change. First a request that adds them to "+r.From+", and once that one is applied, another one that reads them: ", fresh, false))
 	}
 }
 
 // linkTags is addLink of msg with the tags: one finding for each that is a warning, so that one
-// tag less, or more, doesn't make the others new, and one for the rest.
-func (c *checker) linkTags(u, file string, tags []string, msg string) {
+// tag less, or more, doesn't make the others new, and one for the rest. owner is the one that lacks them, if
+// that is what is wrong.
+func (c *checker) linkTags(owner, u, file string, tags []string, msg string) {
+	reader := ""
+	if owner != "" {
+		reader = u
+	}
 	var rest []string
 	for _, t := range tags {
 		if one := withNames(msg, []string{t}, false); c.revert || slices.Contains(c.broken, CutText(u, one)) {
-			c.addLink(u, file, IDLinksCut, "%s", one)
+			c.addMisfit(reader, owner, u, file, IDLinksCut, "%s", one)
 		} else {
 			rest = append(rest, t)
 		}
 	}
 	if len(rest) > 0 {
-		c.addLink(u, file, IDLinks, "%s", withNames(msg, rest, false))
+		c.addMisfit(reader, owner, u, file, IDLinks, "%s", withNames(msg, rest, false))
 	}
 }
 

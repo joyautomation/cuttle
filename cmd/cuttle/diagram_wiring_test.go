@@ -12,6 +12,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/gitws"
 	"github.com/joyautomation/cuttle/internal/instance"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
+	"github.com/joyautomation/cuttle/internal/serve"
 	"github.com/joyautomation/cuttle/internal/twin"
 )
 
@@ -85,7 +86,7 @@ func TestDiagramsRunInTheRealSandbox(t *testing.T) {
 		t.Skipf("newDeps: %v", err)
 	}
 	defer d.Store.Close()
-	svc, err := newService(d, &instance.Instance{Twins: &twin.Manager{}}, "i", state,
+	svc, err := newService(d, &instance.Instance{Nauts: &serve.NautHost{}, Twins: &twin.Manager{}}, "i", state,
 		serviceOpts{Naut: sb.Naut, NautVersion: "0.0.0", Tokens: runnertoken.OpenRegistry(state)})
 	if err != nil {
 		t.Fatal(err)
