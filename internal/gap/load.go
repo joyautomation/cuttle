@@ -204,8 +204,8 @@ type Result struct {
 	File string    `json:"-"` // results.json path relative to the results root
 	Bad  string    `json:"-"` // non-empty: the entry is unreadable, and why
 
-	run          time.Time // the run folder's time
-	noTime, late bool      // why it is bad: At can't be read, or is after the judged time
+	run  time.Time // the run folder's time
+	late bool      // it is bad as At is after the judged time
 }
 
 type resultsFile struct {
@@ -249,8 +249,9 @@ func temporary(name string) bool { return strings.HasPrefix(name, ".") }
 
 // LoadResults reads results/<run-at>/results.json for runs at or before at. For each test the
 // newest result (by its own time, then run folder name) wins. Bad evidence never lets older evidence
-// win: a bad entry still counts as the newest for its test, one dated after at is bad, a test seen twice
-// in one run is bad, and an unreadable run poisons every older result (see Results.Poisoned). A link or a
+// win: a bad entry counts before every result that isn't newer than it (see hides), one dated after at is
+// bad, a test seen twice in one run is bad, and an unreadable run poisons every older result (see
+// Results.Poisoned). A link or a
 // file where a run's folder belongs is an unreadable run. One whose name is not a valid time is of unknown
 // time, which poisons everything.
 func LoadResults(fsys fs.FS, at time.Time) (*Results, error) {
@@ -259,6 +260,7 @@ func LoadResults(fsys fs.FS, at time.Time) (*Results, error) {
 		return nil, err
 	}
 	out := &Results{Newest: map[string]Result{}}
+	bad := map[string][]Result{} // by test, the bad entries in the order of their runs
 	poison := func(name, file, why string, t time.Time) {
 		out.Unreadable = append(out.Unreadable, BadRun{name, file, why})
 		if !out.HasPoison || t.After(out.PoisonedAt) {
@@ -318,7 +320,7 @@ func LoadResults(fsys fs.FS, at time.Time) (*Results, error) {
 				if t, err := time.Parse(time.RFC3339, r.At); err == nil {
 					r.When = t.UTC().Truncate(time.Second)
 				} else {
-					r.Bad, r.noTime = "bad at: "+r.At, true
+					r.Bad = "bad at: " + r.At
 				}
 			}
 			if r.When.After(at) {
@@ -327,7 +329,17 @@ func LoadResults(fsys fs.FS, at time.Time) (*Results, error) {
 			if times[key] > 1 {
 				r.Bad = "test appears twice in one run"
 			}
-			if cur, have := out.Newest[key]; !have || newerResult(r, cur) {
+			if r.Bad != "" {
+				bad[key] = append(bad[key], r)
+			} else if cur, have := out.Newest[key]; !have || !r.When.Before(cur.When) {
+				out.Newest[key] = r
+			}
+		}
+	}
+	for key, rs := range bad {
+		good, have := out.Newest[key]
+		for _, r := range rs { // the last one that counts is named
+			if !have || r.hides(good) {
 				out.Newest[key] = r
 			}
 		}
@@ -335,16 +347,11 @@ func LoadResults(fsys fs.FS, at time.Time) (*Results, error) {
 	return out, nil
 }
 
-// newerResult says whether r, of the same run as cur or a later one, counts before it: by their own times, or by
-// their runs where one has none. One dated after the judged time may be newer than all, so it comes first.
-func newerResult(r, cur Result) bool {
-	switch {
-	case r.late != cur.late:
-		return r.late
-	case r.noTime || cur.noTime:
-		return true
-	}
-	return !r.When.Before(cur.When)
+// hides says whether r, a bad entry, counts before good. Its own time proves nothing, so good has to be newer
+// than it in every way: of a later run, and dated after r's run and r's own time. One dated after the judged time
+// may be newer than all.
+func (r Result) hides(good Result) bool {
+	return r.late || good.run.Before(r.run) || !good.When.After(r.run) || !good.When.After(r.When)
 }
 
 // ---- captures ----

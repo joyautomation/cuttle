@@ -234,6 +234,10 @@ func TestGapNewerBadEvidenceWins(t *testing.T) {
 			g.result("2026-12-10T100000Z", "PASS", "2026-12-11T12:00:00Z")
 			g.result("2026-12-11T100000Z", "FAIL", "noon")
 		},
+		"a bad time, then an older pass carried along": func(g gapDirs) {
+			g.result("2026-12-11T100000Z", "FAIL", "noon")
+			g.result("2026-12-12T100000Z", "PASS", "2026-12-09T10:00:00Z")
+		},
 
 		"a capture that is a link": func(g gapDirs) {
 			g.capture("redfish-inventory/v1", "node1", "2026-12-12T110000Z", "10.0.0.1", "unreachable", nil)
