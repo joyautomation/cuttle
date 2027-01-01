@@ -237,15 +237,16 @@ func runServe(args []string) int {
 	sup := serve.NewSupervisor(pool)
 	frontOrigin := origin
 	watch := newNautWatch(*naut, sb.Naut, log.Printf)
-	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Changes: deps.Repo.Changes, Gaps: deps.Repo.Gaps, Sup: sup, Ctx: ctx, LinkBroker: linksAt, LinksOldNaut: oldNaut, LinksFit: linksFit(sb.Naut)}
+	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Sup: sup, Ctx: ctx, LinkBroker: linksAt, LinksOldNaut: oldNaut, LinksFit: linksFit(sb.Naut)}
 	inst := &instance.Instance{
 		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
 		Pool: pool, Sup: sup, Nauts: nauts,
-		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name, Changes: deps.Repo.Changes, Cuts: deps.Repo.LinkCuts},
-		UnitTree: deps.Repo.UnitTree, Naut: watch,
+		Rec:  &reconcile.Reconciler{Host: nauts, Instance: name},
+		Naut: watch,
 		Twins: &twin.Manager{Runner: deps.Runner, Naut: sb.Naut, StateDir: *state, Pool: pool,
 			Host: host, FrontOrigin: frontOrigin},
 	}
+	newRoleVersions(versions{deps.Export, deps.Repo}).give(nauts, inst)
 	var signIn atomic.Pointer[front.Front]
 	guardPorts(inst, signInAll, &signIn, tokens.Logf)
 	defer inst.Close()
