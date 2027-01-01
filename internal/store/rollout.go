@@ -26,7 +26,7 @@ type Rollout struct {
 	Unheard []RolloutUnheard `json:"unheard,omitempty"`
 	// Unwell are, at that end, those that a person had left out, and that were heard again and didn't run the change
 	// or weren't well with it.
-	Unwell []string `json:"unwell,omitempty"`
+	Unwell []rollout.Ill `json:"unwell,omitempty"`
 }
 
 // RolloutUnheard is one instance that nobody heard, and since when, nil: that isn't known.

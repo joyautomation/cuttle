@@ -324,7 +324,7 @@ export interface RolloutStop { box?: string; unit?: string; why: string; by?: st
 /** How a merged change goes from one instance to the next. Only the last try counts; its first box is the builder. end is absent until it is over. */
 export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; by?: string; at: string }[]; stop?: RolloutStop; end?: 'done' | 'reverted' | 'never'; has?: string[]; unheard?: { name: string; since?: string }[];
 	/** at the end: left out by a person, heard again, and not well with the change */
-	unwell?: string[] }
+	unwell?: { name: string; unit?: string; what: 'other-version' | 'down' | 'unwell' | 'still-runs' | 'trouble' | string; runs?: string }[] }
 export interface RolloutPlanBox { name: string; own?: boolean; back?: boolean; runs?: string[]; stops?: string[]; trouble?: 'no-token' | 'twice' | 'silent' | string }
 export interface HandCommit { commit: string; author?: string; subject?: string }
 export interface RolloutPlan { boxes: RolloutPlanBox[]; window_s: number; back_s: number; ends?: string; by_hand?: HandCommit[]; by_hand_more?: number; by_hand_units?: string[]; by_hand_shared?: boolean }

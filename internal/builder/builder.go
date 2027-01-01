@@ -132,7 +132,7 @@ type Builder struct {
 	ciDue     map[string]time.Time           // when a waiting request's next CI read is due
 	pushTries map[string]int                 // failed pushes of main in a row, per request (backoff)
 	landMu    sync.Mutex                     // Land, the push of main and a person's Stop: one at a time
-	clickMu   sync.Mutex                     // Land, and a person's ApplyNow, ApplyAgain and Revert: one at a time; taken after landMu, never held in a call of the remote's
+	clickMu   sync.Mutex                     // Land, a person's ApplyNow, ApplyAgain, Rollout and Revert, and an approval with its stop (stopFor): one at a time; taken after landMu and putMu, never held in a call of the remote's
 	asking    context.CancelFunc             // ends the call of the remote's that the loop is in, nil for none (ask)
 	hurry     bool                           // an ApplyNow came since the step began
 	dropped   map[string]droppedClick        // why a person's ApplyNow wasn't followed, by request, until the next one
@@ -146,7 +146,6 @@ type Builder struct {
 	twinEnd   map[string]context.CancelCauseFunc
 	twinDue   map[string]dueTwin
 	savedBy   map[string]savedCheck          // what Saved said, per request in review (savedcheck.go)
-	stopMu    sync.Mutex                     // the stop of a change and the approval of its revert are one (stopFor); taken after putMu
 	putMu     sync.Mutex                     // a choice of values to put back and its approval are one (putback.go)
 	putLogged bool                           // that one can't be removed
 	savedDue  time.Time                      // when to look again at a request whose unit was started just now, or whose answer has a git error

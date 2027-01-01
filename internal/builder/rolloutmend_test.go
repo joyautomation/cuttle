@@ -443,6 +443,34 @@ func TestTwoApprovalsAtOnce(t *testing.T) {
 	}
 }
 
+// "Try again" on the change, pressed between the stop and the approval's write, doesn't clear the stop.
+func TestTryAgainDuringAnApproval(t *testing.T) {
+	w := newWorld(t)
+	h := w.on("a")
+	rv := w.revertInReview(h)
+	click := make(chan error, 1)
+	then := func() {
+		seen := w.offer(h).Seen
+		go func() {
+			_, err := w.service().Rollout(w.ctx, front, h, api.RolloutBody{Do: api.RolloutAgain, Seen: seen})
+			click <- err
+		}()
+		select {
+		case err := <-click:
+			click <- err
+		case <-time.After(300 * time.Millisecond): // it waits for the approval
+		}
+	}
+	w.b.Store = racing{w.b.Store, &then}
+	w.ok(w.approves(rv, ""))
+	if err := <-click; err == nil {
+		t.Error("the click went through")
+	}
+	if o := w.get(h).Rollout; !o.Stopped() || o.Stop.Revert != rv {
+		t.Errorf("the change isn't stopped: %+v", o)
+	}
+}
+
 // What an approval that came to nothing takes back is its own stop, and not one that somebody made meanwhile.
 func TestAnApprovalTakesBackItsOwnStopOnly(t *testing.T) {
 	w := newWorld(t)
@@ -470,7 +498,7 @@ func TestTheEndNamesOneThatWasLeftOutAndIsntWell(t *testing.T) {
 	w.press(h, api.RolloutWithout)
 	w.off["b"] = func(s *rollout.Seen) { s.OK = false }
 	w.until(func() bool { return !w.get(h).Rollout.Open() })
-	if o := w.get(h).Rollout; o.End != store.RolloutDone || len(o.Unheard) != 0 || !slices.Equal(o.Unwell, []string{"b"}) {
+	if o := w.get(h).Rollout; o.End != store.RolloutDone || len(o.Unheard) != 0 || !slices.Equal(o.Unwell, []rollout.Ill{{Name: "b", What: rollout.InTrouble}}) {
 		t.Errorf("%+v", o)
 	}
 }

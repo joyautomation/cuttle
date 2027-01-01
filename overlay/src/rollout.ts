@@ -57,7 +57,11 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 		notes.push(stopText(s, own));
 		if (s.why === 'by-hand' && s.next) notes.push(has.has(s.next) ? `${clean(s.next)} was on its way just then, and got the change.` : `If ${clean(s.next)} was on its way just then, it may still get the change.`);
 		if (d.rollout_offer?.revert_lost && s.revert) notes.push(`${clean(s.revert)} isn't approved now. This stays stopped until somebody approves a revert of it or tries it again.`);
-		notes.push('Nothing else lands until this is tried again or reverted.');
+		const at = boxes.find((b) => b.name === s.box), on = clean(s.box ?? '');
+		const stays = (s.why === 'silent' || s.why === 'no-token') && at?.stops?.length ? names(at.stops.map(clean)) : '';
+		if (stays) notes.push(`This takes ${stays} away from ${on}, which may still run it, so the change can't go on without ${on}. ${s.why === 'silent' ? `It goes on once ${on} is heard again and you press Try again.`
+			: `Give ${on} a token, put it on that machine, and press Try again. On the builder: cuttle instance-token add --state <state folder> --name ${on} --out ${on}.token.`} Until then nothing else lands.`);
+		else notes.push('Nothing else lands until this is tried again or reverted.');
 	} else if (next.length) notes.push('The next instance gets it once the one before has run it well for a while. Until the last one has it, nothing else lands but a revert of this.');
 	const o = d.rollout_offer, can: RolloutView['can'] = {};
 	if (!o) notes.push('Cuttle can\'t move it now: it runs without its git server or its signing key. Start it with both, and this goes on.');
@@ -72,12 +76,24 @@ export function rolloutOf(d: Detail): RolloutView | undefined {
 	return { head: s ? `Stopped. ${count}.` : `${count}, on its way to the next.`, stopped: !!s, lines, notes, can };
 }
 
+type Ill = NonNullable<Rollout['unwell']>[number];
+const illText = (x: Ill): string => {
+	const unit = x.unit ? clean(x.unit) : 'a unit';
+	switch (x.what) {
+		case 'other-version': return `did not run it: ${unit} ran ${x.runs ? `the version ${clean(x.runs).slice(0, 12)}` : 'another version'}`;
+		case 'down': return `did not run it: ${unit} was down`;
+		case 'unwell': return `was not well with it: ${unit} ran it and was not healthy`;
+		case 'still-runs': return `still ran ${unit}, which this takes away`;
+	}
+	return 'ran it and said that something was wrong there';
+};
+
 /** What a change that went to every instance leaves open, undefined for nothing. */
 export function unheardText(d: Detail): string | undefined {
-	const r = d.rollout?.end === 'done' ? d.rollout : undefined, u = r?.unheard ?? [], ill = (r?.unwell ?? []).map(clean);
+	const r = d.rollout?.end === 'done' ? d.rollout : undefined, u = r?.unheard ?? [], ill = r?.unwell ?? [];
 	const out: string[] = [];
 	if (u.length) out.push(`${names(u.map((x) => `${clean(x.name)} ${x.since ? `had not been heard since ${when(x.since)}` : 'was not heard at all'}`))}. So nobody knows whether it runs well there.`);
-	if (ill.length) out.push(`${names(ill)}, which nobody waited for, ${ill.length > 1 ? 'were' : 'was'} heard again and did not run it well. Look at ${ill.length > 1 ? 'their own pages' : 'its own page'}.`);
+	if (ill.length) out.push(`${names(ill.map((x) => `${clean(x.name)} ${illText(x)}`))}. Nobody waited for ${ill.length > 1 ? 'them' : 'it'}, as it was not heard then. Look at ${ill.length > 1 ? 'their own pages' : 'its own page'}.`);
 	return out.length ? `It was sent to every instance, but when it ended ${out.join(' And ')}` : undefined;
 }
 

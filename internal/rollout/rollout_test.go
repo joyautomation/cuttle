@@ -441,21 +441,24 @@ func TestGoOnWithout(t *testing.T) {
 		t.Errorf("%+v after %v", s, at)
 	}
 	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{Commit: "v1", Healthy: true} } // back, and not there yet
-	unwell := func(what string, want ...string) {
+	unwell := func(want ...Ill) {
 		t.Helper()
 		if s, at := x.after(0); s.Do != Done || at != 0 || s.Unheard != nil || !slices.Equal(s.Unwell, want) {
-			t.Errorf("%s: %+v after %v", what, s, at)
+			t.Errorf("%+v after %v, want %+v", s, at, want)
 		}
 	}
-	unwell("on the version before", "b")
+	unwell(Ill{"b", "u-b", OtherVersion, "v1"})
 	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{} }
-	unwell("down", "b")
+	unwell(Ill{"b", "u-b", UnitDown, ""})
 	x.off["b"] = func(s *Seen) { s.Units["u-b"] = Unit{Commit: "v2"} }
-	unwell("not healthy", "b")
+	unwell(Ill{"b", "u-b", UnitUnwell, ""})
 	x.off["b"] = func(s *Seen) { s.OK = false }
-	unwell("something is wrong with it", "b")
+	unwell(Ill{"b", "", InTrouble, ""})
 	delete(x.off, "b")
-	unwell("well")
+	unwell()
+	if got := ill("v2", Box{Name: "b", Stops: []string{"old"}}, Seen{OK: true, Units: map[string]Unit{"old": {Commit: "v1"}}}); got == nil || *got != (Ill{"b", "old", StillRuns, ""}) {
+		t.Errorf("a unit that the change takes away: %+v", got)
+	}
 
 	b := Box{Name: "b", Runs: []string{"u"}}
 	for _, why := range []Why{ByHand, NoToken, Silent, NotTaken, Refused, Unwell, WentBack, Twice, Disagrees} {

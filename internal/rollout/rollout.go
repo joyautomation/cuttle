@@ -131,8 +131,28 @@ type Step struct {
 	Unheard []string
 	// Unwell, with Done: those that a person left out, that are heard now, and that don't run the change or aren't well
 	// with it. Nobody waited for them, so nothing else would say it.
-	Unwell []string
+	Unwell []Ill
 }
+
+// Ill is what is wrong at the end with an instance that nobody waited for.
+type Ill struct {
+	Name string `json:"name"`
+	Unit string `json:"unit,omitempty"`
+	What What   `json:"what"`
+	// Runs is the version that Unit runs, with OtherVersion.
+	Runs string `json:"runs,omitempty"`
+}
+
+// What is the kind of an Ill.
+type What string
+
+const (
+	OtherVersion What = "other-version" // Unit runs another version than the change
+	UnitDown     What = "down"          // Unit doesn't run
+	UnitUnwell   What = "unwell"        // Unit runs the change and isn't healthy
+	StillRuns    What = "still-runs"    // Unit runs, and the change takes it away
+	InTrouble    What = "trouble"       // its units are well, and it says itself that something is wrong
+)
 
 // Watch remembers since when each instance is well. It isn't saved: after a start of the builder
 // the windows of the instances that are waited for begin again. The zero value is ready.
@@ -268,8 +288,8 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 	for _, b := range turn {
 		if s := seen[b.Name]; !s.Heard || s.Twice {
 			step.Unheard = append(step.Unheard, b.Name)
-		} else if b.Without && !well(p.Commit, b, s) {
-			step.Unwell = append(step.Unwell, b.Name)
+		} else if x := ill(p.Commit, b, s); b.Without && x != nil {
+			step.Unwell = append(step.Unwell, *x)
 		}
 	}
 	return step
@@ -310,10 +330,27 @@ func against(commit string, landed Landed, b Box, s Seen, passed bool) (stop *St
 	return nil, down
 }
 
-// well reports whether b says that it runs commit and that nothing is wrong.
-func well(commit string, b Box, s Seen) bool {
-	return s.OK && !slices.ContainsFunc(b.Runs, func(u string) bool { return s.Units[u].Commit != commit || !s.Units[u].Healthy }) &&
-		!slices.ContainsFunc(b.Stops, func(u string) bool { return s.Units[u].Commit != "" })
+// ill is the first thing that b says is wrong with it, nil when it runs commit and is well.
+func ill(commit string, b Box, s Seen) *Ill {
+	for _, u := range b.Runs {
+		switch x := s.Units[u]; {
+		case x.Commit == "":
+			return &Ill{Name: b.Name, Unit: u, What: UnitDown}
+		case x.Commit != commit:
+			return &Ill{Name: b.Name, Unit: u, What: OtherVersion, Runs: x.Commit}
+		case !x.Healthy:
+			return &Ill{Name: b.Name, Unit: u, What: UnitUnwell}
+		}
+	}
+	for _, u := range b.Stops {
+		if s.Units[u].Commit != "" {
+			return &Ill{Name: b.Name, Unit: u, What: StillRuns}
+		}
+	}
+	if !s.OK {
+		return &Ill{Name: b.Name, What: InTrouble}
+	}
+	return nil
 }
 
 // look is how long b has to be well still, or why the change stops there.

@@ -335,7 +335,10 @@ else lands until a person decides:**
 - **Try again.** After a stop by a person, or for an instance that wasn't heard, it goes on where it stood. After a refusal it
   goes out as a new version and starts from the first instance, each with its whole time once more, as a unit never tries a version twice that it refused. If the push itself was stopped or refused, it is pushed once more.
 - **Go on without** an instance that nobody hears. It gets the change all the same and takes it when it is back; the builder
-  only doesn't wait for it. If it is back by the end and doesn't run the change well, the card names it. A new try waits for it again.
+  only doesn't wait for it. If it is back by the end and doesn't run the change well, the card names it and says what is wrong: another version, a unit that is down or isn't healthy. A new try waits for it again.
+  **It isn't offered when the change takes a unit away from that instance,** as the instance may still run it. That is also so for
+  the revert of a change that gave it the unit. Then only the instance ends the stop: get it heard again, or give it a token with
+  `cuttle instance-token add`, and press **Try again**. Until then nothing else lands.
 - **Revert it.** Those that have the change get the revert first, a minute apart when they are well, and then the others. The approval of the revert
   stops the change at once. If that approval is lost, as when `main` moved, the change stays stopped and its card says so.
 

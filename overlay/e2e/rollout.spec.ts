@@ -98,6 +98,6 @@ test('a go-ahead that was refused is a stop with its words', async ({ page }) =>
 
 test('at the end it names those that nobody heard', async ({ page }) => {
 	const card = await open(page, 'r-unheard'), note = card.getByRole('note', { name: 'Not heard at the end' });
-	await expect(note).toContainText('plc-4 was not heard at all');
+	await expect(note).toContainText('plc-3 was not heard at all');
 	await fits(page); await shot(page, 'Not heard at the end', 'unheard');
 });

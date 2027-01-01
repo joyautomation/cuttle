@@ -96,15 +96,24 @@ describe('before the approval', () => {
 		expect(rolloutOf(card({ stop }, { seen: 'x', can: ['again'], new_try: true }))!.can.again).toMatch(/new version and starts again from the first instance/);
 		expect(rolloutOf(card({ stop }, { seen: 'x', can: ['again'] }))!.can.again).toMatch(/^It goes on from where it stopped, and then to b, c and e, one instance after the other\.$/);
 	});
+	it('says what ends a stop at one that loses a unit and is not heard', () => {
+		const at = (why: string, stops?: string[]) => { const d = card({ stop: { box: 'b', why, at: '2026-12-31T10:10:00Z' } as NonNullable<Detail['rollout']>['stop'] }, { seen: 'x', can: ['again'] }); d.rollout!.tries[0].boxes![1].stops = stops; return rolloutOf(d)!.notes.join(' '); };
+		expect(at('silent', ['old'])).toMatch(/takes old away from b, which may still run it, .* It goes on once b is heard again and you press Try again\. Until then nothing else lands\./);
+		expect(at('no-token', ['old'])).toContain('cuttle instance-token add --state <state folder> --name b --out b.token. Until then nothing else lands.');
+		expect(at('silent')).toContain('Nothing else lands until this is tried again or reverted.');
+		expect(at('refused', ['old'])).not.toContain('may still run it');
+	});
 	it('says when this Cuttle can move nothing', () => {
 		expect(rolloutOf(card({}))!.notes.join()).toContain('without its git server or its signing key');
 		expect(rolloutOf(card({}, { seen: 'x', can: ['stop'] }))!.notes.join()).not.toContain('signing key');
 	});
 	it('names at the end those that nobody heard', () => {
-		expect(unheardText(fx('detail_rolled_out'))).toMatch(/^It was sent to every instance, but when it ended plc-2 had not been heard since .+ and plc-4 was not heard at all\. So nobody knows whether it runs well there\. And plc-3, which nobody waited for, was heard again and did not run it well\./);
-		const ill = fx('detail_rolled_out');
-		delete ill.rollout!.unheard;
-		expect(unheardText(ill)).toMatch(/^It was sent to every instance, but when it ended plc-3, which/);
+		expect(unheardText(fx('detail_rolled_out'))).toMatch(/^It was sent to every instance, but when it ended plc-2 had not been heard since .+ and plc-3 was not heard at all\. So nobody knows whether it runs well there\. And plc-4 did not run it: fan ran the version 5d0f3c2a9e1b\. Nobody waited for it, .+ Look at its own page\.$/);
+		const say = (...unwell: object[]) => unheardText({ rollout: { end: 'done', unwell } } as unknown as Detail);
+		expect(say({ name: 'b', unit: 'u', what: 'down' })).toContain('when it ended b did not run it: u was down. Nobody waited for it');
+		expect(say({ name: 'b', unit: 'u', what: 'unwell' })).toContain('b was not well with it: u ran it and was not healthy.');
+		expect(say({ name: 'b', unit: 'u', what: 'still-runs' })).toContain('b still ran u, which this takes away.');
+		expect(say({ name: 'b', what: 'trouble' }, { name: 'c', what: 'trouble' })).toContain('something was wrong there and c ran it and said that something was wrong there. Nobody waited for them');
 		expect(unheardText(fx('detail_stopped'))).toBeUndefined();
 	});
 	it('says what became of the one that was on its way at a stop', () => {

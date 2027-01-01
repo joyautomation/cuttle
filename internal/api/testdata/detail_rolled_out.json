@@ -355,7 +355,7 @@
       }
     ],
     "end": "done",
-    "unheard": [{"name": "plc-2", "since": "2026-12-10T10:20:00Z"}, {"name": "plc-4"}],
+    "unheard": [{"name": "plc-2", "since": "2026-12-10T10:20:00Z"}, {"name": "plc-3"}],
     "has": [
       "dev-1",
       "plc-2",
@@ -363,7 +363,12 @@
       "plc-4"
     ],
     "unwell": [
-      "plc-3"
+      {
+        "name": "plc-4",
+        "unit": "fan",
+        "what": "other-version",
+        "runs": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d"
+      }
     ]
   }
 }

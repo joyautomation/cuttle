@@ -958,10 +958,15 @@ func (s *Service) act(ctx context.Context, c api.Caller, may []authz.Kind, id st
 	if err != nil {
 		return api.Detail{}, err
 	}
+	return s.acted(ctx, c, r, to)
+}
+
+// acted is the answer to a call that brought r to the state to.
+func (s *Service) acted(ctx context.Context, c api.Caller, r store.Request, to store.State) (api.Detail, error) {
 	s.Builder.Wake()
 	d, err := s.detail(ctx, c, r)
 	if err != nil {
-		s.Logf("service: %s: %s done, its diff unread: %v", id, to, err)
+		s.Logf("service: %s: %s done, its diff unread: %v", r.ID, to, err)
 		return s.bare(c, r), nil
 	}
 	return d, nil
@@ -1132,9 +1137,14 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	var overrode *store.Overrode
 	var cut []string
 	resume := func() {}
-	// Of two approvals at once the one that fails would else take away the stop of the other.
-	s.Builder.stopMu.Lock()
-	defer s.Builder.stopMu.Unlock()
+	if err := only(c, decides...); err != nil {
+		return api.Detail{}, err
+	}
+	// From the stop to the write. Of two approvals at once the one that fails would else take away the stop of the
+	// other, and "Try again" on the change could clear it in between.
+	s.Builder.clickMu.Lock()
+	unlock := sync.OnceFunc(s.Builder.clickMu.Unlock)
+	defer unlock()
 	if r, err := s.get(id); err != nil {
 		return api.Detail{}, err
 	} else if notForPicker(c, &r) == nil && r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil {
@@ -1147,7 +1157,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			resume()
 		}
 	}()
-	d, err := s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
+	r, err := s.Store.Transition(id, store.Approved, func(r *store.Request) error {
 		if err := notForPicker(c, r); err != nil {
 			return err
 		}
@@ -1157,14 +1167,18 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		overrode, r.Stays, cut, r.Decision.ByHand = r.Decision.Overrode, stays, r.CutLinks(), b.ByHand
 		return nil
 	})
-	approved = err == nil
-	if err == nil && len(cut) > 0 {
+	if err != nil {
+		return api.Detail{}, err
+	}
+	approved = true
+	unlock()
+	if len(cut) > 0 {
 		s.Logf("service: %s: %s approved it although it breaks links: %s", id, oneLine(c.User), oneLine(strings.Join(cut, "; ")))
 	}
-	if err == nil && overrode != nil {
+	if overrode != nil {
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
 	}
-	return d, err
+	return s.acted(ctx, c, r, store.Approved)
 }
 
 // keepsBuilder refuses a commit whose system.yaml this Cuttle could not start on again: one
