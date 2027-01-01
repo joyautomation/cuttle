@@ -737,7 +737,8 @@ controllers that still run as they are, when:
   while the git server is away.
 
 That also holds for an instance that was made the builder and is started without `--follow`. Its repo is `system.git` in the
-folder `follow` of its state folder. **With `--follow` it isn't seen when that repo alone was put back**, and its units start: put
+folder `follow` of its state folder. When its whole state folder is from a copy, it asks twice: first for
+`reef instance confirm`, then for `catch-up`. **With `--follow` it isn't seen when that repo alone was put back**, and its units start: put
 the whole state folder back instead, then it asks.
 
 Stop `serve` as a service, so that it isn't started again and again, and run on that machine:
@@ -766,6 +767,9 @@ git --git-dir ~/system.git fetch https://github.com/you/system.git +refs/heads/m
 
 It also refuses while a request here is halfway whose change `main` has, with newer ones after it: going on with it would bring the
 units here back to an older version. The refusal names the file to move away, and only its card is lost.
+
+A card that came back as still in review can be approved once more. When `main` has its change with newer ones after it, it ends
+at once, says so, and nothing is applied.
 
 And it refuses when a request here has the id of one that was merged after the copy was made, and isn't that one, or went on
 here since: it would count as merged, and its own change would be lost. The refusal names the file and where to move it. Do

@@ -100,6 +100,46 @@ func TestAPromotedBuildersRepoFromACopy(t *testing.T) {
 	runs(p.asBuilder(key))
 }
 
+// The whole state folder of a promoted builder is put back from a copy, with its repo in it. It asks for both words, and
+// starts nothing before.
+func TestAPromotedBuildersWholeStateFromACopy(t *testing.T) {
+	t.Setenv("REEF_TEST_ROLLOUT_TIMES", "window=2s,least=1s,grace=40s,look=200ms")
+	p := newPair(t)
+	key, f, onB := p.promoted()
+	p.change(onB, 1, store.Applied)
+	p.ends(f)
+	up := func() {
+		t.Helper()
+		x := p.asBuilder(key)
+		waitFor(t, "b's unit to run", 60*time.Second, func() bool {
+			select {
+			case <-x.done:
+				t.Fatalf("it ended: %s", x.out)
+			default:
+			}
+			return runningIn(t, p.state) == 1
+		})
+		p.ends(x)
+	}
+	up()
+	copied(t, p.state, p.state+".copy")
+	if err := os.RemoveAll(p.state); err != nil {
+		t.Fatal(err)
+	}
+	copied(t, p.state+".copy", p.state)
+	repo := filepath.Join(p.state, "follow", "system.git")
+	if blindHere(repo) {
+		t.Skip("NOT TESTED: this file system shows no copy")
+	}
+	x := p.asBuilder(key)
+	p.startsNone(x, p.state, "reef instance confirm")
+	p.asked(true, "b\n", "instance", "confirm", "--state", p.state)
+	p.startsNone(p.asBuilder(key), p.state, "reef builder catch-up")
+	p.asked(true, "b\n", "builder", "catch-up", "--repo", repo, "--state", p.state, "--remote", "file://"+p.server,
+		"--remote-token-file", p.tokenFile, "--signing-key", key+".pub", "--builder-key", p.key+".pub")
+	up()
+}
+
 // once starts a's serve, which may end by itself.
 func (p *pair) once() *proc {
 	p.t.Helper()
@@ -280,18 +320,7 @@ func stateFromACopy(t *testing.T, halfway bool) {
 	saysHalfway(t, request, halfway)
 	copied(t, p.e2e.state, p.e2e.state+".copy")
 
-	// Made up: in real use it takes two approved changes, which take it out on a and put it in on b.
-	old := gitOut(t, p.repo, "rev-parse", "main")
-	sys := filepath.Join(t.TempDir(), "system.yaml")
-	if err := os.WriteFile(sys, []byte(strings.Replace(followedSystem, "{unit: lift, on: a}", "{unit: lift, on: b}", 1)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	tree := p.treeWith(old, "system.yaml", gitOut(t, p.repo, "hash-object", "-w", sys))
-	main := gitOut(t, p.repo, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-p", old, "-m", "lift goes to b", tree)
-	goAhead := p.signsAt(main, 9, "")
-	gitOut(t, p.repo, "update-ref", "refs/heads/main", main)
-	gitOut(t, p.repo, "update-ref", "refs/reef/go", goAhead)
-
+	p.liftGoesToB()
 	if err := os.RemoveAll(p.e2e.state); err != nil {
 		t.Fatal(err)
 	}
@@ -330,6 +359,63 @@ func stateFromACopy(t *testing.T, halfway bool) {
 }
 
 var mvLine = regexp.MustCompile(`with: mv (\S+) (\S+)\. `)
+
+// The request was in review when the state folder was copied, and was merged since; then its unit went to b. After catch-up
+// somebody approves it once more, on the card that came back.
+func TestARequestInReviewInAStateFromACopy(t *testing.T) {
+	p := newPair(t)
+	p.signed()
+	first := gitOut(t, p.server, "rev-parse", "main")
+	c := p.login(p.origin, p.frontToken)
+	_, id := p.fileRequest()
+	waitFor(t, "the review", 90*time.Second, func() bool { return c.detail(id).State == "review" })
+	p.ends(p.builder)
+	copied(t, p.e2e.state, p.e2e.state+".copy")
+	p.startBuilder()
+	p.approveID(p.login(p.origin, p.frontToken), id)
+	waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
+	p.ends(p.builder)
+	p.liftGoesToB()
+	if err := os.RemoveAll(p.e2e.state); err != nil {
+		t.Fatal(err)
+	}
+	copied(t, p.e2e.state+".copy", p.e2e.state)
+	p.catchesUp(true, "a\n")
+	p.startBuilder()
+	c = p.login(p.origin, p.frontToken)
+	p.approveID(c, id)
+	waitFor(t, "the request to end", 30*time.Second, func() bool {
+		if n := runningIn(t, p.e2e.state); n != 0 {
+			t.Fatalf("%d controllers run, and lift is b's", n)
+		}
+		return c.detail(id).State == "apply-failed"
+	})
+	for range 15 {
+		if n := runningIn(t, p.e2e.state); n != 0 {
+			t.Fatalf("%d controllers run, and lift is b's", n)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if d := c.detail(id); d.Apply == nil || !strings.Contains(d.Apply.Error, "main has had this change already") {
+		t.Errorf("its card says %+v", d.Apply)
+	}
+}
+
+// liftGoesToB is made up: in real use it takes two approved changes, which take the unit out on a and put it in on b.
+func (p *pair) liftGoesToB() {
+	t := p.t
+	t.Helper()
+	old := gitOut(t, p.repo, "rev-parse", "main")
+	sys := filepath.Join(t.TempDir(), "system.yaml")
+	if err := os.WriteFile(sys, []byte(strings.Replace(followedSystem, "{unit: lift, on: a}", "{unit: lift, on: b}", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tree := p.treeWith(old, "system.yaml", gitOut(t, p.repo, "hash-object", "-w", sys))
+	main := gitOut(t, p.repo, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-p", old, "-m", "lift goes to b", tree)
+	goAhead := p.signsAt(main, 9, "")
+	gitOut(t, p.repo, "update-ref", "refs/heads/main", main)
+	gitOut(t, p.repo, "update-ref", "refs/reef/go", goAhead)
+}
 
 // saysHalfway has the request in file be applying, with its push not noted yet, or applied: a serve that was told to end leaves
 // either.
