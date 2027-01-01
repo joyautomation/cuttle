@@ -259,7 +259,7 @@ func TestAPlanOverARestart(t *testing.T) {
 	// Stopped between the saved id and the request: that is not made.
 	e, s, id, one := runEnv(t)
 	e.ends(one, store.Applied, nil)
-	if _, err := e.st.Update(id, func(r *store.Request) error { r.Plan.Steps[1].Request = "r-20300101-0001"; return nil }); err != nil {
+	if _, err := e.st.Update(id, func(r *store.Request) error { r.Plan.Steps[1].Request = "r-20990101-0001"; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.steer(s, id, api.PlanSteerBody{Do: api.PlanStop}); err != nil {
@@ -268,7 +268,7 @@ func TestAPlanOverARestart(t *testing.T) {
 	if e.look() || len(e.all()) != 2 {
 		t.Error("a stopped plan filed a step")
 	}
-	if res, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 2}); err != nil || res.ID != "r-20300101-0001" || e.get(id).Plan.Now != store.PlanRuns {
+	if res, err := s.FileStep(e.ctx, front, id, api.PlanStepBody{Step: 2}); err != nil || res.ID != "r-20990101-0001" || e.get(id).Plan.Now != store.PlanRuns {
 		t.Errorf("%+v %v", res, err)
 	}
 }
