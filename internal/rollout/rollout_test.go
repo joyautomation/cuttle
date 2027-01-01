@@ -367,6 +367,24 @@ func TestAReboot(t *testing.T) {
 	}
 }
 
+// Each reboot has the whole of Grace.
+func TestTwoReboots(t *testing.T) {
+	x := newPlant(t, "a", "b", "c")
+	x.brings(0, "a")
+	x.brings(window, "b")
+	down := func(s *Seen) { s.Boot, s.Units = "2", nil }
+	x.off["a"] = down
+	if s, _ := x.after(window + grace - tick); s.Do != Wait {
+		t.Fatalf("%+v", s)
+	}
+	delete(x.off, "a")
+	x.brings(0, "a", "b", "c")
+	x.off["a"] = down
+	if s, at := x.after(time.Hour); s.Do != Halt || at != window+grace {
+		t.Errorf("%+v after %v", s, at)
+	}
+}
+
 // One that starts again every four minutes never has its window. That ends, too.
 func TestOneThatKeepsStarting(t *testing.T) {
 	x := newPlant(t, "a", "b")
