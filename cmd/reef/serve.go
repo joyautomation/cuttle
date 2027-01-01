@@ -168,6 +168,9 @@ func runServe(args []string) int {
 	if rem != nil && !rem.HasCI() {
 		fmt.Fprintln(os.Stderr, "reef serve: --remote-no-ci: no check on the git server is waited for")
 	}
+	if l := rf.unlikeSaved(*state); l != "" {
+		fmt.Fprintln(os.Stderr, "reef serve:", l)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

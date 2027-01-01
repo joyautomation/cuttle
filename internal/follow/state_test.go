@@ -267,6 +267,31 @@ func TestJoinAgain(t *testing.T) {
 	}
 }
 
+// Each builder writes its own key first in a join file. That makes no other keys of them.
+func TestTheOrderOfTheKeysDoesNotMatter(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	d := OpenDir(filepath.Join(t.TempDir(), "s"))
+	jo := b.join()
+	second, err := goahead.NewKey("plc-2", b.key.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, two := b.key.Public(), second.Public()
+	jo.Builders = []goahead.PublicKey{one, two}
+	if _, err := d.Join(jo, JoinOpts{Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	jo.Builders = []goahead.PublicKey{two, one}
+	if j, err := d.Join(jo, JoinOpts{Now: time.Now()}); err != nil || !j.Again {
+		t.Errorf("the same keys in another order: %+v, %v", j, err)
+	}
+	jo.Builders = []goahead.PublicKey{two}
+	if _, err := d.Join(jo, JoinOpts{Now: time.Now()}); !errors.Is(err, ErrNewKeys) {
+		t.Errorf("one key fewer: %v", err)
+	}
+}
+
 func TestAnOldFileNeedsAWord(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)

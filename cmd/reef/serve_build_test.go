@@ -1,12 +1,16 @@
 package main
 
 import (
+	"flag"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/instance"
@@ -85,5 +89,50 @@ func TestNothingIsSignedBeforeAllElseIsThere(t *testing.T) {
 	b.take()
 	if inst.Twins != twins || nauts.CheckFields == nil {
 		t.Error("the instance hasn't what a builder has")
+	}
+}
+
+// A planned start of a promoted instance as an ordinary builder goes by its flags, and says where they aren't what was saved.
+func TestAStartSaysWhereItsFlagsArentWhatWasSaved(t *testing.T) {
+	t.Parallel()
+	state := t.TempDir()
+	key, err := goahead.NewKey("b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := func(args ...string) string {
+		fs := flag.NewFlagSet("", flag.ContinueOnError)
+		f := addRemoteFlags(fs)
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return f.unlikeSaved(state)
+	}
+	same := []string{"--remote", "file:///srv/x.git", "--remote-token-file", "/k/t", "--signing-key", "/k/b", "--remote-ci-check", "two", "--remote-ci-check", "one"}
+	if l := line(same...); l != "" {
+		t.Errorf("nothing is saved: %s", l)
+	}
+	d := follow.OpenDir(state)
+	if _, err := d.Join(follow.Join{System: key.System, Instance: "b", Builders: []goahead.PublicKey{key.Public()}, Made: time.Now()}, follow.JoinOpts{Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SaveBuilds(follow.Builds{By: "ann", At: time.Now(), SigningKey: "/k/b", Remote: "file:///srv/x.git", TokenFile: "/k/t", Checks: []string{"one", "two"}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := line(same...); l != "" {
+		t.Errorf("the same: %s", l)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{append(slices.Clone(same), "--remote-ci-check", "three"), ": --remote-ci-check. "},
+		{append(slices.Clone(same), "--remote-ci-api", "http://127.0.0.1:1", "--remote-ci-repo", "a/b"), ": --remote-ci-api, --remote-ci-repo. "},
+		{append(slices.Clone(same), "--remote", "file:///y", "--remote-token-file", "/t", "--signing-key", "/b"), ": --signing-key, --remote, --remote-token-file. "},
+		{append(slices.Clone(same[:6]), "--remote-no-ci"), ": --remote-no-ci, --remote-ci-check. "},
+	} {
+		if l := line(c.args...); !strings.Contains(l, c.want) || !strings.Contains(l, "What this start was given counts") {
+			t.Errorf("%v: %s", c.args, l)
+		}
 	}
 }

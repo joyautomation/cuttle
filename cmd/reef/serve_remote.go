@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gatebrowser"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
@@ -152,6 +154,43 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 	}
 	_, err = goahead.NewKeys(append([]goahead.PublicKey{key.Public()}, k.others...)...)
 	return k, err
+}
+
+// unlikeSaved is a line for the log of a builder's start where reef builder promote has saved what to build with, and
+// these flags say something else. "" for none. The flags count.
+func (f *remoteFlags) unlikeSaved(state string) string {
+	was, err := follow.OpenDir(state).Builds()
+	if err != nil { // none, or a start with --follow says what is wrong with it
+		return ""
+	}
+	path := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil && p != "" {
+			return abs
+		}
+		return p
+	}
+	sorted := func(l []string) []string { return slices.Compact(slices.Sorted(slices.Values(l))) }
+	var other []string
+	for _, x := range []struct {
+		flag string
+		same bool
+	}{
+		{"--signing-key", path(*f.signingKey) == was.SigningKey},
+		{"--remote", *f.url == was.Remote},
+		{"--remote-token-file", path(*f.tokenFile) == was.TokenFile},
+		{"--remote-no-ci", *f.noCI == was.NoCI},
+		{"--remote-ci-check", slices.Equal(sorted(*f.checks), sorted(was.Checks))},
+		{"--remote-ci-api", *f.api == was.CIAPI},
+		{"--remote-ci-repo", *f.repo == was.CIRepo},
+	} {
+		if !x.same {
+			other = append(other, x.flag)
+		}
+	}
+	if len(other) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("what it builds with now isn't what was given to reef builder promote: %s. What this start was given counts. A start with --follow goes by what was given then", strings.Join(other, ", "))
 }
 
 // keyPlaces refuses a key file in one of own, serve's folders, or where a sandbox can read.

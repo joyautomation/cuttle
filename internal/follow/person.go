@@ -41,6 +41,10 @@ func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return Joined{}, err
 	}
+	// The same keys in another order are the same keys: each builder writes its own first.
+	if old, err := d.identity(); err == nil && sameKeys(old.builders, j.Builders) {
+		j.Builders = old.builders
+	}
 	b, err := encodeIdentity(j.System, j.Instance, j.Builders)
 	if err != nil {
 		return Joined{}, err
@@ -110,6 +114,17 @@ func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
 	}
 	d.dropConfirm()
 	return out, nil
+}
+
+func sameKeys(a, b []goahead.PublicKey) bool {
+	ids := func(l []goahead.PublicKey) (all []string) {
+		for _, k := range l {
+			all = append(all, k.ID()+" "+k.Builder)
+		}
+		slices.Sort(all)
+		return all
+	}
+	return slices.Equal(ids(a), ids(b))
 }
 
 func newer(l Last, s goahead.State) bool {

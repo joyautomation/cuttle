@@ -796,6 +796,115 @@ func TestServeKilledAtEachStepOfAPromote(t *testing.T) {
 	}
 }
 
+const splitSystem = "version: 1\ninstances: [{name: a}, {name: b}, {name: c}, {name: d}]\n" +
+	"assign: [{unit: lift, on: a}, {unit: well, on: b}, {unit: tank, on: c}, {unit: pump, on: d}]\nroles: [{role: builder, on: a}]\n"
+
+// The git server is put back from a copy, and b becomes the builder over the old go-ahead there. c had obeyed a further,
+// and d hadn't. The steps of docs/Git-server.md, "Some instances obey the old builder", bring all four together.
+func TestTheWayOutOfASplit(t *testing.T) {
+	t.Setenv("REEF_TEST_ROLLOUT_TIMES", "window=2s,least=1s,grace=40s,look=200ms")
+	own := map[string]string{}
+	for _, u := range []string{"well", "pump"} {
+		own["units/"+u+"/nautilus.yaml"], own["units/"+u+"/programs/main.st"] = "name: "+u+"\n", "PROGRAM main\nEND_PROGRAM\n"
+	}
+	p := newPairWith(t, splitSystem, []string{"tank"}, own)
+	p.staysWell()
+	key := filepath.Join(filepath.Dir(p.key), "b")
+	p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
+	of := func(name, unit string) *pair {
+		q := *p
+		q.name, q.unit, q.state = name, unit, filepath.Join(p.tmp, name+"-state")
+		q.jar, _ = cookiejar.New(nil)
+		return &q
+	}
+	c, d := of("c", "tank"), of("d", "pump")
+	for _, x := range []*pair{p, c, d} {
+		p.run(true, "instance", "add", x.name, "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, x.name+".join"))
+		x.join()
+	}
+	stop := func(x *proc) { x.cmd.Process.Signal(syscall.SIGTERM); <-x.done }
+	fb, onB := p.follow()
+	fc, onC := c.follow()
+	fd, onD := d.follow()
+	waitFor(t, "all to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 && c.edits(onC) == 0 && d.edits(onD) == 0 })
+
+	// A change that c gets, and b and d don't hear of.
+	stop(fb)
+	stop(fd)
+	if out, err := exec.Command("cp", "-a", p.server, p.server+".copy").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	p.approve(p.login(p.origin, p.frontToken))
+	waitFor(t, "c to run the change", 90*time.Second, func() bool { return c.edits(onC) == 1 && c.status(onC).Follows.Number == 2 })
+	stop(p.builder)
+	if err := errors.Join(os.RemoveAll(p.server), os.Rename(p.server+".copy", p.server)); err != nil {
+		t.Fatal(err)
+	}
+	fb, onB = p.follow()
+	_, onD = d.follow()
+	waitFor(t, "b and d to run again", 60*time.Second, func() bool { return p.edits(onB) == 0 && d.edits(onD) == 0 })
+	var out bytes.Buffer
+	if code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server,
+		"--remote-token-file", p.tokenFile, "--by", "ann", "--remote-no-ci"}, strings.NewReader("b\n"), &out, &out); code != 0 {
+		t.Fatalf("%d %s\n%s", code, out.String(), fb.out)
+	}
+	waitFor(t, "d to obey b", 60*time.Second, func() bool { return d.status(onD).Follows.Builder == "b" })
+	waitFor(t, "c to refuse b", 60*time.Second, func() bool { n := c.status(onC).Follows; return n.Builder == "a" && n.Refused != "" })
+	p.build = append(p.build, "--builder-key", key+".pub")
+	p.startBuilder()
+	takenOver := func(want string) func() bool {
+		return func() bool {
+			_, b := p.login(p.origin, p.frontToken).do("GET", "/_reef/api/instance", "", nil)
+			var st api.InstanceStatus
+			return json.Unmarshal(b, &st) == nil && strings.Contains(st.TakenOver, want)
+		}
+	}
+	waitFor(t, "a to say that b took over an old go-ahead", 60*time.Second, takenOver("b was made the builder (term 2) over an old go-ahead"))
+
+	// b signs past a's number with the change filed anew: a steps down at its next start, and c obeys it no more than before.
+	token := filepath.Join(p.tmp, "runner.token")
+	p.run(true, "runner-token", "add", "--state", p.state, "--name", "r", "--out", token)
+	twice := "#!/bin/sh\ncat >/dev/null\nprintf '(* edited *)\\n(* edited *)\\n' >> units/tank/programs/main.st\necho '@cost 0.01'\n"
+	start(t, "runner", nil, p.reef, "runner", "--server", p.bOrigin, "--token-file", token, "--naut", p.naut, "--state", filepath.Join(p.tmp, "r-state"),
+		"--fake-agent", p.script("agent-r", twice))
+	aOrigin, aToken := p.e2e.origin, p.frontToken
+	p.e2e.origin, p.frontToken = p.bOrigin, p.token // the change is filed on b
+	p.approve(onB)
+	p.e2e.origin, p.frontToken = aOrigin, aToken
+	waitFor(t, "d to hear of it", 90*time.Second, func() bool { return d.status(onD).Follows.Number == 3 })
+	stop(p.builder) // it looks at the git server at a start, or when it has something to push
+	p.startBuilder()
+	waitFor(t, "a to step down", 60*time.Second, takenOver("b is the builder now (term 2)"))
+	if n := c.status(onC).Follows; n.Builder != "a" || n.Refused == "" || c.edits(onC) != 1 {
+		t.Errorf("c doesn't refuse b any more: %+v", n)
+	}
+
+	// c joins again with a file from b.
+	files := func(name, pub string) string {
+		at := filepath.Join(p.tmp, name+"-again.join")
+		p.run(true, "instance", "add", name, "--repo", filepath.Join(p.state, "follow", "system.git"), "--signing-key", key+".pub", "--builder-key", pub, "--out", at)
+		return at
+	}
+	again := files("c", p.key+".pub")
+	stop(fc)
+	if said := p.run(true, "instance", "join", again, "--state", c.state); !strings.Contains(said, "no go-ahead older than number 3") {
+		t.Errorf("c's join: %s", said)
+	}
+	_, onC = c.follow()
+	waitFor(t, "c to obey b", 60*time.Second, func() bool {
+		n := c.status(onC).Follows
+		return n.Builder == "b" && n.Refused == "" && c.edits(onC) == 2
+	})
+
+	// And a follows too.
+	stop(p.builder)
+	a := of("a", "lift")
+	a.state = p.e2e.state
+	a.token = regexp.MustCompile(`REEF_TOKEN=(\S+)`).FindStringSubmatch(p.run(true, "instance", "join", files("a", p.key+".pub"), "--state", a.state, "--was-builder", p.repo))[1]
+	_, onA := a.follow()
+	waitFor(t, "a to obey b", 60*time.Second, func() bool { return a.status(onA).Follows.Builder == "b" && a.edits(onA) == 0 })
+}
+
 // The old builder comes back while system.yaml still names it. It sends out nothing and says who builds, and joins over
 // its own folder, where the values that its controllers saved are. Then it follows, and reports to the new builder.
 func TestTheOldBuilderComesBack(t *testing.T) {

@@ -172,7 +172,7 @@ git command to use. The units keep running.
 | the same | **somebody has a copy of the key** | See below |
 | the go-ahead saved in the system repo doesn't hold with the keys given | `serve` was given a new key | See below |
 | another instance is the builder now | it has taken over, with its own key | This Reef pushes nothing any more. It can [follow the new one](#make-it-the-builder-when-the-builder-is-lost) |
-| another instance was made the builder over an old go-ahead | the server had an old go-ahead when it took over | Put nothing back yet: an instance that obeys the new builder would refuse the old one for good. Look on every instance's own page first which builder it obeys |
+| another instance was made the builder over an old go-ahead | the server had an old go-ahead when it took over | Put nothing back: an instance that obeys the new builder would refuse the old one for good. See [Some instances obey the old builder](#some-instances-obey-the-old-builder) |
 
 ### A key was stolen or lost
 
@@ -558,6 +558,8 @@ Afterwards:
 - The other instances obey `plc-2` by themselves. To see them on its page, make each a token there with
   `reef instance-token add`, and give it the address of `plc-2` as its `--report`.
 - The role in `system.yaml` may still name the old builder. The signed go-ahead counts. A request can put it right.
+- To start it as an ordinary builder later (`--repo ~/state/follow/system.git`, without `--follow`), give it all flags of a builder.
+  They count, and the log says which ones aren't what the command was given.
 - Revoke the old builder's access to the git server, if the machine is gone for good.
 
 When the page says in red that nobody builds, `plc-2` is the builder and something it needs is gone, such as a key file. Put it
@@ -574,6 +576,28 @@ plc-2.key.pub`; add that first if not. To have it follow, and keep the values th
 
 Its old runner tokens are of no use any more: remove them from the runners.
 
+### Some instances obey the old builder
+
+This happens when the git server was put back from a copy, or is a mirror that is behind, and an instance is made the builder
+over the old go-ahead there. An instance that had heard of more from the old builder refuses the new one, and runs on as it was.
+The others obey the new one. The old builder says in red that the new one was made the builder **over an old go-ahead**.
+
+There is one way out: everybody goes on with the new builder. Putting the old go-ahead back helps nobody, since those that
+obey the new builder would refuse it for good. With `plc-2` as the new builder and `plc-1` as the old one:
+
+1. Open every instance's own page, and write down which builder it obeys. Approve nothing on `plc-1` any more.
+2. Write down the changes on `plc-1` that were approved after the copy of the git server was made. `plc-2` doesn't have them.
+   **An instance that obeyed them goes back to the version of `plc-2` in step 4**, so see first that its plant can take that.
+3. On `plc-2`, file those changes anew and approve them. They go to the instances that obey `plc-2`, and wait for the others.
+4. For each instance that still obeys `plc-1`, such as `plc-3`, make a file on `plc-2`:
+   `reef instance add plc-3 --repo ~/state/follow/system.git --signing-key ~/keys/plc-2.key.pub --builder-key plc-1.key.pub
+   --out plc-3.join`. On `plc-3`, stop `reef serve`, run `reef instance join plc-3.join --state ~/state`, and start it again.
+   Its page then names `plc-2`. Its saved values and its sign-in token stay.
+5. Then the old builder: see **The old builder comes back** above. Its log says `plc-2 is the builder now` only once the number of
+   `plc-2`'s go-ahead is higher than its own last one. Until then approve changes on `plc-2`, and start `plc-1` again after that.
+
+`plc-1` giving up doesn't bring the others along: an instance that refuses `plc-2` goes on refusing it until step 4.
+
 ### Join again
 
 - **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. An
@@ -581,7 +605,7 @@ Its old runner tokens are of no use any more: remove them from the runners.
   wants `--old-file`.
 - **The builder has other keys:** join with `--new-keys`, and only while the machine can reach the git server. Until the
   instance has heard a go-ahead that the new keys signed, none of its units runs.
-- With the same keys, `join` never goes below the go-ahead that the instance has obeyed.
+- With the same keys, `join` never goes below the go-ahead that the instance has obeyed, unless the file is of a later builder.
 
 ### Put an instance back from a copy
 
