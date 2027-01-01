@@ -37,24 +37,12 @@ func TestRejectedRequestShowsInTheReport(t *testing.T) {
 	if !strings.HasSuffix(last, "/"+CuttleInstanceFile) {
 		t.Errorf("no instance evidence: %v", f.Evidence)
 	}
-	// And the plan holds it without asking cuttle for anything.
 	rep, _ := Run(plcDesign(), caps, fstest.MapFS{}, mustTime(t, atBMC), MaxAges{}, WithUnitTrees(treesA))
 	if !strings.Contains(rep.Text(), "cuttle request r-1 rejected by a person; not refiled") {
 		t.Errorf("text output does not show it:\n%s", rep.Text())
 	}
 	if j, _ := rep.JSON(); !strings.Contains(string(j), `"held": "cuttle request r-1 rejected by a person; not refiled"`) {
 		t.Errorf("JSON does not show it")
-	}
-	p := PlanFilings(rep, nil, FilingLimits{})
-	if len(filedA(p)) != 0 {
-		t.Errorf("filed %v", p.File)
-	}
-	found := false
-	for _, h := range p.Holds {
-		found = found || (h.GapID == "plc/unit-a/applied" && strings.Contains(h.Reason, "rejected by a person"))
-	}
-	if !found {
-		t.Errorf("holds %v", p.Holds)
 	}
 }
 
@@ -71,10 +59,6 @@ func TestRecurrenceNeedsALaterCapture(t *testing.T) {
 	if !strings.Contains(f.Observed, "waits for a later capture") {
 		t.Errorf("observed = %q", f.Observed)
 	}
-	rep, _ := Run(plcDesign(), caps, fstest.MapFS{}, mustTime(t, atBMC), MaxAges{}, WithUnitTrees(treesA))
-	if p := PlanFilings(rep, mustReqs(t, applied), FilingLimits{}); len(filedA(p)) != 0 {
-		t.Errorf("filed on a capture from before/at the apply: %v", p.File)
-	}
 
 	// An older capture that already listed it applied, then a newer one with the gap open: recurred.
 	caps = fstest.MapFS{}
@@ -83,21 +67,6 @@ func TestRecurrenceNeedsALaterCapture(t *testing.T) {
 	f = appliedReport(t, plcDesign(), caps, treesA)["plc/unit-a/applied"]
 	if f.Request == nil || !f.Request.Recurred || f.Closer != CloserAgent || !strings.Contains(f.Observed, "open again in a later capture") {
 		t.Fatalf("%+v", f)
-	}
-	rep, _ = Run(plcDesign(), caps, fstest.MapFS{}, mustTime(t, atBMC), MaxAges{}, WithUnitTrees(treesA))
-	p := PlanFilings(rep, mustReqs(t, applied), FilingLimits{})
-	if a := filedA(p); len(a) != 1 || !a[0].Refile {
-		t.Fatalf("plan %+v", p)
-	}
-	// A newer applied request that the capture has not seen yet is not the one judged: wait.
-	live := mustReqs(t, "["+req("r-2", "applied")+","+req("r-1", "applied")+"]")
-	if p := PlanFilings(rep, live, FilingLimits{}); len(filedA(p)) != 0 {
-		t.Errorf("filed over an unseen applied request: %v", p.File)
-	}
-	// A new request is open in the live list: 409-style idempotence, nothing filed.
-	live = mustReqs(t, "["+req("r-3", "queued")+","+req("r-1", "applied")+"]")
-	if p := PlanFilings(rep, live, FilingLimits{}); len(filedA(p)) != 0 {
-		t.Errorf("filed over an open request: %v", p.File)
 	}
 }
 
@@ -130,28 +99,6 @@ func TestBadRequestTextNeverEntersTheReport(t *testing.T) {
 	}
 }
 
-const gapA = "plc/unit-a/applied"
-
-// filedA lists what the plan files for unit-a's applied gap only (the test design has other units).
-func filedA(p FilingPlan) []Filing {
-	var out []Filing
-	for _, f := range p.File {
-		if f.GapID == gapA {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-func mustReqs(t *testing.T, doc string) []CuttleRequest {
-	t.Helper()
-	ci, err := parseCuttleInstance([]byte(instanceWith(doc)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return requestsOf(ci)
-}
-
 func reqFor(id, state, gapID string) string {
 	return fmt.Sprintf(`{"id":%q,"state":%q,"refs":[{"kind":"reef-gap","id":%q}],"merge_commit":""}`, id, state, gapID)
 }
@@ -174,12 +121,6 @@ func TestRecurrenceUsesTheFindingsOwnEvidenceTime(t *testing.T) {
 	}
 	if f.ID == "" || !f.Open || f.Request == nil || f.Request.Recurred {
 		t.Fatalf("%+v", f)
-	}
-	live := mustReqs(t, "["+reqFor("r-1", "applied", checkID)+"]")
-	for _, fl := range PlanFilings(rep, live, FilingLimits{}).File {
-		if fl.GapID == checkID {
-			t.Errorf("refiled on evidence from before the apply")
-		}
 	}
 	// A naut-check capture taken after the first applied capture is a recurrence.
 	putPLC(caps, NautCheckKind, "unit-a", "2026-12-12T110500Z", plcCap{brokenCheck(2), "1", "10.99.30.2", ""})

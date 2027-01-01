@@ -219,20 +219,12 @@ func TestCableEvidenceNamesBothCaptures(t *testing.T) {
 	}
 }
 
-// reef never files a link finding to cuttle, whatever its status.
-func TestLinkFindingsAreNeverFiled(t *testing.T) {
+// A cable is a person's to put right, whatever the finding's status.
+func TestLinkFindingsAreAPersons(t *testing.T) {
 	for _, name := range []string{"cable-basic", "cable-swapped", "cable-unverified"} {
 		for _, f := range runCase(t, name).Findings {
-			if f.Layer != "link" {
-				continue
-			}
-			if ok, _ := fileable(f); ok {
-				t.Errorf("%s is fileable", f.ID)
-			}
-			g := f
-			g.Closer = CloserAgent // even a wrong closer cannot make a link finding fileable
-			if ok, _ := fileable(g); ok {
-				t.Errorf("%s is fileable with closer agent", f.ID)
+			if f.Layer == "link" && f.Closer != CloserPerson {
+				t.Errorf("%s: closer %s", f.ID, f.Closer)
 			}
 		}
 	}

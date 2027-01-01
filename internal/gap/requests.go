@@ -17,6 +17,25 @@ import (
 // that lists the request as applied. A finding that is still open in a capture taken after that
 // one has recurred. A capture at or before it never counts: it may predate the change.
 
+// CuttleRequest is one request of the service's own list (`requests[]` of cuttle.instance/v1).
+type CuttleRequest struct {
+	ID          string
+	State       string
+	Refs        []string // reef-gap ids only
+	MergeCommit string
+}
+
+// terminalStates are cuttle's terminal request states. Any other value, including
+// one added later, counts as open.
+var terminalStates = map[string]bool{"applied": true, "rejected": true, "apply-failed": true, "failed": true}
+
+// IsOpenRequest reports whether a request state is not terminal. An unknown state counts as open.
+func IsOpenRequest(state string) bool { return !terminalStates[state] }
+
+// DefaultMaxAttempts is the most requests for one gap that end without closing it; after that a person
+// looks at it.
+const DefaultMaxAttempts = 3
+
 // annotateRequests adds the standing of cuttle requests to the open, agent-closed findings of
 // the device's unit. It edits fs in place (the device's findings, the tail of the layer's output).
 func annotateRequests(in *Input, d manifest.Device, fs []Finding) {
@@ -111,7 +130,7 @@ type standingOf struct {
 	attempts int           // requests that ended failed, apply-failed, or applied without closing it
 }
 
-// standing classifies a gap's requests, newest first, by the precedence PlanFilings uses: an open
+// standing classifies a gap's requests, newest first, by precedence: an open
 // request, then a rejected one, then an applied one, then failed ones.
 func standing(mine []CuttleRequest) standingOf {
 	var st standingOf

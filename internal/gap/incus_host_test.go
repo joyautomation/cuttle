@@ -207,9 +207,6 @@ func TestIncusHostScopeDeclared(t *testing.T) {
 	if f.Open || f.Observed != "running" {
 		t.Errorf("declared: %+v", f)
 	}
-	if fileable2, _ := fileable(f); fileable2 {
-		t.Error("an unexpected instance must never be filed as a request")
-	}
 	if len(full) != len(decl) {
 		t.Errorf("ids differ: %d vs %d", len(full), len(decl))
 	}
