@@ -920,3 +920,26 @@ func TestStartedNotesARevertThatArrived(t *testing.T) {
 		t.Errorf("%+v, %+v", r.Remote, e.b.unpushed)
 	}
 }
+
+// Units that were running before there was a builder: one that refused the version is told of as at any start, and no
+// request is named for it, since none here brought it.
+func TestStartedBefore(t *testing.T) {
+	var log []string
+	b := &Builder{Store: noGet{}, Logf: func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) },
+		Runs: func(string) (map[string]string, error) {
+			return map[string]string{"tank": "m1", "lift": "m1", "pump": "m2"}, nil
+		}}
+	at := time.Now()
+	req := contract.ApplyRequest{Commit: "m2", Back: map[string]string{"lift": "m1"}, Stay: map[string]string{"tank": "m1"}}
+	b.Started(StartedBefore(req), contract.ApplyResult{Commit: "m2", Units: []contract.UnitApply{{Unit: "pump", OK: true, Commit: "m2", At: at},
+		{Unit: "tank", Error: "no", Commit: "m1", RolledBack: true, NotTried: true, At: at}, {Unit: "lift", Error: "no", Commit: "m1", RolledBack: true, At: at}}})
+	st := api.InstanceStatus{Units: []api.UnitStatus{{Unit: "pump", Commit: "m2", LastApply: &contract.UnitApply{At: at}},
+		{Unit: "tank", Commit: "m1", LastApply: &contract.UnitApply{At: at}}, {Unit: "lift", Commit: "m1", LastApply: &contract.UnitApply{At: at}}}}
+	b.startNews(&st)
+	if len(st.StartFailed) != 2 || st.StartFailed[0].Unit != "tank" || !st.StartFailed[0].NotTried || st.StartFailed[0].Request != "" || st.StartFailed[1].Unit != "lift" {
+		t.Errorf("%+v", st.StartFailed)
+	}
+	if s := strings.Join(log, "\n"); !strings.Contains(s, "tank runs m1, as before that change") {
+		t.Errorf("the log: %s", s)
+	}
+}
