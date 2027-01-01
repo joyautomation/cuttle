@@ -155,6 +155,23 @@ func TestAnApprovalThatComesToNothing(t *testing.T) {
 	}
 }
 
+// A revert that breaks a link stops the change only with an approval that accepts the break.
+func TestARevertThatBreaksALink(t *testing.T) {
+	w := newWorld(t)
+	h := w.on("a")
+	w.says(cutGate("units/scada: it reads Level of well-1"))
+	rv := w.revertInReview(h)
+	if err := w.approves(rv, ""); err == nil || w.get(h).Rollout.Stopped() {
+		t.Fatalf("%v, %+v", err, w.get(h).Rollout.Stop)
+	}
+	d := w.card(rv)
+	_, err := w.service().Approve(w.ctx, front, rv, api.ApproveBody{Round: d.Round, Commit: d.Commit, Tree: d.Tree, Override: d.Override.Hash})
+	w.ok(err)
+	w.stopped(h, "", rollout.ByHand)
+	w.turns(20 * time.Minute)
+	w.allAt(rv)
+}
+
 // Cuttle ends between the stop and the approval: the change stands still.
 func TestAKillBetweenTheStopAndTheApproval(t *testing.T) {
 	w := newWorld(t)
