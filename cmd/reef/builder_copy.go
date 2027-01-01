@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -159,6 +160,9 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 	if err := sayCatchUp(ctx, stdout, repo, state, name, head, n, o.key != ""); err != nil {
 		return err
 	}
+	if err := overtaken(ctx, repo, state, cmp.Or(n.Main, head)); err != nil {
+		return err
+	}
 	fmt.Fprintf(stdout, "\nNo other machine runs as %[1]s: the one that did is switched off, or its reef serve and its units are stopped for good.\nIf one still runs, two controllers will drive the same outputs. Type %[1]s: ", name)
 	l, rerr := bufio.NewReader(stdin).ReadString('\n')
 	if rerr != nil && l == "" || strings.TrimSpace(l) != name {
@@ -236,7 +240,8 @@ func neverSigned(mark follow.RepoMark, state string) error {
 	}
 	if slices.ContainsFunc(all, func(r store.Request) bool { return r.Remote != nil }) {
 		return fmt.Errorf("this builder has worked with a git server, and nothing here says that it never had a signing key: %s. "+
-			"If it surely never had one, move %s away and start reef serve", notByName, filepath.Join(state, "builder-marker.json"))
+			"If it surely never had one, and no other machine runs as this instance, move %s away if it is there, and start reef serve. That start can't see any more that something here is from a copy",
+			notByName, filepath.Join(state, "builder-marker.json"))
 	}
 	return nil
 }
@@ -365,15 +370,47 @@ func missing(ctx context.Context, w io.Writer, repo *gitws.Repo, state, from, to
 			says = "here as " + string(all[i].State) + ", from before it was merged"
 			if why := notMerged(ctx, repo, m, all[i]); why != "" {
 				says = "here as " + string(all[i].State) + ", and " + why
-				from := filepath.Join(state, "requests", m.ID+".json")
 				others = append(others, fmt.Errorf("the request %s here: %s. It would count as merged, and its own change would be lost. Nothing was changed. "+
-					"Its text is in %s. Move that file away, with: mv %s %s. Then run the same command again, start reef serve, and file the request anew",
-					m.ID, why, from, from, filepath.Join(state, m.ID+".set-aside.json")))
+					"Its text is in its file. %s, start reef serve, and file the request anew", m.ID, why, moveAway(state, m.ID)))
 			}
 		}
 		fmt.Fprintf(w, "  %s (%s)\n", m.ID, says)
 	}
 	return errors.Join(others...)
+}
+
+func moveAway(state, id string) string {
+	return fmt.Sprintf("Move that file away, with: mv %s %s. Then run the same command again", filepath.Join(state, "requests", id+".json"), filepath.Join(state, id+".set-aside.json"))
+}
+
+// overtaken refuses while a request here would go on by itself at the next start with a version that is older than main: it was
+// halfway when the copy was made, and was merged, with others after it. Its apply would bring the units here back to its own
+// version, on which one can still be here that has moved since.
+func overtaken(ctx context.Context, repo *gitws.Repo, state, main string) error {
+	s, err := store.OpenState(state)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	all, err := s.List()
+	if err != nil {
+		return err
+	}
+	ms, err := repo.MergesBetween(ctx, "", main)
+	if err != nil {
+		return err
+	}
+	var old []error
+	for _, r := range all {
+		if r.State != store.Approved && r.State != store.Applying {
+			continue
+		}
+		if slices.ContainsFunc(ms, func(m builder.Merge) bool { return m.ID == r.ID && m.Commit != main }) {
+			old = append(old, fmt.Errorf("the request %s is halfway here (%s), and main has its change and newer ones. Going on with it would bring the units here back to an older version. "+
+				"Nothing was changed, and nothing of it is lost but its card. %s", r.ID, r.State, moveAway(state, r.ID)))
+		}
+	}
+	return errors.Join(old...)
 }
 
 // notMerged is why r, a request in the store here, isn't the one that m brought, or not any more: "" for the same one, from

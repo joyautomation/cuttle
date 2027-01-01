@@ -61,6 +61,9 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	if err != nil {
 		return err
 	}
+	if err := overtaken(ctx, repo, state, head); err != nil {
+		return err
+	}
 	on, units, err := startsWithout(ctx, repo, state, name, head, silent == remote.Empty)
 	if err != nil {
 		return err

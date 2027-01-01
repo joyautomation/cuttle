@@ -736,7 +736,9 @@ controllers that still run as they are, when:
 - the repo or the state folder shows that it is from a copy, or a `catch-up` was cut off. Then `serve` doesn't start either
   while the git server is away.
 
-That also holds for an instance that was made the builder. Its repo is `system.git` in the folder `follow` of its state folder.
+That also holds for an instance that was made the builder and is started without `--follow`. Its repo is `system.git` in the
+folder `follow` of its state folder. **With `--follow` it isn't seen when that repo alone was put back**, and its units start: put
+the whole state folder back instead, then it asks.
 
 Stop `serve` as a service, so that it isn't started again and again, and run on that machine:
 
@@ -754,14 +756,18 @@ It refuses when the git server is behind, when its `main` is a version that no g
 somebody moved it by hand), and when `main` here has a change that the git server's hasn't. Nothing is changed then, and nothing
 here puts that right by itself: find out first which of the two is right, and keep what you still need of the other. If the
 `main` here is right, the first line puts it on the server. `ID-OF-THE-SERVER` is what the server has now. If the server's is
-right, the second line takes it here. Then run `catch-up` again:
+right, the second line takes it here, and the change that only `main` here had is dropped: move the file of its request away too,
+`mv ~/state/requests/ID-OF-THE-REQUEST.json ~/state/`, or `serve` goes on trying to send it. Then run `catch-up` again:
 
 ```sh
 git --git-dir ~/system.git push --force-with-lease=refs/heads/main:ID-OF-THE-SERVER https://github.com/you/system.git refs/heads/main:refs/heads/main
 git --git-dir ~/system.git fetch https://github.com/you/system.git +refs/heads/main:refs/heads/main
 ```
 
-It also refuses when a request here has the id of one that was merged after the copy was made, and isn't that one, or went on
+It also refuses while a request here is halfway whose change `main` has, with newer ones after it: going on with it would bring the
+units here back to an older version. The refusal names the file to move away, and only its card is lost.
+
+And it refuses when a request here has the id of one that was merged after the copy was made, and isn't that one, or went on
 here since: it would count as merged, and its own change would be lost. The refusal names the file and where to move it. Do
 that, run `catch-up` again, start `serve`, and file the request anew. Its text is in the file that you moved.
 

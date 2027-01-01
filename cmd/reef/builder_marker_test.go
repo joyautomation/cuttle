@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -259,15 +260,24 @@ func TestCatchUpByName(t *testing.T) {
 }
 
 // The state folder alone is put back, from a copy made after the last start, and a unit has moved to another instance since.
-// The requests in it know an older version, on which that unit is still here.
+// The requests in it know an older version, on which that unit is still here. One of them was halfway when the copy was made, or
+// none was.
 func TestTheStateFolderAloneFromACopy(t *testing.T) {
+	for _, halfway := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a request halfway", false: "none halfway"}[halfway], func(t *testing.T) { stateFromACopy(t, halfway) })
+	}
+}
+
+func stateFromACopy(t *testing.T, halfway bool) {
 	p := newPair(t)
 	p.signed()
 	first := gitOut(t, p.server, "rev-parse", "main")
-	p.approve(p.login(p.origin, p.frontToken))
+	id, _ := p.approve(p.login(p.origin, p.frontToken))
 	waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
 	p.ends(p.builder)
 	p.runsAgain(1)
+	request := filepath.Join(p.e2e.state, "requests", id+".json")
+	saysHalfway(t, request, halfway)
 	copied(t, p.e2e.state, p.e2e.state+".copy")
 
 	// Made up: in real use it takes two approved changes, which take it out on a and put it in on b.
@@ -291,12 +301,58 @@ func TestTheStateFolderAloneFromACopy(t *testing.T) {
 	}
 	moved(t, p.server, p.server+".away")
 	p.startsNone(p.once(), p.e2e.state, "in the state folder, its files are copies")
+	if halfway {
+		if said := p.catchesUp(false, "lift\n", "--server-gone"); !strings.Contains(said, id+" is halfway here") {
+			t.Errorf("with the server gone: %s", said)
+		}
+	}
 	moved(t, p.server+".away", p.server)
+	if halfway {
+		said := p.catchesUp(false, "a\n")
+		mv := mvLine.FindStringSubmatch(said)
+		if mv == nil || !strings.Contains(said, id+" is halfway here") || mv[1] != request {
+			t.Fatalf("%s", said)
+		}
+		moved(t, mv[1], mv[2])
+	}
 	p.catchesUp(true, "a\n")
+	// The start goes through with no unit of its own.
 	p.startBuilder()
-	time.Sleep(time.Second)
-	if n := runningIn(t, p.e2e.state); n != 0 {
-		t.Errorf("%d controllers run, and lift is b's", n)
+	waitFor(t, "the start to be through", 30*time.Second, func() bool {
+		return strings.Contains(p.builder.out.String(), "reef serve: instance a on ")
+	})
+	for range 15 {
+		if n := runningIn(t, p.e2e.state); n != 0 {
+			t.Fatalf("%d controllers run, and lift is b's", n)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+var mvLine = regexp.MustCompile(`with: mv (\S+) (\S+)\. `)
+
+// saysHalfway has the request in file be applying, with its push not noted yet, or applied: a serve that was told to end leaves
+// either.
+func saysHalfway(t *testing.T, file string, halfway bool) {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	var x map[string]any
+	if err == nil {
+		err = json.Unmarshal(b, &x)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x["state"] = "applied"; halfway {
+		x["state"] = "applying"
+		delete(x, "apply")
+	}
+	x["remote"].(map[string]any)["main_pushed"] = !halfway
+	if b, err = json.Marshal(x); err == nil {
+		err = os.WriteFile(file, b, 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -362,6 +418,54 @@ func (p *pair) catchUpCutAt(at string) {
 	<-ended
 }
 
+// main here has an approved change, and the git server has another version, which a's key signed. The lines of the docs put either
+// side right, catch-up goes through, and serve starts on it, with both in step again.
+func TestTheLinesForMainsThatParted(t *testing.T) {
+	for _, here := range []bool{true, false} {
+		t.Run(map[bool]string{true: "here is right", false: "the server is right"}[here], func(t *testing.T) {
+			p := newPair(t)
+			p.signed()
+			first := gitOut(t, p.server, "rev-parse", "main")
+			id, _ := p.approve(p.login(p.origin, p.frontToken))
+			waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
+			p.ends(p.builder)
+			ours := gitOut(t, p.repo, "rev-parse", "main")
+			theirs := gitOut(t, p.repo, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-p", first, "-m", "theirs", first+"^{tree}")
+			p.signsAt(theirs, 9, "")
+			if said := p.catchesUp(false, "a\n"); !strings.Contains(said, "so it can't be taken over") {
+				t.Fatalf("%s", said)
+			}
+			want := ours
+			if here {
+				gitOut(t, p.repo, "push", "-q", "--force-with-lease=refs/heads/main:"+theirs, p.server, "refs/heads/main:refs/heads/main")
+			} else {
+				want = theirs
+				gitOut(t, p.repo, "fetch", "-q", p.server, "+refs/heads/main:refs/heads/main")
+				moved(t, filepath.Join(p.e2e.state, "requests", id+".json"), filepath.Join(p.e2e.state, id+".set-aside.json")) // it is halfway
+			}
+			p.catchesUp(true, "a\n")
+			p.startBuilder()
+			waitFor(t, "a's unit to run", 60*time.Second, func() bool { return runningIn(t, p.e2e.state) == 1 })
+			// What it signs next follows the go-ahead that was taken over.
+			waitFor(t, "both sides to be at the right one", 30*time.Second, func() bool {
+				return gitOut(t, p.repo, "rev-parse", "main") == want && gitOut(t, p.server, "rev-parse", "main") == want &&
+					gitOut(t, p.repo, "rev-parse", "refs/reef/go") == gitOut(t, p.server, "rev-parse", "refs/reef/go")
+			})
+			if !here { // where the change here is right it goes on, and the next one waits for b's turn with it
+				c, again := p.fileText("something else altogether")
+				p.approveID(c, again)
+				waitFor(t, "a further change to be sent", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != want })
+				if n := gitOut(t, p.server, "merge-base", want, "main"); n != want {
+					t.Errorf("the next change isn't on top of it: %s", n)
+				}
+			}
+			if out := p.builder.out.String(); strings.Contains(out, "remote refused") {
+				t.Errorf("the git server refused something: %s", out)
+			}
+		})
+	}
+}
+
 // One instance: the copy starts, with a warning, and a request made on it gets the id of one that the git server's main has.
 // Catch-up names it and its file, and with the file out of the way all goes on.
 func TestARequestMadeOnACopyBeforeCatchUp(t *testing.T) {
@@ -381,7 +485,7 @@ func TestARequestMadeOnACopyBeforeCatchUp(t *testing.T) {
 	}
 	p.ends(p.builder)
 	said := p.catchesUp(false, "a\n")
-	mv := regexp.MustCompile(`with: mv (\S+) (\S+)\. `).FindStringSubmatch(said)
+	mv := mvLine.FindStringSubmatch(said)
 	if mv == nil || !strings.Contains(said, id+" here: it is another one") || gitOut(t, p.repo, "rev-parse", "main") != old {
 		t.Fatalf("%s", said)
 	}
@@ -530,6 +634,11 @@ func TestACopyOfTheOldBuilderAsks(t *testing.T) {
 		t.Errorf("keys that don't fit: %s", said)
 	}
 
+	// No go-ahead at all is no sign that it was this instance.
+	if said := join(false, "a\n", file, signedLess(t), p.e2e.state); !strings.Contains(said, "a is still the builder, by what is saved") {
+		t.Errorf("no go-ahead saved: %s", said)
+	}
+
 	if blindHere(p.repo) {
 		t.Skip("NOT TESTED: this file system shows no copy")
 	}
@@ -564,4 +673,54 @@ func TestACopyOfTheOldBuilderAsks(t *testing.T) {
 		t.Error("the record is left, and a later promote would take its repo for a copy")
 	}
 	join(true, "", file, p.repo, p.e2e.state) // where it ran nobody is asked
+}
+
+// signedLess is a system repo with no go-ahead saved.
+func signedLess(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "system.git")
+	if err := gitws.Init(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	seedRepo(t, dir, map[string]string{"system.yaml": followedSystem})
+	return dir
+}
+
+// A request that is halfway, whose merge is the newest version of main, goes on as after any end of serve.
+func TestCatchUpOnMainItself(t *testing.T) {
+	t.Parallel()
+	dir, state := filepath.Join(t.TempDir(), "system.git"), t.TempDir()
+	if err := gitws.Init(t.Context(), dir); err != nil {
+		t.Fatal(err)
+	}
+	seedRepo(t, dir, map[string]string{"system.yaml": followedSystem})
+	const id = "r-20260101-0001"
+	on := func(text string) string {
+		c := gitOut(t, dir, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-p", "main", "-m", text, "main^{tree}")
+		gitOut(t, dir, "update-ref", "refs/heads/main", c)
+		return c
+	}
+	merge := on("x\n\nReef-Request: " + id + "\nReef-Approved-By: x")
+	s, err := store.OpenState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(store.Request{ID: id, State: store.Queued}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(id, func(r *store.Request) error { r.Merge, r.Remote = merge, &store.RemoteGate{}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	saysHalfway(t, filepath.Join(state, "requests", id+".json"), true)
+	repo, err := gitws.Open(t.Context(), dir, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := overtaken(t.Context(), repo, state, merge); err != nil {
+		t.Error(err)
+	}
+	if err := overtaken(t.Context(), repo, state, on("a newer one")); err == nil || !strings.Contains(err.Error(), id+" is halfway here (applying)") {
+		t.Error(err)
+	}
 }
