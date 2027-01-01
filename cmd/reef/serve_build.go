@@ -1,7 +1,7 @@
 package main
 
 // The builder's half of reef serve: the request store, go-aheads, the gate, the runners' and agents' APIs. In this
-// order: openBuilding, join, start, run, role, listen. join takes an instance whose units may run already.
+// order: openBuilding, sign, join, start, run, role, listen. join takes an instance whose units may run already.
 
 import (
 	"bytes"
@@ -65,7 +65,7 @@ type building struct {
 	told []byte // the status that the pages got last
 }
 
-// openBuilding opens all that a builder has on disk, and makes it the signer. Nothing of it touches a unit.
+// openBuilding opens all that a builder has on disk. Nothing of it signs, asks the git server or touches a unit.
 // The caller closes deps.Store.
 func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 	b := &building{o: o}
@@ -91,13 +91,21 @@ func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 	if b.deps, err = newDeps(ctx, o.Repo, o.State, o.Sandbox.Runner, b.tokens.Logf); err != nil {
 		return nil, err
 	}
-	if warn, err := startSigning(ctx, o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf); err != nil {
-		b.deps.Store.Close()
-		return nil, fmt.Errorf("go-aheads: %w", err)
-	} else if warn != "" {
+	return b, nil
+}
+
+// sign makes it the signer, and looks at what the git server has, which can sign too. An instance that becomes the
+// builder does this only once its own go-ahead is the newest: before that, what the server has looks like
+// another's takeover, and that is saved for good.
+func (b *building) sign(ctx context.Context) error {
+	warn, err := startSigning(ctx, b.o.Remote, b.o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf)
+	if err != nil {
+		return fmt.Errorf("go-aheads: %w", err)
+	}
+	if warn != "" {
 		fmt.Fprintln(os.Stderr, "reef serve: WARNING:", warn)
 	}
-	return b, nil
+	return nil
 }
 
 // join makes the builder over inst, which has its twins and asks deps about versions.

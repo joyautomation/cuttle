@@ -199,6 +199,10 @@ func runServe(args []string) int {
 		return 1
 	}
 	defer b.deps.Store.Close()
+	if err := b.sign(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "reef serve:", err)
+		return 1
+	}
 	pool, err := serve.NewPool(*lo, *hi)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
