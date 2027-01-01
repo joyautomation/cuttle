@@ -13,8 +13,10 @@ import (
 
 // RepoMark is how a builder tells that its system repo, or its state folder, was put back from a copy, when the git server can't
 // say so: the marker of an instance that follows (marker.go), with the file in the repo's folder and the word of it, the
-// record, in serve's state folder. The record says the same of its own file, for a state folder that was put back alone. What a
-// marker can't see, it doesn't see here either. Nor does it see a repo from a copy beside an empty state folder.
+// record, in serve's state folder. The record says the same of its own file, for a state folder that was put back alone, and a
+// marker in the repo that no record names shows a state folder from before it. The marker is renewed at each start and before
+// each change, so a state folder older than the last change names one that is gone. What a marker can't see, it doesn't see here
+// either.
 type RepoMark struct{ repo, state *Dir }
 
 const (
@@ -25,11 +27,12 @@ const (
 type ownSaved struct {
 	Kind   string `json:"kind"`
 	V      int    `json:"v"`
-	Marker marker `json:"marker"`          // of the repo; without a name: it has none
-	Self   marker `json:"self"`            // of this file itself
-	Signs  bool   `json:"signs,omitempty"` // serve had a signing key here, at this start or an earlier one
-	Begun  bool   `json:"begun,omitempty"` // a catch-up moves refs, or was cut off while it did
-	Floor  string `json:"floor,omitempty"` // the version that the last catch-up ended on: no start goes below it
+	Marker marker `json:"marker"`           // of the repo; without a name: it has none
+	Self   marker `json:"self"`             // of this file itself
+	Signs  bool   `json:"signs,omitempty"`  // serve had a signing key here, at this start or an earlier one
+	Begun  bool   `json:"begun,omitempty"`  // a catch-up moves refs, or was cut off while it did
+	Making string `json:"making,omitempty"` // the name of the first marker, which is about to be made
+	Floor  string `json:"floor,omitempty"`  // the version that the last catch-up ended on: no start goes below it
 }
 
 // OpenRepoMark is for a builder's --repo and --state. It makes nothing.
@@ -59,16 +62,20 @@ func (o RepoMark) Kept() bool {
 // Copied is the sign that the repo, the state folder or the machine is another one than at the last start, "" for none. A
 // builder that never kept a marker shows none. The caller holds serve's lock on the state folder.
 func (o RepoMark) Copied() string {
-	s, kept, err := o.read()
+	s, _, err := o.read()
 	switch {
-	case !kept:
-		return ""
 	case err != nil:
 		return "what it keeps to tell that (" + o.state.file(ownFile) + ") can't be read"
 	case s.Begun:
 		return "reef builder catch-up was cut off here, so the repo has a part of what it took"
-	case s.Marker.Name == "": // one instance alone, after a catch-up: it is there for the floor
-		return ""
+	case s.Marker.Name == "": // also without a record. One instance alone has one after a catch-up, for the floor
+		why := ""
+		o.repo.each(markerPrefix, func(name string) {
+			if name != s.Making {
+				why = "the state folder knows nothing of the marker in the repo, so it is an older one than the repo"
+			}
+		})
+		return why
 	}
 	if why := s.Self.copied(o.state.look(o.state.file(ownFile))); why != "" {
 		return "in the state folder, " + why
@@ -98,16 +105,31 @@ func (o RepoMark) Renew(signs bool) error { return o.renew(signs, "") }
 // CaughtUp is Renew after a person's word, with the version that the catch-up ended on.
 func (o RepoMark) CaughtUp(signs bool, floor string) error { return o.renew(signs, floor) }
 
-// CaughtUpAlone is CaughtUp for one instance alone, which gets no marker.
+// CaughtUpAlone is CaughtUp for one instance alone, which gets no marker. Cut off before the last step, it leaves the sign of a
+// marker that the record doesn't name.
 func (o RepoMark) CaughtUpAlone(signs bool, floor string) error {
 	old, _, _ := o.read()
-	return o.write(ownSaved{Signs: signs || old.Signs, Floor: floor})
+	if err := o.write(ownSaved{Signs: signs || old.Signs, Floor: floor}); err != nil {
+		return err
+	}
+	o.repo.step("record alone")
+	o.repo.sweepMarkers("")
+	return syncDir(o.repo.path)
 }
 
 func (o RepoMark) renew(signs bool, floor string) error {
 	var r [8]byte
 	rand.Read(r[:])
 	name := markerPrefix + hex.EncodeToString(r[:])
+	old, _, _ := o.read()
+	if old.Marker.Name == "" { // the first one: without this, a cut after it would look like an older state folder
+		s := old
+		s.Making = name
+		if err := o.write(s); err != nil {
+			return err
+		}
+		o.repo.step("marker named")
+	}
 	if err := writeNew(o.repo.file(name), []byte("This file is how reef serve tells that this repo was put back from a copy. Leave it here.\n")); err != nil {
 		return err
 	}
@@ -115,7 +137,6 @@ func (o RepoMark) renew(signs bool, floor string) error {
 		return err
 	}
 	o.repo.step("marker synced")
-	old, _, _ := o.read()
 	if err := o.write(ownSaved{Marker: o.repo.look(o.repo.file(name)), Signs: signs || old.Signs, Floor: cmp.Or(floor, old.Floor)}); err != nil {
 		return err
 	}
@@ -132,8 +153,14 @@ func (o RepoMark) Begin(signs bool) error {
 	return o.write(s)
 }
 
-// Drop removes the record: no builder runs on this state folder any more, or it needs no marker.
+// Drop removes the marker and then the record: no builder runs on this state folder any more. Cut off in between, it leaves the
+// sign of a copy.
 func (o RepoMark) Drop() error {
+	o.repo.sweepMarkers("")
+	if err := syncDir(o.repo.path); err != nil {
+		return err
+	}
+	o.repo.step("marker dropped")
 	if err := os.Remove(o.state.file(ownFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

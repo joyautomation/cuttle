@@ -285,12 +285,13 @@ func TestCatchUpByName(t *testing.T) {
 			if (code != 0) != c.no || !strings.Contains(out.String(), c.want) {
 				t.Errorf("%d %s", code, out.String())
 			}
-			if c.damaged && c.no { // its way out: the file is moved away, and a start finds no sign
-				if !strings.Contains(out.String(), record) {
-					t.Errorf("the file isn't named: %s", out.String())
+			if c.damaged && c.no { // one word more for what nothing here says
+				if why := mark.Copied(); why == "" {
+					t.Error("refused, it took the sign away")
 				}
-				if err := os.Rename(record, record+".away"); err != nil {
-					t.Fatal(err)
+				out.Reset()
+				if code := builderCmd(t.Context(), []string{"catch-up", "--repo", dir, "--state", state, "--name", c.id}, strings.NewReader(c.id+"\nno key\n"), &out, &out); code != 0 {
+					t.Errorf("%d %s", code, out.String())
 				}
 				if why := mark.Copied(); why != "" {
 					t.Error(why)
@@ -347,6 +348,8 @@ func stateFromACopy(t *testing.T, says string) {
 		if said := p.catchesUp(false, "lift\n", "--server-gone"); !strings.Contains(said, id+says) {
 			t.Errorf("with the server gone: %s", said)
 		}
+	} else if said := p.catchesUp(false, "\n", "--server-gone"); !strings.Contains(said, "THE LAST GO-AHEAD KNOWN HERE HAS lift ON b") {
+		t.Errorf("with the server gone: %s", said)
 	}
 	moved(t, p.server+".away", p.server)
 	if halfway {
@@ -441,6 +444,47 @@ func (p *pair) liftGoesToB() {
 	goAhead := p.signsAt(main, 9, "")
 	gitOut(t, p.repo, "update-ref", "refs/heads/main", main)
 	gitOut(t, p.repo, "update-ref", "refs/reef/go", goAhead)
+}
+
+// blinds takes away what shows a copy, as if the folders were from a disk image.
+func (p *pair) blinds() {
+	p.t.Helper()
+	if err := follow.OpenRepoMark(p.repo, p.e2e.state).Drop(); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// The state folder is from a copy, the repo is the live one, and lift went to b since. The copy is from before there was a record,
+// or it was put back over the folder that was still there, with no start of serve after the copy but a change.
+func TestAStateFolderThatShowsLess(t *testing.T) {
+	for _, over := range []bool{false, true} {
+		t.Run(map[bool]string{false: "from before the record", true: "over the one that is there"}[over], func(t *testing.T) {
+			p := newPair(t)
+			p.signed()
+			state := p.e2e.state
+			copied(t, state, state+".copy") // while serve runs: what it writes meanwhile is no part of this
+			first := gitOut(t, p.server, "rev-parse", "main")
+			p.approve(p.login(p.origin, p.frontToken))
+			waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
+			p.ends(p.builder)
+			p.liftGoesToB()
+			if over { // cp writes into the files that are there, so they stay the same files
+				if out, err := exec.Command("cp", "-a", state+".copy/.", state).CombinedOutput(); err != nil {
+					t.Fatalf("%v %s", err, out)
+				}
+			} else {
+				if err := os.RemoveAll(state); err != nil {
+					t.Fatal(err)
+				}
+				copied(t, state+".copy", state)
+				if err := os.Remove(filepath.Join(state, "builder-marker.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			moved(t, p.server, p.server+".away")
+			p.startsNone(p.once(), state, "from a copy")
+		})
+	}
 }
 
 func readRequest(t *testing.T, file string) (r store.Request) {
@@ -855,6 +899,30 @@ func TestCatchUpOnMainItself(t *testing.T) {
 	if err := overtaken(t.Context(), repo, state, on("a newer one")); err == nil || !strings.Contains(err.Error(), id+" is halfway here (applying)") {
 		t.Error(err)
 	}
+	// In work here still, it refuses for main's newest too: what is done for it from now on would be lost. Once it has ended it doesn't.
+	for _, c := range []struct {
+		to      store.State
+		refuses bool
+	}{{store.Review, true}, {store.Rejected, false}} {
+		x := filepath.Join(state, "requests", id+".json")
+		was, err := os.ReadFile(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := strings.NewReplacer(`"state":"applying"`, `"state":"`+string(c.to)+`"`, `"`+merge+`"`, `""`).Replace(string(was))
+		if now == string(was) {
+			t.Fatalf("%s", was)
+		}
+		if err := os.WriteFile(x, []byte(now), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := overtaken(t.Context(), repo, state, merge); (err != nil) != c.refuses || c.refuses && !strings.Contains(err.Error(), "It would count as merged") {
+			t.Errorf("%s: %v", c.to, err)
+		}
+		if err := os.WriteFile(x, was, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// On its way to the instances it refuses whatever main has, also stopped, until that has ended.
 	for _, stop := range []*store.RolloutStop{nil, {Stop: rollout.Stop{Why: rollout.ByHand}}} {
 		for end, refuses := range map[store.RolloutEnd]bool{"": true, store.RolloutDone: false} {
@@ -905,9 +973,7 @@ func TestAChangeOnItsWayInACopyTakesNobodyBack(t *testing.T) {
 
 	moved(t, state, state+".live")
 	copied(t, state+".copy", state)
-	if err := os.Remove(filepath.Join(state, "builder-marker.json")); err != nil {
-		t.Fatal(err)
-	}
+	p.blinds()
 	signed := func() string { return gitOut(t, p.server, "rev-parse", "refs/reef/go") }
 	was := signed()
 	a = p.restart("2s")

@@ -170,3 +170,67 @@ func TestTheFloorInTheRecord(t *testing.T) {
 		t.Errorf("a damaged record: %q", f)
 	}
 }
+
+// The repo has a marker that no record names: the state folder is from before there was one. No cut of a start, of a catch-up of
+// one instance alone or of a join makes that up, and none loses it.
+func TestAMarkerThatNoRecordNames(t *testing.T) {
+	t.Parallel()
+	repo, state := t.TempDir(), t.TempDir()
+	o := OpenRepoMark(repo, state)
+	sign := func(when string, want bool) {
+		t.Helper()
+		if why := OpenRepoMark(repo, state).Copied(); (why != "") != want {
+			t.Errorf("%s: the sign is %q", when, why)
+		}
+	}
+	cut := func(at string, f func(o RepoMark) error) {
+		t.Helper()
+		done := make(chan bool)
+		go func() {
+			defer close(done)
+			c, hit := OpenRepoMark(repo, state), false
+			c.repo.step = func(s string) {
+				if s == at {
+					hit = true
+					panic(at)
+				}
+			}
+			defer func() {
+				if recover(); !hit {
+					t.Errorf("it never came to %s", at)
+				}
+			}()
+			f(c) //nolint:errcheck // it doesn't return
+		}()
+		<-done
+	}
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, at := range []string{"marker named", "marker synced", "marker saved"} {
+		cut(at, func(o RepoMark) error { return o.Renew(false) })
+		sign("the first one, cut at "+at, false)
+		os.Remove(filepath.Join(state, ownFile))
+		o.repo.sweepMarkers("")
+	}
+	ok(o.Renew(false))
+	ok(os.Remove(filepath.Join(state, ownFile)))
+	sign("no record", true)
+	ok(o.write(ownSaved{Floor: "x"}))
+	sign("a record that names none", true)
+	cut("marker synced", func(o RepoMark) error { return o.CaughtUp(false, "x") })
+	sign("a catch-up cut off over an older one", true)
+	cut("record alone", func(o RepoMark) error { return o.CaughtUpAlone(false, "x") })
+	sign("alone, cut off", true)
+	ok(o.CaughtUpAlone(false, "x"))
+	sign("alone", false)
+	ok(o.CaughtUp(false, "x"))
+	sign("caught up", false)
+	cut("marker dropped", func(o RepoMark) error { return o.Drop() })
+	sign("a join that was cut off", true)
+	ok(o.Drop())
+	sign("dropped", false)
+}

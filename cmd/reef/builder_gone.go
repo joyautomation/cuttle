@@ -81,6 +81,19 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	}
 	fmt.Fprintf(w, "version:  %s of %s. The units here start on it. What was approved after the copy was made is lost.\n", on, date)
 	fmt.Fprintf(w, "units:    %s\n", strings.Join(units, ", "))
+	for _, i := range last.Instances { // it can be newer than the version: a catch-up that was cut off had taken it over
+		data, err := repo.File(ctx, i.Commit, "system.yaml", 1<<20)
+		if err != nil || i.Name == name {
+			continue
+		}
+		if sys, err := system.Parse(data); err == nil {
+			for _, u := range sys.UnitsOn(i.Name) {
+				if slices.Contains(units, u) {
+					fmt.Fprintf(w, "THE LAST GO-AHEAD KNOWN HERE HAS %s ON %s: look there first.\n", u, i.Name)
+				}
+			}
+		}
+	}
 	fmt.Fprintln(w, "\nSince that version a unit can have moved to another instance. If one still runs there, or on a machine that ran as this one,\n"+
 		"two controllers will drive the same outputs. Look at each instance that there is. If you are in doubt about one unit, stop\n"+
 		"here: none starts then. If the git server is only away for a time, stop here too, and wait for it.")

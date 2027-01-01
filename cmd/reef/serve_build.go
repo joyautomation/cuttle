@@ -77,6 +77,8 @@ type building struct {
 
 	promoted *api.Promoted // for the page; nil: it was started as the builder
 
+	marks bool // own looked at the repo's marker at this start, so it is renewed before each change
+
 	told []byte // the status that the pages got last
 }
 
@@ -204,6 +206,7 @@ func (b *building) join(inst *instance.Instance, twins *twin.Manager) error {
 	if err != nil {
 		return err
 	}
+	b.svc.Builder.BeforeLanding = b.beforeLanding
 	// Before the builder's loop, which asks it before a merge.
 	var instances *front.Instances
 	b.book, instances = newBook(b.o.Remote, b.deps.Repo, b.o.State, b.tokens.Logf)

@@ -705,7 +705,7 @@ reef instance confirm --state ~/state
 | Put back how | Does it see it? |
 |---|---|
 | The state folder, copied with `cp`, `tar` or `rsync` into an empty place | yes |
-| The same, put back over the folder that is still there | yes for an instance that follows. **Not surely for a builder**: see [there](#put-a-builder-back-from-a-copy) |
+| The same, put back over the folder that is still there | yes, when something that matters was saved in between: for an instance that follows a new go-ahead, for a builder a start or a change |
 | A backup made of hard links (`cp -al`, `rsync --link-dest`), moved back into place | **no** |
 | The machine's system installed anew, with the old state | yes. A new container image with an `/etc/machine-id` of its own counts as that too: leave the file out of the image, or mount it |
 | **The whole disk from an image, a snapshot of the machine or of the file system** | **no** |
@@ -784,7 +784,8 @@ that, run `catch-up` again, start `serve`, and file the request anew. Its text i
 - **Another instance was made the builder since:** nothing is taken over, and your word alone is saved. Better,
   [have this one follow it](#make-it-the-builder-when-the-builder-is-lost).
 - **A change was halfway:** the units here start on `main`, also if it wasn't their turn yet.
-- **This builder never had a `--signing-key`**: `reef builder catch-up --repo ~/system.git --state ~/state --name plc-1`.
+- **This builder never had a `--signing-key`**: `reef builder catch-up --repo ~/system.git --state ~/state --name plc-1`. When
+  nothing here says whether it had one, it asks for one word more.
 - **The git server is gone for good:** see below.
 - **Instances that join later** are asked once whether another machine runs under their name, each of them: the copy doesn't know
   who got a join file since.
@@ -808,18 +809,15 @@ version**, the one that the builder has now. While the builder's number isn't hi
 instance keeps its own version.
 
 What `serve` sees of a copy is in the table above: a disk image, a snapshot and hard links moved into place are **not** seen, and
-then only the git server can tell. These aren't seen either:
+then only the git server can tell. Nor is a repo from a copy beside an empty state folder, or one from before the first start
+with this version of Reef and more than one instance.
 
-- A repo from a copy beside an empty state folder, or one from before the first start with this version of Reef and more than
-  one instance.
-- **A state folder from a copy that was made before that first start**, put back beside the repo that is still there.
-- **A builder's state folder that was put back over the one that is there**, with `rsync` for instance, when `serve` hasn't started
-  since the copy was made. Move the old folder away first, and put the copy into an empty place.
+Put a folder back into an empty place, never over the one that is there. A state folder that was put back over the one that is
+there isn't seen when no change was approved and `serve` wasn't started since the copy was made. What you did in between is lost
+then without a word: a change that you stopped goes on, for instance.
 
-In the last two, and **after a `catch-up` that was needed because the state folder alone was from a copy**, a start of `serve` while
-the git server is away can choose an older version, the newest one that the state folder knows. A unit that has moved to another
-instance since then starts here too. `catch-up` puts nothing right in the state folder. So until a new change has been approved and
-is on the git server, start `serve` only while the git server answers, and keep it from starting by itself with the machine.
+`catch-up` keeps the version that it ended on, and after it no start goes below that version, also without the git server. When
+`main` here doesn't have it, no unit starts, and `catch-up` has to be run again.
 
 ### Put a machine back from a disk image or a snapshot
 
