@@ -851,14 +851,24 @@ func (s *Service) file(wish store.Request, n planNext) (string, error) {
 }
 
 // newID is a free id that isn't promised to a step either: one whose request a crash kept from
-// being made. The caller holds createMu.
+// being made. Nor is it one that main has a change of: a store from a copy doesn't know that request, and
+// a new one with its id would count as merged. The caller holds createMu.
 func (s *Service) newID() (string, error) {
 	if s.promised == nil {
 		all, err := s.Store.List()
 		if err != nil {
 			return "", err
 		}
+		ctx, cancel := anyway()
+		defer cancel()
+		ms, err := s.Builder.WS.Merges(ctx, "")
+		if err != nil {
+			return "", fmt.Errorf("main can't be read, and a new request could get the id of an old one: %w", err)
+		}
 		s.promised = map[string]bool{}
+		for _, m := range ms { // once: what this process merges is in its store
+			s.promised[m.ID] = true
+		}
 		for _, r := range all {
 			if r.Plan != nil {
 				for _, st := range r.Plan.Steps {

@@ -1051,13 +1051,18 @@ func TestViewOfWhatMoves(t *testing.T) {
 	}
 }
 
+// noMerges is a repo whose main has no request's change, which is all that a new request asks of it.
+type noMerges struct{ builder.Workspace }
+
+func (noMerges) Merges(context.Context, string) ([]builder.Merge, error) { return nil, nil }
+
 // The same from the real service, which takes every list of saved values out of what an agent gets.
 func TestGetRequestFromTheServiceSaysWhatMayRunWithOldValues(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &builder.Service{Store: st, Attachments: t.TempDir(), Builder: &builder.Builder{Store: st}}
+	s := &builder.Service{Store: st, Attachments: t.TempDir(), Builder: &builder.Builder{Store: st, WS: noMerges{}}}
 	made, err := s.Create(t.Context(), api.Caller{From: authz.Front, User: "admin"}, api.CreateInput{Text: "Trip on high level"})
 	if err != nil {
 		t.Fatal(err)

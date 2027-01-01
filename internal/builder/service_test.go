@@ -725,3 +725,23 @@ func TestCleanText(t *testing.T) {
 	}
 
 }
+
+// A store from a copy doesn't know the newest requests, and main has their changes: a new request that got the id of one
+// would count as merged, and its change would never land.
+func TestANewRequestGetsNoIDThatMainHas(t *testing.T) {
+	e, s := svcSetup(t, "")
+	free, err := e.st.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ws.mu.Lock()
+	e.ws.commits["lost"] = &memCommit{parent: e.ws.main, files: e.ws.commits[e.ws.main].files, trailers: [][2]string{{"Reef-Request", free}, {"Reef-Approved-By", "admin"}}}
+	e.ws.main = "lost"
+	e.ws.mu.Unlock()
+	s.createMu.Lock()
+	id, err := s.newID()
+	s.createMu.Unlock()
+	if err != nil || id <= free {
+		t.Errorf("%s after %s: %v", id, free, err)
+	}
+}
