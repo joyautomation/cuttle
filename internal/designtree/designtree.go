@@ -1,85 +1,198 @@
-// Package designtree computes the git tree id of each cuttle unit of a design folder, for the
-// gap report's applied-tree check (docs/GAP-REPORT.md 3a). The id comes from the committed
-// tree (`git rev-parse HEAD:./cuttle/units/<unit>`), never from the working folder, so it is
-// what cuttle sees when it ingests the commit. The gap package is pure and cannot run git; the
-// CLIs call this and hand the answer to gap.Run.
+// Package designtree works out the git tree id of each cuttle unit of a design folder, for the
+// gap report's applied-tree check (docs/GAP-REPORT.md 3a). A unit has an id only when its files are,
+// byte for byte and mode for mode, those of the commit: the id of the files, worked out here, is then
+// the one of the committed tree, which is what cuttle sees when it ingests the commit. The gap package
+// is pure and cannot run git; the CLIs call this and hand the answer to gap.Run.
+//
+// The design may be a stranger's, and a repository's own settings can name programs for git to run. So git
+// is asked one thing only, the id of a committed tree, and reads none of the unit's files.
 package designtree
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"os/exec"
+	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/joyautomation/reef/internal/gap"
 	"github.com/joyautomation/reef/internal/manifest"
+	"github.com/joyautomation/reef/internal/plainfs"
 )
 
 var treeID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Units returns the tree id of designDir/cuttle/units/<unit> at HEAD for each unit. A unit git
-// cannot answer for (no git, not a repository, not committed, or changed since the commit) gets
-// a Problem and no id: the applied check can then never pass, and the folder is never hashed
-// instead.
+// Units returns the tree id of designDir/cuttle/units/<unit> for each unit. A unit that has none (no git, no
+// repository, not committed, or files other than the commit's) gets a Problem and no id: the applied check can
+// then never pass. The words of a Problem are this package's own, so that they are the same on every machine.
 func Units(designDir string, units []string) map[string]gap.UnitTree {
+	design, err := plainfs.Open(designDir)
+	if err != nil {
+		out := map[string]gap.UnitTree{}
+		for _, u := range units {
+			out[u] = gap.UnitTree{Problem: "the design folder cannot be read"}
+		}
+		return out
+	}
+	defer design.Close()
+	return in(designDir, design, units)
+}
+
+func in(designDir string, design fs.FS, units []string) map[string]gap.UnitTree {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTime)
+	defer cancel()
 	out := map[string]gap.UnitTree{}
 	for _, u := range units {
-		out[u] = one(designDir, u)
+		out[u] = one(ctx, designDir, design, u)
 	}
 	return out
 }
 
-func one(designDir, unit string) gap.UnitTree {
+func one(ctx context.Context, designDir string, design fs.FS, unit string) gap.UnitTree {
 	if !manifest.ValidCuttleName(unit) {
 		return gap.UnitTree{Problem: "not a unit name"}
 	}
-	rel := "./" + manifest.CuttleUnitDir(unit)
-	id, err := git(designDir, "rev-parse", "--verify", "--end-of-options", "HEAD:"+rel)
-	id = strings.TrimSpace(id)
+	dir := manifest.CuttleUnitDir(unit)
+	here, err := treeOf(design, dir)
 	if err != nil {
-		return gap.UnitTree{Problem: "git cannot give the committed tree of " + rel + " (" + err.Error() + ")"}
+		return gap.UnitTree{Problem: "./" + dir + " cannot be read as git's files: " + err.Error()}
 	}
-	if !treeID.MatchString(id) {
-		return gap.UnitTree{Problem: "git answered " + fmt.Sprintf("%.20q", id) + ", not a tree id"}
-	}
-	dirty, err := git(designDir, "status", "--porcelain", "--untracked-files=all", "--", rel)
+	committed, err := committedTree(ctx, designDir, "./"+dir)
 	if err != nil {
-		return gap.UnitTree{Problem: "git status failed (" + err.Error() + ")"}
+		return gap.UnitTree{Problem: "git gives no committed tree of ./" + dir + " (" + err.Error() + ")"}
 	}
-	if strings.TrimSpace(dirty) != "" {
-		return gap.UnitTree{Problem: rel + " has changes that are not committed"}
+	if here != committed {
+		return gap.UnitTree{Problem: "./" + dir + " has files that are not committed as they are here (changed, new, also where git ignores " +
+			"them, or with other modes or line ends)"}
 	}
-	return gap.UnitTree{ID: id}
+	return gap.UnitTree{ID: committed}
 }
 
-func git(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	// GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the like would point git at another repository.
-	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "GIT_") {
-			cmd.Env = append(cmd.Env, kv)
-		}
+// treeOf is the id that git would give the folder dir if every file in it was committed as it is. What git
+// can't hold as a file, or would hold as something else, is an error: a link, a pipe, a .git.
+func treeOf(fsys fs.FS, dir string) (string, error) {
+	id, _, err := tree(fsys, dir)
+	return hex.EncodeToString(id[:]), err
+}
+
+// tree is treeOf, and says whether there is a file in it: git has no empty folders.
+func tree(fsys fs.FS, dir string) (id [sha1.Size]byte, any bool, err error) {
+	entries, err := fs.ReadDir(fsys, dir)
+	if err != nil {
+		return id, false, err
 	}
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1")
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(errb.String())
-		if len(msg) > 120 {
-			msg = msg[:120]
+	type row struct{ sortedAs, text string }
+	var rows []row
+	for _, e := range entries {
+		p := path.Join(dir, e.Name())
+		if strings.EqualFold(e.Name(), ".git") {
+			return id, false, fmt.Errorf("%s is a repository's own", p)
 		}
-		if msg == "" {
-			msg = err.Error()
+		if e.IsDir() {
+			sub, some, err := tree(fsys, p)
+			if err != nil {
+				return id, false, err
+			}
+			if some {
+				rows = append(rows, row{e.Name() + "/", "40000 " + e.Name() + "\x00" + string(sub[:])})
+			}
+			continue
 		}
-		return "", fmt.Errorf("%s", msg)
+		b, err := fs.ReadFile(fsys, p) // of a link or a pipe it is an error
+		if err != nil {
+			return id, false, err
+		}
+		i, err := e.Info()
+		if err != nil {
+			return id, false, err
+		}
+		mode := "100644"
+		if i.Mode()&0o100 != 0 {
+			mode = "100755"
+		}
+		sum := object("blob", b)
+		rows = append(rows, row{e.Name(), mode + " " + e.Name() + "\x00" + string(sum[:])})
 	}
-	return out.String(), nil
+	// git sorts a folder as if its name ended in a slash.
+	sort.Slice(rows, func(i, j int) bool { return rows[i].sortedAs < rows[j].sortedAs })
+	var b bytes.Buffer
+	for _, r := range rows {
+		b.WriteString(r.text)
+	}
+	return object("tree", b.Bytes()), len(rows) > 0, nil
+}
+
+// object is the id of a git object.
+func object(kind string, b []byte) [sha1.Size]byte {
+	h := sha1.New()
+	fmt.Fprintf(h, "%s %d\x00", kind, len(b))
+	h.Write(b)
+	return [sha1.Size]byte(h.Sum(nil))
+}
+
+// hardening is passed as -c to git. It is what internal/gitws passes, as far as one rev-parse can need it.
+var hardening = []string{
+	"safe.bareRepository=explicit", // files of the design that look like a repository are not one
+	"core.fsmonitor=false",
+	"core.hooksPath=/dev/null",
+	"core.attributesFile=/dev/null",
+	"core.pager=cat",
+	"protocol.allow=never",
+}
+
+// env is the whole environment of git: nothing is inherited.
+var env = []string{
+	"PATH=/usr/bin:/bin",
+	"HOME=/nonexistent",
+	"XDG_CONFIG_HOME=/nonexistent",
+	"LC_ALL=C",
+	"LANG=C",
+	"TZ=UTC",
+	"GIT_CONFIG_GLOBAL=/dev/null",
+	"GIT_CONFIG_NOSYSTEM=1",
+	"GIT_ATTR_NOSYSTEM=1",
+	"GIT_TERMINAL_PROMPT=0",
+	"GIT_NO_REPLACE_OBJECTS=1",
+	"GIT_OPTIONAL_LOCKS=0",
+	// In a partial clone git fetches an object that is missing, and the remote's address can be a program.
+	// This list allows no protocol at all. Unlike protocol.allow, the repository can't add to it.
+	"GIT_ALLOW_PROTOCOL=",
+	"GIT_NO_LAZY_FETCH=1", // the same, of git 2.45 and later
+}
+
+// gitTime is for all units together.
+const gitTime = 30 * time.Second
+
+// committedTree asks git for the id of the tree rel, which begins with ./, at HEAD.
+func committedTree(ctx context.Context, dir, rel string) (string, error) {
+	prog, err := exec.LookPath("git")
+	if err != nil {
+		return "", errors.New("there is no git program")
+	}
+	args := []string{"--no-pager", "-C", dir}
+	for _, c := range hardening {
+		args = append(args, "-c", c)
+	}
+	cmd := exec.CommandContext(ctx, prog, append(args, "rev-parse", "--verify", "--end-of-options", "HEAD:"+rel)...)
+	cmd.Env = env
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", errors.New("it did not answer in time")
+	}
+	// git's own words differ with its version, so they are left out.
+	if id := strings.TrimSpace(string(out)); err == nil && treeID.MatchString(id) {
+		return id, nil
+	}
+	return "", errors.New("no repository, one that git does not trust or cannot read, or not committed")
 }
 
 // UnitsOf lists the cuttle units a design's PLCs name.
@@ -92,15 +205,16 @@ func UnitsOf(m *manifest.Manifest) []string {
 			out = append(out, d.PLC.Cuttle.Unit)
 		}
 	}
+	sort.Strings(out)
 	return out
 }
 
-// ForDir loads the design in dir and returns the tree ids of the units its PLCs name. A design
-// that does not load gives nil: gap.Run reports that error itself.
-func ForDir(dir string) map[string]gap.UnitTree {
-	d, err := gap.LoadDesign(os.DirFS(dir))
+// ForDir loads the design in dir, which design reads, and returns the tree ids of the units its PLCs name. A
+// design that does not load gives nil: gap.Run reports that error itself.
+func ForDir(dir string, design fs.FS) map[string]gap.UnitTree {
+	d, err := gap.LoadDesign(design)
 	if err != nil {
 		return nil
 	}
-	return Units(dir, UnitsOf(d.Site))
+	return in(dir, design, UnitsOf(d.Site))
 }

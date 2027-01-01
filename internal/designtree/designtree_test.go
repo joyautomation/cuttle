@@ -1,6 +1,7 @@
 package designtree
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,9 +13,16 @@ func sh(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
-		t.Skipf("git %v: %v %s", args, err, out)
+		t.Fatalf("git %v: %v %s", args, err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+func runGit(dir string, args ...string) error {
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("git %v: %v %s", args, err, out)
+	}
+	return nil
 }
 
 func repo(t *testing.T) string {

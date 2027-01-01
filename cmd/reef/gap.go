@@ -64,7 +64,7 @@ func runGap(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 		defer f.Close()
 		in[i] = f
 	}
-	rep, err := gap.Run(in[0], in[1], in[2], at, gap.MaxAges{}, gap.WithUnitTrees(designtree.ForDir(pos[0])))
+	rep, err := gap.Run(in[0], in[1], in[2], at, gap.MaxAges{}, gap.WithUnitTrees(designtree.ForDir(pos[0], in[0])))
 	if err != nil {
 		fmt.Fprintf(stderr, "reef: %v\n", err)
 		return 2
