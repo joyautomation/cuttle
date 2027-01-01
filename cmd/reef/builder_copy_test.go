@@ -57,6 +57,15 @@ func (p *pair) endsWith(words ...string) {
 	}
 }
 
+// blindList is the list of who got a join file as a copy has it on a file system that shows none.
+func (p *pair) blindList() {
+	p.t.Helper()
+	list := `{"kind": "reef builder, instances that got a join file", "v": 1, "instances": ["a"], "marker": {"name": ""}}`
+	if err := os.WriteFile(filepath.Join(p.repo, "joined.json"), []byte(list), 0o600); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
 func blindHere(repo string) bool { return follow.OpenRepoMark(repo, "").Blind() }
 
 func TestABuilderPutBackFromACopy(t *testing.T) {
@@ -70,8 +79,18 @@ func TestABuilderPutBackFromACopy(t *testing.T) {
 	waitFor(t, "the change to be on the git server", 60*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != first })
 	p.ends(p.builder)
 	main, goAhead := gitOut(t, p.server, "rev-parse", "main"), gitOut(t, p.server, "rev-parse", "refs/reef/go")
+	p.add(true, "b", "b.join") // after the copy: its list doesn't know of it
 	putBack()
 	old := gitOut(t, p.repo, "rev-parse", "main")
+	mayBeTaken := func(when string) {
+		t.Helper()
+		if said := p.add(true, "b", "b"+when+".join"); !strings.Contains(said, "may have joined as b before") {
+			t.Errorf("%s: b counts as new: %s", when, said)
+		}
+	}
+	if !blindHere(p.repo) {
+		mayBeTaken("-copy")
+	}
 	if old == main {
 		t.Fatal("the copy isn't older")
 	}
@@ -92,8 +111,9 @@ func TestABuilderPutBackFromACopy(t *testing.T) {
 		t.Errorf("main moved to %s", now)
 	}
 	p.endsWith()
+	p.blindList()
 	// Killed at each step, it leaves a repo that no unit starts on, and the same command goes on.
-	for _, at := range []string{"kept", "go-ahead", "main"} {
+	for _, at := range []string{"list", "kept", "go-ahead", "main"} {
 		ended := make(chan bool)
 		go func() {
 			defer close(ended)
@@ -107,6 +127,7 @@ func TestABuilderPutBackFromACopy(t *testing.T) {
 			t.Errorf("it went past %s: %v %s", at, err, out.String())
 		}()
 		<-ended
+		mayBeTaken("-" + at)
 		if at == "main" && blindHere(p.repo) {
 			break // all is there, and only the marker asks for the word
 		}
@@ -125,6 +146,16 @@ func TestABuilderPutBackFromACopy(t *testing.T) {
 	waitFor(t, "a's unit to run", 60*time.Second, func() bool { return runningIn(t, p.e2e.state) == 1 })
 	if out, err := runCatchUp("a"); err == nil || !strings.Contains(out, "stop reef serve first") {
 		t.Errorf("beside a serve: %v %s", err, out)
+	}
+	mayBeTaken("-after")
+	// The store forgot the request, and main didn't: the next one gets an id of its own, and its change lands.
+	next, _ := p.approve(p.login(p.origin, p.frontToken))
+	if next == id {
+		t.Errorf("%s was given twice", id)
+	}
+	waitFor(t, "the next change to be on the git server", 90*time.Second, func() bool { return gitOut(t, p.server, "rev-parse", "main") != main })
+	if log := gitOut(t, p.server, "log", "--format=%(trailers:key=Reef-Request,valueonly)", main+"..main"); !strings.Contains(log, next) {
+		t.Errorf("no %s in %s", next, log)
 	}
 	p.ends(p.builder)
 }

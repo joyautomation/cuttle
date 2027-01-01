@@ -737,7 +737,20 @@ right.
   [have this one follow it](#make-it-the-builder-when-the-builder-is-lost).
 - **A change was halfway:** the units here start on `main`, also if it wasn't their turn yet.
 - **Nothing was ever signed** (no `--signing-key`): `reef builder catch-up --repo ~/system.git --state ~/state --name plc-1`.
-- **The git server is gone for good:** there is no command for that yet, and the units stay down.
+- **The git server is gone for good:** see below.
+- **Instances that join later** are asked once whether another machine runs under their name, each of them: the copy doesn't know
+  who got a join file since.
+
+**If the git server is gone for good**, run the same command with `--server-gone`. It asks the git server first, and refuses when
+that answers, also when it only refuses the token: what the server has decides then. Nobody answering, no repository there, or
+an empty one counts as gone. Many git servers, GitHub too, also say "not found" to a token that may not read a repo that is
+there: look at the repo in a browser first. Try this before you put a new git server in its place, or while the new one is still empty.
+
+The command shows the version that the copy has, its date, and the units of this instance. What was approved after the copy was
+made is lost, and a unit can have moved to another instance since. Look at every instance that there is, then type the name of
+each unit under "runs nowhere else". **All of them or none:** if you are in doubt about one unit, stop there, and none starts.
+Nothing is signed or sent. What you typed holds for this copy only, and when the git server is heard again with something newer
+from this builder, `serve` starts no unit, as above. If the server is only away for a time, wait for it instead.
 
 What `serve` sees of a copy is in the table above: a disk image, a snapshot and hard links moved into place are **not** seen, and
 then only the git server can tell. Nor is a repo from a copy beside an empty state folder, or one from before the first start

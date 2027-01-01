@@ -1,7 +1,11 @@
 package remote
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -112,4 +116,61 @@ func TestACatchUpTakesNothingElse(t *testing.T) {
 	byHand := strings.TrimSpace(g.server("-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-p", "main", "-m", "x", "main^{tree}"))
 	g.server("update-ref", mainRef, byHand)
 	refuses(g, "by hand")
+}
+
+// What a person may call gone: a server that says nothing, or has nothing. One that refuses may have a newer go-ahead.
+func TestAServerThatIsGone(t *testing.T) {
+	t.Parallel()
+	answers := func(code int) string {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		t.Cleanup(srv.Close)
+		return srv.URL + "/o/r"
+	}
+	closed := httptest.NewTLSServer(http.NotFoundHandler())
+	closed.Close()
+	empty, full := filepath.Join(t.TempDir(), "r.git"), filepath.Join(t.TempDir(), "r.git")
+	for _, d := range []string{empty, full} {
+		if out, err := exec.Command("git", "init", "-q", "--bare", d).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	tree := strings.TrimSpace(git(t, full, "hash-object", "-w", "-t", "tree", "/dev/null"))
+	git(t, full, "update-ref", "refs/heads/main", strings.TrimSpace(git(t, full, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-m", "x", tree)))
+	for name, c := range map[string]struct {
+		url, gone, err string
+		trusts, noGit  bool
+	}{
+		"no such path":        {url: "file://" + empty + ".not", gone: "does not appear to be a git repository"},
+		"an empty repo":       {url: "file://" + empty, gone: "neither a main nor a go-ahead"},
+		"a main alone":        {url: "file://" + full, err: "without --server-gone"},
+		"nobody listens":      {url: closed.URL + "/o/r", gone: "127.0.0.1"},
+		"no such repo":        {url: answers(404), trusts: true, gone: "CHECK THE TOKEN"},
+		"a broken server":     {url: answers(500), trusts: true, gone: "500"},
+		"the token is old":    {url: answers(401), trusts: true, err: "refuses what it was asked with"},
+		"no right":            {url: answers(403), trusts: true, err: "refuses what it was asked with"},
+		"another certificate": {url: answers(200), err: "its certificate isn't trusted here"},
+		"no git here":         {url: "file://" + full, noGit: true, err: "couldn't be asked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, func(x *Config) { x.URL = c.url; x.NoCI, x.Checks, x.APIBase, x.Repo = true, nil, "", "" })
+			if c.trusts {
+				wrap := filepath.Join(t.TempDir(), "git")
+				writeScript(t, wrap, "exec "+f.r.git+" -c http.sslVerify=false \"$@\"\n")
+				f.r.git = wrap
+			}
+			if c.noGit {
+				f.r.git = filepath.Join(t.TempDir(), "git")
+			}
+			why, err := (&Reader{f.r}).Gone(ctx)
+			if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || !strings.Contains(why, c.gone) {
+				t.Errorf("%q, %v", why, err)
+			}
+		})
+	}
+	f := newFixture(t, func(x *Config) { x.URL = "file://" + empty })
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if why, err := (&Reader{f.r}).Gone(ended); err == nil {
+		t.Errorf("told to stop: %q", why)
+	}
 }

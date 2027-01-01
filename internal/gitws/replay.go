@@ -665,6 +665,15 @@ func (r *Repo) After(ctx context.Context, commit, old string) (bool, error) {
 	return err == nil, err
 }
 
+// Date is when commit was made, in RFC 3339.
+func (r *Repo) Date(ctx context.Context, commit string) (string, error) {
+	if err := checkOID("commit", commit); err != nil {
+		return "", err
+	}
+	out, err := r.run(ctx, nil, nil, "show", "-s", "--format=%cI", "--end-of-options", commit)
+	return strings.TrimSpace(string(out)), err
+}
+
 // HasCommit reports whether the repo holds oid as a commit.
 func (r *Repo) HasCommit(ctx context.Context, oid string) bool {
 	if checkOID("commit", oid) != nil {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/goahead"
 )
 
@@ -114,3 +116,37 @@ func (d *Reader) Newer(ctx context.Context, store GoStore, own goahead.PublicKey
 
 // ErrMoved: the git server changed between two looks.
 var ErrMoved = errors.New("the git server has another go-ahead by now. Run the same command again to see what it says")
+
+// Gone asks the git server, for a person who says that it is gone for good, and gives what says so: nobody answers, there is
+// no repo, or an empty one. Anything else is an error, also a server that only refuses the token: it may have a newer
+// go-ahead.
+func (d *Reader) Gone(ctx context.Context) (why string, err error) {
+	srv, err := d.r.serverRefs(ctx)
+	var g *gitErr
+	var refused *builder.RefusedError
+	switch {
+	case ctx.Err() != nil:
+		return "", ctx.Err()
+	case err == nil && srv == (refs{}):
+		return "it answers, and has neither a main nor a go-ahead", nil
+	case err == nil:
+		return "", errors.New("the git server answers, so what it has decides: run the same command without --server-gone")
+	case errors.As(err, &refused):
+		why = refused.Why
+	case !errors.As(err, &g) || g.none || g.own:
+		return "", fmt.Errorf("the git server couldn't be asked, so nobody knows whether it is gone: %w", err)
+	case strings.Contains(strings.ToLower(g.text), "certificate"):
+		return "", fmt.Errorf("something answers at the git server's address, and its certificate isn't trusted here. Put that right first: %w", err)
+	}
+	if refused == nil {
+		why = oneLine(g.text)
+	}
+	t := strings.ToLower(why)
+	switch none := strings.Contains(t, "not found") || strings.Contains(t, "returned error: 404"); {
+	case none && strings.HasPrefix(d.r.cfg.URL, "https:"):
+		return why + ". CHECK THE TOKEN AND THE ADDRESS: many git servers say the same of a repo that is there, to a token that may not read it", nil
+	case none || refused == nil || strings.Contains(t, "does not appear to be a git repository"):
+		return why, nil
+	}
+	return "", fmt.Errorf("the git server answers, and refuses what it was asked with, so it isn't gone. Give a token that may read there: %w", err)
+}

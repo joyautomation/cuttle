@@ -36,7 +36,7 @@ func (b *building) own(ctx context.Context) error {
 	if why := o.Copied(); why != "" {
 		return fmt.Errorf(notStarted+"This builder's system repo is from a copy: %s. Since then another instance may have got units that ran here. "+
 			"Run reef builder catch-up, which asks the git server what is newer and asks you whether another machine runs as %s "+
-			"(see \"Put a builder back from a copy\" in docs/Git-server.md)", why, b.o.Name)
+			"(see \"Put a builder back from a copy\" in docs/Git-server.md, also for a git server that is gone for good)", why, b.o.Name)
 	}
 	if err := o.Renew(); err != nil { // the old one still holds
 		b.tokens.Logf("reef serve: WARNING: the marker that tells a repo from a copy can't be renewed: %v", err)
@@ -49,6 +49,7 @@ func (b *building) own(ctx context.Context) error {
 type catchUpOpts struct {
 	repo, state, remote, tokenFile, key, name string
 	others                                    stringList
+	gone                                      bool
 	step                                      func(string) // tests: called after each step that changes something
 }
 
@@ -56,7 +57,9 @@ const catchUpUsage = `usage: reef builder catch-up --repo <repo> --state <dir> -
          [--builder-key <file>.pub]...
 On a builder whose system repo or state folder was put back from a copy, with reef serve stopped. It takes over what the git
 server has from this builder, and never signs or pushes. For a system that never had a signing key:
-         reef builder catch-up --repo <repo> --state <dir> --name <this instance>`
+         reef builder catch-up --repo <repo> --state <dir> --name <this instance>
+With --server-gone beside the first form, for a git server that is gone for good: it asks for each unit here whether that runs
+nowhere else, and then reef serve starts them on the version that the copy has.`
 
 func catchUpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o := catchUpOpts{step: func(string) {}}
@@ -69,9 +72,10 @@ func catchUpCmd(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	fs.StringVar(&o.key, "signing-key", "", "this builder's public key, its .pub file")
 	fs.Var(&o.others, "builder-key", "another builder's public key, its .pub file (repeat for each)")
 	fs.StringVar(&o.name, "name", "", "this instance, where nothing was ever signed")
+	fs.BoolVar(&o.gone, "server-gone", false, "the git server is gone for good: start the units on what the copy has, once you have typed each one's name")
 	signs := func() bool { return o.remote != "" && o.tokenFile != "" && o.key != "" && o.name == "" }
 	alone := func() bool {
-		return o.name != "" && o.remote == "" && o.tokenFile == "" && o.key == "" && len(o.others) == 0
+		return o.name != "" && !o.gone && o.remote == "" && o.tokenFile == "" && o.key == "" && len(o.others) == 0
 	}
 	if fs.Parse(args) != nil || fs.NArg() > 0 || o.repo == "" || o.state == "" || !signs() && !alone() {
 		fmt.Fprintln(stderr, catchUpUsage)
@@ -120,6 +124,9 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 	if err != nil {
 		return err
 	}
+	if o.gone {
+		return serverGone(ctx, o, repo, repoDir, state, head, stdin, stdout)
+	}
 	var n remote.Newer
 	name := o.name
 	if name != "" {
@@ -148,7 +155,11 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 		return errors.New("not confirmed: nothing was taken over")
 	}
 	// In this order: killed at any step, the next start finds the git server ahead, or the old marker, and starts nothing. The
-	// same command goes on from there.
+	// same command goes on from there. The list comes first: the copy's own one would call an instance new that joined since.
+	if err := follow.OpenGiven(repoDir).Doubt(); err != nil {
+		return fmt.Errorf("the list of the instances that got a join file: %w", err)
+	}
+	o.step("list")
 	if n.Tip != "" {
 		if err := repo.KeepGoAhead(ctx, n.Tip); err != nil {
 			return err
@@ -173,27 +184,37 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 	return nil
 }
 
-// newer looks at the git server, and fetches what the repo lacks, apart from the repo's own. What it gives is verified: the
-// go-ahead by this builder's key, and main by the go-ahead.
-func newer(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, state, head string) (name string, n remote.Newer, err error) {
+// askedWith gives what the git server is asked with, and the keys given, with this builder's first.
+func askedWith(o catchUpOpts, repoDir, state string) (own goahead.PublicKey, keys *goahead.Keys, r *remote.Reader, err error) {
 	var all []goahead.PublicKey
 	for _, p := range append([]string{o.key}, o.others...) {
 		k, err := goahead.ReadPublic(p)
 		if err != nil {
-			return "", n, err
+			return own, nil, nil, err
 		}
 		all = append(all, k)
 	}
-	keys, err := goahead.NewKeys(all...)
+	if keys, err = goahead.NewKeys(all...); err != nil {
+		return own, nil, nil, err
+	}
+	if r, err = remote.NewReader(o.remote, o.tokenFile, repoDir, filepath.Join(state, "remote")); err != nil {
+		return own, nil, nil, errors.New(strings.ReplaceAll(err.Error(), "--follow", "--remote"))
+	}
+	return all[0], keys, r, nil
+}
+
+// newer looks at the git server, and fetches what the repo lacks, apart from the repo's own. What it gives is verified: the
+// go-ahead by this builder's key, and main by the go-ahead.
+func newer(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, state, head string) (name string, n remote.Newer, err error) {
+	own, keys, reader, err := askedWith(o, repoDir, state)
 	if err != nil {
 		return "", n, err
 	}
-	name = all[0].Builder
-	reader, err := remote.NewReader(o.remote, o.tokenFile, repoDir, filepath.Join(state, "remote"))
-	if err != nil {
-		return "", n, errors.New(strings.ReplaceAll(err.Error(), "--follow", "--remote"))
-	}
-	if n, err = reader.Newer(ctx, repo, all[0], keys, head); err != nil {
+	name = own.Builder
+	if n, err = reader.Newer(ctx, repo, own, keys, head); err != nil {
+		if _, gone := reader.Gone(ctx); gone == nil {
+			err = fmt.Errorf("%w. Wait for the git server if it is only away. If it is gone for good, run the same command with --server-gone", err)
+		}
 		return "", n, err
 	}
 	if n.Tip != "" {
