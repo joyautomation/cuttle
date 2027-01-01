@@ -66,7 +66,7 @@ type NautHost struct {
 	// one that LinkBroker was set for. Nil: each one can.
 	LinksFit func(ctx context.Context, path string) bool
 	// CheckFields runs the naut at naut with links.FieldsArgs on a private copy of unit's folder, in a sandbox. Nil,
-	// where there is none: it runs as the units do.
+	// where there is none: it runs as the units do. Once units run, only SetCheckFields sets it.
 	CheckFields func(ctx context.Context, naut, unit, dir string) (out []byte, code int, err error)
 	// LinksOldNaut: a broker was asked for, and naut is too old for links. LinkBroker is "" then.
 	LinksOldNaut bool

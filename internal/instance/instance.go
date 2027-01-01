@@ -44,7 +44,8 @@ type Instance struct {
 	Sup         *serve.Supervisor
 	Nauts       *serve.NautHost
 	Rec         *reconcile.Reconciler
-	Twins       *twin.Manager
+	// Twins is nil on an instance that follows. Once the instance serves, only SetTwins sets it.
+	Twins *twin.Manager
 	// Naut, when there is one, watches naut for api.InstanceStatus.NautMoved.
 	Naut NautWatch
 	// UnitTree gives the tree id of units/<unit> at a commit (gitws's
@@ -182,6 +183,21 @@ func (i *Instance) openListener(unit string) (*listener, error) {
 	return l, nil
 }
 
+// GuardTwins gives m the guard of the units' ports: who may do what on a twin is decided as on a unit.
+func (i *Instance) GuardTwins(m *twin.Manager) {
+	m.Guard = i.Guard
+	m.Guard.Origins = i.Origins
+}
+
+// SetTwins gives twins to an instance that serves already and has none. m hasn't started one yet. Not
+// after Close, which would leave them running.
+func (i *Instance) SetTwins(m *twin.Manager) {
+	i.GuardTwins(m)
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.Twins = m
+}
+
 // Origins is a fresh snapshot of the listeners' origins for authz.Check.
 func (i *Instance) Origins() authz.Origins {
 	o := authz.Origins{Front: i.FrontOrigin, Units: map[string]string{}, Twins: map[string]string{}}
@@ -189,9 +205,10 @@ func (i *Instance) Origins() authz.Origins {
 	for u, l := range i.units {
 		o.Units[l.url] = u
 	}
+	twins := i.Twins
 	i.mu.Unlock()
-	if i.Twins != nil {
-		for origin, req := range i.Twins.Origins() {
+	if twins != nil {
+		for origin, req := range twins.Origins() {
 			o.Twins[origin] = req
 		}
 	}
@@ -342,8 +359,11 @@ func (i *Instance) Refresh() {
 
 // Close stops the listeners, the twins and the children.
 func (i *Instance) Close() {
-	if i.Twins != nil {
-		i.Twins.StopAll()
+	i.mu.Lock()
+	twins := i.Twins
+	i.mu.Unlock()
+	if twins != nil {
+		twins.StopAll() // without the lock: what it stops may be asking Origins
 	}
 	i.mu.Lock()
 	for _, l := range i.units {

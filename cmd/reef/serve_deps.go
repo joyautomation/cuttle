@@ -193,7 +193,7 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 		return nil, err
 	}
 	g := &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser}
-	inst.Nauts.CheckFields = g.CheckFields
+	inst.Nauts.SetCheckFields(g.CheckFields)
 	b := &builder.Builder{
 		Store: d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran, Wanted: inst.Rec.Wanted,
 		Instance: name, System: inst.Nauts.System,

@@ -320,6 +320,13 @@ func (h *NautHost) keepAnswers(unit, about string, said map[string]bool) error {
 	return writeSynced(h.answersPath(unit), b)
 }
 
+// SetCheckFields sets CheckFields while units run. A look that is under way ends as it began.
+func (h *NautHost) SetCheckFields(check func(ctx context.Context, naut, unit, dir string) ([]byte, int, error)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.CheckFields = check
+}
+
 // lookAtFields runs naut check once for all of want, on a private export, apart from the state directory.
 func (h *NautHost) lookAtFields(ctx context.Context, unit string, of ownerRun, want []links.Wanted) ([]links.Fit, error) {
 	if of.naut.sum == "" || h.nautSum(of.naut.path) != of.naut.sum {
@@ -338,7 +345,9 @@ func (h *NautHost) lookAtFields(ctx context.Context, unit string, of ownerRun, w
 	if err := errors.Join(links.Bare(udir), links.PutFields(udir, want)); err != nil {
 		return nil, err
 	}
+	h.mu.Lock()
 	check := h.CheckFields
+	h.mu.Unlock()
 	if check == nil {
 		check = h.checkPlainly
 	}
