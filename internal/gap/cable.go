@@ -165,7 +165,7 @@ func loadLook(in *Input, id string, sw *manifest.Switch) *lookResult {
 	if !ok {
 		return &lookResult{status: st, obs: obs, fresh: fr, ev: ev}
 	}
-	capEv := []Evidence{{File: cp.Dir + "/capture.json", TakenAt: ts(cp.TakenAt)}}
+	capEv := []Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}
 	bad := func(msg string) *lookResult {
 		return &lookResult{status: StatusUnreadable, obs: msg, fresh: fr, ev: capEv}
 	}

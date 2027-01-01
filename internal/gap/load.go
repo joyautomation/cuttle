@@ -163,18 +163,28 @@ type Result struct {
 	When time.Time `json:"-"` // parsed At, or the run time when At is bad or empty
 	File string    `json:"-"` // results.json path relative to the results root
 	Bad  string    `json:"-"` // non-empty: the entry is unreadable, and why
+
+	run          time.Time // the run folder's time
+	noTime, late bool      // why it is bad: At can't be read, or is after the judged time
 }
 
 type resultsFile struct {
-	Run     string   `json:"run"`
-	Site    string   `json:"site"`
-	Results []Result `json:"results"`
+	Run     string    `json:"run"`
+	Site    string    `json:"site"`
+	Results *[]Result `json:"results"` // nil: there is no such list
+}
+
+// BadRun is an entry of the results folder that cannot be read as a run.
+type BadRun struct {
+	Name string // in the results folder
+	File string // what the finding names as evidence
+	Why  string
 }
 
 // Results is the newest result per test, plus the unreadable runs.
 type Results struct {
 	Newest     map[string]Result // keyed by EscapeSegment(id)
-	Unreadable []string          // run folder names whose results.json is bad
+	Unreadable []BadRun          // by name
 	// PoisonedAt is the time of the newest unreadable run at or before --at; HasPoison says
 	// whether there is one. A test whose newest readable result is older than it is unreadable.
 	PoisonedAt time.Time
@@ -187,92 +197,114 @@ func (r *Results) Lookup(id string) (Result, bool) {
 	return v, ok
 }
 
+// Poisoned says whether an unreadable run may hold a newer result than v: v is dated before that run, or is
+// of an earlier one.
+func (r *Results) Poisoned(v Result) bool {
+	return r.HasPoison && (v.When.Before(r.PoisonedAt) || v.run.Before(r.PoisonedAt))
+}
+
+// temporary says that a name in the captures or the results folder is nobody's evidence: whoever writes a
+// capture or a run does it in a folder with a dot before its name, and renames that at the end.
+func temporary(name string) bool { return strings.HasPrefix(name, ".") }
+
 // LoadResults reads results/<run-at>/results.json for runs at or before at. For each test the
-// newest result (by its own time, then run folder name) wins; results timed after at are
-// ignored. Bad evidence never lets older evidence win: a bad entry still counts as the newest
-// for its test, a test seen twice in one run is bad, and an unreadable run poisons every
-// older result (see Results.PoisonedAt). A folder whose name is not a valid time is an
-// unreadable run of unknown time, which poisons everything.
+// newest result (by its own time, then run folder name) wins. Bad evidence never lets older evidence
+// win: a bad entry still counts as the newest for its test, one dated after at is bad, a test seen twice
+// in one run is bad, and an unreadable run poisons every older result (see Results.Poisoned). A link or a
+// file where a run's folder belongs is an unreadable run. One whose name is not a valid time is of unknown
+// time, which poisons everything.
 func LoadResults(fsys fs.FS, at time.Time) (*Results, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, err
 	}
 	out := &Results{Newest: map[string]Result{}}
-	runOf := map[string]string{}
-	poison := func(name string, t time.Time) {
-		out.Unreadable = append(out.Unreadable, name)
+	poison := func(name, file, why string, t time.Time) {
+		out.Unreadable = append(out.Unreadable, BadRun{name, file, why})
 		if !out.HasPoison || t.After(out.PoisonedAt) {
 			out.PoisonedAt, out.HasPoison = t, true
 		}
 	}
+	const unread = "results.json cannot be read"
 	for _, e := range entries {
-		if !e.IsDir() {
+		name := e.Name()
+		if temporary(name) {
 			continue
 		}
-		runTime, ok := parseStamp(e.Name())
+		runTime, ok := parseStamp(name)
+		if e.Type().IsRegular() && !ok && name != "results.json" {
+			continue // a text beside the runs
+		}
+		file := path.Join(name, "results.json")
 		if !ok {
-			poison(e.Name(), at.Add(time.Second)) // unknown time: older than it is everything
+			runTime = at.Add(time.Second) // unknown time: older than it is everything
+		} else if runTime.After(at) {
 			continue
 		}
-		if runTime.After(at) {
+		if !e.IsDir() {
+			poison(name, name, "not a run's folder", runTime)
 			continue
 		}
-		file := path.Join(e.Name(), "results.json")
+		if !ok {
+			poison(name, file, unread, runTime)
+			continue
+		}
 		raw, err := fs.ReadFile(fsys, file)
 		var rf resultsFile
 		if err != nil || json.Unmarshal(raw, &rf) != nil {
-			poison(e.Name(), runTime)
+			poison(name, file, unread, runTime)
 			continue
 		}
-		var batch []Result
-		runBad := false
-		for _, r := range rf.Results {
+		if rf.Results == nil {
+			poison(name, file, "results.json has no list of results", runTime)
+			continue
+		}
+		times := map[string]int{} // how often the run has each test
+		nameless := false
+		for _, r := range *rf.Results {
+			times[EscapeSegment(r.ID)]++
+			nameless = nameless || r.ID == "" // cannot be attributed to a test
+		}
+		if nameless {
+			poison(name, file, unread, runTime)
+		}
+		for _, r := range *rf.Results {
 			if r.ID == "" {
-				runBad = true // cannot be attributed to a test
 				continue
 			}
-			r.File = file
-			r.When = runTime
+			key := EscapeSegment(r.ID)
+			r.File, r.When, r.run = file, runTime, runTime
 			if r.At != "" {
 				if t, err := time.Parse(time.RFC3339, r.At); err == nil {
 					r.When = t.UTC().Truncate(time.Second)
 				} else {
-					r.Bad = "bad at: " + r.At
+					r.Bad, r.noTime = "bad at: "+r.At, true
 				}
 			}
 			if r.When.After(at) {
-				continue
+				r.Bad, r.late = "dated after the time judged at", true
 			}
-			batch = append(batch, r)
-		}
-		if runBad {
-			poison(e.Name(), runTime)
-		}
-		for _, r := range batch {
-			key := EscapeSegment(r.ID)
-			if dupInRun(batch, key) {
+			if times[key] > 1 {
 				r.Bad = "test appears twice in one run"
 			}
-			cur, have := out.Newest[key]
-			if !have || r.When.After(cur.When) || (r.When.Equal(cur.When) && e.Name() > runOf[key]) {
+			if cur, have := out.Newest[key]; !have || newerResult(r, cur) {
 				out.Newest[key] = r
-				runOf[key] = e.Name()
 			}
 		}
 	}
-	sort.Strings(out.Unreadable)
 	return out, nil
 }
 
-func dupInRun(batch []Result, key string) bool {
-	n := 0
-	for _, r := range batch {
-		if EscapeSegment(r.ID) == key {
-			n++
-		}
+// newerResult says whether r, of the same run as cur or a later one, counts before it: by their own times, or by
+// their runs where one has none. One dated after the judged time may be newer than all, so it comes first.
+func newerResult(r, cur Result) bool {
+	switch {
+	case r.late != cur.late:
+		return r.late
+	case r.noTime || cur.noTime:
+		return true
 	}
-	return n > 1
+	return !r.When.Before(cur.When)
 }
 
 // ---- captures ----
@@ -293,6 +325,16 @@ type Capture struct {
 	Source       string // the address the collector reached (capture.json "source")
 	StandIn      bool   // capture.json "stand_in": true, a stand-in made it; absent means real
 	Err          error  // non-nil: the capture is unreadable
+	itself       bool   // Dir itself is the evidence: it is a link or a file where a folder belongs, or cannot be read
+}
+
+// Envelope is the file that stands for the whole capture as evidence: its capture.json, or what is in the
+// place of its folder.
+func (c Capture) Envelope() string {
+	if c.itself {
+		return c.Dir
+	}
+	return c.Dir + "/capture.json"
 }
 
 type captureJSON struct {
@@ -362,77 +404,141 @@ func (c *Captures) All() []Capture {
 	return out
 }
 
-// LoadCaptures walks captures/<kind...>/<target>/<taken-at>/capture.json. Capture identity
-// comes from the folder names: the last folder is the time (YYYY-MM-DDTHHMMSSZ), the one
-// before it the target, the rest the kind path. For each (kind path, target) the newest
-// capture at or before at wins whatever its outcome and whether or not it can be read, so a
-// bad capture never lets an older one win. A bad capture.json, a kind, target or taken_at that
-// disagrees with the folders, or a folder whose name is not a valid time, is unreadable (a
-// folder with a bad name is treated as the newest of its pair, since its time is unknown).
+// versionAt is the index in parts of the kind's last part, its version (v1, v2), or -1. A kind has a name
+// before it.
+func versionAt(parts []string) int {
+	for i, p := range parts {
+		if i > 0 && len(p) > 1 && p[0] == 'v' && strings.Trim(p[1:], "0123456789") == "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// LoadCaptures walks captures/<kind...>/<target>/<taken-at>/. Capture identity comes from the folder
+// names: a kind ends with its version, below it are the targets, and below each target the times
+// (YYYY-MM-DDTHHMMSSZ). For each (kind path, target) the newest folder at or before at wins whatever it
+// holds, so a bad capture never lets an older one win. One with no readable capture.json, with a kind,
+// target or taken_at that disagrees with the folders, or with a name that is not a valid time, is
+// unreadable, and so is a link or a file in the place of a target's or a time's folder (one with a bad name
+// is treated as the newest of its pair, since its time is unknown). A link above those says of no target
+// what it hides, so it is an error.
 func LoadCaptures(fsys fs.FS, at time.Time) (*Captures, error) {
 	c := &Captures{byKey: map[string]Capture{}, fsys: fsys}
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() || d.Name() != "capture.json" {
-			return nil
-		}
-		dir := path.Dir(p)
-		parts := strings.Split(dir, "/")
-		if len(parts) < 3 {
-			return nil // needs kind/target/taken-at
-		}
-		cp := Capture{
-			Dir:          dir,
-			FolderKind:   strings.Join(parts[:len(parts)-2], "/"),
-			FolderTarget: parts[len(parts)-2],
-		}
-		cp.Kind, cp.Target = cp.FolderKind, cp.FolderTarget
-		folderTime, ok := parseStamp(parts[len(parts)-1])
-		if ok && folderTime.After(at) {
-			return nil
-		}
-		if !ok {
-			cp.Err = fmt.Errorf("folder name %q is not YYYY-MM-DDTHHMMSSZ", parts[len(parts)-1])
-		} else {
-			cp.TakenAt = folderTime
-			raw, rerr := fs.ReadFile(fsys, p)
-			var cj captureJSON
-			switch {
-			case rerr != nil:
-				cp.Err = rerr
-			case json.Unmarshal(raw, &cj) != nil:
-				cp.Err = fmt.Errorf("capture.json is not valid JSON")
-			default:
-				cp.Version, cp.Collector, cp.Source, cp.StandIn = cj.Version, cj.Collector, cj.Source, cj.StandIn
-				cp.Outcome, cp.Error, cp.Files = cj.Outcome, cj.Error, cj.Files
-				cp.Kind, cp.Target = cj.Kind, cj.Target
-				t, terr := time.Parse(time.RFC3339, cj.TakenAt)
-				switch {
-				case terr != nil:
-					cp.Err = fmt.Errorf("taken_at: %v", terr)
-				case !t.UTC().Equal(folderTime):
-					cp.Err = fmt.Errorf("taken_at %s disagrees with folder %s", cj.TakenAt, parts[len(parts)-1])
-				case cj.Kind != cp.FolderKind:
-					cp.Err = fmt.Errorf("kind %q disagrees with folder %q", cj.Kind, cp.FolderKind)
-				case cj.Target != cp.FolderTarget:
-					cp.Err = fmt.Errorf("target %q disagrees with folder %q", cj.Target, cp.FolderTarget)
-				}
-			}
-		}
-		c.all = append(c.all, cp)
-		key := capKey(cp.FolderKind, cp.FolderTarget)
-		if prev, have := c.byKey[key]; have && !newerCapture(cp, prev) {
-			return nil
-		}
-		c.byKey[key] = cp
-		return nil
-	})
-	if err != nil {
+	if err := c.walk(nil, at); err != nil {
 		return nil, err
 	}
 	return c, nil
+}
+
+// walk reads the folder that parts name.
+func (c *Captures) walk(parts []string, at time.Time) error {
+	dir := path.Join(append([]string{"."}, parts...)...)
+	version := versionAt(parts)
+	targets := version >= 0 && len(parts) == version+1
+	times := version >= 0 && len(parts) == version+2
+	entries, err := fs.ReadDir(c.fsys, dir)
+	if err != nil {
+		if times {
+			c.addBad(parts, time.Time{}, true, fmt.Errorf("the target's folder cannot be read: %s", reason(err)))
+			return nil
+		}
+		return err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if temporary(name) {
+			continue
+		}
+		p := append(parts[:len(parts):len(parts)], name)
+		stamp, stamped := parseStamp(name)
+		file := e.Type().IsRegular()
+		switch {
+		case times && e.IsDir(), !targets && e.IsDir() && len(p) > 2 && versionAt(p) < 0 && (stamped || c.hasEnvelope(p)):
+			c.add(p, at)
+		case e.IsDir():
+			if err := c.walk(p, at); err != nil {
+				return err
+			}
+		case times && file && name == "capture.json":
+			c.addBad(parts, time.Time{}, false, errors.New("capture.json is in the target's folder, not in one with its time"))
+		case times && (stamped || !file):
+			if !stamped || !stamp.After(at) {
+				c.addBad(p, stamp, true, errors.New("not a folder, and no link is followed"))
+			}
+		case targets && !file:
+			c.addBad(p, time.Time{}, true, errors.New("the target's folder is not a folder, and no link is followed"))
+		case !file || targets && name == "capture.json":
+			return fmt.Errorf("%s is not a folder of a kind or a target, and no link is followed", path.Join(p...))
+		}
+	}
+	return nil
+}
+
+// hasEnvelope: a kind with no version has its times where there is a capture.json.
+func (c *Captures) hasEnvelope(parts []string) bool {
+	_, err := fs.Stat(c.fsys, path.Join(append(parts[:len(parts):len(parts)], "capture.json")...))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// addBad adds an unreadable capture for what parts name: a target, or a time of one.
+func (c *Captures) addBad(parts []string, taken time.Time, itself bool, why error) {
+	n := versionAt(parts) + 1
+	kind, target := strings.Join(parts[:n], "/"), parts[n]
+	c.keep(Capture{Dir: path.Join(parts...), FolderKind: kind, FolderTarget: target, Kind: kind, Target: target, TakenAt: taken,
+		Err: why, itself: itself})
+}
+
+// add reads the capture in the folder that parts name.
+func (c *Captures) add(parts []string, at time.Time) {
+	n := len(parts)
+	dir, name := path.Join(parts...), parts[n-1]
+	cp := Capture{Dir: dir, FolderKind: strings.Join(parts[:n-2], "/"), FolderTarget: parts[n-2]}
+	cp.Kind, cp.Target = cp.FolderKind, cp.FolderTarget
+	folderTime, ok := parseStamp(name)
+	if ok && folderTime.After(at) {
+		return
+	}
+	if !ok {
+		cp.Err = fmt.Errorf("folder name %q is not YYYY-MM-DDTHHMMSSZ", name)
+		c.keep(cp)
+		return
+	}
+	cp.TakenAt = folderTime
+	raw, err := fs.ReadFile(c.fsys, cp.Envelope())
+	var cj captureJSON
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		cp.Err = errors.New("no capture.json: the collection did not finish")
+	case err != nil:
+		cp.Err = fmt.Errorf("capture.json: %s", reason(err))
+	case json.Unmarshal(raw, &cj) != nil:
+		cp.Err = fmt.Errorf("capture.json is not valid JSON")
+	default:
+		cp.Version, cp.Collector, cp.Source, cp.StandIn = cj.Version, cj.Collector, cj.Source, cj.StandIn
+		cp.Outcome, cp.Error, cp.Files = cj.Outcome, cj.Error, cj.Files
+		cp.Kind, cp.Target = cj.Kind, cj.Target
+		t, terr := time.Parse(time.RFC3339, cj.TakenAt)
+		switch {
+		case terr != nil:
+			cp.Err = fmt.Errorf("taken_at: %v", terr)
+		case !t.UTC().Equal(folderTime):
+			cp.Err = fmt.Errorf("taken_at %s disagrees with folder %s", cj.TakenAt, name)
+		case cj.Kind != cp.FolderKind:
+			cp.Err = fmt.Errorf("kind %q disagrees with folder %q", cj.Kind, cp.FolderKind)
+		case cj.Target != cp.FolderTarget:
+			cp.Err = fmt.Errorf("target %q disagrees with folder %q", cj.Target, cp.FolderTarget)
+		}
+	}
+	c.keep(cp)
+}
+
+func (c *Captures) keep(cp Capture) {
+	c.all = append(c.all, cp)
+	key := capKey(cp.FolderKind, cp.FolderTarget)
+	if prev, have := c.byKey[key]; !have || newerCapture(cp, prev) {
+		c.byKey[key] = cp
+	}
 }
 
 // newerCapture orders by time, then folder path. A capture with a bad folder name (zero

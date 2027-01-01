@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -204,6 +205,90 @@ func TestGapRunsNoProgramOfTheDesign(t *testing.T) {
 	}
 }
 
+// Nothing newer that can't be read lets the older pass stand. Each case is made beside good evidence.
+func TestGapNewerBadEvidenceWins(t *testing.T) {
+	if code, out, errs := newGapDirs(t).run(); code != 0 {
+		t.Fatalf("the good folders: exit %d %s %s", code, out, errs)
+	}
+	const newer = bmcDir + "/2026-12-12T110000Z"
+	const run = "results/2026-12-11T100000Z"
+	for name, make := range map[string]func(g gapDirs){
+		"a run that is a link": func(g gapDirs) {
+			g.result("../elsewhere", "FAIL", "")
+			g.link(g.path("elsewhere"), run)
+		},
+		"a run that is a broken link": func(g gapDirs) { g.link("nowhere", run) },
+		"a run that is a file":        func(g gapDirs) { g.write(run, "x") },
+		"a run with no file":          func(g gapDirs) { g.must(os.Mkdir(g.path(run), 0o755)) },
+		"results.json is a link":      func(g gapDirs) { g.link("../2026-12-10T100000Z/results.json", run+"/results.json") },
+		"results.json outside a run":  func(g gapDirs) { g.write("results/results.json", `{"results":[{"id":"HW-01","status":"FAIL"}]}`) },
+		"a late entry in a run":       func(g gapDirs) { g.result("2026-12-11T100000Z", "FAIL", "2026-12-13T10:00:00Z") },
+		"results.json is null":        func(g gapDirs) { g.write(run+"/results.json", "null") },
+		"a misspelt list of results":  func(g gapDirs) { g.write(run+"/results.json", `{"result":[{"id":"HW-01","status":"FAIL"}]}`) },
+		"the list of results is null": func(g gapDirs) { g.write(run+"/results.json", `{"results":null}`) },
+		"a pass dated after a bad run": func(g gapDirs) {
+			g.result("2026-12-10T100000Z", "PASS", "2026-12-11T12:00:00Z")
+			g.write(run+"/results.json", "{")
+		},
+		"a pass dated after a bad time": func(g gapDirs) {
+			g.result("2026-12-10T100000Z", "PASS", "2026-12-11T12:00:00Z")
+			g.result("2026-12-11T100000Z", "FAIL", "noon")
+		},
+
+		"a capture that is a link": func(g gapDirs) {
+			g.capture("redfish-inventory/v1", "node1", "2026-12-12T110000Z", "10.0.0.1", "unreachable", nil)
+			g.must(os.Rename(g.path(newer), g.path("elsewhere")))
+			g.link(g.path("elsewhere"), newer)
+		},
+		"a capture that is a file":           func(g gapDirs) { g.write(newer, "x") },
+		"a capture with no capture.json":     func(g gapDirs) { g.write(newer+"/Systems-1.json", "{}") },
+		"an empty capture":                   func(g gapDirs) { g.must(os.Mkdir(g.path(newer), 0o755)) },
+		"capture.json is a folder":           func(g gapDirs) { g.must(os.MkdirAll(g.path(newer+"/capture.json"), 0o755)) },
+		"capture.json is a link":             func(g gapDirs) { g.link("../2026-12-12T100000Z/capture.json", newer+"/capture.json") },
+		"no time in the name, and no file":   func(g gapDirs) { g.must(os.Mkdir(g.path(bmcDir+"/2026-12-12T11:00:00Z"), 0o755)) },
+		"a link with no time in the name":    func(g gapDirs) { g.link("2026-12-12T100000Z", bmcDir+"/latest") },
+		"capture.json in the target's place": func(g gapDirs) { g.write(bmcDir+"/capture.json", "{}") },
+		"the target once more, as a link":    func(g gapDirs) { g.link("node1", "captures/redfish-inventory/v1/NODE1") },
+		"the target is a link": func(g gapDirs) {
+			g.must(os.Rename(g.path(bmcDir), g.path("elsewhere")))
+			g.link(g.path("elsewhere"), bmcDir)
+		},
+		"the version is a link": func(g gapDirs) {
+			g.must(os.Rename(g.path("captures/redfish-inventory/v1"), g.path("elsewhere")))
+			g.link(g.path("elsewhere"), "captures/redfish-inventory/v1")
+		},
+		"the kind is a link": func(g gapDirs) {
+			g.must(os.Rename(g.path("captures/redfish-inventory"), g.path("elsewhere")))
+			g.link(g.path("elsewhere"), "captures/redfish-inventory")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGapDirs(t)
+			make(g)
+			if code, out, errs := g.run(); code == 0 {
+				t.Errorf("exit 0: %s%s", out, errs)
+			}
+		})
+	}
+	// What is later than --at as a whole stays hidden, and so do a collector's unfinished folders.
+	for name, make := range map[string]func(g gapDirs){
+		"a later run":        func(g gapDirs) { g.write("results/2026-12-13T100000Z/results.json", "{") },
+		"a later capture":    func(g gapDirs) { g.must(os.Mkdir(g.path(bmcDir+"/2026-12-13T100000Z"), 0o755)) },
+		"an empty list":      func(g gapDirs) { g.write("results/2026-12-11T100000Z/results.json", `{"results":[]}`) },
+		"an unfinished one":  func(g gapDirs) { g.write(bmcDir+"/.2026-12-12T110000Z.part/Systems-1.json", "{}") },
+		"an unfinished run":  func(g gapDirs) { g.write("results/.2026-12-11T100000Z.part/results.json", "{") },
+		"a text beside them": func(g gapDirs) { g.write("results/README.md", "x"); g.write(bmcDir+"/README.md", "x") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGapDirs(t)
+			make(g)
+			if code, out, errs := g.run(); code != 0 {
+				t.Errorf("exit %d: %s%s", code, out, errs)
+			}
+		})
+	}
+}
+
 const safeSwitch = "argonaut: 1\nsite: {id: x}\ndevices:\n  node1: {kind: server}\n  sw1:\n    kind: switch\n    switch: {os: fsos, mgmt: 10.0.0.2, config: sw.tmpl}\n"
 
 // No text of a file outside the three folders gets into what is printed, or stands for evidence.
@@ -260,6 +345,42 @@ func TestGapFollowsNoLinkOutOfItsFolders(t *testing.T) {
 	}
 	if code, out, errs := g.run(); code != 0 {
 		t.Errorf("the folders are links: exit %d %s%s", code, out, errs)
+	}
+}
+
+// Neither a pipe with no writer nor a file with no end holds reef gap.
+func TestGapReadsRegularFilesOfBoundedSize(t *testing.T) {
+	pipe := func(g gapDirs, name string) {
+		_ = os.Remove(g.path(name))
+		g.must(os.MkdirAll(filepath.Dir(g.path(name)), 0o755))
+		g.must(syscall.Mkfifo(g.path(name), 0o644))
+	}
+	// huge has no blocks on the disk, so it costs nothing until it is read.
+	huge := func(g gapDirs, name string) {
+		g.write(name, "")
+		g.must(os.Truncate(g.path(name), 200<<20))
+	}
+	for name, make := range map[string]func(g gapDirs){
+		"a pipe in the design":      func(g gapDirs) { pipe(g, "design/notes") },
+		"a pipe as site.yaml":       func(g gapDirs) { pipe(g, "design/site.yaml") },
+		"a pipe as capture.json":    func(g gapDirs) { pipe(g, bmcDir+"/2026-12-12T110000Z/capture.json") },
+		"a pipe as a raw file":      func(g gapDirs) { pipe(g, bmcDir+"/2026-12-12T100000Z/Systems-1.json") },
+		"a pipe as a capture":       func(g gapDirs) { pipe(g, bmcDir+"/2026-12-12T110000Z") },
+		"a pipe as results.json":    func(g gapDirs) { pipe(g, "results/2026-12-11T100000Z/results.json") },
+		"a huge file in the design": func(g gapDirs) { huge(g, "design/notes") },
+		"a huge capture.json":       func(g gapDirs) { huge(g, bmcDir+"/2026-12-12T110000Z/capture.json") },
+		"a huge raw file":           func(g gapDirs) { huge(g, bmcDir+"/2026-12-12T100000Z/Systems-1.json") },
+		"a huge results.json":       func(g gapDirs) { huge(g, "results/2026-12-11T100000Z/results.json") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGapDirs(t)
+			make(g)
+			if code, out, errs := g.run(); code == 0 {
+				t.Errorf("exit 0: %s%s", out, errs)
+			} else if strings.HasPrefix(name, "a huge") && !strings.Contains(out+errs, "larger than") && !strings.Contains(out+errs, "results.json cannot be read") {
+				t.Errorf("no word of the size: %s%s", out, errs)
+			}
+		})
 	}
 }
 

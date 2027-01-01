@@ -122,7 +122,7 @@ func runInventory(in *Input, layer, id string, unverified bool, cp Capture, have
 		} else if cp.StandIn && !isLabSite(in) {
 			// A stand-in's answer is the design's own state: it counts only on the virtual site.
 			status, observed, f = StatusUnobserved, "capture is from a stand-in, which counts only on the virtual lab site", gfr
-			ev = []Evidence{{File: cp.Dir + "/capture.json", TakenAt: ts(cp.TakenAt)}}
+			ev = []Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}
 		} else {
 			f = gfr
 			for _, n := range x.files {

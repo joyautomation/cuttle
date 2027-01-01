@@ -15,7 +15,7 @@ const (
 )
 
 func instanceJSON(instance, unit, tree, apply, health string) string {
-	return fmt.Sprintf(`{"instance":%q,"units":[{"unit":%q,"commit":"c","tree":%q,"applied_at":"2026-12-12T10:00:00Z","apply_result":%q,"health":%q}],"requests":[]}`,
+	return fmt.Sprintf(`{"schema":"cuttle.instance/v1","instance":%q,"units":[{"unit":%q,"commit":"c","tree":%q,"applied_at":"2026-12-12T10:00:00Z","apply_result":%q,"health":%q}],"requests":[]}`,
 		instance, unit, tree, apply, health)
 }
 
@@ -70,7 +70,9 @@ func TestPLCAppliedFailures(t *testing.T) {
 		"empty apply result": {instanceJSON("lab-1", "unit-a", treeA, "", "ok"), StatusDiffers},
 		"another instance":   {instanceJSON("lab-2", "unit-a", treeA, "ok", "ok"), StatusDiffers},
 		"not json":           {"nope", StatusUnreadable},
-		"no instance":        {`{"units":[]}`, StatusUnreadable},
+		"no instance":        {`{"schema":"cuttle.instance/v1","units":[]}`, StatusUnreadable},
+		"no schema":          {strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), `"schema":"cuttle.instance/v1",`, "", 1), StatusUnreadable},
+		"a null schema":      {strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), `"cuttle.instance/v1"`, "null", 1), StatusUnreadable},
 	}
 	for name, c := range cases {
 		caps := fstest.MapFS{}
@@ -237,7 +239,7 @@ func TestPLCAppliedDuplicateUnitNeverPasses(t *testing.T) {
 		"both good":     {row(treeA, "ok"), row(treeA, "ok")},
 	} {
 		caps := fstest.MapFS{}
-		putInstance(caps, "lab-1", stamp, `{"instance":"lab-1","units":[`+rows[0]+","+rows[1]+`],"requests":[]}`, false)
+		putInstance(caps, "lab-1", stamp, `{"schema":"cuttle.instance/v1","instance":"lab-1","units":[`+rows[0]+","+rows[1]+`],"requests":[]}`, false)
 		f := want(t, appliedReport(t, plcDesign(), caps, treesA), "plc/unit-a/applied", StatusDiffers, Fresh)
 		if !f.Open {
 			t.Errorf("%s: %+v", name, f)
@@ -248,7 +250,7 @@ func TestPLCAppliedDuplicateUnitNeverPasses(t *testing.T) {
 // A file that says it is another schema is not read, even when its fields look the same.
 func TestPLCAppliedOtherSchema(t *testing.T) {
 	caps := fstest.MapFS{}
-	doc := `{"schema":"reef.instance/v1",` + instanceJSON("lab-1", "unit-a", treeA, "ok", "ok")[1:]
+	doc := strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), "cuttle.instance/v1", "reef.instance/v1", 1)
 	putInstance(caps, "lab-1", stamp, doc, false)
 	f := want(t, appliedReport(t, plcDesign(), caps, treesA), "plc/unit-a/applied", StatusUnreadable, Fresh)
 	if !f.Open || !strings.Contains(f.Observed, "can't read") {
@@ -259,7 +261,7 @@ func TestPLCAppliedOtherSchema(t *testing.T) {
 // A capture of a kind this version does not read keeps the unit open, beside a good
 // cuttle-instance capture or alone.
 func TestPLCAppliedUnreadInstanceKind(t *testing.T) {
-	for _, kind := range []string{"reef-instance/v1", "reef.instance/v1"} {
+	for _, kind := range []string{"reef-instance/v1", "reef.instance/v1", "reef-instance/v2", "reef.instance/v11", "cuttle-instance/v2", "reef-instance"} {
 		for _, beside := range []bool{true, false} {
 			caps := fstest.MapFS{}
 			if beside {

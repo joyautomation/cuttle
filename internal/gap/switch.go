@@ -28,19 +28,29 @@ func (switchCheck) Run(in *Input) []Finding {
 	m := in.Design.Site
 	var out []Finding
 	declared := map[string]bool{} // kind + target
+	kinds := map[string]int{}     // by target: how many findings are called present
 	for _, id := range sortedDeviceIDs(m) {
 		d := m.Devices[id]
 		if d.Switch == nil {
 			continue
 		}
 		declared[switchKind(d.Switch.OS)+"\x00"+EscapeSegment(id)] = true
+		kinds[EscapeSegment(id)]++
 		out = append(out, switchDevice(in, id, d)...)
 	}
-	for _, cp := range unexpectedTargets(in, func(k string) bool { return strings.HasPrefix(k, "running-config/") },
-		func(k, t string) bool { return declared[k+"\x00"+EscapeSegment(t)] }) {
-		out = append(out, mk("switch", cp.FolderTarget, "present", "", StatusUnexpected, switchFreshness(in, cp),
+	strays := unexpectedTargets(in, func(k string) bool { return strings.HasPrefix(k, "running-config/") },
+		func(k, t string) bool { return declared[k+"\x00"+EscapeSegment(t)] })
+	for _, cp := range strays {
+		kinds[EscapeSegment(cp.FolderTarget)]++
+	}
+	for _, cp := range strays {
+		key := ""
+		if kinds[EscapeSegment(cp.FolderTarget)] > 1 {
+			key = cp.FolderKind // one target under two kinds: each has an ID of its own
+		}
+		out = append(out, mk("switch", cp.FolderTarget, "present", key, StatusUnexpected, switchFreshness(in, cp),
 			"", "capture of a target the design does not declare", nil,
-			[]Evidence{{File: cp.Dir + "/capture.json", TakenAt: ts(cp.TakenAt)}}, nil, CloserPerson))
+			[]Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}, nil, CloserPerson))
 	}
 	return out
 }

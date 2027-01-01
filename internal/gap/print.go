@@ -1,6 +1,19 @@
 package gap
 
-import "strings"
+import (
+	"errors"
+	"io/fs"
+	"strings"
+)
+
+// reason is err without the operation and the path, where the text beside it names the file.
+func reason(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
 
 const maxFieldLen = 400
 

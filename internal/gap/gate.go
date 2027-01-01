@@ -13,7 +13,7 @@ import (
 // is unreadable, never the older ok; an unreachable, partial or error outcome is unreachable.
 // fr is the freshness the caller computed from the capture's time and its maximum age.
 func captureGate(cp Capture, have bool, fr string) (status, observed, fresh string, ev []Evidence, ok bool) {
-	capEv := []Evidence{{File: cp.Dir + "/capture.json", TakenAt: ts(cp.TakenAt)}}
+	capEv := []Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}
 	switch {
 	case !have:
 		return StatusUnobserved, "no capture", None, nil, false
@@ -45,15 +45,15 @@ func lookupCapture(in *Input, kind, id string) (Capture, bool) {
 	return best, have
 }
 
-// unexpectedTargets lists, for captures whose kind matches, one capture per escaped target
-// segment (the newest) for targets the design does not declare.
+// unexpectedTargets lists, for captures whose kind matches, one capture per escaped kind and target
+// (the newest) for targets the design does not declare.
 func unexpectedTargets(in *Input, match func(kind string) bool, declared func(kind, target string) bool) []Capture {
 	best := map[string]Capture{}
 	for _, c := range in.Captures.All() {
 		if !match(c.FolderKind) || declared(c.FolderKind, c.FolderTarget) {
 			continue
 		}
-		k := c.FolderKind + "\x00" + EscapeSegment(c.FolderTarget)
+		k := EscapeSegment(c.FolderKind) + "\x00" + EscapeSegment(c.FolderTarget)
 		if prev, ok := best[k]; !ok || newerCapture(c, prev) {
 			best[k] = c
 		}

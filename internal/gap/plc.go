@@ -47,15 +47,17 @@ func (plcCheck) Run(in *Input) []Finding {
 			out = append(out, plcDevice(in, id, d, plcLogixKind)...)
 		}
 		declared[CuttleInstanceKind+"\x00"+EscapeSegment(d.PLC.Cuttle.Instance)] = true
-		for _, k := range unreadInstanceKinds {
-			declared[k+"\x00"+EscapeSegment(d.PLC.Cuttle.Instance)] = true
-		}
 		out = append(out, plcApplied(in, id, d)...)
 		annotateRequests(in, d, out)
 	}
 	for _, cp := range unexpectedTargets(in, func(k string) bool {
 		return k == NautCheckKind || k == LogixDiffKind || k == CuttleInstanceKind || isUnreadInstanceKind(k)
-	}, func(k, t string) bool { return declared[k+"\x00"+EscapeSegment(t)] }) {
+	}, func(k, t string) bool {
+		if isUnreadInstanceKind(k) {
+			k = CuttleInstanceKind
+		}
+		return declared[k+"\x00"+EscapeSegment(t)]
+	}) {
 		check := "check"
 		switch cp.FolderKind {
 		case LogixDiffKind:
@@ -64,12 +66,15 @@ func (plcCheck) Run(in *Input) []Finding {
 			check = "instance"
 		default:
 			if isUnreadInstanceKind(cp.FolderKind) {
-				check = strings.TrimSuffix(cp.FolderKind, "/v1")
+				// The name alone stands for v1; any other version is in the ID.
+				if check = strings.TrimSuffix(cp.FolderKind, "/v1"); check == cp.FolderKind && !strings.Contains(check, "/") {
+					check += "/" // a kind with no version
+				}
 			}
 		}
 		out = append(out, mk("plc", cp.FolderTarget, check, "", StatusUnexpected, plcFreshness(in, cp),
 			"", "capture of a target the design does not declare", nil,
-			[]Evidence{{File: cp.Dir + "/capture.json", TakenAt: ts(cp.TakenAt)}}, nil, CloserPerson))
+			[]Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}, nil, CloserPerson))
 	}
 	return out
 }

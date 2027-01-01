@@ -79,7 +79,7 @@ func (bmcCheck) Run(in *Input) []Finding {
 		func(_, t string) bool { return declared[EscapeSegment(t)] }) {
 		out = append(out, mk("bmc", cp.FolderTarget, "present", "", StatusUnexpected, bmcFreshness(in, cp),
 			"", "capture of a target the design does not declare", nil,
-			[]Evidence{{File: cp.Dir + "/capture.json", TakenAt: ts(cp.TakenAt)}}, nil, CloserPerson))
+			[]Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}, nil, CloserPerson))
 	}
 	return out
 }

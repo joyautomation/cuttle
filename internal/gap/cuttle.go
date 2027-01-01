@@ -36,20 +36,34 @@ type cuttleInstance struct {
 	} `json:"requests"`
 }
 
-// cuttleInstanceSchema is the one schema read. A file that names another is not read.
+// cuttleInstanceSchema is the one schema read. A file that names another, or none, is not read.
 const cuttleInstanceSchema = "cuttle.instance/v1"
 
-// Capture kinds of an instance that this version does not read. One of a declared instance
-// keeps its units open, whatever the cuttle-instance captures say.
-var unreadInstanceKinds = []string{"reef-instance/v1", "reef.instance/v1"}
-
+// isUnreadInstanceKind: a capture kind of an instance that this version does not read, of any version. One of
+// a declared instance keeps its units open, whatever the cuttle-instance/v1 captures say.
 func isUnreadInstanceKind(kind string) bool {
-	for _, k := range unreadInstanceKinds {
-		if k == kind {
-			return true
-		}
+	name, _, _ := strings.Cut(kind, "/")
+	switch name {
+	case "cuttle-instance", "reef-instance", "reef.instance":
+		return kind != CuttleInstanceKind
 	}
 	return false
+}
+
+// unreadInstance is the newest capture of the first such kind that the instance has one of.
+func unreadInstance(in *Input, instance string) (Capture, bool) {
+	kinds := map[string]bool{}
+	for _, c := range in.Captures.All() {
+		if isUnreadInstanceKind(c.FolderKind) {
+			kinds[c.FolderKind] = true
+		}
+	}
+	for _, k := range sortedMapKeys(kinds) {
+		if cp, ok := lookupCapture(in, k, instance); ok {
+			return cp, true
+		}
+	}
+	return Capture{}, false
 }
 
 // cuttleOK is the value of apply_result and health that counts as good. Anything else is not.
@@ -60,7 +74,7 @@ func parseCuttleInstance(raw []byte) (*cuttleInstance, error) {
 	if err := json.Unmarshal(raw, &ci); err != nil {
 		return nil, fmt.Errorf("%s is not valid JSON", CuttleInstanceFile)
 	}
-	if ci.Schema != "" && ci.Schema != cuttleInstanceSchema {
+	if ci.Schema != cuttleInstanceSchema {
 		return nil, fmt.Errorf("%s is not schema %s, so this version can't read it", CuttleInstanceFile, cuttleInstanceSchema)
 	}
 	if ci.Instance == "" {
@@ -94,12 +108,10 @@ func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 		}
 		return []Finding{mk("plc", cc.Unit, "applied", "", status, fr, e, obs, ref, ev, tests, CloserAgent)}
 	}
-	for _, k := range unreadInstanceKinds {
-		if other, ok := lookupCapture(in, k, cc.Instance); ok {
-			fr = plcFreshness(in, other)
-			return add(StatusUnreadable, exp, "there is a "+k+" capture of instance "+cc.Instance+", which this version can't read",
-				[]Evidence{{File: other.Dir + "/capture.json", TakenAt: ts(other.TakenAt)}})
-		}
+	if other, ok := unreadInstance(in, cc.Instance); ok {
+		fr = plcFreshness(in, other)
+		return add(StatusUnreadable, exp, "there is a "+other.FolderKind+" capture of instance "+cc.Instance+", which this version can't read",
+			[]Evidence{{File: other.Envelope(), TakenAt: ts(other.TakenAt)}})
 	}
 	status0, obs0, fr0, ev0, readable := captureGate(cp, have, fr)
 	fr = fr0

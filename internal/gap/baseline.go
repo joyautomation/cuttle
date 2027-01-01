@@ -39,7 +39,7 @@ func (baselineCheck) Run(in *Input) []Finding {
 		switch {
 		case r.Bad != "":
 			status, observed = StatusUnreadable, r.Bad
-		case in.Results.HasPoison && r.When.Before(in.Results.PoisonedAt):
+		case in.Results.Poisoned(r):
 			status, observed = StatusUnreadable, "an unreadable run is newer than this result"
 		default:
 			switch r.Status {
@@ -73,9 +73,16 @@ func (baselineCheck) Run(in *Input) []Finding {
 		out = append(out, mk("baseline", r.ID, "result", "", StatusUnexpected, freshness(in.At, r.When, max),
 			"", r.Status, nil, []Evidence{{File: r.File, TakenAt: ts(r.When), By: r.By}}, nil, CloserPerson))
 	}
+	// Names that escape alike (A and a) are one finding with each as evidence, so that no ID comes twice.
+	at := map[string]int{}
 	for _, run := range in.Results.Unreadable {
-		out = append(out, mk("baseline", "results", "run", run, StatusUnreadable, None, "", "results.json cannot be read",
-			nil, []Evidence{{File: run + "/results.json", TakenAt: ""}}, nil, CloserPerson))
+		key, ev := EscapeSegment(run.Name), Evidence{File: run.File, TakenAt: ""}
+		if i, ok := at[key]; ok {
+			out[i].Evidence = append(out[i].Evidence, ev)
+			continue
+		}
+		at[key] = len(out)
+		out = append(out, mk("baseline", "results", "run", run.Name, StatusUnreadable, None, "", run.Why, nil, []Evidence{ev}, nil, CloserPerson))
 	}
 	return out
 }
