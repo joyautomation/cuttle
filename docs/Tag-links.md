@@ -83,10 +83,10 @@ change in one request:
 The checks refuse a request that does both, and say which half comes first. An owner's structure may get more fields
 under its readers.
 
-**A revert is never held up by a link.** When it leaves a reader with a tag that is gone or has another type, the card
+**A revert is never held up by a link.** When it breaks one, by leaving a reader with a tag that is gone or has another type, the card
 names reader, tag and owner in red, and approving takes a second step that accepts it. Don't go by that reader's values of
 the owner until another request mends the link. Until then later requests get a warning for that link, and still fail the checks
-for a new one.
+for a new one. A later revert shows it too, and asks again only for a link that it breaks itself, or worse than it was.
 
 ## When a value doesn't come
 

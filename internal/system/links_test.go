@@ -1,6 +1,7 @@
 package system
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"os"
@@ -90,7 +91,7 @@ func holds(t *testing.T, fs []Finding, want []string) {
 			continue // TestLinksOnTheCard
 		}
 		got = append(got, f.ID+": "+f.Message)
-		if f.Warning != (f.ID == IDLinksOnline || f.ID == IDUnownedInput || f.ID == IDLinksCut) {
+		if f.Warning != (f.ID == IDLinksOnline || f.ID == IDUnownedInput || f.ID == IDLinksCut || f.ID == IDLinksBroken) {
 			t.Errorf("a warning, or none: %v", f)
 		}
 	}
@@ -292,25 +293,48 @@ func TestABrokenLinkHoldsUpNoRevert(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, f := range fs {
-			if (f.ID == IDLinksCut) != (f.Warning && !f.Note) {
+			if (f.ID == IDLinksCut || f.ID == IDLinksBroken) != (f.Warning && !f.Note) {
 				t.Errorf("%+v", f)
 			}
 		}
 		holds(t, fs, want)
 	}
 	broken := repo(t, linked(without(two, "Level")))
+	old := func(tag string) string { return strings.Replace(cut(tag), IDLinksCut, IDLinksBroken, 1) }
 	look(broken, Change{Revert: true}, cut("Level"))
 	look(broken, Change{}, IDLinks+": "+none+`"Level"`)
 	was, err := LinksOf(broken)
 	if err != nil {
 		t.Fatal(err)
 	}
-	look(broken, Change{Links: was}, cut("Level"))
+	look(broken, Change{Links: was}, old("Level"))
+	// A later revert doesn't ask about what was so before it, only about what it breaks itself.
+	both := repo(t, linked(without(two, "Level", "Pump1")))
+	look(broken, Change{Links: was, Revert: true}, old("Level"))
+	look(both, Change{Links: was, Revert: true}, old("Level"), cut("Pump1"))
+	moved := maps.Clone(two)
+	moved["units/well/nautilus.yaml"] = ""
+	look(repo(t, linked(moved)), Change{Links: was, Revert: true}, IDLinksCut+": units/scada: it reads well, and there is no such unit", "cuttle/unit-missing: ")
 	look(repo(t, linked(two)), Change{Links: was}) // the well has it again: that mends it
-	look(repo(t, linked(without(two, "Level", "Pump1"))), Change{Links: was}, cut("Level"), IDLinksLater+": the unit scada reads tags of well that this change takes away")
+	look(repo(t, linked(without(two, "Level", "Pump1"))), Change{Links: was}, old("Level"), IDLinksLater+": the unit scada reads tags of well that this change takes away")
 	if was, err = LinksOf(repo(t, linked(without(two, "Level", "Pump1")))); err != nil {
 		t.Fatal(err)
 	}
-	look(broken, Change{Links: was}, cut("Level")) // one of two is mended
-	look(repo(t, linked(without(two, "Level", "Pump1"))), Change{Links: was}, cut("Level"), cut("Pump1"))
+	look(broken, Change{Links: was}, old("Level")) // one of two is mended
+	look(broken, Change{Links: was, Revert: true}, old("Level"))
+	look(both, Change{Links: was}, old("Level"), old("Pump1"))
+	// So it is with the other findings that name tags.
+	again := func(names ...string) map[string]string {
+		out := maps.Clone(two)
+		for _, n := range names {
+			out["units/scada/nautilus.yaml"] = cmp.Or(out["units/scada/nautilus.yaml"], linkScada)
+			out["units/scada/nautilus.yaml"] = strings.Replace(out["units/scada/nautilus.yaml"], "tags:\n", "tags:\n  - { name: "+n+", role: state }\n", 1)
+		}
+		return out
+	}
+	if was, err = LinksOf(repo(t, linked(again("W_Level", "W_Pump1")))); err != nil {
+		t.Fatal(err)
+	}
+	const twice = "these come over the link from well, so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: "
+	look(repo(t, linked(again("W_Level"))), Change{Links: was, Revert: true}, IDLinksBroken+": units/scada: "+twice+`"W_Level"`)
 }

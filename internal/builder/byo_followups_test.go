@@ -581,7 +581,7 @@ func TestAWaitingNoteWithoutTheRemote(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.step()
-	if err := e.b.markApplying(kept, "m"); err != nil || e.get(kept).Remote == nil {
+	if err := e.b.markApplying(kept, "m", nil); err != nil || e.get(kept).Remote == nil {
 		t.Errorf("with the remote: %v %+v", err, e.get(kept).Remote)
 	}
 	if _, err := e.st.Transition(kept, store.ApplyFailed, func(*store.Request) error { return nil }); err != nil {
@@ -619,7 +619,7 @@ func TestAWaitingNoteWithoutTheRemote(t *testing.T) {
 	e, _, _ = remoteEnv(t)
 	a = toWaiting(t, e)
 	e.b.Remote = nil
-	if err := e.b.markApplying(a, "m"); err != nil || e.get(a).Remote == nil {
+	if err := e.b.markApplying(a, "m", nil); err != nil || e.get(a).Remote == nil {
 		t.Errorf("landed, not pushed: %v %+v", err, e.get(a).Remote)
 	}
 }

@@ -117,6 +117,7 @@ func TestRealLinksInTheGate(t *testing.T) {
 	for name, c := range map[string]struct {
 		before, after map[string]string
 		edit          string // a made file that somebody edits
+		edited        string // what main has of that edit, "" for none
 		revert        bool
 		units         []string // none: both
 		want          []string // "id: part"
@@ -138,8 +139,13 @@ func TestRealLinksInTheGate(t *testing.T) {
 		"retyped and first read": {before: noCount, after: both, want: []string{system.IDLinksLater + ": it reads Count of well as DINT, which it becomes only with this change: before it it is INT"}},
 		"a revert does both":     {after: both, revert: true},
 		"a revert has to fit":    {after: dint, revert: true, want: []string{system.IDLinksCut + ": units/scada: it reads Count of well as INT, and there it is DINT"}},
-		"broken on main":         {before: dint, after: dint, want: []string{system.IDLinksCut + ": units/scada: it reads Count of well as INT, and there it is DINT"}},
+		"broken on main":         {before: dint, after: dint, want: []string{system.IDLinksBroken + ": units/scada: it reads Count of well as INT, and there it is DINT"}},
 		"broken in another way":  {before: dint, after: well("Count : INT", "Count : LINT"), want: []string{system.IDLinksLater + ": the unit scada reads Count of well as INT, and with this change it is LINT"}},
+		"a revert, as on main":   {before: dint, after: dint, revert: true, want: []string{system.IDLinksBroken + ": units/scada: it reads Count of well as INT, and there it is DINT"}},
+		"a revert, worse":        {before: dint, after: well("Count : INT", "Count : LINT"), revert: true, want: []string{system.IDLinksCut + ": units/scada: it reads Count of well as INT, and there it is LINT"}},
+		"edited on main":         {edit: links.TagsFile, edited: "\n# mine\n", want: []string{system.IDLinksBroken + ": units/scada: tags/links.yaml in units/scada: not what"}},
+		"a revert, edited there": {edit: links.TagsFile, edited: "\n# mine\n", revert: true, want: []string{system.IDLinksBroken + ": units/scada: tags/links.yaml in units/scada: not what"}},
+		"edited further":         {edit: links.TagsFile, edited: "\n# other\n", want: []string{system.IDLinks + ": tags/links.yaml in units/scada: not what"}},
 		"a revert, edited file":  {edit: links.TagsFile, revert: true, want: []string{system.IDLinksCut + ": units/scada: tags/links.yaml in units/scada: not what"}},
 		"the owner is broken":    {after: well("Level := 42.5;", "Level := ;"), units: []string{"well"}, want: []string{system.IDLinks + ": other units read tags of well, and whether those have the types that the readers say can't be found out: naut doesn't run it: naut run: main.st"}},
 	} {
@@ -147,13 +153,16 @@ func TestRealLinksInTheGate(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			base, dir := linkedTree(t, naut, filepath.Join(root, "base"), c.before), linkedTree(t, naut, filepath.Join(root, "export"), c.after)
-			if c.edit != "" {
-				p := filepath.Join(dir, "units/scada", c.edit)
+			for at, add := range map[string]string{dir: "\n# mine\n", base: c.edited} {
+				if c.edit == "" {
+					break
+				}
+				p := filepath.Join(at, "units/scada", c.edit)
 				b, err := os.ReadFile(p)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(p, append(b, "\n# mine\n"...), 0o644); err != nil {
+				if err := os.WriteFile(p, append(b, add...), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -171,7 +180,7 @@ func TestRealLinksInTheGate(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, d := range got {
-				if (d.ID == system.IDLinksCut) != (d.Severity == store.SevWarning) {
+				if (d.ID == system.IDLinksCut || d.ID == system.IDLinksBroken) != (d.Severity == store.SevWarning) {
 					t.Errorf("%+v", d)
 				}
 			}

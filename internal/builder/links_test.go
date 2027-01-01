@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/system"
 	"maps"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/cuttle/internal/store"
 )
@@ -68,18 +70,20 @@ func TestTheGateGetsTheLinksOfMain(t *testing.T) {
 	}
 }
 
-// cutGate is a check that passes and says which links the revert leaves broken.
-func cutGate(links ...string) []store.GateStep {
+// cutGate is a check that passes and says which links the revert breaks.
+func cutGate(links ...string) []store.GateStep { return linkGate(system.IDLinksCut, links...) }
+
+func linkGate(id string, links ...string) []store.GateStep {
 	s := store.GateStep{Step: store.StepCuttleCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	for _, l := range links {
-		s.Diagnostics = append(s.Diagnostics, store.Diagnostic{Severity: store.SevWarning, ID: system.IDLinksCut, Message: l})
+		s.Diagnostics = append(s.Diagnostics, store.Diagnostic{Severity: store.SevWarning, ID: id, Message: l})
 	}
 	return []store.GateStep{s}
 }
 
 // A revert that leaves a link broken isn't held up, and isn't approved without a word about it.
 func TestARevertWithABrokenLinkIsAccepted(t *testing.T) {
-	if store.LinksCut != system.IDLinksCut {
+	if store.LinksCut != system.IDLinksCut || store.LinksBroken != system.IDLinksBroken {
 		t.Fatal("two IDs for one thing")
 	}
 	const a, b = "units/scada: it reads Level of well-1", "units/scada: it reads Flow of well-1"
@@ -119,6 +123,131 @@ func TestARevertWithABrokenLinkIsAccepted(t *testing.T) {
 	if r = e.want(rv, store.Applied); r.Decision.Overrode != nil {
 		t.Errorf("it says that checks failed: %+v", r.Decision.Overrode)
 	}
+}
+
+// A link that was broken before the revert is on its card, and asks for no second step.
+func TestARevertDoesNotAskAboutAnOldFault(t *testing.T) {
+	const a, b = "units/scada: it reads Level of well-1", "units/scada: it reads Flow of well-1"
+	e, s, _, rv := overrideEnv(t, linkGate(system.IDLinksBroken, a))
+	if d := e.detail(s, rv); d.Override != nil {
+		t.Errorf("the card asks: %+v", d.Override)
+	}
+	look := func(when string) {
+		t.Helper()
+		r := e.get(rv)
+		if hasFlag(r, store.FlagLinksCut) || !hasFlag(r, store.FlagLinksBroken) || !strings.Contains(fmt.Sprint(r.Flags), a) {
+			t.Errorf("%s, flags: %+v", when, r.Flags)
+		}
+	}
+	look("in review")
+	_, err := s.Approve(e.ctx, front, rv, approveBody(e.detail(s, rv)))
+	e.ok(err)
+	// Main moved, and something else broke a link there too: not this revert's either.
+	e.ws.commitOnMain(map[string]string{"units/overview/hmi/src/page.svelte": "<div>new</div>\n"})
+	e.says(linkGate(system.IDLinksBroken, a, b))
+	e.one()
+	e.want(rv, store.Applied)
+	look("applied")
+
+	// What was old is mended on main meanwhile, so that the revert would break it: that asks.
+	e, s, _, rv = overrideEnv(t, linkGate(system.IDLinksBroken, a))
+	_, err = s.Approve(e.ctx, front, rv, approveBody(e.detail(s, rv)))
+	e.ok(err)
+	e.ws.commitOnMain(map[string]string{"units/overview/hmi/src/page.svelte": "<div>new</div>\n"})
+	e.says(cutGate(a))
+	e.one()
+	if r := e.want(rv, store.Review); r.Decision != nil || !hasFlag(r, store.FlagLinksCut) || hasFlag(r, store.FlagLinksBroken) {
+		t.Errorf("%+v %+v", r.Decision, r.Flags)
+	}
+}
+
+// A revert that breaks a link ends the rollout of what it takes out as any other, once it is accepted.
+func TestABrokenLinkAndARollout(t *testing.T) {
+	const a, b = "units/scada: it reads Level of well-1", "units/scada: it reads Flow of well-1"
+	reviewed := func(w *world, rv string) *store.Round {
+		w.t.Helper()
+		for range 5 {
+			if w.get(rv).State == store.Review {
+				break
+			}
+			w.one()
+		}
+		return last(w.want(rv, store.Review))
+	}
+	accept := func(w *world, rv string) {
+		w.t.Helper()
+		l := reviewed(w, rv)
+		if _, err := w.st.Transition(rv, store.Approved, store.Approval("ana", w.ck.now(), l.N, l.Commit, l.Tree, "")); err == nil {
+			w.t.Error("approved without a word about the link")
+		}
+		_, err := w.st.Transition(rv, store.Approved, store.Approval("ana", w.ck.now(), l.N, l.Commit, l.Tree, l.GateHash()))
+		w.ok(err)
+	}
+	for name, fleet := range map[string]bool{"one after the other": true, "no fleet": false} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			if !fleet {
+				w.b.Fleet = nil
+			}
+			h := w.approved(map[string]string{every: "h"})
+			w.refuses("b", func() string { return w.get(h).Merge })
+			w.turns(20 * time.Minute)
+			if fleet {
+				w.stopped(h, "b", rollout.Refused)
+			} else if r := w.want(h, store.Applied); r.Rollout != nil {
+				t.Errorf("a rollout: %+v", r.Rollout)
+			}
+			delete(w.off, "b")
+			w.says(cutGate(a))
+			rv := w.revert(h)
+			accept(w, rv)
+			w.turns(5 * time.Minute)
+			w.want(rv, store.Applied)
+			w.allAt(rv)
+			if r := w.get(rv); fleet && (r.Rollout.End != store.RolloutDone || w.get(h).Rollout.End != store.RolloutReverted) || !fleet && r.Rollout != nil {
+				t.Errorf("%+v, and %+v", r.Rollout, w.get(h).Rollout)
+			}
+		})
+	}
+	// One of an earlier change waits for the rollout. What was accepted holds after it; another link asks.
+	for name, now := range map[string][]string{"as accepted": {a}, "another link": {a, b}} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			old := w.approved(map[string]string{"units/lift/programs/main.st": "old"})
+			w.turns(20 * time.Minute)
+			w.allAt(old)
+			w.says(cutGate(a))
+			rv := w.revert(old)
+			reviewed(w, rv)
+			h := w.approved(map[string]string{"units/well/programs/main.st": "h"})
+			w.turn()
+			accept(w, rv) // on the main before h
+			w.ok(w.b.bringOn(w.ctx))
+			w.want(rv, store.Approved)
+			w.says(cutGate(now...))
+			w.turns(20 * time.Minute)
+			if o := w.get(h).Rollout; o.End != store.RolloutDone {
+				t.Errorf("%s: %+v", h, o)
+			}
+			if len(now) > 1 {
+				if r := w.want(rv, store.Review); !strings.Contains(fmt.Sprint(r.Flags), b) || rolling(mustList(w)) != nil {
+					t.Errorf("%+v", r.Flags)
+				}
+				accept(w, rv)
+				w.turns(20 * time.Minute)
+			}
+			if r := w.want(rv, store.Applied); last(r).Kind != store.RoundRebase {
+				t.Errorf("main didn't move under it: %+v", last(r))
+			}
+			w.allAt(rv)
+		})
+	}
+}
+
+func mustList(w *world) []store.Request {
+	all, err := w.st.List()
+	w.ok(err)
+	return all
 }
 
 // Neither what naut is now nor what became of the undone change stands against accepting a broken

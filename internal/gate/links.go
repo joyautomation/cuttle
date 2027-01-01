@@ -41,7 +41,7 @@ type linker struct {
 	dark  map[string]bool              // by the owner's folder: there is a finding that says so
 	fits  map[string]string            // by folder, tag and structure: what is wrong with it
 	out   []store.Diagnostic
-	// revert: what is found is a warning, for the person to accept (system.IDLinksCut).
+	// revert: what it brings is a warning, for the person to accept (system.IDLinksCut).
 	revert bool
 }
 
@@ -63,7 +63,7 @@ func (g *Gate) linksOf(ctx context.Context, spec builder.GateSpec) ([]store.Diag
 	}
 	for _, u := range readers(now) {
 		if touched[u] {
-			if err := l.made(ctx, spec.Dir, u, now.Files[u]); err != nil {
+			if err := l.made(ctx, spec, u, now.Files[u]); err != nil {
 				return nil, err
 			}
 		}
@@ -95,14 +95,14 @@ func (g *Gate) linksOf(ctx context.Context, spec builder.GateSpec) ([]store.Diag
 		told[u+"/"+owner+"/"+tag] = true
 		l.add(id, at, file, format, a...)
 	}
-	// before says that main has the same broken link: not this change's to mend.
+	// before says that main has the same broken link: not this change's to mend, nor a revert's to ask about.
 	before := func(u, owner string, t links.Tag, now string) (bool, error) {
-		if spec.Base == "" || was == nil || !was.Reads(u, owner, t.Tag) || !slices.ContainsFunc(was.Files[u].Reads, func(r links.Read) bool {
+		if spec.Base == "" || !spec.Links.Reads(u, owner, t.Tag) || !slices.ContainsFunc(spec.Links.Files[u].Reads, func(r links.Read) bool {
 			return r.From == owner && slices.ContainsFunc(r.Tags, func(x links.Tag) bool { return x.Tag == t.Tag && x.Type == t.Type })
 		}) {
 			return false, nil
 		}
-		wrong, err := l.wrong(ctx, spec.Base, owner, t, was.Files[u])
+		wrong, err := l.wrong(ctx, spec.Base, owner, t, spec.Links.Files[u])
 		return wrong == now, err
 	}
 	// The reader as it was, with the owner as it will be: until the reader starts again, or when
@@ -135,7 +135,7 @@ func (g *Gate) linksOf(ctx context.Context, spec builder.GateSpec) ([]store.Diag
 				return err
 			}
 			if had {
-				id = system.IDLinksCut
+				id = system.IDLinksBroken
 			}
 			say(u, owner, t.Tag, id, u, file, "it reads %s of %s as %s, and there %s", t.Tag, owner, t.Type, wrong)
 		}
@@ -165,14 +165,17 @@ func readers(b *system.LinksBefore) (out []string) {
 
 func (l *linker) add(id, unit, file, format string, a ...any) {
 	msg, sev := fmt.Sprintf(format, a...), store.SevError
-	if l.revert || id == system.IDLinksCut {
-		msg, sev, id = system.CutText(unit, msg), store.SevWarning, system.IDLinksCut
+	if l.revert && id != system.IDLinksBroken {
+		id = system.IDLinksCut
+	}
+	if id == system.IDLinksCut || id == system.IDLinksBroken {
+		msg, sev = system.CutText(unit, msg), store.SevWarning
 	}
 	l.out = append(l.out, store.Diagnostic{Severity: sev, ID: id, File: clip(file, 500), Message: clip(msg, maxMessage)})
 }
 
 // made holds the files in the unit's folder against what naut makes of its links.yaml.
-func (l *linker) made(ctx context.Context, tree, u string, f links.File) error {
+func (l *linker) made(ctx context.Context, spec builder.GateSpec, u string, f links.File) error {
 	dir, err := l.g.scratch()
 	if err != nil {
 		return err
@@ -202,13 +205,17 @@ func (l *linker) made(ctx context.Context, tree, u string, f links.File) error {
 	}
 	var stale []string
 	if err == nil {
-		stale, err = links.Stale(filepath.Join(tree, "units", u), made)
+		stale, err = links.Stale(filepath.Join(spec.Dir, "units", u), made)
+	}
+	id := system.IDLinks
+	if spec.Base != "" && links.Same(filepath.Join(spec.Dir, "units", u), filepath.Join(spec.Base, "units", u)) {
+		id = system.IDLinksBroken
 	}
 	switch file := "units/" + u + "/" + links.Name; {
 	case err != nil:
-		l.add(system.IDLinks, u, file, "the files for it can't be made: %v", err)
+		l.add(id, u, file, "the files for it can't be made: %v", err)
 	case len(stale) > 0:
-		l.add(system.IDLinks, u, file, "%s in units/%s: not what `cuttle links` makes of %s. Run it, and don't edit what it makes", strings.Join(stale, ", "), u, links.Name)
+		l.add(id, u, file, "%s in units/%s: not what `cuttle links` makes of %s. Run it, and don't edit what it makes", strings.Join(stale, ", "), u, links.Name)
 	}
 	return nil
 }

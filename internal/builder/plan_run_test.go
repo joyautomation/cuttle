@@ -14,6 +14,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 )
@@ -119,6 +120,12 @@ func TestWhereAPlanStops(t *testing.T) {
 			e.put(store.Request{ID: "r-20200101-0001", State: st, Merge: map[bool]string{true: "n"}[st == store.Applied], RevertOf: store.Reverts(one), By: "admin"})
 		}
 	}
+	rolls := func(o store.Rollout) func(*env, string) {
+		o.Tries = []store.RolloutTry{{Commit: "m", Boxes: []rollout.Box{{Name: "a"}, {Name: "b"}}}}
+		return func(e *env, one string) {
+			e.ends(one, store.Applied, func(r *store.Request) { r.Merge, r.Rollout = "m", &o })
+		}
+	}
 	for name, c := range map[string]struct {
 		do    func(e *env, one string)
 		now   store.PlanNow
@@ -135,8 +142,10 @@ func TestWhereAPlanStops(t *testing.T) {
 		"tried again": {func(e *env, one string) {
 			e.ends(one, store.Applying, func(r *store.Request) { r.Merge, r.Again = "m", &store.Again{By: "bob"} })
 		}, store.PlanStopped, "Step 1 is on main, and the plant didn't take it.", 0, false},
-		"reverted":         {reverted(store.Applied), store.PlanStopped, "Step 1 was taken out by a revert.", 1, true},
-		"a revert is open": {reverted(store.Review), store.PlanRuns, "A revert of step 1 is open. Decide it first.", 0, false},
+		"reverted":             {reverted(store.Applied), store.PlanStopped, "Step 1 was taken out by a revert.", 1, true},
+		"on its way to others": {rolls(store.Rollout{}), store.PlanRuns, "", 0, false},
+		"stopped on its way":   {rolls(store.Rollout{Stop: &store.RolloutStop{}}), store.PlanStopped, "Step 1 didn't get to every instance.", 0, false},
+		"a revert is open":     {reverted(store.Review), store.PlanRuns, "A revert of step 1 is open. Decide it first.", 0, false},
 		"nobody knows whose": {func(e *env, one string) {
 			e.ends(one, store.Applied, func(r *store.Request) { r.OfPlan, r.Text = nil, "other words" })
 		},
@@ -161,6 +170,16 @@ func TestWhereAPlanStops(t *testing.T) {
 		if ls, _ := s.List(e.ctx, front, api.ListQuery{}); !slices.ContainsFunc(ls.Requests, func(r api.Summary) bool { return r.ID == id && r.PlanNow == c.now }) {
 			t.Errorf("%s: the list doesn't say that it's %s", name, c.now)
 		}
+	}
+	// When it has got to all of them, the next step is filed.
+	ro, _, wish, first := runEnv(t)
+	rolls(store.Rollout{})(ro, first)
+	if ro.look() || ro.get(wish).Plan.Steps[1].Request != "" {
+		t.Error("a step was filed while the one before was on its way")
+	}
+	rolls(store.Rollout{End: store.RolloutDone})(ro, first)
+	if !ro.look() || ro.get(wish).Plan.Steps[1].Request == "" {
+		t.Error("nothing was filed after the last instance had it")
 	}
 	// The plant takes it at the second try: the plan still waits for a click, and then goes on.
 	e, s, id, one := runEnv(t)

@@ -170,8 +170,8 @@ const PROJECT_NOT_CHECKED = 'cuttle/project-not-checked';
 /** The gate's notice that a revert takes away a tag that a screen uses (internal/gate/losttag.go). */
 const SCREEN_LOST_TAG = 'cuttle/screen-lost-tag';
 /** The check's note of what a change makes a unit read of another one, and its warning that nothing there looks whether the other one answers (internal/system/links.go). */
-const LINKS_READ = 'cuttle/links-read', LINKS_ONLINE = 'cuttle/links-online', LINKS_CUT = 'cuttle/links-cut';
-const linkNotice = (x: Diagnostic): boolean => x.id === LINKS_READ || x.id === LINKS_CUT || (x.id === LINKS_ONLINE && x.severity === 'warning');
+const LINKS_READ = 'cuttle/links-read', LINKS_ONLINE = 'cuttle/links-online', LINKS_CUT = 'cuttle/links-cut', LINKS_BROKEN = 'cuttle/links-broken';
+const linkNotice = (x: Diagnostic): boolean => x.id === LINKS_READ || x.id === LINKS_CUT || x.id === LINKS_BROKEN || (x.id === LINKS_ONLINE && x.severity === 'warning');
 /** What the person who approves must know of tag links, and of what was not looked at, per unit: screens, a project in a folder of the unit, and what the unit keeps naut from saying. */
 export const screenNotices = (r: Round | undefined): { unit: string; message: string; links?: true; cut?: true }[] =>
 	(r?.gate ?? []).flatMap((g) => [

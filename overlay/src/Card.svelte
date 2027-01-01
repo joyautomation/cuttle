@@ -630,7 +630,7 @@
 				{/if}
 			{:else if broken && gate.ok}
 				<div class="flag red" role="group" aria-label="Broken links">
-					<p><b>This revert leaves links between units that don't work.</b> Their values can be zero or old. Another change has to mend them.</p>
+					<p><b>This revert breaks links between units.</b> Their values can be zero or old. Another change has to mend them.</p>
 					<ul>{#each broken.links as l}<li>{clip(clean(l))}</li>{/each}</ul>
 					{#if broken.more}<p>And {broken.more} more, in the checks above.</p>{/if}
 				</div>

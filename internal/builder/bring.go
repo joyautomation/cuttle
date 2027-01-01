@@ -1,0 +1,341 @@
+package builder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/cuttle/internal/store"
+)
+
+// The loop lands a change, pushes it for the first instance and applies it here. From then on this file's own
+// loop brings it to the others, one after the other, as package rollout says. It is apart from Step, which can
+// take many minutes. It touches no unit here, and what it goes on from is what is saved with the request and the
+// go-ahead that landed, so a start of Cuttle goes on where the last one ended.
+
+// RolloutTimes are the times of a change that goes from one instance to the next; zero values take the defaults.
+type RolloutTimes struct {
+	Window time.Duration // an instance has to be well with the change for this long (5 min)
+	Least  time.Duration // the same for one that goes back to what it ran before (1 min)
+	Grace  time.Duration // it may take this long to get well, or be silent (10 min)
+	Look   time.Duration // between two looks (5 s)
+}
+
+func (t RolloutTimes) withDefaults() RolloutTimes {
+	for _, x := range []struct {
+		v   *time.Duration
+		def time.Duration
+	}{{&t.Window, 5 * time.Minute}, {&t.Least, time.Minute}, {&t.Grace, 10 * time.Minute}, {&t.Look, 5 * time.Second}} {
+		if *x.v == 0 {
+			*x.v = x.def
+		}
+	}
+	return t
+}
+
+// bringLimit is how long the push of one go-ahead may take. Less than rollout.Unwatched: after that the
+// windows would begin again. Variable for tests.
+var bringLimit = 50 * time.Second
+
+// grant is what one push may do: bring these instances to commit, in a go-ahead that follows landed. It lives as
+// long as that push, under landMu, and is never saved.
+type grant struct {
+	commit string
+	landed rollout.Landed
+	to     []string
+}
+
+func (b *Builder) setGrant(g *grant) {
+	b.mu.Lock()
+	b.granted = g
+	b.mu.Unlock()
+}
+
+func everyone(string) bool { return true }
+func nobody(string) bool   { return false }
+
+// MayHave says which instances a go-ahead that follows last may bring to commit (remote.Who). While a change is on
+// its way or stopped that is nobody, but for the push that this Cuttle makes for it just now. It reads the store each
+// time, so a stop that was saved counts at once. The remote asks it under its own lock: it takes no lock that is held
+// during a call of the remote's.
+func (b *Builder) MayHave(_ context.Context, commit string, last rollout.Landed) (func(instance string) bool, error) {
+	all, err := b.Store.List()
+	if err != nil {
+		return nil, err
+	}
+	var on *store.Request
+	open := false
+	for i, r := range all {
+		if r.Rollout.Open() {
+			open = true
+			if r.Rollout.Try().Commit == commit {
+				on = &all[i]
+			}
+		}
+	}
+	switch {
+	case !open || on == nil && endsAll(all, commit):
+		return everyone, nil
+	case on == nil || on.Rollout.Stopped():
+		return nobody, nil
+	}
+	b.mu.Lock()
+	g := b.granted
+	b.mu.Unlock()
+	switch {
+	case g == nil || g.commit != commit:
+		return nobody, nil
+	case !sameLanded(g.landed, last):
+		// "Nobody" would be a refusal, which ends the request. Asked again, it is worked out from last.
+		return nil, errors.New("builder: another go-ahead landed meanwhile, so who may have this version is worked out again")
+	}
+	return func(n string) bool { return slices.Contains(g.to, n) }, nil
+}
+
+// endsAll: commit is a revert that has no rollout of its own, as no instance follows this builder with it, and
+// it takes out what is on its way.
+func endsAll(all []store.Request, commit string) bool {
+	h := rolling(all)
+	return h != nil && slices.ContainsFunc(all, func(r store.Request) bool {
+		return commit != "" && r.Merge == commit && r.Rollout == nil && endsRollout(r, *h)
+	})
+}
+
+func sameLanded(a, b rollout.Landed) bool {
+	return a.Term == b.Term && a.Number == b.Number && a.Hash == b.Hash
+}
+
+// goingOut: a person approved what takes h's change out, or that is on main. It goes to nobody any more.
+func goingOut(all []store.Request, h store.Request) bool {
+	return slices.ContainsFunc(all, func(r store.Request) bool {
+		return endsRollout(r, h) && (r.Merge != "" || r.State == store.Approved)
+	})
+}
+
+// onTheWay is the request whose change goes to the instances now, or stands still on its way, nil for none. While
+// a revert goes round, that is the revert.
+func onTheWay(all []store.Request) *store.Request {
+	for i := range all {
+		if all[i].Rollout.Open() && !goingOut(all, all[i]) {
+			return &all[i]
+		}
+	}
+	return nil
+}
+
+// canBring: the builder's own units are through with r, and nothing stopped it.
+func canBring(r store.Request) bool {
+	return r.Rollout.Open() && !r.Rollout.Stopped() && (r.State == store.Applied || r.State == store.ApplyFailed) &&
+		len(r.Rollout.Try().Boxes) > 0 // without them nobody knows who comes first
+}
+
+func (b *Builder) planOf(r store.Request) rollout.Plan {
+	t, times := r.Rollout.Try(), b.RolloutTimes.withDefaults()
+	return rollout.Plan{Commit: t.Commit, Boxes: t.Boxes, Window: times.Window, Grace: times.Grace, Least: times.Least}
+}
+
+func haveIt(l rollout.Landed, commit string) (out []string) {
+	for _, n := range slices.Sorted(maps.Keys(l.Commits)) {
+		if l.Commits[n] == commit {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// firstPush gives the push of main that begins r's way what it may do, and the func that takes that away again. A
+// push that is made again brings it to nobody else.
+func (b *Builder) firstPush(ctx context.Context, r store.Request) (func(), error) {
+	done := func() { b.setGrant(nil) }
+	if !r.Rollout.Open() || b.Fleet == nil {
+		return done, nil
+	}
+	landed, err := b.Fleet.Landed(ctx)
+	if err != nil {
+		return done, fmt.Errorf("reading the last go-ahead: %w", err)
+	}
+	p := b.planOf(r)
+	g := &grant{commit: p.Commit, landed: landed}
+	if len(p.Boxes) > 0 && len(haveIt(landed, p.Commit)) == 0 {
+		var w rollout.Watch
+		if s := w.Next(b.now(), p, landed, nil); s.Do == rollout.Bring { // nobody has it, so nobody is looked at
+			g.to = s.Boxes
+		}
+	}
+	b.setGrant(g)
+	return done, nil
+}
+
+// goRound looks at the change that is on its way until ctx ends.
+func (b *Builder) goRound(ctx context.Context) {
+	if !b.leads() {
+		if all, err := b.Store.List(); err == nil {
+			if r := rolling(all); r != nil {
+				b.Logf("builder: WARNING: %s is on its way from one instance to the next, and this start has no git server or no signing key: it goes no further, and nothing else lands. Start Cuttle with them again", r.ID)
+			}
+		}
+		return
+	}
+	t := time.NewTicker(b.RolloutTimes.withDefaults().Look)
+	defer t.Stop()
+	for {
+		if err := b.bringOn(ctx); err != nil && ctx.Err() == nil {
+			b.roundTrouble(err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// leads: other instances can follow this Cuttle.
+func (b *Builder) leads() bool { return b.Fleet != nil && b.Remote != nil && b.Remote.Signs() }
+
+// roundTrouble logs an error of goRound's, once while it is the same.
+func (b *Builder) roundTrouble(err error) {
+	if s := err.Error(); s != b.roundSaid {
+		b.roundSaid = s
+		b.Logf("builder: %s", s)
+	}
+}
+
+// bringOn does what comes next for the change that is on its way. Only goRound calls it.
+func (b *Builder) bringOn(ctx context.Context) error {
+	all, err := b.Store.List()
+	if err != nil {
+		return err
+	}
+	r := onTheWay(all)
+	if r == nil {
+		b.roundSaid, b.bringTries, b.bringDue = "", 0, time.Time{}
+		return nil
+	}
+	landed, err := b.Fleet.Landed(ctx)
+	if err != nil {
+		return fmt.Errorf("%s: reading the last go-ahead: %w", r.ID, err)
+	}
+	p := b.planOf(*r)
+	if err := b.saveHas(*r, landed); err != nil {
+		return err
+	}
+	if !canBring(*r) {
+		return nil
+	}
+	if r.State == store.ApplyFailed && !slices.ContainsFunc(p.Boxes, func(x rollout.Box) bool { return x.Back && landed.Commits[x.Name] != p.Commit }) {
+		// A revert that the units here didn't take. Nobody runs what it takes out for want of a go-ahead now.
+		return b.endTry(*r, func(o *store.Rollout, now time.Time) {
+			o.Stop = &store.RolloutStop{Stop: rollout.Stop{Box: b.Instance, Why: rollout.OwnFailed}, At: now}
+		})
+	}
+	seen := map[string]rollout.Seen{}
+	for _, x := range p.Boxes {
+		if x.Name == b.Instance {
+			seen[x.Name] = b.ownSeen(ctx, *r, x, landed)
+		} else {
+			seen[x.Name] = b.Fleet.Seen(x.Name)
+		}
+	}
+	switch s := b.watched.Next(b.now(), p, landed, seen); s.Do {
+	case rollout.Halt:
+		return b.endTry(*r, func(o *store.Rollout, now time.Time) { o.Stop = &store.RolloutStop{Stop: s.Stop, At: now} })
+	case rollout.Done:
+		return b.endTry(*r, func(o *store.Rollout, _ time.Time) { o.End = store.RolloutDone })
+	case rollout.Bring:
+		if b.now().Before(b.bringDue) {
+			return nil
+		}
+		if err := b.bringTo(ctx, *r, landed, s.Boxes); err != nil {
+			b.bringTries++
+			poll := b.RemoteTimes.withDefaults().Poll
+			b.bringDue = b.now().Add(min(poll<<min(b.bringTries-1, 5), 30*poll))
+			return fmt.Errorf("%s: bringing it to the next instance: %w", r.ID, err)
+		}
+		b.roundSaid, b.bringTries, b.bringDue = "", 0, time.Time{}
+	}
+	return nil
+}
+
+// ownSeen is what the units here say, as a report that obeys the last go-ahead.
+func (b *Builder) ownSeen(ctx context.Context, r store.Request, x rollout.Box, landed rollout.Landed) rollout.Seen {
+	s := rollout.Seen{CanReport: true, Heard: true, OK: true, Term: landed.Term, Number: landed.Number, Hash: landed.Hash,
+		Units: maps.Clone(b.Fleet.Own(ctx))}
+	if r.State == store.ApplyFailed {
+		if s.Units == nil {
+			s.Units = map[string]rollout.Unit{}
+		}
+		for _, u := range x.Runs {
+			y := s.Units[u]
+			y.Refused = r.Rollout.Try().Commit
+			s.Units[u] = y
+		}
+	}
+	return s
+}
+
+// bringTo signs a go-ahead that brings r's change to these instances too.
+func (b *Builder) bringTo(ctx context.Context, r store.Request, landed rollout.Landed, to []string) error {
+	b.landMu.Lock()
+	defer b.landMu.Unlock()
+	all, err := b.Store.List()
+	if err != nil {
+		return err
+	}
+	commit := r.Rollout.Try().Commit
+	if cur := onTheWay(all); cur == nil || cur.ID != r.ID || !canBring(*cur) || cur.Rollout.Try().Commit != commit {
+		return nil // stopped, taken out or tried again meanwhile
+	}
+	b.setGrant(&grant{commit: commit, landed: landed, to: to})
+	defer b.setGrant(nil)
+	ctx, cancel := context.WithTimeout(ctx, bringLimit)
+	defer cancel()
+	return b.Remote.PushMain(ctx, commit)
+}
+
+// endTry saves a stop or an end of the try that r is in, unless a person was faster.
+func (b *Builder) endTry(r store.Request, how func(o *store.Rollout, now time.Time)) error {
+	_, err := b.Store.Update(r.ID, func(x *store.Request) error {
+		if !canBring(*x) || x.Rollout.Try().Commit != r.Rollout.Try().Commit {
+			return errNoChange
+		}
+		how(x.Rollout, b.now().UTC())
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	if err == nil {
+		b.Wake() // what waited for it can go on, or its card says why not
+	}
+	return err
+}
+
+// saveHas keeps for the cards who has r's change.
+func (b *Builder) saveHas(r store.Request, landed rollout.Landed) error {
+	commit := r.Rollout.Try().Commit
+	now := haveIt(landed, commit)
+	if slices.Equal(now, r.Rollout.Has) {
+		return nil
+	}
+	_, err := b.Store.Update(r.ID, func(x *store.Request) error {
+		if !x.Rollout.Open() || x.Rollout.Try().Commit != commit {
+			return errNoChange
+		}
+		x.Rollout.Has = now
+		return nil
+	})
+	if errors.Is(err, errNoChange) {
+		return nil
+	}
+	return err
+}
+
+// WhoAtStart is MayHave before there is a Builder: the first look at the git server signs too.
+func WhoAtStart(s store.Store) func(context.Context, string, rollout.Landed) (func(string) bool, error) {
+	return (&Builder{Store: s}).MayHave
+}

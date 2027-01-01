@@ -564,7 +564,7 @@ func (r *Remote) PushMain(ctx context.Context, commit string) error {
 		return errors.New("remote: bad commit")
 	}
 	if r.sign != nil {
-		return r.pushSigned(ctx, commit, everyone)
+		return r.pushSigned(ctx, commit)
 	}
 	if before, err := r.unsigned.mayPush(ctx, commit); err != nil {
 		return err

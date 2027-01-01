@@ -22,6 +22,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 	"github.com/joyautomation/cuttle/internal/system"
@@ -57,6 +58,8 @@ type Builder struct {
 	// result names the units that run elsewhere. Nil System: none is named.
 	Instance string
 	System   func(commit string) (*system.System, error)
+	// Fleet, when set, has a change go to one instance after the other. Nil: to all of them at once.
+	Fleet Fleet
 	// TooOld are the instances, of names and of those that follow this builder now, that aren't
 	// known to read this version of system.yaml (report.Book). Nil: it is known of none.
 	TooOld func(ctx context.Context, version int, names []string) ([]string, error)
@@ -98,6 +101,8 @@ type Builder struct {
 	// staged, pushed and CI'd before it lands. Nil: nothing changes.
 	Remote      Remote
 	RemoteTimes RemoteTimes
+	// RolloutTimes are for a change that goes from one instance to the next (Fleet).
+	RolloutTimes RolloutTimes
 
 	// Tokens is the runner token registry, for revocation. Nil: no token
 	// is ever revoked (tests).
@@ -162,6 +167,13 @@ type Builder struct {
 	startFailed map[string]startFailed // by unit, those that couldn't run the start's commit
 	startApply  *startApply            // the start's result, while a request can take it for its own
 	unsaved     *startApply            // the result of the last click on Try again, for when it can't be saved
+
+	granted *grant // what the push of a go-ahead that is made now may do, nil outside of one (MayHave)
+	// These are goRound's own.
+	watched    rollout.Watch
+	roundSaid  string    // its last error that was logged
+	bringTries int       // failed pushes of a go-ahead in a row
+	bringDue   time.Time // when the next one may be tried
 
 	holdEnd time.Time // when the last step's hold ends, zero if it held nothing (under mu)
 }
@@ -422,6 +434,10 @@ func (b *Builder) Wake() {
 // steps it sweeps the leases every Times.Sweep and at the earliest expiry.
 func (b *Builder) Run(ctx context.Context) error {
 	b.init()
+	ctx, cancel := context.WithCancel(ctx)
+	round := make(chan struct{})
+	go func() { defer close(round); b.goRound(ctx) }() // a request that Recover gates doesn't keep it waiting
+	defer func() { cancel(); <-round }()
 	if err := b.Recover(ctx); err != nil {
 		return err
 	}
@@ -581,6 +597,11 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 		b.mu.Lock()
 		b.nextLapse = next
 		b.mu.Unlock()
+		if all, err = b.Store.List(); err != nil {
+			return false, err
+		}
+	}
+	if b.endReverted(all) {
 		if all, err = b.Store.List(); err != nil {
 			return false, err
 		}
@@ -765,8 +786,21 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			}))
 			break
 		}
+		boxes, ferr := b.freezeFor(ctx, r, m)
 		_, gerr = b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 			x.Merge, x.Record = m, m
+			if o := b.newRollout(m, boxes); o != nil {
+				x.Rollout = o
+			}
+			if ferr != nil {
+				// This is on main, so without a rollout the next push would take it to every instance at
+				// once. It stops in this write, as Cuttle can end before the next one, and a new try works
+				// out the instances.
+				b.Logf("builder: %s: giving up: what it does to the instances isn't known: %v", r.ID, ferr)
+				now := b.now().UTC()
+				x.Rollout = &store.Rollout{Tries: []store.RolloutTry{{Commit: m, At: now}},
+					Stop: &store.RolloutStop{Stop: rollout.Stop{Why: rollout.OwnFailed}, At: now}}
+			}
 			return nil
 		}))
 		if gerr == nil {
@@ -1327,7 +1361,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 		for _, f := range fl {
 			switch f.Kind {
 			case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget,
-				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange, store.FlagLinksCut, store.FlagLinksOff,
+				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange, store.FlagLinksCut, store.FlagLinksBroken, store.FlagLinksOff,
 				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged, store.FlagRemoteStopped, store.FlagUnchecked:
 				continue
 			}
@@ -1557,7 +1591,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		return err
 	} else if ok {
 		// A restart came between the merge and the state write.
-		return b.toApplying(ctx, r.ID, m)
+		return b.toApplying(ctx, r, m)
 	}
 	if ids, err := r.RevertOf.IDs(); r.RevertOf != "" && (err != nil || len(ids) > 1) {
 		// Also when main hasn't moved: no approval stands for changes that nobody can name.
@@ -1784,6 +1818,10 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 //
 // It says no when r was to go onto the plant before its push, and can't (stillAlone).
 func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (bool, error) {
+	boxes, err := b.freezeFor(ctx, r, spec.Commit) // the merge has its files
+	if err != nil {
+		return false, err
+	}
 	b.stopTwin(r.ID)
 	b.landMu.Lock()
 	defer b.landMu.Unlock()
@@ -1803,7 +1841,7 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (b
 	if err != nil {
 		return false, err
 	}
-	return true, b.markApplying(r.ID, m)
+	return true, b.markApplying(r.ID, m, boxes)
 }
 
 // mergeTrailers are the merge's trailers: the request, its approver, and
@@ -1985,17 +2023,26 @@ func (b *Builder) linksBefore(ctx context.Context, base, after, tmp string, chan
 	return system.LinksOf(tmp)
 }
 
-func (b *Builder) toApplying(ctx context.Context, id, merge string) error {
-	if err := b.markApplying(id, merge); err != nil {
+func (b *Builder) toApplying(ctx context.Context, r store.Request, merge string) error {
+	boxes, err := b.freezeFor(ctx, r, merge)
+	if err != nil {
 		return err
 	}
-	return b.apply(ctx, id)
+	if err := b.markApplying(r.ID, merge, boxes); err != nil {
+		return err
+	}
+	return b.apply(ctx, r.ID)
 }
 
-func (b *Builder) markApplying(id, merge string) error {
+// markApplying saves the change's rollout in the write that says where it is merged: nothing is pushed or signed
+// for it before that. Earlier it would hold main for a change that may still be withdrawn.
+func (b *Builder) markApplying(id, merge string, boxes []rollout.Box) error {
 	b.stopTwin(id)
 	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = merge, merge
+		if o := b.newRollout(merge, boxes); o != nil {
+			x.Rollout = o
+		}
 		noTrouble(x) // what kept it from main is over
 		if x.GoesNow() {
 			// Its push is owed, whichever way it came here and whatever the record says of an

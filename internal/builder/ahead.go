@@ -80,6 +80,9 @@ func inTheWay(all []store.Request, r store.Request) string {
 	if id := pushHolder(all, r); id != "" {
 		return id + " is merged and still on its way"
 	}
+	if h := behindRollout(all, r); h != nil {
+		return rolloutWait(r, *h).Text
+	}
 	return ""
 }
 
@@ -90,6 +93,18 @@ func pushHolder(all []store.Request, r store.Request) string {
 		if x.ID != r.ID && x.State == store.Applying && holdsMain(x) {
 			return x.ID
 		}
+	}
+	return ""
+}
+
+// landHolder is another request that keeps r from landing with no limit: pushHolder, or one whose
+// rollout hasn't ended (behindRollout). "": none.
+func landHolder(all []store.Request, r store.Request) string {
+	if id := pushHolder(all, r); id != "" {
+		return id
+	}
+	if h := behindRollout(all, r); h != nil {
+		return h.ID
 	}
 	return ""
 }
@@ -409,7 +424,7 @@ func (b *Builder) stillAlone(ctx context.Context, r store.Request) (bool, error)
 func busyMeanwhile(id string) string { return id + " was merged meanwhile and held it up" }
 
 // dropHeld drops the ApplyNow of an approved revert that pick can't take, because another
-// request is merged and owes its push: that has no limit, and the click was about how
+// request is merged and owes its push, or is on its way from one instance to the next: that has no limit, and the click was about how
 // things were then. It says whether it dropped one.
 func (b *Builder) dropHeld(ctx context.Context, all []store.Request) (dropped bool) {
 	if b.Remote == nil {
@@ -419,7 +434,7 @@ func (b *Builder) dropHeld(ctx context.Context, all []store.Request) (dropped bo
 		if r.State != store.Approved || !r.GoesNow() {
 			continue
 		}
-		id := pushHolder(all, r)
+		id := landHolder(all, r)
 		if id == "" {
 			continue
 		}
@@ -704,6 +719,9 @@ func (b *Builder) heldUp(r store.Request) *api.Waiting {
 		return nil
 	}
 	id := pushHolder(all, r)
+	if h := behindRollout(all, r); id == "" && h != nil {
+		return &api.Waiting{Why: api.WaitHeld, Text: rolloutWait(r, *h).Text}
+	}
 	if id == "" {
 		return nil
 	}
@@ -740,7 +758,7 @@ func (b *Builder) aheadNews(st *api.InstanceStatus) {
 		if !r.GoesNow() && !r.PushOwed() {
 			continue
 		}
-		if r.State == store.Approved && pushHolder(all, r) != "" {
+		if r.State == store.Approved && landHolder(all, r) != "" {
 			continue
 		}
 		a := r.Decision.ApplyNow

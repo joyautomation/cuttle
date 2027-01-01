@@ -168,7 +168,7 @@ func (r *Request) CheckApprove(round int, commit, tree, override string) error {
 		want = o.Hash
 	} else if len(r.CutLinks()) > 0 {
 		if override == "" {
-			return &WrongStateError{State: r.Shown(), Why: "this revert leaves links between units that don't work, and the approval doesn't say that this is accepted"}
+			return &WrongStateError{State: r.Shown(), Why: "this revert breaks links between units, and the approval doesn't say that this is accepted"}
 		}
 		want = l.GateHash()
 	}

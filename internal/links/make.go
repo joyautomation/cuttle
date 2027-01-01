@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // ImportArgs are naut's arguments that make the files, in a folder that has SitesFile. The tag that
@@ -83,6 +84,26 @@ func Stale(udir string, made map[string][]byte) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// Same says whether two folders of a unit have the same links.yaml and the same files of Made.
+func Same(udir, other string) bool {
+	a, err := os.OpenRoot(udir)
+	if err != nil {
+		return false
+	}
+	defer a.Close()
+	b, err := os.OpenRoot(other)
+	if err != nil {
+		return false
+	}
+	defer b.Close()
+	return !slices.ContainsFunc(append([]string{Name}, Made...), func(name string) bool {
+		x, xerr := read(a, name)
+		y, yerr := read(b, name)
+		gone := errors.Is(xerr, fs.ErrNotExist) && errors.Is(yerr, fs.ErrNotExist)
+		return !gone && (xerr != nil || yerr != nil || !bytes.Equal(x, y))
+	})
 }
 
 // Write puts made into the unit's folder udir, and names the files that it changed.

@@ -27,10 +27,13 @@ const (
 	IDLinksOnline = "cuttle/links-online"
 	// IDLinksRead is a note for the person who approves: what the change makes a unit read.
 	IDLinksRead = "cuttle/links-read"
-	// IDLinksCut is a warning in place of IDLinks and IDLinksLater: a revert leaves a link that
-	// doesn't work, which must not hold it up, and which the person who approves it accepts
-	// (store.Request.CutLinks). In a later change it is one that main has already.
+	// IDLinksCut is a warning in place of IDLinks and IDLinksLater: a revert breaks a
+	// link, which must not hold it up, and which the person who approves it accepts
+	// (store.Request.CutLinks).
 	IDLinksCut = "cuttle/links-cut"
+	// IDLinksBroken is a warning in place of all of these: the link was broken in the same way
+	// before the change, which doesn't have to mend it.
+	IDLinksBroken = "cuttle/links-broken"
 )
 
 // LinksBefore is what the units of a repo read of each other, and the tags that they have.
@@ -96,17 +99,20 @@ func LinksOf(dir string) (*LinksBefore, error) {
 	return out, nil
 }
 
-// CutText is what a finding of IDLinksCut says: the unit that it is at, and msg.
+// CutText is what a finding of IDLinksCut or IDLinksBroken says: the unit that it is at, and msg.
 func CutText(unit, msg string) string { return clipText("units/"+unit+": "+msg, maxFinding) }
 
 // addLink is add for the rules about links.
 func (c *checker) addLink(unit, file, id, format string, a ...any) {
 	msg := CutText(unit, fmt.Sprintf(format, a...))
-	if c.revert || slices.Contains(c.broken, msg) {
+	switch {
+	case slices.Contains(c.broken, msg):
+		c.put(Finding{Warning: true, Unit: unit, File: file, ID: IDLinksBroken, Message: msg})
+	case c.revert:
 		c.put(Finding{Warning: true, Unit: unit, File: file, ID: IDLinksCut, Message: msg})
-		return
+	default:
+		c.add(unit, file, id, format, a...)
 	}
-	c.add(unit, file, id, format, a...)
 }
 
 // loadLinks reads a unit's links.yaml, if it has one.
@@ -194,12 +200,8 @@ func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, 
 				marked = append(marked, n)
 			}
 		}
-		if len(twice) > 0 {
-			c.addLink(u, file, IDLinks, "%s", withNames("these come over the link from "+r.From+", so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: ", twice, false))
-		}
-		if len(marked) > 0 {
-			c.addLink(u, file, IDLinks, "%s", withNames("a value that comes over a link is never kept over a restart. Take the mark away from: ", marked, false))
-		}
+		c.linkTags(u, file, twice, "these come over the link from "+r.From+", so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: ")
+		c.linkTags(u, file, marked, "a value that comes over a link is never kept over a restart. Take the mark away from: ")
 		if o := units[r.From]; o != nil && o.ok && !o.tagsUnread && r.From != u {
 			c.linkedTags(u, file, r, o, was)
 		}

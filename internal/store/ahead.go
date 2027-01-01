@@ -57,10 +57,15 @@ func (r *Request) SetResult(res contract.ApplyResult) {
 }
 
 // Shown is the state as a person or a program is told it: a request is "applied" only
-// if nothing that it changes runs on another instance and some instance runs a unit of it,
+// if nothing that it changes runs on another instance and some instance runs a unit of it, and never
+// while it is on its way from one instance to the next,
 // and "apply-failed" only if no other instance was told to run it, as far as that is known.
 func (r Request) Shown() State {
 	switch {
+	case r.State == Applied && r.Rollout.Stopped():
+		return Stopped
+	case r.State == Applied && r.Rollout.Open():
+		return RollingOut
 	case r.State == ApplyFailed && r.Remote != nil && (r.Remote.Announced || r.Remote.NotKnown) && r.Apply != nil && r.Apply.Error == "" &&
 		len(r.Apply.Units) == 0 && len(r.Apply.Elsewhere) > 0:
 		return Unconfirmed
@@ -76,11 +81,19 @@ func (r Request) Shown() State {
 
 // ShownV1 is Shown for a service: cuttle.instance/v1 and the service API have no "merged",
 // and a reader that waits for "applied" must not wait for ever. The result names the units.
+// They have no word for a rollout either: one on its way is "applying", and one that stopped is
+// "apply-failed", which can become "applying" again.
 func (r Request) ShownV1() State {
-	if s := r.Shown(); s != Merged {
+	switch s := r.Shown(); s {
+	case Merged:
+		return Applied
+	case RollingOut:
+		return Applying
+	case Stopped:
+		return ApplyFailed
+	default:
 		return s
 	}
-	return Applied
 }
 
 // EndAgain ends a try that a person asked for: without SetResult, the last result stays.

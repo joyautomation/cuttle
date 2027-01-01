@@ -38,7 +38,7 @@ test('the second step warns, and only it sends', async ({ page }) => {
 
 test('a revert that leaves a link broken takes a second step, which names the link and sends the hash', async ({ page }) => {
 	const card = await open(page, 'r-cutlinks'), box = card.getByLabel('Decide');
-	await expect(box.getByLabel('Broken links')).toContainText("This revert leaves links between units that don't work.");
+	await expect(box.getByLabel('Broken links')).toContainText("This revert breaks links between units.");
 	await expect(box.getByLabel('Broken links')).toContainText('units/overview: it reads Level of lift-station as LREAL, and there it is INT');
 	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
 	await box.getByRole('button', { name: 'Approve…' }).click();

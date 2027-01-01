@@ -1119,7 +1119,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	})
 	approved = err == nil
 	if err == nil && len(cut) > 0 {
-		s.Logf("service: %s: %s approved it although it leaves broken links: %s", id, oneLine(c.User), oneLine(strings.Join(cut, "; ")))
+		s.Logf("service: %s: %s approved it although it breaks links: %s", id, oneLine(c.User), oneLine(strings.Join(cut, "; ")))
 	}
 	if err == nil && overrode != nil {
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))

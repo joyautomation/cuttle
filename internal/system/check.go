@@ -122,8 +122,8 @@ type checker struct {
 	drawn    int // of findings: errors that are faults in drawings
 	// alw is for all the manifests and tag files of one check, whatever they are called.
 	alw *yamlfile.Allowance
-	// revert and broken say which faults of links are warnings: all, or those that were there
-	// before (LinksBefore.Broken).
+	// revert and broken say which faults of links are warnings: all (IDLinksCut), or those that were
+	// there before (IDLinksBroken, LinksBefore.Broken).
 	revert bool
 	broken []string
 }
@@ -238,7 +238,8 @@ type Change struct {
 	// Links is what LinksOf says of the repo before the change. Nil: not known, and no rule goes
 	// by it.
 	Links *LinksBefore
-	// Revert: the change is one. What is wrong with a link then is a warning (IDLinksCut).
+	// Revert: the change is one. What is wrong with a link then is a warning (IDLinksCut), and of
+	// Links only Broken counts.
 	Revert bool
 }
 
@@ -306,7 +307,11 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 		c.unkept(u, units[u], ch.Unkept, false)
 	}
 	c.resolve(order, units)
-	c.checkLinks(names, units, on, ch.Links)
+	was := ch.Links
+	if ch.Revert { // what is taken out can't wait for a request before it
+		was = nil
+	}
+	c.checkLinks(names, units, on, was)
 	for _, u := range names {
 		if units[u] != nil {
 			c.unkept(u, units[u], ch.Unkept, true)

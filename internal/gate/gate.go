@@ -318,7 +318,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 	if len(spec.Changed) > 0 || len(spec.Units) > 0 {
 		ch := system.Change{Added: spec.Added, Unkept: spec.Unkept, Links: spec.Links}
 		if spec.Revert { // it can bring back a unit that nobody ran before either, and one that kept nothing
-			ch = system.Change{Revert: true}
+			ch = system.Change{Revert: true, Links: spec.Links}
 		}
 		cs, err := systemStep(spec.Dir, ch)
 		if err != nil {

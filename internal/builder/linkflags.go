@@ -28,13 +28,17 @@ func (b *Builder) linksOff(diffs []api.FileDiff) *store.Flag {
 		Detail: "On this machine no value comes over a link yet: " + b.LinksOff + ". What " + strings.Join(units, ", ") + " reads of other units stays marked as not connected, and __Online FALSE."}
 }
 
-// withCuts is flags with one for the links that r, a revert, leaves broken.
+// withCuts is flags with those for the links that r, a revert, breaks, and for those that were broken before.
 func withCuts(r store.Request, flags []store.Flag) []store.Flag {
-	flags = slices.DeleteFunc(slices.Clone(flags), func(f store.Flag) bool { return f.Kind == store.FlagLinksCut })
+	flags = slices.DeleteFunc(slices.Clone(flags), func(f store.Flag) bool { return f.Kind == store.FlagLinksCut || f.Kind == store.FlagLinksBroken })
+	if old := r.OldCuts(); len(old) > 0 {
+		flags = append(flags, store.Flag{Kind: store.FlagLinksBroken, Severity: store.Amber,
+			Detail: "These links between units didn't work before this revert either. It doesn't mend them. " + strings.Join(old, "; ")})
+	}
 	cut := r.CutLinks()
 	if len(cut) == 0 {
 		return flags
 	}
 	return append(flags, store.Flag{Kind: store.FlagLinksCut, Severity: store.Red,
-		Detail: "This revert leaves links between units that don't work. Don't go by their values until another change mends them. " + strings.Join(cut, "; ")})
+		Detail: "This revert breaks links between units. Don't go by their values until another change mends them. " + strings.Join(cut, "; ")})
 }

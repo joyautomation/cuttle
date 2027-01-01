@@ -216,7 +216,7 @@ func TestAMergedRevertStartsWithoutTrouble(t *testing.T) {
 	if r := e.get(e.rv); r.Remote.Trouble == "" {
 		t.Fatal("no trouble: this shows nothing")
 	}
-	e.ok(e.b.markApplying(e.rv, "m"))
+	e.ok(e.b.markApplying(e.rv, "m", nil))
 	if r := e.want(e.rv, store.Applying); r.Remote.Trouble != "" {
 		t.Errorf("%+v", r.Remote)
 	}

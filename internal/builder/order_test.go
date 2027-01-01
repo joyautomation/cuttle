@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/rollout"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
 )
@@ -841,6 +842,16 @@ func TestWaitingTurn(t *testing.T) {
 	out.Remote = &store.RemoteGate{Phase: store.RemoteStaged}
 	behind.Remote = &store.RemoteGate{Phase: store.RemoteFailed}
 	approvedRevert.RevertOf = "x"
+	rolls := store.Request{ID: "h", State: store.Applied, Rollout: twoBoxes(1)}
+	stopped, owes, failed := rolls, rolls, rolls
+	stopped.Rollout = twoBoxes(1)
+	stopped.Rollout.Stop = &store.RolloutStop{Stop: rollout.Stop{Box: "b", Why: rollout.ByHand}}
+	owes.State, owes.Remote = store.Applying, ci.Remote
+	failed.State, failed.Rollout = store.ApplyFailed, stopped.Rollout
+	itsRevert := store.Request{ID: "rv", State: store.Approved, RevertOf: "h"}
+	mine, inTrouble := approvedRevert, approvedRevert
+	mine.RevertOf = "h"
+	inTrouble.Remote = &store.RemoteGate{Phase: store.RemoteFailed, Trouble: store.TroubleDown}
 	for _, c := range []struct {
 		what   string
 		r      store.Request
@@ -875,6 +886,15 @@ func TestWaitingTurn(t *testing.T) {
 		{"an approved revert behind CI, and another is first", approvedRevert, []store.Request{ci}, turnView{first: &other}, "", ""},
 		{"an approved revert behind a push", approvedRevert, []store.Request{{ID: "h", State: store.Applying, Remote: ci.Remote}}, turnView{}, "", ""},
 		{"on its way through a remote", out, []store.Request{gating}, turnView{gating: "g"}, "", ""},
+		{"behind a rollout", approved, []store.Request{rolls}, turnView{}, api.WaitRollout, "waiting for h, which is on its way from one instance to the next"},
+		{"behind one that stopped", behind, []store.Request{stopped}, turnView{}, api.WaitRollout, "waiting for h, which stopped at b: try that again or revert it"},
+		{"behind one that stopped here", approved, []store.Request{failed}, turnView{}, api.WaitRollout, "which stopped at b"},
+		{"behind one that owes its push", behind, []store.Request{owes}, turnView{}, "", ""},
+		{"behind the revert of a rollout", approved, []store.Request{stopped, itsRevert}, turnView{first: &itsRevert}, api.WaitRevert, "waiting for the revert rv"},
+		{"an older revert behind a rollout", approvedRevert, []store.Request{rolls}, turnView{}, api.WaitRollout, "revert h first, then this one"},
+		{"and the git server didn't answer it", inTrouble, []store.Request{stopped}, turnView{}, api.WaitRollout, "revert h first, then this one: it waits for h, which stopped at b"},
+		{"the rollout's own revert", mine, []store.Request{stopped}, turnView{first: &mine}, "", ""},
+		{"checks beside a rollout", checking, []store.Request{rolls}, turnView{gating: "me"}, "", ""},
 		{"a request for an agent", store.Request{ID: "me", State: store.Queued}, []store.Request{gating}, turnView{gating: "g"}, "", ""},
 		{"in review", store.Request{ID: "me", State: store.Review}, []store.Request{gating}, turnView{gating: "g"}, "", ""},
 	} {
@@ -882,7 +902,7 @@ func TestWaitingTurn(t *testing.T) {
 		if w == nil {
 			w = &api.Waiting{}
 		}
-		if w.Why != c.why || !strings.Contains(w.Text, c.text) {
+		if w.Why != c.why || !strings.Contains(w.Text, c.text) || (w.Request == "h") != (c.why == api.WaitRollout) {
 			t.Errorf("%s: %+v", c.what, w)
 		}
 	}
