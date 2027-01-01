@@ -105,6 +105,15 @@ func (f *Follower) mayPromote(key *goahead.PrivateKey) error {
 	if why := f.Dir.restored(st); why != "" {
 		return fmt.Errorf("the state folder is from a copy: %s. Start reef serve --follow first, and see that it follows", why)
 	}
+	// A builder has no "Go back", and its units run what it signs: the hold would be gone without a word.
+	switch w, err := f.Dir.way(f.id.hash); {
+	case err != nil:
+		return fmt.Errorf("whether a person holds the units here on an older version can't be read (%s: %w). Let go first, with reef serve running: on this instance's page, or with reef instance let-go", f.Dir.file(backFile), err)
+	case w.Held != nil:
+		return fmt.Errorf("%s holds units here on an older version, since %s. Let go first, with reef serve running: on this instance's page, or with reef instance let-go", w.Held.By, w.Held.At.Format(time.RFC3339))
+	case f.hold != free:
+		return errors.New("no unit may start here yet: this instance's page says why")
+	}
 	f.setState(st)
 	return nil
 }
