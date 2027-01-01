@@ -36,7 +36,7 @@ func TestNewRunnerLocksFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := olddata.Take(state, olddata.Runner); err != nil {
+	if err := olddata.Take(state); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := runner.LockState(state)

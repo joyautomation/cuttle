@@ -70,7 +70,7 @@ func runnerToken(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "reef runner-token: --state %s is not a directory\n", *state)
 		return 2
 	}
-	if err := olddata.Take(*state, olddata.Serve); err != nil {
+	if err := tokenState(args[0], *state); err != nil {
 		fmt.Fprintln(stderr, "reef runner-token:", err)
 		return 1
 	}
@@ -141,4 +141,13 @@ func runnerToken(args []string, stdout, stderr io.Writer) int {
 		return usage()
 	}
 	return 0
+}
+
+// tokenState looks at the state folder that a token command was given. A list marks nothing: it may be run by somebody
+// who can only read there.
+func tokenState(verb, state string) error {
+	if verb == "list" {
+		return olddata.Look(state)
+	}
+	return olddata.Take(state)
 }

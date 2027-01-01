@@ -389,6 +389,9 @@ or Claude Code version in step 1 or 6, install that one before you build and sta
 
 ### Upgrading from v0.1.3 or earlier
 
+Those versions are [from before the app was named Reef](#from-before-the-app-was-named-reef), and their state folder and
+repository can't be used on. Read that first. What follows holds for a `system.yaml` that you copy into the new repository.
+
 One unit now runs on one instance, and Reef runs only as the builder of its `system.yaml`. A `system.yaml` that
 worked before can be refused. **When it is, `reef serve` exits and starts no units.** Its message says which it is:
 
@@ -587,10 +590,20 @@ shows no list and offers nothing to press. A **planned** request keeps its list,
 filed: the plan goes on when a version that knows plans runs again. Stop it first if it shouldn't. It counts as open there: toward the requests that an agent may have open, for one. Don't press **Share** on it: that
 version then saves it without its list, for good. Steps that are filed already go on as ordinary requests.
 
-Versions from before the app was named Reef are another matter: Reef doesn't take their data over. It
-refuses an old state folder, an old system repository and a git server with an old go-ahead, says so, and changes nothing in
-them. Start with a new state folder and a repository made by `reef init`. It can't tell an old system repository in which
-nothing was ever approved: make a new one there too.
+### From before the app was named Reef
+
+Reef doesn't take the data of those versions over. It refuses an old state folder, an old system repository and a git server
+with an old go-ahead, says so, and changes nothing in them.
+
+1. **Stop the old `serve` first, and see that none of its units still runs**, on each machine: `pgrep -a naut` lists the
+   controllers. Reef finds the units that an earlier `serve` left running by its state folder alone. With a new folder it
+   doesn't see them, and **a second controller then drives the same outputs**. If one still runs, start the old `serve` once more on
+   its old folder, with the old program, and stop it with Ctrl-C: that ends what it had left. When Reef refuses an old folder, it
+   names what it sees still running there.
+2. Only then start with a new state folder and a repository made by `reef init`. Reef can't tell an old system repository in
+   which nothing was ever approved: make a new one there too.
+3. Units publish in the Sparkplug group `reef` now, which had the old name too. If you copy units with a `links.yaml` into the
+   new repository, run `reef links` there again. A program of yours that reads the units' topics has to subscribe to the new group.
 
 ## More
 

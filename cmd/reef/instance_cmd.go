@@ -218,7 +218,7 @@ func instanceJoin(file, state string, o follow.JoinOpts, stdout io.Writer) error
 			joined = joined || e.Name() == "follow"
 			other = other || e.Name() != olddata.Marker && e.Name() != "serve.lock" // those two are of a join that was cut off
 		}
-		if err := olddata.Look(state, olddata.Serve); err != nil {
+		if err := olddata.Look(state); err != nil {
 			return err
 		}
 		if other && !joined {
@@ -262,7 +262,7 @@ func instanceJoin(file, state string, o follow.JoinOpts, stdout io.Writer) error
 }
 
 func instanceConfirm(state string, yes bool, stdin io.Reader, stdout io.Writer) error {
-	if err := olddata.Look(state, olddata.Serve); err != nil {
+	if err := olddata.Look(state); err != nil {
 		return err
 	}
 	d := follow.OpenDir(state)
@@ -297,6 +297,9 @@ func instanceConfirm(state string, yes bool, stdin io.Reader, stdout io.Writer) 
 
 // instanceLetGo does what "Let go" on the instance's page does. serve may run meanwhile, and takes it up by itself.
 func instanceLetGo(state, by string, yes bool, stdin io.Reader, stdout io.Writer) error {
+	if err := olddata.Look(state); err != nil {
+		return err
+	}
 	d := follow.OpenDir(state)
 	h, err := d.Holds()
 	if err != nil {

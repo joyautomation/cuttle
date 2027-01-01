@@ -257,7 +257,7 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := olddata.Look(state, olddata.Runner); err != nil { // before its mode is touched
+	if err := olddata.Look(state); err != nil { // before its mode is touched
 		return nil, err
 	}
 	if err := os.MkdirAll(state, 0o700); err != nil {
@@ -270,7 +270,7 @@ func newRunner(ctx context.Context, o runnerOpts) (_ *runner.Runner, err error) 
 	if state, err = filepath.EvalSymlinks(state); err != nil {
 		return nil, err
 	}
-	if err := olddata.Take(state, olddata.Runner); err != nil {
+	if err := olddata.Take(state); err != nil {
 		return nil, err
 	}
 	// The lock comes first: a second runner on this state dir must touch
