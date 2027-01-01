@@ -1276,12 +1276,17 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 	}
 	_, part, ok := strings.Cut(string(doc), "### A key was stolen or lost")
 	part, _, _ = strings.Cut(part, "\n## ")
-	blocks := strings.Split(part, "```")
-	if !ok || len(blocks) != 5 || !strings.HasPrefix(blocks[1], "sh\ngit ls-remote ") || !strings.HasPrefix(blocks[3], "sh\ngit ") {
-		t.Fatalf("the docs have other lines: %q", blocks)
+	// The other blocks are for a repo made anew (TestTheListOfARepoMadeAnew).
+	block := func(begins string) string {
+		_, after, found := strings.Cut(part, "```sh\n"+begins)
+		text, _, ends := strings.Cut(after, "```")
+		if !ok || !found || !ends || strings.Contains(after, "```sh\n"+begins) {
+			t.Fatalf("the docs haven't one block that begins with %q: %s", begins, part)
+		}
+		return begins + text
 	}
-	look, push, _ := strings.Cut(strings.TrimPrefix(blocks[1], "sh\n"), "\n") // for several instances
-	lines := strings.TrimPrefix(blocks[3], "sh\ngit ")
+	look, push, _ := strings.Cut(block("git ls-remote "), "\n") // for several instances
+	lines := strings.TrimPrefix(block("git --git-dir ~/system.git for-each-ref --format='delete "), "git ")
 	for name, sys := range map[string]string{"one": oneInstance, "two": twoInstances} {
 		for _, lost := range []bool{false, true} { // the system repo's go-aheads too
 			t.Run(fmt.Sprint(name, " lost ", lost), func(t *testing.T) {
