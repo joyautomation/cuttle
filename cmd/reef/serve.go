@@ -3,9 +3,7 @@ package main
 // reef serve --repo <path> --state <dir>.
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,7 +15,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,11 +22,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/front"
-	"github.com/joyautomation/reef/internal/gate"
 	"github.com/joyautomation/reef/internal/instance"
 	"github.com/joyautomation/reef/internal/links"
 	"github.com/joyautomation/reef/internal/olddata"
@@ -39,7 +34,6 @@ import (
 	"github.com/joyautomation/reef/internal/sandbox"
 	"github.com/joyautomation/reef/internal/serve"
 	"github.com/joyautomation/reef/internal/twin"
-	"github.com/joyautomation/reef/internal/unitread"
 	"github.com/joyautomation/reef/overlay"
 )
 
@@ -196,36 +190,15 @@ func runServe(args []string) int {
 	if oldNaut {
 		fmt.Fprintf(os.Stderr, "reef serve: "+oldNautForLinks+"\n", links.NautNeeded())
 	}
-	tokens := runnertoken.OpenRegistry(*state)
-	tokens.Logf = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "reef serve: "+format+"\n", a...) }
-	if err := tokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		// Fails closed: every runner call gets 401 until it is fixed.
-		fmt.Fprintln(os.Stderr, "reef serve: WARNING: runner tokens:", err)
-	}
-	svcTokens := runnertoken.OpenServiceRegistry(*state)
-	svcTokens.Logf = tokens.Logf
-	if err := svcTokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		// Fails closed: every service call gets 401 until it is fixed.
-		fmt.Fprintln(os.Stderr, "reef serve: WARNING: service tokens:", err)
-	}
-	patTokens := runnertoken.OpenPATRegistry(*state)
-	patTokens.Logf = tokens.Logf
-	if err := patTokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		// Fails closed: every MCP call gets 401 until it is fixed.
-		fmt.Fprintln(os.Stderr, "reef serve: WARNING: personal access tokens:", err)
-	}
-	deps, err := newDeps(ctx, *repo, *state, sb.Runner, tokens.Logf)
+	b, err := openBuilding(ctx, buildOpts{Name: name, Repo: *repo, State: *state, Origin: origin, Host: net.ParseIP(host),
+		Sandbox: sb, NautVersion: nautVer, Remote: rem, RemoteTimes: remTimes, Keys: keys,
+		Times: times, RoundTimeout: *roundTimeout, Rollout: rollTimes, LinksOff: whyLinksOff(linksAt, oldNaut),
+		RunnerAddr: runnerAddr, RunnerOrigin: runnerOrigin, Fake: fake})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
-	defer deps.Store.Close()
-	if warn, err := startSigning(ctx, rem, keys, builder.WhoAtStart(deps.Store, deps.Repo), deps.Repo, tokens.Logf); err != nil {
-		fmt.Fprintln(os.Stderr, "reef serve: go-aheads:", err)
-		return 1
-	} else if warn != "" {
-		fmt.Fprintln(os.Stderr, "reef serve: WARNING:", warn)
-	}
+	defer b.deps.Store.Close()
 	pool, err := serve.NewPool(*lo, *hi)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
@@ -243,40 +216,24 @@ func runServe(args []string) int {
 		Pool: pool, Sup: sup, Nauts: nauts,
 		Rec:  &reconcile.Reconciler{Host: nauts, Instance: name},
 		Naut: watch,
-		Twins: &twin.Manager{Runner: deps.Runner, Naut: sb.Naut, StateDir: *state, Pool: pool,
+		Twins: &twin.Manager{Runner: b.deps.Runner, Naut: sb.Naut, StateDir: *state, Pool: pool,
 			Host: host, FrontOrigin: frontOrigin},
 	}
-	newRoleVersions(versions{deps.Export, deps.Repo}).give(nauts, inst)
+	newRoleVersions(versions{b.deps.Export, b.deps.Repo}).give(nauts, inst)
 	var signIn atomic.Pointer[front.Front]
-	guardPorts(inst, signInAll, &signIn, tokens.Logf)
+	guardPorts(inst, signInAll, &signIn, b.tokens.Logf)
 	defer inst.Close()
 
-	browser, noBrowser := newGateBrowser(*state, sb.Naut)
-	var forGate *gate.Browser
-	if browser != nil {
-		forGate = browser.forGate()
-	}
-	svc, err := newService(deps, inst, name, *state, serviceOpts{Browser: forGate, Naut: sb.Naut, NautVersion: nautVer, Tokens: tokens, Times: times, Timeout: *roundTimeout, Remote: rem, RemoteTimes: remTimes})
-	if err != nil {
+	if err := b.join(inst); err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
-	}
-	// Before the builder's loop, which asks it before a merge.
-	book, instances := newBook(rem, deps.Repo, *state, tokens.Logf)
-	var instanceAPI http.Handler
-	if book != nil {
-		svc.Changes, svc.Builder.TooOld, svc.UnitsOf = book.Changes, book.TooOld, book.UnitsOf
-		followed(svc.Builder, rem, book, inst.Status)
-		svc.Builder.RolloutTimes = rollTimes
-		instances.Requests, instances.Front = svc, elsewhere(frontOrigin)
-		instanceAPI = instances.Handler()
 	}
 	var dev devRunner
 	if fake {
 		// Its token lives in memory only, apart from runners.json.
 		tok, err := runnertoken.New()
 		if err == nil {
-			_, err = tokens.AddMemory("dev-runner", tok, runnerapi.AuthAPIKey, time.Now())
+			_, err = b.tokens.AddMemory("dev-runner", tok, runnerapi.AuthAPIKey, time.Now())
 		}
 		script, aerr := filepath.Abs(*agentScript)
 		devState := filepath.Join(*state, "dev-runner")
@@ -296,127 +253,29 @@ func runServe(args []string) int {
 		}
 		dev = devRunner{BaseURL: "http://" + devAddr, Token: tok, NautPath: sb.Naut, NautVersion: nautVer, Script: script, State: devState}
 	}
-	head, err := deps.Head(ctx)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "reef serve: reading main:", err)
-		return 1
-	}
-	// With a remote the plant doesn't start on a merge that the remote isn't known to have.
-	// Only a revert that is on the plant is an exception (builder.Start).
-	plan, res, err := startPlant(ctx, plantStart{inst, nauts}, builder.Start{Remote: rem, Head: head, List: deps.Store.List,
-		Merges: func() ([]builder.Merge, error) { return deps.Repo.Merges(ctx, "") },
-		Exists: func(c string) bool { return deps.Repo.HasCommit(ctx, c) },
-		Holds:  func(c, old string) bool { return deps.Repo.Holds(ctx, c, old) },
-		Wants: func(c, unit string) bool {
-			sys, err := nauts.System(c)
-			return err == nil && slices.Contains(sys.UnitsOn(name), unit)
-		},
-		Units: func(c string) ([]string, error) {
-			sys, err := nauts.System(c)
-			if err != nil {
-				return nil, err
-			}
-			return sys.UnitsOn(name), nil
-		},
-		Wrote: nauts.Wrote,
-		Last:  inst.Last(), Forget: inst.ForgetLast, PutBack: svc.Builder.UsePutBack,
-		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
+	err = b.start(ctx, plantStart{inst, nauts})
 	if errors.Is(err, contract.ErrCutOff) {
 		return 0 // told to stop during the start: the next one does it
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "reef serve: starting the units:", err)
+		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
-	svc.Builder.Started(plan, res)
-	svc.Builder.LinksOff = whyLinksOff(linksAt, oldNaut)
 
-	// The builder loop starts after the start apply, so a pending push that
-	// goes through can't be applied and then overwritten by an older start.
-	// It ends with ctx; wait for it before inst.Close so no
+	// The builder's loop ends with ctx; wait for it before inst.Close so no
 	// round is cut off mid-merge by the units stopping under it.
 	var loop sync.WaitGroup
 	defer loop.Wait()
 	defer stop()
-	if err := inst.Twins.SweepSaved(); err != nil {
-		fmt.Fprintln(os.Stderr, "reef serve: WARNING: can't remove what a check of saved values left behind, copies of them:", err)
-	}
-	if g, ok := svc.Builder.Gate.(*gate.Gate); ok {
-		if err := g.Sweep(); err != nil {
-			fmt.Fprintln(os.Stderr, "reef serve: WARNING: can't remove what the gate left behind:", err)
-		}
-		if browser != nil {
-			browser.lookWith(g)
-		}
-	}
-	loop.Add(1)
-	go func() {
-		defer loop.Done()
-		// Before the first round, so that each has it. Only the builder waits for it, also when
-		// naut hangs: the units' upkeep, the front and the runners' listener don't. Until the
-		// builder runs, a runner is told that Reef is starting, and tries again.
-		if g, ok := svc.Builder.Gate.(*gate.Gate); ok {
-			guide, why := g.Guide(ctx)
-			if svc.Builder.Guide = guide; guide == "" && ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "reef serve: WARNING: "+noGuide(why))
-			}
-		}
-		if err := svc.Builder.Run(ctx); err != nil && ctx.Err() == nil {
-			fmt.Fprintln(os.Stderr, "reef serve: builder:", err)
-		}
-	}()
-	// Beside the start, not before it: the units run whatever naut says here.
-	if g, ok := svc.Builder.Gate.(*gate.Gate); ok {
-		loop.Add(1)
-		go func() {
-			defer loop.Done()
-			if w := g.NautWarning(ctx); w != "" && ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "reef serve: WARNING:", w)
-			}
-			checkGateBrowser(ctx, browser, noBrowser)
-		}()
-		loop.Add(1)
-		go func() {
-			defer loop.Done()
-			day := time.NewTicker(24 * time.Hour)
-			defer day.Stop()
-			everyDay(ctx, day.C, func() []string { return daily(browser, sandbox.CopyWarning) },
-				func(l string) { fmt.Fprintln(os.Stderr, "reef serve:", l) })
-		}()
-	}
+	b.run(ctx, &loop)
 
-	runnerAPI := (&front.Runner{Server: svc.Builder, Lookup: lookup(tokens), Logf: tokens.Logf}).Handler()
-	onFront := front.RunnerLocal(runnerAPI)
-	var instancesOnFront http.Handler
-	if instanceAPI != nil {
-		instancesOnFront = front.RunnerLocal(instanceAPI)
-	}
-	if runnerAddr != "" {
-		onFront = front.RunnerElsewhere()
-		if instanceAPI != nil {
-			instancesOnFront = front.RunnerElsewhere()
-		}
-	}
-	others := func(ctx context.Context) []api.ReportedInstance {
-		if book == nil {
-			return nil
-		}
-		return book.News(ctx)
-	}
+	r := b.role()
 	f := &front.Front{
-		Service: svc, Token: token, Name: name, User: "admin",
-		Origins: inst.Origins, Instance: func(ctx context.Context) api.InstanceStatus {
-			st := inst.Status(ctx)
-			st.Stub = fake // the fake agent is a stand-in
-			st.Instances = others(ctx)
-			return svc.WithRunners(st)
-		}, Assets: front.AssetHandler(overlay.Dist()),
+		Service: r.Service, Token: token, Name: name, User: "admin",
+		Origins: inst.Origins, Instance: r.Instance, Assets: front.AssetHandler(overlay.Dist()),
 		SpoolDir: filepath.Join(*state, "spool"), Secure: strings.HasPrefix(frontOrigin, "https://"),
-		Runner: onFront, Instances: instancesOnFront, Logf: tokens.Logf,
-		ServiceAPI: (&front.ServiceAPI{Intake: svc, Lookup: serviceLookup(svcTokens),
-			SpoolDir: filepath.Join(*state, "spool")}).Handler(),
+		Runner: r.Runner, Instances: r.Instances, Logf: b.tokens.Logf, ServiceAPI: r.ServiceAPI, Agent: r.Agent,
 	}
-	f.Agent = agentHandler(net.ParseIP(host), patTokens, svc, &unitread.Reader{Port: inst.Nauts.Port}, tokens.Logf)
 	signIn.Store(f)
 	// No WriteTimeout: /stream is long-lived. Reads are bounded, uploads included.
 	srv := &http.Server{Addr: *addr, Handler: f.Handler(), ReadHeaderTimeout: 10 * time.Second,
@@ -426,34 +285,17 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
-	// The runners' own listener: the runner API and nothing else.
-	var rsrv *http.Server
-	var rln net.Listener
 	var runnerFailed atomic.Bool // the runners' listener failed after it came up: serve ends, as for the front's
-	if runnerAddr != "" {
-		rln, err = net.Listen("tcp", runnerAddr)
-		if err != nil {
-			ln.Close()
-			fmt.Fprintf(os.Stderr, "reef serve: the runners' address %s: %v (give another with --runner-addr)\n", runnerAddr, err)
-			return 1
-		}
-		rsrv = &http.Server{Handler: front.RunnerOnly(runnerAPI, instanceAPI, runnerAddr, runnerOrigin), ReadHeaderTimeout: 10 * time.Second,
-			ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
-		go func() { <-ctx.Done(); rsrv.Close() }()
-		go func() {
-			if err := rsrv.Serve(rln); err != nil && ctx.Err() == nil && !errors.Is(err, http.ErrServerClosed) {
-				fmt.Fprintln(os.Stderr, "reef serve: the runners' listener:", err)
-				runnerFailed.Store(true)
-				stop()
-			}
-		}()
+	if err := b.listen(ctx, func() { runnerFailed.Store(true); stop() }); err != nil {
+		ln.Close()
+		fmt.Fprintln(os.Stderr, "reef serve:", err)
+		return 1
 	}
 	fmt.Fprintln(os.Stderr, "reef serve:", runnersLine(*addr, runnerAddr, runnerOrigin))
 	var refresh sync.WaitGroup
 	refresh.Add(1)
 	go func() {
 		defer refresh.Done()
-		var lastStatus []byte
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
@@ -462,18 +304,7 @@ func runServe(args []string) int {
 				return
 			case <-t.C:
 				inst.Refresh()
-				// Tell the stream when a unit's status moved.
-				// The status holds only what changes with a unit (commit,
-				// health, port, last apply), nothing that ticks.
-				// A runner's seen_at ticks with every heartbeat, so it
-				// is left out of the comparison; the rest of runners[]
-				// (polling, blocked, lease, budget) goes out when it moves.
-				st := svc.WithRunners(inst.Status(ctx))
-				st.Instances = others(ctx)
-				if b, err := json.Marshal(unticked(st)); err == nil && !bytes.Equal(b, lastStatus) {
-					lastStatus = b
-					svc.PublishInstance(st)
-				}
+				b.tell(ctx)
 			}
 		}
 	}()

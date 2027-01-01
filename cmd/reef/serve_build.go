@@ -1,0 +1,285 @@
+package main
+
+// The builder's half of reef serve: the request store, go-aheads, the gate, the runners' and agents' APIs. In this
+// order: openBuilding, join, start, run, role, listen. join takes an instance whose units may run already.
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/front"
+	"github.com/joyautomation/reef/internal/gate"
+	"github.com/joyautomation/reef/internal/instance"
+	"github.com/joyautomation/reef/internal/report"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/unitread"
+)
+
+type buildOpts struct {
+	Name, Repo, State string
+	Origin            string // the front's
+	Host              net.IP // where the front listens
+	Sandbox           *sandboxSet
+	NautVersion       string
+	Remote            builder.Remote // nil: none
+	RemoteTimes       builder.RemoteTimes
+	Keys              signingKeys
+	Times             builder.Times
+	RoundTimeout      time.Duration
+	Rollout           builder.RolloutTimes
+	LinksOff          string // why no link gives a value here (whyLinksOff)
+	RunnerAddr        string // the runners' own listener, "" for none
+	RunnerOrigin      string
+	Fake              bool // the fake agent plays the agent
+}
+
+type building struct {
+	o         buildOpts
+	deps      *deps
+	tokens    *runnertoken.Registry
+	svcTokens *runnertoken.Registry
+	patTokens *runnertoken.Registry
+
+	inst        *instance.Instance // from join on, as all below
+	svc         *builder.Service
+	browser     *gateBrowser
+	noBrowser   error // why browser is nil
+	book        *report.Book
+	instanceAPI http.Handler // nil: no instances to hear from
+	runnerAPI   http.Handler
+
+	told []byte // the status that the pages got last
+}
+
+// openBuilding opens all that a builder has on disk, and makes it the signer. Nothing of it touches a unit.
+// The caller closes deps.Store.
+func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
+	b := &building{o: o}
+	b.tokens = runnertoken.OpenRegistry(o.State)
+	b.tokens.Logf = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "reef serve: "+format+"\n", a...) }
+	if err := b.tokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Fails closed: every runner call gets 401 until it is fixed.
+		fmt.Fprintln(os.Stderr, "reef serve: WARNING: runner tokens:", err)
+	}
+	b.svcTokens = runnertoken.OpenServiceRegistry(o.State)
+	b.svcTokens.Logf = b.tokens.Logf
+	if err := b.svcTokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Fails closed: every service call gets 401 until it is fixed.
+		fmt.Fprintln(os.Stderr, "reef serve: WARNING: service tokens:", err)
+	}
+	b.patTokens = runnertoken.OpenPATRegistry(o.State)
+	b.patTokens.Logf = b.tokens.Logf
+	if err := b.patTokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		// Fails closed: every MCP call gets 401 until it is fixed.
+		fmt.Fprintln(os.Stderr, "reef serve: WARNING: personal access tokens:", err)
+	}
+	var err error
+	if b.deps, err = newDeps(ctx, o.Repo, o.State, o.Sandbox.Runner, b.tokens.Logf); err != nil {
+		return nil, err
+	}
+	if warn, err := startSigning(ctx, o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf); err != nil {
+		b.deps.Store.Close()
+		return nil, fmt.Errorf("go-aheads: %w", err)
+	} else if warn != "" {
+		fmt.Fprintln(os.Stderr, "reef serve: WARNING:", warn)
+	}
+	return b, nil
+}
+
+// join makes the builder over inst, which has its twins and asks deps about versions.
+func (b *building) join(inst *instance.Instance) error {
+	b.inst = inst
+	b.browser, b.noBrowser = newGateBrowser(b.o.State, b.o.Sandbox.Naut)
+	var forGate *gate.Browser
+	if b.browser != nil {
+		forGate = b.browser.forGate()
+	}
+	var err error
+	b.svc, err = newService(b.deps, inst, b.o.Name, b.o.State, serviceOpts{Browser: forGate, Naut: b.o.Sandbox.Naut, NautVersion: b.o.NautVersion, Tokens: b.tokens, Times: b.o.Times, Timeout: b.o.RoundTimeout, Remote: b.o.Remote, RemoteTimes: b.o.RemoteTimes})
+	if err != nil {
+		return err
+	}
+	// Before the builder's loop, which asks it before a merge.
+	var instances *front.Instances
+	b.book, instances = newBook(b.o.Remote, b.deps.Repo, b.o.State, b.tokens.Logf)
+	if b.book != nil {
+		b.svc.Changes, b.svc.Builder.TooOld, b.svc.UnitsOf = b.book.Changes, b.book.TooOld, b.book.UnitsOf
+		followed(b.svc.Builder, b.o.Remote, b.book, inst.Status)
+		b.svc.Builder.RolloutTimes = b.o.Rollout
+		instances.Requests, instances.Front = b.svc, elsewhere(b.o.Origin)
+		b.instanceAPI = instances.Handler()
+	}
+	b.runnerAPI = (&front.Runner{Server: b.svc.Builder, Lookup: lookup(b.tokens), Logf: b.tokens.Logf}).Handler()
+	return nil
+}
+
+// start brings the units to what main says through plant: a plantStart at the start of a process, which ends the
+// controllers that a killed serve left running. Told to stop meanwhile, it gives contract.ErrCutOff.
+func (b *building) start(ctx context.Context, plant contract.Applier) error {
+	d, nauts, name := b.deps, b.inst.Nauts, b.o.Name
+	head, err := d.Head(ctx)
+	if err != nil {
+		return fmt.Errorf("reading main: %w", err)
+	}
+	// With a remote the plant doesn't start on a merge that the remote isn't known to have.
+	// Only a revert that is on the plant is an exception (builder.Start).
+	plan, res, err := startPlant(ctx, plant, builder.Start{Remote: b.o.Remote, Head: head, List: d.Store.List,
+		Merges: func() ([]builder.Merge, error) { return d.Repo.Merges(ctx, "") },
+		Exists: func(c string) bool { return d.Repo.HasCommit(ctx, c) },
+		Holds:  func(c, old string) bool { return d.Repo.Holds(ctx, c, old) },
+		Wants: func(c, unit string) bool {
+			sys, err := nauts.System(c)
+			return err == nil && slices.Contains(sys.UnitsOn(name), unit)
+		},
+		Units: func(c string) ([]string, error) {
+			sys, err := nauts.System(c)
+			if err != nil {
+				return nil, err
+			}
+			return sys.UnitsOn(name), nil
+		},
+		Wrote: nauts.Wrote,
+		Last:  b.inst.Last(), Forget: b.inst.ForgetLast, PutBack: b.svc.Builder.UsePutBack,
+		Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, f+"\n", a...) }})
+	if errors.Is(err, contract.ErrCutOff) {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("starting the units: %w", err)
+	}
+	b.svc.Builder.Started(plan, res)
+	b.svc.Builder.LinksOff = b.o.LinksOff
+	return nil
+}
+
+// run starts the builder's loop and what goes beside it, each in loop, all until ctx ends. After start, so a
+// pending push that goes through can't be applied and then overwritten by an older start.
+func (b *building) run(ctx context.Context, loop *sync.WaitGroup) {
+	if err := b.inst.Twins.SweepSaved(); err != nil {
+		fmt.Fprintln(os.Stderr, "reef serve: WARNING: can't remove what a check of saved values left behind, copies of them:", err)
+	}
+	if g, ok := b.svc.Builder.Gate.(*gate.Gate); ok {
+		if err := g.Sweep(); err != nil {
+			fmt.Fprintln(os.Stderr, "reef serve: WARNING: can't remove what the gate left behind:", err)
+		}
+		if b.browser != nil {
+			b.browser.lookWith(g)
+		}
+	}
+	loop.Go(func() {
+		// Before the first round, so that each has it. Only the builder waits for it, also when
+		// naut hangs: the units' upkeep, the front and the runners' listener don't. Until the
+		// builder runs, a runner is told that Reef is starting, and tries again.
+		if g, ok := b.svc.Builder.Gate.(*gate.Gate); ok {
+			guide, why := g.Guide(ctx)
+			if b.svc.Builder.Guide = guide; guide == "" && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "reef serve: WARNING: "+noGuide(why))
+			}
+		}
+		if err := b.svc.Builder.Run(ctx); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "reef serve: builder:", err)
+		}
+	})
+	// Beside the start, not before it: the units run whatever naut says here.
+	if g, ok := b.svc.Builder.Gate.(*gate.Gate); ok {
+		loop.Go(func() {
+			if w := g.NautWarning(ctx); w != "" && ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "reef serve: WARNING:", w)
+			}
+			checkGateBrowser(ctx, b.browser, b.noBrowser)
+		})
+		loop.Go(func() {
+			day := time.NewTicker(24 * time.Hour)
+			defer day.Stop()
+			everyDay(ctx, day.C, func() []string { return daily(b.browser, sandbox.CopyWarning) },
+				func(l string) { fmt.Fprintln(os.Stderr, "reef serve:", l) })
+		})
+	}
+}
+
+// others are what the other instances reported.
+func (b *building) others(ctx context.Context) []api.ReportedInstance {
+	if b.book == nil {
+		return nil
+	}
+	return b.book.News(ctx)
+}
+
+// role is what the front serves for a builder.
+func (b *building) role() front.Role {
+	onFront := front.RunnerLocal(b.runnerAPI)
+	var instancesOnFront http.Handler
+	if b.instanceAPI != nil {
+		instancesOnFront = front.RunnerLocal(b.instanceAPI)
+	}
+	if b.o.RunnerAddr != "" {
+		onFront = front.RunnerElsewhere()
+		if b.instanceAPI != nil {
+			instancesOnFront = front.RunnerElsewhere()
+		}
+	}
+	return front.Role{
+		Service: b.svc,
+		Instance: func(ctx context.Context) api.InstanceStatus {
+			st := b.inst.Status(ctx)
+			st.Stub = b.o.Fake // the fake agent is a stand-in
+			st.Instances = b.others(ctx)
+			return b.svc.WithRunners(st)
+		},
+		Runner: onFront, Instances: instancesOnFront,
+		ServiceAPI: (&front.ServiceAPI{Intake: b.svc, Lookup: serviceLookup(b.svcTokens),
+			SpoolDir: filepath.Join(b.o.State, "spool")}).Handler(),
+		Agent: agentHandler(b.o.Host, b.patTokens, b.svc, &unitread.Reader{Port: b.inst.Nauts.Port}, b.tokens.Logf),
+	}
+}
+
+// listen opens the runners' own listener, when there is one: the runner API and nothing else. It ends with
+// ctx; failed is called when it fails after it came up.
+func (b *building) listen(ctx context.Context, failed func()) error {
+	if b.o.RunnerAddr == "" {
+		return nil
+	}
+	ln, err := net.Listen("tcp", b.o.RunnerAddr)
+	if err != nil {
+		return fmt.Errorf("the runners' address %s: %w (give another with --runner-addr)", b.o.RunnerAddr, err)
+	}
+	srv := &http.Server{Handler: front.RunnerOnly(b.runnerAPI, b.instanceAPI, b.o.RunnerAddr, b.o.RunnerOrigin), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
+	go func() { <-ctx.Done(); srv.Close() }()
+	go func() {
+		if err := srv.Serve(ln); err != nil && ctx.Err() == nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Fprintln(os.Stderr, "reef serve: the runners' listener:", err)
+			failed()
+		}
+	}()
+	return nil
+}
+
+// tell tells the stream when a unit's status moved. One at a time.
+// The status holds only what changes with a unit (commit,
+// health, port, last apply), nothing that ticks.
+// A runner's seen_at ticks with every heartbeat, so it
+// is left out of the comparison; the rest of runners[]
+// (polling, blocked, lease, budget) goes out when it moves.
+func (b *building) tell(ctx context.Context) {
+	st := b.svc.WithRunners(b.inst.Status(ctx))
+	st.Instances = b.others(ctx)
+	if now, err := json.Marshal(unticked(st)); err == nil && !bytes.Equal(now, b.told) {
+		b.told = now
+		b.svc.PublishInstance(st)
+	}
+}
