@@ -20,6 +20,7 @@ import (
 
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/follow"
+	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
 )
 
@@ -111,6 +112,50 @@ func TestBuilderPromoteCommand(t *testing.T) {
 		t.Errorf("a refused command left %s\nbefore %s", now, before)
 	}
 
+	// A CI that can't be asked is found before anything is signed, and before a name is asked for.
+	var noCI bytes.Buffer
+	if code := builderCmd(t.Context(), []string{"promote", "--state", at("s"), "--signing-key", at("b"), "--remote", "file://" + server, "--remote-token-file", at("token"), "--by", "ann", "--naut", naut,
+		"--remote-ci-check", "gate", "--remote-ci-repo", "acme/plant", "--remote-ci-api", "http://127.0.0.1:1"}, strings.NewReader("b\n"), &noCI, &noCI); code != 1 || !strings.Contains(noCI.String(), "the CI can't be asked") || strings.Contains(noCI.String(), "type its name") {
+		t.Errorf("without its CI: %d %s", code, noCI.String())
+	}
+	if now := refs(); now != before {
+		t.Errorf("without its CI: %s", now)
+	}
+
+	// The builder isn't lost after all: it signs while the person reads. What they confirm is no longer what there is.
+	own, err := gitws.Open(t.Context(), server, filepath.Join(dir, "scratch"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meanwhile bytes.Buffer
+	signs := readerFunc(func(p []byte) (int, error) {
+		had, err := own.GoRefs(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, _, err := own.ReadGoAhead(t.Context(), had["go"])
+		var r goahead.Record
+		if err != nil || json.Unmarshal(data, &r) != nil {
+			t.Fatal(err)
+		}
+		rec, sig, err := a.Sign(goahead.Record{Term: r.Term, Number: r.Number + 1, Prev: goahead.Hash(data), Complete: true, At: time.Now().UTC().Format(time.RFC3339), Instances: r.Instances})
+		if err != nil {
+			t.Fatal(err)
+		}
+		oid, err := own.WriteGoAhead(t.Context(), rec, sig, []string{had["go"]})
+		if err == nil {
+			err = own.SetGoRef(t.Context(), "go", oid)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return copy(p, "b\n"), nil
+	})
+	if code := builderCmd(t.Context(), []string{"promote", "--state", at("s"), "--signing-key", at("b"), "--remote", "file://" + server, "--remote-token-file", at("token"), "--by", "ann", "--remote-no-ci", "--naut", naut},
+		signs, &meanwhile, &meanwhile); code != 1 || !strings.Contains(meanwhile.String(), "another go-ahead by now, number 8 of a, and nothing was signed") {
+		t.Errorf("a go-ahead while the person reads: %d %s", code, meanwhile.String())
+	}
+
 	// A server that refuses the push can't repaint what was said above its words, or add a line that looks like Reef's.
 	hook := filepath.Join(server, "hooks", "pre-receive")
 	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
@@ -135,7 +180,7 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	}
 	last := -1
 	for _, want := range []string{"The builder is a. If it can still be reached, look at its page first", "which requests are open there", "what the other instances really run", "if its reef serve was started with the public key of b",
-		"number 7 (term 1)", "a may run " + gitOut(t, server, "rev-parse", "main"), a.ID() + " (a)", b.ID() + " (b)", "type its name: ", "b is the builder now: the git server has its go-ahead number 8 (term 2)"} {
+		"number 8 (term 1)", "a may run " + gitOut(t, server, "rev-parse", "main"), a.ID() + " (a)", b.ID() + " (b)", "type its name: ", "b is the builder now: the git server has its go-ahead number 9 (term 2)"} {
 		i := strings.Index(out, want)
 		if i <= last {
 			t.Errorf("%q isn't there, or not in its place:\n%s", want, out)
@@ -145,6 +190,21 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	after := refs()
 	if code, out := run("", at("s"), at("b")); code != 0 || !strings.Contains(out, "b is the builder already, since term 2") || strings.Contains(out, "type its name") || refs() != after {
 		t.Errorf("once more: %d %s", code, out)
+	}
+
+	// Once more by somebody else, with another CI: that counts from now on, and who named it stays.
+	dirB := follow.OpenDir(at("s"))
+	was, err := dirB.Builds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mend bytes.Buffer
+	if code := builderCmd(t.Context(), []string{"promote", "--state", at("s"), "--signing-key", at("b"), "--remote", "file://" + server, "--remote-token-file", at("token"), "--by", "bob", "--naut", naut,
+		"--remote-ci-check", "gate", "--remote-ci-repo", "acme/plant", "--remote-ci-api", "http://127.0.0.1:1"}, strings.NewReader(""), &mend, &mend); code != 0 {
+		t.Errorf("mended: %d %s", code, mend.String())
+	}
+	if is, err := dirB.Builds(); err != nil || is.By != "ann" || !is.At.Equal(was.At) || is.NoCI || !slices.Equal(is.Checks, []string{"gate"}) {
+		t.Errorf("saved after it: %+v %v", is, err)
 	}
 }
 
@@ -409,6 +469,15 @@ func TestAPromotedBuilderBuilds(t *testing.T) {
 	if now := gitOut(t, p.server, "cat-file", "blob", "refs/reef/go:go.json"); now != rec {
 		t.Errorf("a start signed %s after %s", now, rec)
 	}
+
+	// And while the git server is away: what is saved says who builds.
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	if err := os.Rename(p.server, p.server+".away"); err != nil {
+		t.Fatal(err)
+	}
+	f, onB = p.follow()
+	waitFor(t, "b to build without the git server", 60*time.Second, func() bool { return runs(onB) })
 }
 
 // serve is killed at each step of a promote, and started again as its service does it. The controllers run on through the
