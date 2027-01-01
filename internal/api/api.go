@@ -672,6 +672,9 @@ type RolloutPlan struct {
 	BackS   int `json:"back_s"`
 	// Ends is the request on its way to the instances that this one, a revert, takes out.
 	Ends string `json:"ends,omitempty"`
+	// BringsBack: what this revert takes out is a revert, or holds one. So a version comes back that somebody took out,
+	// and it goes to nobody quickly.
+	BringsBack bool `json:"brings_back,omitempty"`
 	// ByHand are the commits on main after Ends that aren't Cuttle's, newest first. No instance has them, and they go
 	// out with the revert. ByHandMore is how many more there are, ByHandUnits the units whose files they
 	// change, and ByHandShared: also files that every unit reads.

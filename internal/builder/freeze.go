@@ -22,6 +22,7 @@ type Fleet interface {
 }
 
 // freezeFor is freeze for r. While r, a revert, takes out a change that is on its way, those that have that one go first.
+// When that change is out everywhere, those go first that get the files again that they ran well before it.
 func (b *Builder) freezeFor(ctx context.Context, r store.Request, commit string) ([]rollout.Box, error) {
 	if !b.leads() {
 		return nil, nil
@@ -30,19 +31,81 @@ func (b *Builder) freezeFor(ctx context.Context, r store.Request, commit string)
 	if err != nil {
 		return nil, err
 	}
-	return b.freeze(ctx, commit, takesOut(all, r)...)
+	return b.freeze(ctx, commit, takesOut(all, r))
 }
 
-// takesOut are the versions of the changes on their way that r, a revert, takes out.
-func takesOut(all []store.Request, r store.Request) (bad []string) {
+// taken is what a revert takes out.
+type taken struct {
+	bad []string // the versions of the changes on their way
+	// ran is what the units of each instance ran well before the changes that have been everywhere, by
+	// instance and unit. Empty with bad: who never got the newest one waits for the whole window then.
+	ran map[string]map[string][]string
+	// again: a revert is among it, so a version comes back that somebody took out. That it ran well says nothing
+	// then, as a person judged it after that, and nobody is Back.
+	again bool
+}
+
+func takesOut(all []store.Request, r store.Request) (x taken) {
+	if r.RevertOf == "" {
+		return x
+	}
+	x.ran = map[string]map[string][]string{}
 	for _, h := range all {
-		if r.RevertOf != "" && h.Rollout.Open() && endsRollout(r, h) {
-			for _, t := range h.Rollout.Tries {
-				bad = append(bad, t.Commit)
+		if !endsRollout(r, h) {
+			continue
+		}
+		x.again = x.again || h.RevertOf != ""
+		if h.Rollout == nil {
+			continue
+		}
+		for _, t := range h.Rollout.Tries {
+			if h.Rollout.Open() {
+				x.bad = append(x.bad, t.Commit)
+			}
+			for _, b := range t.Boxes {
+				for u, c := range b.Ran {
+					if x.ran[b.Name] == nil {
+						x.ran[b.Name] = map[string][]string{}
+					}
+					if !slices.Contains(x.ran[b.Name][u], c) {
+						x.ran[b.Name][u] = append(x.ran[b.Name][u], c)
+					}
+				}
 			}
 		}
 	}
-	return bad
+	if len(x.bad) > 0 {
+		x.ran = nil
+	}
+	return x
+}
+
+// goesBack reports whether commit gives each unit of x that it touches files that the unit ran well before. One that
+// loses a unit doesn't count: nobody ever said how it does without.
+func (b *Builder) goesBack(ctx context.Context, x rollout.Box, commit string, ran map[string][]string) bool {
+	return len(x.Runs) > 0 && len(x.Stops) == 0 && !slices.ContainsFunc(x.Runs, func(u string) bool {
+		return !slices.ContainsFunc(ran[u], func(c string) bool { return !b.alters(ctx, c, commit, u) })
+	})
+}
+
+// ranWell is the version of each of units that the instance says it runs, and is healthy with.
+func (b *Builder) ranWell(ctx context.Context, instance string, units []string) map[string]string {
+	var now map[string]rollout.Unit
+	if instance == b.Instance {
+		now = b.Fleet.Own(ctx)
+	} else if s := b.Fleet.Seen(instance); s.Heard && !s.Twice {
+		now = s.Units
+	}
+	var ran map[string]string
+	for _, u := range units {
+		if x := now[u]; x.Commit != "" && x.Healthy {
+			if ran == nil {
+				ran = map[string]string{}
+			}
+			ran[u] = x.Commit
+		}
+	}
+	return ran
 }
 
 // freeze works out what commit does to each instance that it declares, for the try of a rollout that begins
@@ -52,12 +115,12 @@ func takesOut(all []store.Request, r store.Request) (bad []string) {
 // It compares with what each instance runs, and not with the version before the change: one can be behind
 // that, or ahead of it with a change that a revert took out before it got to the others.
 //
-// bad are the commits of the change that this one takes out while it is on its way.
-func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]rollout.Box, error) {
+// out is what this one takes out, the zero value for no revert.
+func (b *Builder) freeze(ctx context.Context, commit string, out taken) ([]rollout.Box, error) {
 	if !b.leads() || b.System == nil {
 		return nil, nil
 	}
-	return b.boxesOf(ctx, commit, bad, func() (rollout.Landed, error) {
+	return b.boxesOf(ctx, commit, out, func() (rollout.Landed, error) {
 		// A push that brings the bad change to one more can be under way. Since this revert is approved none begins.
 		b.landMu.Lock()
 		defer b.landMu.Unlock()
@@ -66,7 +129,7 @@ func (b *Builder) freeze(ctx context.Context, commit string, bad ...string) ([]r
 }
 
 // boxesOf is freeze with last as the way to read the last go-ahead. commit can be a tree.
-func (b *Builder) boxesOf(ctx context.Context, commit string, bad []string, last func() (rollout.Landed, error)) ([]rollout.Box, error) {
+func (b *Builder) boxesOf(ctx context.Context, commit string, takes taken, last func() (rollout.Landed, error)) ([]rollout.Box, error) {
 	next, err := b.System(commit)
 	if err != nil {
 		return nil, fmt.Errorf("reading system.yaml of the change: %w", err)
@@ -89,7 +152,7 @@ func (b *Builder) boxesOf(ctx context.Context, commit string, bad []string, last
 		}
 		wanted := next.UnitsOn(i.Name)
 		// One that is on its way to the bad change says that it runs the version before it still.
-		toBad := named && slices.Contains(bad, signed)
+		toBad := named && slices.Contains(takes.bad, signed)
 		for _, u := range wanted {
 			if b.alters(ctx, runs[u], commit, u) || toBad && b.alters(ctx, signed, commit, u) {
 				x.Runs = append(x.Runs, u)
@@ -113,7 +176,8 @@ func (b *Builder) boxesOf(ctx context.Context, commit string, bad []string, last
 		}
 		slices.Sort(x.Runs)
 		slices.Sort(x.Stops)
-		x.Back = toBad && len(x.Runs)+len(x.Stops) > 0
+		x.Ran = b.ranWell(ctx, i.Name, x.Runs)
+		x.Back = !takes.again && (toBad && len(x.Runs)+len(x.Stops) > 0 || b.goesBack(ctx, x, commit, takes.ran[i.Name]))
 		switch {
 		case i.Name == b.Instance: // it has the change before anybody is told of it
 			own = append(own, x)

@@ -332,6 +332,9 @@
             "runs": [
               "pump"
             ],
+            "ran": {
+              "pump": "0123456789abcdef0123456789abcdef01234567"
+            },
             "stops": [
               "old-pump"
             ]

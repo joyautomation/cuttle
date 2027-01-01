@@ -42,6 +42,9 @@ type Box struct {
 	// nothing to do, and nobody would wait for it. With neither nobody does.
 	Runs  []string `json:"runs,omitempty"`
 	Stops []string `json:"stops,omitempty"`
+	// Ran is the version that each of Runs ran before the change, where the instance itself said that the
+	// unit was healthy with it. A later revert that gives it those files again goes by that.
+	Ran map[string]string `json:"ran,omitempty"`
 	// Back: the change is a revert, and this instance has what it takes out. These come before the others
 	// (the builder's own first), and one that doesn't get well keeps none of the rest of them on the bad change. It
 	// stops the change once all of them were named.

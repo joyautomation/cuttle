@@ -319,7 +319,7 @@ export interface Waiting {
 }
 /** An instance that a change goes to: the units that it starts or alters there, and those that it takes away. new: it wasn't in the system before; back: it
  * has what this revert takes out; without: a person said not to wait for it. */
-export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; back?: boolean; without?: boolean }
+export interface RolloutBox { name: string; new?: boolean; runs?: string[]; stops?: string[]; ran?: Record<string, string>; back?: boolean; without?: boolean }
 export interface RolloutStop { box?: string; unit?: string; why: string; by?: string; at: string; next?: string; revert?: string; said?: string }
 /** How a merged change goes from one instance to the next. Only the last try counts; its first box is the builder. end is absent until it is over. */
 export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; by?: string; at: string }[]; stop?: RolloutStop; end?: 'done' | 'reverted' | 'never'; has?: string[]; unheard?: { name: string; since?: string }[];
@@ -327,7 +327,7 @@ export interface Rollout { tries: { commit: string; boxes: RolloutBox[] | null; 
 	unwell?: { name: string; unit?: string; what: 'other-version' | 'down' | 'unwell' | 'still-runs' | 'trouble' | string; runs?: string }[] }
 export interface RolloutPlanBox { name: string; own?: boolean; back?: boolean; runs?: string[]; stops?: string[]; trouble?: 'no-token' | 'twice' | 'silent' | string }
 export interface HandCommit { commit: string; author?: string; subject?: string }
-export interface RolloutPlan { boxes: RolloutPlanBox[]; window_s: number; back_s: number; ends?: string; by_hand?: HandCommit[]; by_hand_more?: number; by_hand_units?: string[]; by_hand_shared?: boolean }
+export interface RolloutPlan { boxes: RolloutPlanBox[]; window_s: number; back_s: number; ends?: string; /** it takes out a revert, so nobody goes first */ brings_back?: boolean; by_hand?: HandCommit[]; by_hand_more?: number; by_hand_units?: string[]; by_hand_shared?: boolean }
 export interface RolloutBrief { has: number; of: number; stopped?: boolean; stopped_at?: string }
 export interface Summary {
 	id: string; title: string; state: State; round: number; cost_usd: number; by: string; elsewhere?: Elsewhere[];

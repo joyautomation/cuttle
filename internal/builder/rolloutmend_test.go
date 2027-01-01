@@ -379,7 +379,7 @@ func TestAUnitThatTheBadChangeBrings(t *testing.T) {
 	w.ws.commitOnMain(map[string]string{"system.yaml": threeBoxes})
 	good := w.ws.main
 	w.landed.Commits["b"] = bad // and it says that it runs what was before
-	got, err := w.b.boxesOf(w.ctx, good, []string{bad}, func() (rollout.Landed, error) { return w.landed, nil })
+	got, err := w.b.boxesOf(w.ctx, good, taken{bad: []string{bad}}, func() (rollout.Landed, error) { return w.landed, nil })
 	w.ok(err)
 	i := slices.IndexFunc(got, func(b rollout.Box) bool { return b.Name == "b" })
 	if b := got[i]; !b.Back || !reflect.DeepEqual(b.Stops, []string{"extra"}) {
