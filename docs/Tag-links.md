@@ -3,9 +3,10 @@
 A unit can read tags of another unit of the same instance, over an MQTT broker on the same machine. It can only
 read: nothing goes back to the owner.
 
-> **No released naut can do this yet.** Links need a naut that connects to a broker which comes up after it, and that
-> starts on time when the broker hangs. Until there is one, Cuttle checks links and shows them on the card, and runs
-> every unit with its links cut off, whatever `--link-broker` says. The log and the front page say so.
+> **Links need naut 0.25.0 or newer.** An older one doesn't connect to a broker that comes up after it, and starts
+> 30 s late when the broker hangs. A naut that you build yourself goes by the time of its commit: build it from one that has
+> `a5527c0c` in its history, or it passes for one that fits and isn't. With an older one Cuttle checks links and shows them on the card, and runs every unit with its
+> links cut off, whatever `--link-broker` says. The log and the front page say so.
 
 ## What a link is good for, and what it isn't
 
@@ -18,7 +19,8 @@ read: nothing goes back to the owner.
   about 19 s, and `__Online` falls after about 45 s. The values stand still until then. When the broker hangs, `__Online` falls after about 17 s. So logic can work with a value that
   is up to 45 s old.
 - **Nothing is kept.** After a restart of the reader, a linked tag starts at zero until the owner is heard.
-- **A scan never waits for a link.** Owner and reader scan on time with a broker that is gone or hangs.
+- **A scan never waits for a link.** Owner and reader scan on time with a broker that is gone or hangs. Only a reader's
+  first scan waits: when the broker hangs, a reader starts 2 s later than it would.
 
 ## The broker
 

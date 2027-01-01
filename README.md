@@ -116,6 +116,17 @@ You should see a line starting with:
 nautilus
 ```
 
+**If units ran with a naut before 0.25.0, two things change at their next start,** without a change of yours and without an
+approval. Cuttle starts a unit anew at each apply, each revert and each start of its own, so look at both before you update:
+
+- **A PID that is in automatic at the start begins at its `CV_MAN`.** Before, it began at what the proportional term gave.
+  With nothing at `CV_MAN` that is 0, or `CV_MIN` if that is higher, and the loop can take about `1/KI` seconds to come back.
+  Give `CV_MAN` an output that is safe to start from. An alarm on `SAT_HI` or `SAT_LO` can also come where none came before.
+- **What a function block declares `VAR RETAIN` is kept in every instance**, and so is a structure that holds such a block,
+  when the unit has a `retain:` section. Before, only an instance that was declared `VAR RETAIN` itself was kept. The first
+  start after the update still begins from the initial values. A block that has to start over each time declares the variable
+  in a plain `VAR`.
+
 `cuttle` and `naut` are now in `~/cuttle-demo/bin`.
 
 ## 3. Let Cuttle's sandbox start (once)
@@ -297,6 +308,16 @@ If only rules or tests fail on the revert, its card offers **Approve although ch
 than what the plant ran before the change. A failed build, and a check that didn't finish, can't be approved. The offer
 needs the `naut` of step 2, built from that commit in a clean clone: with a newer one, or one built with `-tags` or
 without its commit in it (`-buildvcs=false`), all checks work as before, but failed ones can't be approved.
+A newer naut can also bring errors that can't be approved. So a revert to a version that once passed can be refused after an
+update: naut 0.25.0 has `retain/no-store` (a tag says `retain: true`, and `nautilus.yaml` has no `retain:` section) and
+`style/error` (the style file can't be read, or has something in it that naut doesn't know). The card names the rule and the
+file. File a change that does what the revert was for and mends that file too.
+When a unit keeps back a warning that naut would have given, and naut says so, the checks fail and name the rule and the file,
+on a revert too (`cuttle/warnings-off`). That is so for `check: disable:` in `nautilus.yaml`, `@allow` in a screen's page and
+`"allow"` in its mimic. Only `hmi/render-blocked` may be switched off. **Of some naut doesn't say so, and Cuttle can't know:** an
+`@allow` in a program or on a tag's entry, and under `check: disable:` the rules about the structure of ladder and charts
+(`LD005`, say), the I/O list (`IO…`), the requirements (`REQ…`) and `docs/intro-not-rendered`. Only the change's own lines show
+those.
 When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
 commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
 on its way there and no revert of it is open. If Cuttle ends before that try has a result, each start of Cuttle makes it again
@@ -504,7 +525,7 @@ which units nothing ran at that time, so look at it before you call a unit chang
   the result says so. A change that fails puts the unit back with what it had, as with the old values above.
   Without a tick, enter the new value at the unit after the change is applied. There is no box, and only the name is
   given, for a TIME, a text, an enumeration or a struct, and for a value that the program has changed since the start. If Cuttle couldn't load
-  the version that runs, the card says that it doesn't know whether the initial value is new. A new initial value of a program's own variable isn't noticed. The result says
+  the version that runs, the card says that it doesn't know whether the initial value is new. A new initial value of a program's own variable isn't noticed, and neither is one of a function block's variable: the saved value is used. The result says
   nothing if Cuttle couldn't find out before which initial values the two versions have.
   While it checks, what else is due waits: another request's approval, a new request's checks, a twin. That is 2 seconds as a rule, 4 when it also has to load the version that runs, and about 46 at the most. It doesn't cover substitutes, alarms that are shelved or acknowledged, edits
   made on the running unit, and I/O settings, and a value can still change before you approve.
@@ -572,7 +593,7 @@ version then saves it without its list, for good. Steps that are filed already g
 - [Cuttle on Ubuntu 24.04](docs/Ubuntu-setup.md)
 - [A runner on another machine](docs/Remote-runner.md)
 - [A revert before the git server has it](docs/Git-server.md)
-- [Tag links: a unit that reads tags of another one](docs/Tag-links.md) (needs a naut that isn't released yet)
+- [Tag links: a unit that reads tags of another one](docs/Tag-links.md) (needs naut 0.25.0 or newer)
 - [Signed go-aheads, for several instances](docs/Git-server.md#signed-go-aheads-for-several-instances)
 - [An instance that follows the builder](docs/Git-server.md#an-instance-that-follows-the-builder)
 - [How a change goes from one instance to the next](docs/Git-server.md#a-change-goes-from-one-instance-to-the-next)

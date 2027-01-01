@@ -53,7 +53,7 @@ test('a revert that leaves a link broken takes a second step, which names the li
 
 test('what nobody can approve says why, and what to do', async ({ page }) => {
 	const card = await open(page, 'r-overblocked'), box = card.getByLabel('Decide');
-	await expect(box).toContainText("Build naut from Nautilus ebe6bf2b0a93 in a clean clone, restart Cuttle with it, then reject this revert and file it again.");
+	await expect(box).toContainText("Build naut from Nautilus 8f104cc144cb in a clean clone, restart Cuttle with it, then reject this revert and file it again.");
 	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toBeDisabled();
 	await expect(box.getByRole('button', { name: /although/ })).toHaveCount(0);
 });

@@ -57,7 +57,7 @@ const tooLong = "(too long to read: see the change)"
 // settled are the parts of a manifest that declare no tag and no alarm, or that this file reads. Any
 // other one, also of a later naut, is named when it changes.
 var settled = words("name dialect server pwa checkout cameras camera-snapshots camera-streams tasks tag-files tags driver drivers " +
-	"requirements docs sparkplug opcua retain redundancy audit auth alarms alarm-files check")
+	"requirements docs sparkplug opcua retain redundancy audit auth alarms alarm-files check style")
 
 // settledAlarms is the same for the alarms: part.
 var settledAlarms = words("defaults rules defs shelve-times journal notify oncall escalation channels chatter flood site-from area-from")

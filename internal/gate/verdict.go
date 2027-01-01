@@ -111,9 +111,11 @@ const (
 	renderNoGL   = "hmi/no-webgl" // an error: a 3D page got no WebGL, by three.js or by naut's 3D kit
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
-	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
-	renderOther  = "hmi/other"          // naut has no such ID
-	ruleOff      = builder.RuleOff      // the gate's own words about a rule that the unit switches off
+	renderBlock  = "hmi/render-blocked"  // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
+	deadOption   = "style/dead-option"   // a warning that only the browser run gives: an option of the style file that changes nothing
+	renderOther  = "hmi/other"           // naut has no such ID
+	warningsOff  = "cuttle/warnings-off" // the check step fails: the unit keeps back what naut would have warned of. Not ruleOff, which is the notice of a pass
+	ruleOff      = builder.RuleOff       // the gate's own words about a rule that the unit switches off
 )
 
 // judge decides. It reads nothing but r.
@@ -160,7 +162,7 @@ func (r renderRun) answer() verdict {
 	for _, d := range *res.Diagnostics {
 		switch d.Severity {
 		case "warning":
-			if d.ID == renderWarn || d.ID == renderBlock { // the check has said the others already
+			if ofLook(d.ID) || d.ID == renderBlock || d.ID == deadOption { // the check has said the others already
 				warns = append(warns, d)
 			}
 		case "info":
@@ -291,6 +293,9 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]bool, warns []diag) ve
 	return v
 }
 
+// ofLook says whether id is that of a warning about how a screen looks.
+func ofLook(id string) bool { return builder.LookWarnings[id] }
+
 // quiet is the notice about what the unit keeps naut from saying: the screens that
 // asked for another address. Any other rule fails the unit, or a pass would say of
 // a screen that nothing was wrong with it.
@@ -303,14 +308,36 @@ func quiet(silent []silenced, has map[string]bool) (out []store.Diagnostic, bad 
 		switch {
 		case slices.Contains(silent[:i], s):
 		case s.ID != renderBlock:
-			return nil, "the unit switches off a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml), and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
+			return nil, "the unit switches off a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml, @allow in the screen's page, or \"allow\" in its mimic), and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
 		case !has[s.Page]: // or a page could choose what the notice says
 			return nil, "naut names a screen that the unit doesn't have: " + name(s.Page)
 		default:
 			asked = append(asked, name(s.Page))
 		}
 	}
-	return notices(ruleOff, lines("These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml), so naut doesn't say which address: ", "These screens did so too: ", asked)), ""
+	return notices(ruleOff, lines("These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml, or @allow in the screen's page), so naut doesn't say which address: ", "These screens did so too: ", asked)), ""
+}
+
+// switchedOff is why the check fails for what the unit keeps naut from saying, "" for nothing. naut names
+// only a rule that would have warned, and the file. hmi/render-blocked is left to quiet: it comes from the
+// browser run. What @allow takes back in a program or on a tag naut doesn't name.
+func switchedOff(silent *[]silenced) string {
+	if silent == nil {
+		return ""
+	}
+	var said []string
+	for _, s := range *silent {
+		if x := name(s.ID) + " in " + name(s.Page); s.ID != renderBlock && !slices.Contains(said, x) {
+			said = append(said, x)
+			if len(said) > maxLeftOut {
+				break
+			}
+		}
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "the unit switches off warnings of naut's that the person who approves has to see (check: disable: in nautilus.yaml, @allow in a screen's page, or \"allow\" in its mimic). Take the rule out there, and mend what it warns of or leave the warning. naut would have warned: " + list(said, listRoom)
 }
 
 // leftOutWhy names a screen that naut left out, and why.
@@ -454,7 +481,7 @@ func lines(first, next string, items []string) (out []string) {
 
 // shown are the findings for the card and the agent, errors first: a page
 // chooses what is in them, so they are few, short and plain. A file's name is
-// not passed on, nor is an ID that isn't one of a render's five: such a finding
+// not passed on, nor is an ID that isn't one of a render's: such a finding
 // gets one that the gate's own messages never have. Each is quoted: for the agent
 // it is data and no order. A warning that isn't in naut's form is only counted: on
 // a pass it could say anything. The warnings about a page of stock come last, and are marked.
@@ -465,7 +492,7 @@ func shown(errs, warns []diag, no3D, stock map[string]bool) []store.Diagnostic {
 			return
 		}
 		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that cuttle doesn't know: %q", cut(d.Message))}
-		if d.ID == renderError || d.ID == renderNoGL || d.ID == renderFailed || d.ID == renderWarn || d.ID == renderBlock {
+		if d.ID == renderError || d.ID == renderNoGL || d.ID == renderFailed || ofLook(d.ID) || d.ID == renderBlock || d.ID == deadOption {
 			x.ID, x.Message = d.ID, inBrowser+strconv.Quote(cut(d.Message))
 		}
 		if route, _, text, ok := screenText(d); sev == store.SevError && ok {

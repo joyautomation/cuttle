@@ -26,11 +26,6 @@ TestCoreDumpHandler: run by the walls job
 # test that such a process is killed has nothing to run there (it fails on amd64's).
 TestAProcessOfAnotherABIIsKilled: no 32-bit ARM on this machine; the amd64 jobs run it
 #
-# Until naut has what a link needs (internal/links/naut.go says what): with the pinned one an owner
-# never publishes that starts before the broker, and a broker that hangs holds up a unit's start.
-TestRealLinkLateBroker: waits for a naut that connects again after a first try that failed
-TestRealLinkHungBrokerAtStart: waits for a naut whose tag API doesn't wait for the broker
-#
 # Not tests of their own: another test starts them.
 TestFakeNautProcess: a helper process of TestServiceEndToEnd
 TestHelperInside: a helper of TestAProcessOutsideIsOutOfReach

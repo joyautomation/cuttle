@@ -69,7 +69,10 @@ func (h *NautHost) takeLinks(udir, unit string) (*links.Source, error) {
 func (h *NautHost) link(ctx context.Context, unit string, s *links.Source, naut string) error {
 	ctx, cancel := context.WithTimeout(ctx, linkLimit)
 	defer cancel()
-	sum := h.nautSum(naut)
+	sum := ""
+	if h.LinkBroker != "" { // nothing else asks for it, and the file is read whole
+		sum = h.nautSum(naut)
+	}
 	h.mu.Lock()
 	h.nauts[unit] = nautRun{naut, sum}
 	h.mu.Unlock()

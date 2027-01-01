@@ -16,7 +16,7 @@ import (
 // NautPin is the Nautilus commit that the two lists below were judged for (the pin,
 // overlay/diagram/NAUTILUS_PIN). Another naut can give the same ID from another place,
 // or stop after it, so its findings are nobody's to take.
-const NautPin = "ebe6bf2b0a9309fb394b4f6e626f272c30f058df"
+const NautPin = "8f104cc144cb9f2133b2232af9846a66db30df14"
 
 // CanOverride says whether a person could take this failed step's findings upon
 // themselves: only rules failed, and the naut of that run was the one the lists are for.
@@ -184,12 +184,15 @@ func (r *Request) NewCuts(seen []GateStep) []string {
 
 // whyNot says, behind the step's name, why it can't be overridden, and what to do.
 func (s GateStep) whyNot() string {
-	bad := s.blocking()
+	bad, in := s.blocking(), ""
+	if bad != nil && bad.File != "" {
+		in = " in " + bad.File
+	}
 	switch {
 	case s.Step == StepHMIBuild || s.Step == StepScreens:
 		return "failed. File a change that fixes it instead"
 	case bad != nil && bad.ID != "":
-		return "failed with an error that nobody can take upon themselves (" + bad.ID + "). File a change that fixes it instead"
+		return "failed with an error that nobody can take upon themselves (" + bad.ID + in + "). File a change that fixes it instead"
 	case !s.OnlyRules():
 		return "gave no whole result. Reject this revert and file it again"
 	}
@@ -255,39 +258,44 @@ var nautRules = []string{
 // value or never reaches its device (driver/binding-case); those about a deploy target;
 // and those that are only ever a warning.
 var nautBuild = []string{
-	"FBD001", "FBD002", "FBD003", "IO001", "IO002", "IO003", "IO004", "IO005", "IO006", "IO007", "IO008",
-	"IO009", "IO010", "IO012", "IO020", "LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "REQ001",
-	"REQ005", "REQ006", "REQ008", "SFC001", "SFC002", "agents/stale", "alarms/ack-link", "alarms/error",
-	"alarms/invalid", "alarms/warning", "auth/warning", "cameras/warning", "checkout/warning",
-	"comms/untyped-input", "devices/command-tags-migrate", "devices/no-alarms-section",
-	"devices/port-out-write", "devices/tags-mode-event", "devices/twin-write", "devices/virtual-load",
-	"devices/virtual-plant", "diagram/empty-chart", "docs/intro-not-rendered", "driver/binding-case", "driver/peer-tls",
+	"FBD001", "FBD002", "FBD003", "IO001", "IO002", "IO003", "IO004", "IO005", "IO006", "IO007", "IO008", "IO009",
+	"IO010", "IO012", "IO020", "LD001", "LD002", "LD003", "LD004", "LD005", "LD006", "REQ001", "REQ005", "REQ006",
+	"REQ008", "SFC001", "SFC002", "agents/stale", "alarms/ack-link", "alarms/error", "alarms/invalid",
+	"alarms/warning", "auth/warning", "cameras/warning", "checkout/warning", "comms/untyped-input",
+	"devices/command-tags-migrate", "devices/no-alarms-section", "devices/port-out-write",
+	"devices/tags-mode-event", "devices/twin-write", "devices/virtual-load", "devices/virtual-plant",
+	"diagram/empty-chart", "docs/intro-not-rendered", "driver/binding-case", "driver/peer-tls",
 	"driver/send-budget", "driver/shared-host", "driver/warning", "fbd/transpile", "hmi/build-failed",
 	"hmi/empty-package-json", "hmi/error", "hmi/no-webgl", "hmi/not-rendered", "hmi/outside-project",
 	"hmi/render-blocked", "hmi/render-error", "hmi/render-failed", "hmi/render-warning", "hmi/stale-build",
 	"hmi/warning", "instances/no-alarms-section", "io-list/problem", "ld/transpile", "ld/verbatim-rung",
-	"logix/alias-shared", "logix/alias-shared-input", "logix/array-init", "logix/array-shape",
-	"logix/block-position", "logix/check-disable-unknown", "logix/check-failed", "logix/coil-edge",
-	"logix/coil-position", "logix/constant-write", "logix/controller-scoped-undeclared", "logix/conversion",
-	"logix/data-op", "logix/definitions", "logix/definitions-refused", "logix/downloads",
+	"lint/allow-no-reason", "logix/alias-shared", "logix/alias-shared-input", "logix/array-init",
+	"logix/array-shape", "logix/block-position", "logix/check-disable-unknown", "logix/check-failed",
+	"logix/coil-edge", "logix/coil-position", "logix/constant-write", "logix/controller-scoped-undeclared",
+	"logix/conversion", "logix/data-op", "logix/definitions", "logix/definitions-refused", "logix/downloads",
 	"logix/downloads-no-agent", "logix/downloads-no-serial", "logix/fb", "logix/fb-no-output", "logix/fb-pin",
 	"logix/fbd", "logix/fn", "logix/function-block", "logix/global-instance", "logix/hardware", "logix/init",
 	"logix/io-module", "logix/language-unsupported", "logix/local-module", "logix/member", "logix/message",
 	"logix/name", "logix/ons-storage", "logix/operand", "logix/pair-state", "logix/pragma", "logix/preset",
-	"logix/program-tag", "logix/programs", "logix/rail", "logix/reset", "logix/reset-after",
-	"logix/reset-unused", "logix/restart", "logix/rung-order", "logix/st", "logix/st-source",
-	"logix/string-unmeasured", "logix/system-tag", "logix/tag-data-unkept", "logix/tag-not-written",
-	"logix/time", "logix/type", "logix/var-section", "logix/verbatim-operands", "logix/verbatim-rung",
-	"logix/writes", "manifest/first-task-name", "manifest/load", "manifest/missing-file", "mimics/warning",
-	"opcua/anonymous-writes", "opcua/writable", "plant/warning", "project/global-instance-gap",
-	"project/library-dir-program", "redundancy/lease", "scenes/invalid", "scenes/warning", "sfc/check",
-	"sfc/parse", "sfc/transpile", "siemens/check-disable-unknown", "siemens/input", "siemens/output-warning",
-	"siemens/write", "sim/outside-project", "sim/replaced", "sim/screen-not-judged", "sim/undecided-driver",
-	"sim/undecided-key", "sparkplug/writable", "sparkplug/write-grant-missing", "st/compile",
-	"st/external-write", "st/generated-mark", "st/instance-shadows-function", "st/library-error",
-	"st/library-write", "st/shadows-tag", "st/warning", "streams/warning", "substitutes/ack-unread",
-	"tag-meta/unknown-tag", "tags/alias-undelivered", "tags/declared-unbound", "tags/invalid",
-	"tags/output-untyped", "tags/output-untyped-maybe", "tags/read-undeclared", "tags/written-undeclared",
+	"logix/program-tag", "logix/programs", "logix/rail", "logix/reset", "logix/reset-after", "logix/reset-unused",
+	"logix/restart", "logix/rung-order", "logix/st", "logix/st-source", "logix/string-unmeasured",
+	"logix/system-tag", "logix/tag-data-unkept", "logix/tag-not-written", "logix/time", "logix/type",
+	"logix/var-section", "logix/verbatim-operands", "logix/verbatim-rung", "logix/writes",
+	"manifest/first-task-name", "manifest/load", "manifest/missing-file", "mimics/port-outside", "mimics/unpiped",
+	"mimics/warning", "opcua/anonymous-writes", "opcua/writable", "plant/asset-base", "plant/no-alarms",
+	"plant/warning", "project/global-instance-gap", "project/library-dir-program", "redundancy/lease",
+	"render/allow-unused", "render/below-fold", "render/contrast", "render/crossed-pipe",
+	"render/drawing-scrolls", "render/outside-drawing", "render/overlap", "render/pipe-through-text",
+	"render/sideways", "render/small-drawing", "render/small-text", "render/unrouted-pipe",
+	"retain/global-instance-unkept", "retain/no-store", "retain/unkept", "scenes/invalid", "scenes/warning",
+	"sfc/check", "sfc/parse", "sfc/transpile", "siemens/check-disable-unknown", "siemens/input",
+	"siemens/output-warning", "siemens/write", "sim/outside-project", "sim/replaced", "sim/screen-not-judged",
+	"sim/undecided-driver", "sim/undecided-key", "sparkplug/writable", "sparkplug/write-grant-missing",
+	"st/compile", "st/external-write", "st/generated-mark", "st/instance-shadows-function", "st/library-error",
+	"st/library-write", "st/shadows-tag", "st/warning", "streams/warning", "style/contrast", "style/dead-option",
+	"style/error", "style/look-alike", "style/warning", "substitutes/ack-unread", "tag-meta/unknown-tag",
+	"tags/alias-undelivered", "tags/declared-unbound", "tags/invalid", "tags/output-untyped",
+	"tags/output-untyped-maybe", "tags/read-undeclared", "tags/time-bare-number", "tags/written-undeclared",
 	"target/devices-unsupported", "target/station-problem", "target/wired-unsupported", "tests/skip-expired",
 	"wiring/expr-shadows-tag", "wiring/implicit-memory", "wiring/retained-memory-unkept", "wiring/warning",
 }

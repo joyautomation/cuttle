@@ -69,7 +69,7 @@ func TestTwinNotStarted(t *testing.T) {
 	}{
 		"no header": {&fakeRunner{handler: quiet}, "without saying that it runs sim-only", ""},
 		"old naut": {&fakeRunner{exit: true, output: old},
-			"it doesn't know a flag that a twin needs. Cuttle needs one built from Nautilus ebe6bf2b0 or newer.", "flag provided but not defined: -sim-drivers"},
+			"it doesn't know a flag that a twin needs. Cuttle needs one built from Nautilus 8f104cc14 or newer.", "flag provided but not defined: -sim-drivers"},
 		"ends": {&fakeRunner{exit: true, output: "nautilus.yaml: field nosuchkey not found\n"}, "naut ended before it answered.", "field nosuchkey not found"},
 		"killed": {&fakeRunner{exit: true, output: "field nosuchkey not found\ncuttle-sandbox-init: the command was killed by signal 9, core dumped: no\n"},
 			"naut ended before it answered.", "field nosuchkey not found"},
@@ -88,7 +88,7 @@ func TestTwinNotStarted(t *testing.T) {
 			}
 			// What naut said is never in Cuttle's words, and an older naut is
 			// only blamed when it named a flag.
-			if (c.naut != "" && strings.Contains(no.Why, c.naut)) || strings.Contains(no.Why, "ebe6bf2b0") && name != "old naut" && name != "no header" {
+			if (c.naut != "" && strings.Contains(no.Why, c.naut)) || strings.Contains(no.Why, "8f104cc14") && name != "old naut" && name != "no header" {
 				t.Errorf("why: %q", no.Why)
 			}
 			if len(m.Pool.Owners()) != 0 || len(m.Origins()) != 0 || c.r.stopped != 1 {

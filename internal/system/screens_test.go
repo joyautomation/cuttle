@@ -63,6 +63,11 @@ func TestCheckWarnsOfAPumpWithoutPipes(t *testing.T) {
 		{"height from props", doc(`{"id":"P","component":"Pump","x":100,"y":100,"width":90,"props":{"height":300}}`, `{"points":[[145,400]]}`), nil},
 		{"the unit's own drawing, no size", doc(`{"id":"V","component":"Valve","x":100,"y":100}`, far), nil},
 		{"the unit's own drawing, sized", doc(`{"id":"V","component":"Valve","x":100,"y":100,"width":60}`, far), []string{`valve "V"`}},
+		{"the kit's other pump", doc(`{"id":"P","component":"PeristalticPump","x":100,"y":100}`, far), []string{`pump "P"`}},
+		{"the kit's other pump, piped", doc(`{"id":"P","component":"PeristalticPump","x":100,"y":100}`, `{"points":[[210,145],[400,145]]}`), nil},
+		{"a copy of a pump", doc(`{"id":"P","component":"Dosing","x":100,"y":100}`, far), []string{`pump "P"`}},
+		{"a copy of a pump, meant to stand alone", doc(`{"id":"P","component":"Dosing","x":100,"y":100,"ports":[]}`, far), nil},
+		{"a copy of a tank", doc(`{"id":"P","component":"Silo","x":100,"y":100}`, far), nil},
 		{"no more than 20 of a screen", `{"units":[{"each":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22],"step":[0,200],` +
 			`"equipment":[{"id":"P","component":"Pump","x":900}]}],"pipes":[{"points":[[0,0]]}]}`, slices.Repeat([]string{`pump "P"`}, 20)},
 	} {
@@ -82,6 +87,12 @@ func TestCheckWarnsOfAPumpWithoutPipes(t *testing.T) {
 			write("units/u/a.mimic.json", sized(tc.doc))
 			if strings.HasPrefix(tc.name, "the unit's own drawing") {
 				write("units/u/hmi/src/lib/Valve.svelte", "<svg/>")
+			}
+			if strings.HasPrefix(tc.name, "a copy of ") {
+				for name, like := range map[string]string{"Dosing": "PeristalticPump", "Silo": "Tank"} {
+					write("units/u/hmi/src/lib/"+name+".svelte", "<svg/>")
+					write("units/u/hmi/src/lib/"+name+".component.json", `{"like":"`+like+`"}`)
+				}
 			}
 			// Left out, as naut leaves them out.
 			for _, d := range []string{"build", "dist", "other"} {

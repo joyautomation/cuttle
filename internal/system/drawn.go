@@ -40,8 +40,8 @@ const (
 
 // The components that naut gives no ports from a .component.json.
 var builtinComponents = map[string]bool{
-	"Tank": true, "Heater": true, "Pump": true, "Valve": true, "Gauge": true, "Sparkline": true,
-	"CommandButton": true, "WriteToggle": true, "OffPage": true, "SetpointGroup": true,
+	"Tank": true, "Heater": true, "Pump": true, "PeristalticPump": true, "Valve": true, "Motor": true, "Conveyor": true,
+	"Loop": true, "Gauge": true, "Sparkline": true, "CommandButton": true, "WriteToggle": true, "OffPage": true, "SetpointGroup": true,
 }
 
 // servesBuilt says whether naut draws none of the unit's mimics: .naut/hmi holds a build, or
@@ -162,6 +162,7 @@ type sidecar struct {
 	file  string
 	w, h  float64
 	ports []mimicPort
+	like  string // the built-in symbol that it is a copy of
 }
 
 // badPorts collects a unit's ports outside their box, each once however many screens use it.
@@ -223,6 +224,7 @@ func (c *checker) ports(u string, files []string) *badPorts {
 		_ = json.Unmarshal(obj["ports"], &raw)
 		_ = json.Unmarshal(obj["width"], &s.w)
 		_ = json.Unmarshal(obj["height"], &s.h)
+		_ = json.Unmarshal(obj["like"], &s.like)
 		var left bool
 		if s.ports, left = readPorts(raw); left {
 			c.leftOut(u, f)
