@@ -1,6 +1,7 @@
 package system
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,6 +222,38 @@ func TestCheckFindings(t *testing.T) {
 		m := ids(t, repo(t, c.files))
 		if m[c.want] == 0 {
 			t.Errorf("%s: want %s, got %v", name, c.want, m)
+		}
+	}
+}
+
+// An alarm channel's ca-file is a file of the unit: naut opens it by name, from the unit's folder.
+func TestCheckAlarmChannelCAFile(t *testing.T) {
+	for kind, rest := range map[string]string{
+		"email": `smtp: "127.0.0.1:587", from: a@example.com`,
+		"sms":   `provider: "https://127.0.0.1", account: AC1, from: "+15550100"`,
+		"voice": `provider: "https://127.0.0.1", account: AC1, from: "+15550100"`,
+	} {
+		for file, ok := range map[string]bool{
+			"ca.pem": true, "certs/site.pem": true, "./ca.pem": true,
+			"/etc/ssl/site-ca.pem": false, "../prod/ca.pem": false, "certs/../../ca.pem": false,
+		} {
+			fs, err := Check(repo(t, with(func(m map[string]string) {
+				m["units/cons/nautilus.yaml"] = consYAML + fmt.Sprintf("alarms: {channels: {%s: {%s, ca-file: %q}}}\n", kind, rest, file)
+				m["units/cons/ca.pem"], m["units/cons/certs/site.pem"] = "x", "x"
+			})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok {
+				if len(fs) != 0 {
+					t.Errorf("%s, %s: a file of the unit is refused: %v", kind, file, fs)
+				}
+				continue
+			}
+			if len(fs) != 1 || fs[0].ID != IDSimPath || fs[0].Unit != "cons" || fs[0].Warning ||
+				!strings.Contains(fs[0].Message, file) || !strings.Contains(fs[0].Message, "Put the certificate in the unit's folder") {
+				t.Errorf("%s, %s: want one refusal that says where the certificate goes, got %v", kind, file, fs)
+			}
 		}
 	}
 }
