@@ -474,3 +474,33 @@ func TestTheEndNamesOneThatWasLeftOutAndIsntWell(t *testing.T) {
 		t.Errorf("%+v", o)
 	}
 }
+
+// The card says whether trying again goes on where it stood or begins at the first instance.
+func TestTheOfferSaysWhereATryBegins(t *testing.T) {
+	for name, c := range map[string]struct {
+		off  func(h string, w *world) func(s *rollout.Seen)
+		why  rollout.Why
+		anew bool
+	}{
+		"not heard": {func(string, *world) func(s *rollout.Seen) { return func(s *rollout.Seen) { s.Heard = false } }, rollout.Silent, false},
+		"refused": {func(h string, w *world) func(s *rollout.Seen) {
+			return func(s *rollout.Seen) {
+				for u, x := range s.Units {
+					x.Refused = w.get(h).Merge
+					s.Units[u] = x
+				}
+			}
+		}, rollout.Refused, true},
+	} {
+		w := newWorld(t)
+		h := w.on("b")
+		if w.offer(h).NewTry {
+			t.Errorf("%s: before the stop", name)
+		}
+		w.off["b"] = c.off(h, w)
+		w.isStopped(h, "b", c.why)
+		if o := w.offer(h); o.NewTry != c.anew || !slices.Contains(o.Can, api.RolloutAgain) {
+			t.Errorf("%s: %+v", name, o)
+		}
+	}
+}
