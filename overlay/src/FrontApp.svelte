@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import { FRONT, loginUrl, makeClient } from './api';
 	import Card from './Card.svelte';
+	import Hold from './Hold.svelte';
 	import Composer from './Composer.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import { stepsEdited } from './plan';
@@ -102,6 +103,7 @@
 		{#each older as u (u.unit + u.request)}{@const t = startNotice(u)}<p class="ahead" role="status" aria-label="Since Cuttle's start"><b>{t.before}{#if u.request}<a href="#/requests/{encodeURIComponent(u.request)}">{u.request}</a>{/if}{t.after}</b></p>{/each}
 		{#if follows}{@const f = followLines(follows, all)}
 			{#each f.bad as l (l)}<p class="ahead" role="status">{l}</p>{/each}
+			<Hold {client} {follows} units={all} onDone={(i) => { follows = i.follows; all = i.units ?? []; units = linked(i.units); }} />
 			<p class="now" role="status">{f.now}</p>
 		{/if}
 		{#if naut}<p class="ahead" role="status">{NAUT_MOVED[naut]}</p>{/if}

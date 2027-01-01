@@ -483,11 +483,13 @@ export function followLines(f: Follows, units: UnitStatus[] = []): { now: string
 	const heard = f.heard_at ? `The git server was last heard on ${when(f.heard_at)}.` : 'The git server hasn\'t been heard since Cuttle started.';
 	const now = f.number ? `Obeys go-ahead number ${f.number}, which ${clean(f.builder)} signed on ${when(f.made ?? '')}: version ${clean(f.commit).slice(0, 12)}. ${heard}` : `Has no go-ahead yet. ${heard}`;
 	const bad: string[] = [];
+	const held = new Map((f.held?.units ?? []).map((u) => [u.unit, u.to]));
 	if (f.waiting) bad.push(`No unit is started. ${clean(f.waiting)}`);
 	if (f.not_named) bad.push('The system doesn\'t name this instance any more, so its units are stopped.');
 	if (f.without_server) bad.push('Started without the git server, on the saved version. A newer one may be approved.');
 	if (f.refused) bad.push(`The newest go-ahead is not obeyed, and the units run on. ${clean(f.refused)}`);
-	for (const u of units) if (u.last_apply && !u.last_apply.ok) bad.push(`${clean(u.unit)} didn't take the version that is obeyed. ${!u.commit ? 'It is down, and is started again with the next go-ahead.'
+	for (const u of units) if (u.last_apply && !u.last_apply.ok && held.has(u.unit)) bad.push(`${clean(u.unit)} could not go back to ${clean(held.get(u.unit)!).slice(0, 12)}. ${u.commit ? `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}.` : 'It is down.'} ${clean(u.last_apply.error)}`.trim() + ' It is tried again when Cuttle starts here; or let go, and go back again.');
+	else if (u.last_apply && !u.last_apply.ok) bad.push(`${clean(u.unit)} didn't take the version that is obeyed. ${!u.commit ? 'It is down, and is started again with the next go-ahead.'
 		: `It runs ${clean(u.commit).slice(0, 12)}${u.healthy ? '' : ' and isn\'t healthy'}. ${u.last_apply.untouched ? 'It wasn\'t stopped, and is tried again with the next go-ahead.'
 			: u.last_apply.not_tried ? 'That version wasn\'t tried this time.' : 'It isn\'t tried again before a go-ahead that names another version.'}`}`);
 	if (f.trouble) bad.push(`Nothing newer can be fetched or applied now. ${clean(f.trouble)}`);
@@ -537,6 +539,8 @@ export function reportedLines(r: ReportedInstance): { text: string; bad: boolean
 	else if (r.unread) out.push({ text: `It ${then ? 'was' : 'is'} on go-ahead number ${r.number}.`, bad: false });
 	else if (r.number !== r.newest) out.push({ text: `It ${then ? 'was' : 'is'} on go-ahead number ${r.number}, and the newest is ${r.newest}.`, bad: false });
 	if (r.back) out.push({ text: 'It went back to an older go-ahead than it had: was the machine put back from a copy?', bad: true });
+	if (r.held) out.push({ text: `${clean(r.held.by)} went back from the version ${short(r.held.left)} there on ${when(r.held.at)}. It ${then ? 'didn\'t' : 'doesn\'t'} follow approved versions until somebody lets go on its own page, or a change gives it other files.`, bad: true });
+	if (r.hold_unread) out.push({ text: `It can't read whether a person holds its units, so it ${then ? 'ran' : 'runs'} nothing new until somebody lets go on its own page.`, bad: true });
 	if (r.clock_off) out.push({ text: `Its clock ${then ? 'was' : 'is'} ${span(Math.abs(r.clock_off))} ${r.clock_off > 0 ? 'ahead of' : 'behind'} the builder's.`, bad: true });
 	const held = REPORTED[r.state ?? ''];
 	if (held) out.push({ text: held[then ? 1 : 0], bad: true });

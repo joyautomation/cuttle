@@ -101,3 +101,30 @@ test('at the end it names those that nobody heard', async ({ page }) => {
 	await expect(note).toContainText('plc-3 was not heard at all');
 	await fits(page); await shot(page, 'Not heard at the end', 'unheard');
 });
+
+test('an instance that a person holds: the card says what ends, and each click names just that', async ({ page }) => {
+	const hold = { name: 'plc-2', by: 'Ana', at: '2026-12-10T09:40:00Z', left: '7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b' };
+	let card = await open(page, 'r-held-plan');
+	const plan = card.getByLabel(PLAN);
+	await expect(plan).toContainText('This ends that, and brings "Add a low level alarm" there too.');
+	await expect(plan).toContainText('and stays so: this gives it nothing new');
+	await expect(plan.locator('pre')).toHaveText('cuttle instance let-go --state <its state folder> --by <your name>');
+	await fits(page); await shot(page, PLAN, 'held-plan');
+	await card.getByRole('button', { name: 'Approve', exact: true }).click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	expect(JSON.parse(fake.state.decisions[0].body).holds).toEqual([hold]);
+
+	card = await open(page, 'r-held');
+	const way = card.getByLabel(WAY);
+	await expect(way).toContainText('It stopped at plc-2: Ana went back there');
+	await way.getByRole('button', { name: 'Try again' }).click();
+	await expect(way.getByRole('alert')).toContainText('This ends that, and brings "Add a low level alarm" there too.');
+	await fits(page); await shot(page, WAY, 'held');
+	await way.getByRole('button', { name: 'Try again' }).click();
+	await expect.poll(() => fake.state.decisions.length).toBe(2);
+	expect(JSON.parse(fake.state.decisions[1].body)).toMatchObject({ do: 'again', holds: [hold] });
+
+	card = await open(page, 'r-held-end');
+	await expect(card).toContainText("plc-4 couldn't read whether somebody holds it. So they don't run this.");
+	await fits(page);
+});

@@ -800,7 +800,7 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		}
 		_, gerr = b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 			x.Merge, x.Record = m, m
-			if o := b.newRollout(m, boxes); o != nil {
+			if o := b.newRollout(m, boxes, x.Decision); o != nil {
 				x.Rollout = o
 			}
 			if ferr != nil {
@@ -2068,7 +2068,7 @@ func (b *Builder) markApplying(id, merge string, boxes []rollout.Box) error {
 	b.stopTwin(id)
 	_, err := b.Store.Transition(id, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = merge, merge
-		if o := b.newRollout(merge, boxes); o != nil {
+		if o := b.newRollout(merge, boxes, x.Decision); o != nil {
 			x.Rollout = o
 		}
 		noTrouble(x) // what kept it from main is over

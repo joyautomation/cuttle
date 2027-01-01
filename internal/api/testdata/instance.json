@@ -3,10 +3,10 @@
   "instance": "dev-1",
   "follows": {"builder": "plc-1", "number": 42, "made": "2026-12-09T18:10:00Z", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "not_named": true, "heard_at": "2026-12-09T18:12:30Z", "without_server": true,
     "waiting": "The state folder is from a copy.", "refused": "the go-ahead is refused: its number 41 is older than 42, the newest one", "trouble": "the git server doesn't answer", "next_try": "2026-12-09T18:17:30Z",
-    "reports": {"taken_at": "2026-12-09T18:12:15Z", "trouble": "the builder's answer was 502"}, "requests": true},
+    "reports": {"taken_at": "2026-12-09T18:12:15Z", "trouble": "the builder's answer was 502"}, "requests": true, "go_back": {"leaves": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "units": [{"unit": "booster", "to": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"}], "changes": ["Raise the limit of the tank to 92 percent"], "more": true}, "held": {"by": "admin", "at": "2026-12-09T18:11:00Z", "left": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "units": [{"unit": "booster", "to": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d"}], "down": ["lift"]}, "hold_unread": "it is damaged"},
   "instances": [
     {"name": "plc-2", "heard": "now", "at": "2026-12-09T18:12:40Z", "number": 42, "newest": 42, "state": "ok", "cuttle": "v0.1.4", "naut": "0.23.1", "units": [{"unit": "booster", "state": "runs", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d"}]},
-    {"name": "plc-3", "heard": "once", "at": "2026-12-09T17:02:10Z", "newer": true, "out": true, "unread": true, "twice": true, "back": true, "clock_off": -7, "number": 41, "newest": 42, "state": "refused", "cuttle": "v0.1.3", "naut": "0.23.1", "units": [{"unit": "booster", "state": "extra", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "on": "plc-2", "unknown": true}]}],
+    {"name": "plc-3", "heard": "once", "at": "2026-12-09T17:02:10Z", "newer": true, "out": true, "unread": true, "twice": true, "back": true, "clock_off": -7, "held": {"by": "admin", "at": "2026-12-09T17:00:00Z", "left": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d"}, "hold_unread": true, "number": 41, "newest": 42, "state": "refused", "cuttle": "v0.1.3", "naut": "0.23.1", "units": [{"unit": "booster", "state": "extra", "commit": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d", "on": "plc-2", "unknown": true}]}],
   "stub": true,
   "unpushed_revert": {"request": "r-20261209-0004", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "why": "behind", "along": ["r-20261209-0002"], "went_back": ["r-20261209-0005"], "elsewhere": [{"unit": "booster", "on": "plc-2"}, {"unit": "fan", "on": "plc-3", "removed": true}]},
   "ahead": [{ "elsewhere": [{ "unit": "booster", "on": "plc-2" }, { "unit": "fan", "on": "plc-3", "removed": true }],"request": "r-20261223-0013", "by": "admin", "at": "2026-12-15T16:10:00Z", "applied_at": "2026-12-15T16:10:20Z", "ok": true},
@@ -20,7 +20,7 @@
      "lease": {"request": "r-20261209-0006", "round": 1}}
   ],
   "units": [
-    {"unit": "lift-station", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "tree": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "healthy": true, "port": 18100, "url": "http://127.0.0.1:18100/", "not_copied": {"why": "failed", "unread": true}, "links": [{"from": "overview", "why": "old_naut", "needs": "a naut newer than any that is released"}, {"from": "well-1", "why": "cut", "tags": ["Level"], "more": 2}],
+    {"unit": "lift-station", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "tree": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b", "healthy": true, "port": 18100, "url": "http://127.0.0.1:18100/", "not_copied": {"why": "failed", "unread": true}, "links": [{"from": "overview", "why": "old_naut", "needs": "a naut newer than any that is released"}, {"from": "well-1", "why": "cut", "tags": ["Level"], "more": 2}], "reads": ["overview"],
      "last_apply": {"unit": "lift-station", "action": "restart", "ok": false, "error": "not stopped: no room on the disk for a copy of its saved values", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "rolled_back": true, "untouched": true, "at": "2026-12-09T18:12:00Z",
        "lost": {"n": 3, "at": "2026-12-09T18:11:58Z", "lines": [{"kind": "lost-type", "names": ["LevelSP"], "more": 1}]},
          "stays": {"n": 3, "at": "2026-12-09T18:11:58Z", "lines": [{"kind": "stays-init", "names": ["MinSpeedHz"], "more": 1}]},

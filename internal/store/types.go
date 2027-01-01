@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+
+	"github.com/joyautomation/cuttle/internal/rollout"
 )
 
 // Request is one request's working state, kept in <state>/requests/<id>.json
@@ -699,6 +701,8 @@ type Decision struct {
 	// ByHand is set on the approval of a revert that ends the way of a change to the instances: the newest commit
 	// of somebody's own above that change, which goes out with the revert. "": the card showed none.
 	ByHand string `json:"by_hand,omitempty"`
+	// Holds are what people held at other instances when this was approved, as the card showed it. The change ends them.
+	Holds []rollout.KnownHold `json:"holds,omitempty"`
 }
 
 // ApplyNow is a person's word that a revert goes onto the plant first and to the remote

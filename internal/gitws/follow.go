@@ -265,3 +265,23 @@ func (r *Repo) Homes(ctx context.Context, commit string) (map[string]map[string]
 	})
 	return homes, err
 }
+
+// Titles are the subjects of the changes to a unit's files that to has and from hasn't, the newest first and at most
+// most. One that came in by a merge has the title of the merge.
+func (r *Repo) Titles(ctx context.Context, from, to, unit string, most int) ([]string, error) {
+	if err := errors.Join(checkOID("from", from), checkOID("to", to)); err != nil {
+		return nil, err
+	}
+	out, err := r.run(ctx, nil, nil, "log", "--first-parent", "-m", "--no-show-signature", "--no-patch", "--format=%s", fmt.Sprintf("--max-count=%d", most),
+		from+".."+to, "--", "units/"+unit)
+	if err != nil {
+		return nil, err
+	}
+	var ts []string
+	for _, l := range strings.Split(string(out), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			ts = append(ts, l)
+		}
+	}
+	return ts, nil
+}

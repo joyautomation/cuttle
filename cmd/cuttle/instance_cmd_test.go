@@ -115,6 +115,8 @@ func TestInstanceCommand(t *testing.T) {
 		{[]string{"join", at("a.pub"), "--state", at("s")}, 1, ""},
 		{[]string{"join", at("b.join"), "--state", dir}, 1, "holds something else"},
 		{[]string{"confirm", "--state", at("s")}, 1, ""},
+		{[]string{"let-go"}, 2, "usage"}, {[]string{"let-go", "--state", at("s")}, 2, "usage"},
+		{[]string{"let-go", "--state", at("s"), "--by", "ann"}, 1, "isn't the state folder"},
 	} {
 		if code, out := run("", bad.args...); code != bad.code || !strings.Contains(out, bad.say) {
 			t.Errorf("%v: %d %s", bad.args, code, out)
@@ -180,6 +182,37 @@ func TestInstanceCommand(t *testing.T) {
 	for _, in := range []string{"b\n", "b"} {
 		if code, out := run(in, "confirm", "--state", at("b")); code != 0 || !strings.Contains(out, "Nothing here shows") {
 			t.Errorf("confirm with %q: %d %s", in, code, out)
+		}
+	}
+
+	asked := filepath.Join(at("b"), "follow", "let-go.json")
+	letGo := func(in string, more ...string) (int, string) {
+		return run(in, append([]string{"let-go", "--state", at("b"), "--by", "ann"}, more...)...)
+	}
+	if code, out := letGo("b\n"); code != 1 || !strings.Contains(out, "nobody holds") {
+		t.Errorf("let-go of nothing: %d %s", code, out)
+	}
+	if err := os.WriteFile(filepath.Join(at("b"), "follow", "back.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{"", "a\n", "yes\n"} {
+		if code, out := letGo(in); code != 1 || !strings.Contains(out, "can't be read") || !strings.Contains(out, "nothing was changed") {
+			t.Errorf("let-go with %q: %d %s", in, code, out)
+		}
+	}
+	if _, err := os.Lstat(asked); err == nil {
+		t.Error("asked without a yes")
+	}
+	_, lock, err = openState(at("b")) // serve runs
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	for _, x := range [][]string{{"b\n"}, {"", "--yes"}} {
+		os.Remove(asked)
+		code, out := letGo(x[0], x[1:]...)
+		if b, err := os.ReadFile(asked); code != 0 || err != nil || !strings.Contains(string(b), `"by": "ann"`) {
+			t.Errorf("let-go %q: %d %s, %s %v", x, code, out, b, err)
 		}
 	}
 }

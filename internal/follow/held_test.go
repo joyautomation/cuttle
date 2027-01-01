@@ -55,6 +55,7 @@ type real struct {
 }
 
 func (real) EndLeftovers(context.Context) {}
+func (r real) Running() map[string]string { return r.Host.Running() }
 
 func (b *box) real(f *Follower) *host {
 	h := &host{p: b.plant}

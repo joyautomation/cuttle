@@ -177,7 +177,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	if reports != nil {
 		svc.Filer = filerOf(reports)
 	}
-	fr := &front.Front{Service: svc, Token: token, Name: name, User: "admin", Origins: inst.Origins, Instance: status,
+	fr := &front.Front{Service: svc, Token: token, Name: name, User: "admin", Here: fo, Origins: inst.Origins, Instance: status,
 		Assets: front.AssetHandler(overlay.Dist()), SpoolDir: filepath.Join(state, "spool"),
 		Secure: strings.HasPrefix(at.origin, "https://"), Logf: logf}
 	ln, err := net.Listen("tcp", o.addr)
@@ -236,5 +236,7 @@ type followedPlant struct {
 	*instance.Instance
 	nauts *serve.NautHost
 }
+
+func (p followedPlant) Running() map[string]string { return p.nauts.Running() }
 
 func (p followedPlant) EndLeftovers(ctx context.Context) { p.nauts.EndLeftovers(ctx) }

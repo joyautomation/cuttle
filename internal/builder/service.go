@@ -1133,6 +1133,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			return api.Detail{}, err
 		}
 	}
+	holds := s.Builder.knownHolds(b.Holds)
 	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)
 	var overrode *store.Overrode
 	var cut []string
@@ -1165,6 +1166,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 			return err
 		}
 		overrode, r.Stays, cut, r.Decision.ByHand = r.Decision.Overrode, stays, r.CutLinks(), b.ByHand
+		r.Decision.Holds = holds
 		return nil
 	})
 	if err != nil {

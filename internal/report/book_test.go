@@ -110,6 +110,11 @@ func TestReportForm(t *testing.T) {
 		want   int
 	}{
 		"good":                 {func(p *Report) {}, 204},
+		"held":                 {func(p *Report) { p.Held = &Held{"ann", time.Unix(1, 0), cur} }, 204},
+		"held by nobody":       {func(p *Report) { p.Held = &Held{"", time.Unix(1, 0), cur} }, 400},
+		"held since no time":   {func(p *Report) { p.Held = &Held{"ann", time.Time{}, cur} }, 400},
+		"held from nothing":    {func(p *Report) { p.Held = &Held{"ann", time.Unix(1, 0), "x"} }, 400},
+		"held by a long name":  {func(p *Report) { p.Held = &Held{strings.Repeat("a", maxBy+1), time.Unix(1, 0), cur} }, 400},
 		"no go-ahead":          {func(p *Report) { p.Obeys = Obeys{} }, 204},
 		"reads less than none": {func(p *Report) { p.Reads = -1 }, 400},
 		"reads too much":       {func(p *Report) { p.Reads = 1<<20 + 1 }, 400},
@@ -516,5 +521,21 @@ func TestUnitsOf(t *testing.T) {
 	d.Homes = func(context.Context, string) (map[string]string, error) { return nil, errors.New("no version") }
 	if _, err := d.UnitsOf(t.Context(), "c"); err == nil || api.AsError(err).Code != api.CodeInternal {
 		t.Errorf("no version: %v", err)
+	}
+}
+
+func TestTheBuilderSeesWhoHoldsAnInstance(t *testing.T) {
+	d := newDesk(t)
+	p := good(1)
+	p.Held = &Held{"ann", time.Unix(1, 0).UTC(), cur}
+	d.send("b", p)
+	if r := d.see("b"); r.Held == nil || *r.Held != (api.ReportedHold{By: "ann", At: time.Unix(1, 0).UTC(), Left: cur}) || r.HoldUnread {
+		t.Errorf("held: %+v", r)
+	}
+	p = good(2)
+	p.HoldUnread = true
+	d.send("b", p)
+	if r := d.see("b"); r.Held != nil || !r.HoldUnread {
+		t.Errorf("unread: %+v", r)
 	}
 }

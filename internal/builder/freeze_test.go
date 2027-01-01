@@ -213,7 +213,7 @@ func TestNothingToFreeze(t *testing.T) {
 			if got, err := e.b.freeze(e.ctx, head, taken{}); got != nil || err != nil || fl.asked != 0 {
 				t.Errorf("%+v %v, asked %d times", got, err, fl.asked)
 			}
-			if o := e.b.newRollout("m", nil); o != nil {
+			if o := e.b.newRollout("m", nil, nil); o != nil {
 				t.Errorf("%+v", o)
 			}
 		})

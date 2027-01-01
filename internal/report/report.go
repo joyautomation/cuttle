@@ -61,7 +61,21 @@ type Report struct {
 	Obeys Obeys  `json:"obeys"`
 	State string `json:"state"`
 	Units []Unit `json:"units"`
+	// Held is there while a person holds units of it on what they ran before a version.
+	Held *Held `json:"held,omitempty"`
+	// HoldUnread: it can't read whether that is so, and runs nothing new.
+	HoldUnread bool `json:"hold_unread,omitempty"`
 }
+
+// Held is who went back, when, and from which version.
+type Held struct {
+	By   string    `json:"by"`
+	At   time.Time `json:"at"`
+	Left string    `json:"left"`
+}
+
+// maxBy is the longest name in Held, in bytes.
+const maxBy = 200
 
 // Obeys is the go-ahead that the instance obeys. The zero value is none.
 type Obeys struct {
@@ -141,6 +155,9 @@ func (p Report) check() error {
 	}
 	if o := p.Obeys; o != (Obeys{}) && (o.Term < 1 || o.Term > maxCount || o.Number < 1 || o.Number > maxCount || !hashRE.MatchString(o.Hash)) {
 		return bad("obeys")
+	}
+	if h := p.Held; h != nil && (h.By == "" || len(h.By) > maxBy || h.At.IsZero() || !commitRE.MatchString(h.Left)) {
+		return bad("held")
 	}
 	seen := map[string]bool{}
 	for _, u := range p.Units {

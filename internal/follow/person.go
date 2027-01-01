@@ -102,6 +102,9 @@ func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
 	if err := d.save(&s); err != nil {
 		return Joined{}, err
 	}
+	if err := d.rejoin(old.hash, next.hash); err != nil {
+		return Joined{}, err
+	}
 	if err := d.replace(identityFile, b); err != nil {
 		return Joined{}, err
 	}

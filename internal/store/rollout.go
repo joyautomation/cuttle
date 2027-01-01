@@ -27,6 +27,15 @@ type Rollout struct {
 	// Unwell are, at that end, those that a person had left out, and that were heard again and didn't run the change
 	// or weren't well with it.
 	Unwell []rollout.Ill `json:"unwell,omitempty"`
+	// Held are, at that end, those that a person holds on what they ran before, so they don't run the change.
+	Held []RolloutHeld `json:"held,omitempty"`
+}
+
+// RolloutHeld is who holds an instance, and since when by its clock. By "": it can't read whether anybody does.
+type RolloutHeld struct {
+	Name string    `json:"name"`
+	By   string    `json:"by,omitempty"`
+	At   time.Time `json:"at,omitzero"`
 }
 
 // RolloutUnheard is one instance that nobody heard, and since when, nil: that isn't known.
@@ -56,6 +65,8 @@ type RolloutStop struct {
 	Revert string `json:"revert,omitempty"`
 	// Said is what the git server or this Cuttle said, with rollout.NotSigned.
 	Said string `json:"said,omitempty"`
+	// Hold is what stopped it, with rollout.HeldThere.
+	Hold *rollout.Hold `json:"hold,omitempty"`
 }
 
 // RolloutEnd is how a rollout ended, "" while it hasn't.
