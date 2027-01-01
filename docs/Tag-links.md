@@ -102,5 +102,5 @@ The front page says why, for each unit that reads another one:
 | the owner doesn't publish | Look at the owner's log |
 | they run different versions | Apply again. One of the two units stayed on an older version |
 
-To find that out, Cuttle itself connects to the broker while somebody has the page open, at most every 5 s. It publishes and
-subscribes to nothing.
+To find that out, Cuttle itself connects to the broker, about every 5 s for as long as a unit that reads another one runs. It
+publishes and subscribes to nothing.

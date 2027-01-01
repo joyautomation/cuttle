@@ -60,7 +60,8 @@ func Manifest(own []byte, unit string, reads bool, broker string) ([]byte, error
 	m := doc.Content[0]
 	// A unit that publishes by itself keeps that: naut has one sparkplug section. No unit can
 	// read it over a link, which the check says.
-	if broker != "" && value(m, "sparkplug") == nil {
+	if own := value(m, "sparkplug"); broker != "" && (own == nil || own.ShortTag() == "!!null") {
+		drop(m, "sparkplug")
 		set(m, "sparkplug", struct {
 			Broker   string `yaml:"broker"`
 			Group    string `yaml:"group-id"`
@@ -183,7 +184,7 @@ func Prepare(udir, unit, broker string) error {
 	if err != nil {
 		return fmt.Errorf("the manifest for its links: %w", err)
 	}
-	return root.WriteFile(manifestName, made, 0o644)
+	return replace(root, manifestName, made)
 }
 
 // Bare takes the server: section out of the manifest in udir, a copy.
@@ -206,7 +207,22 @@ func Bare(udir string) error {
 	if err != nil {
 		return err
 	}
-	return root.WriteFile(manifestName, b, 0o644)
+	return replace(root, manifestName, b)
+}
+
+// replace writes b beside name and puts it in its place, so that a full disk leaves name as it was.
+func replace(root *os.Root, name string, b []byte) error {
+	tmp := name + ".cuttle-new"
+	err := root.Remove(tmp) // and nothing is written through a link of that name
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		if err = root.WriteFile(tmp, b, 0o644); err == nil {
+			err = root.Rename(tmp, name)
+		}
+	}
+	if err != nil {
+		root.Remove(tmp)
+	}
+	return err
 }
 
 // mapping is the document in a manifest, which holds one mapping.

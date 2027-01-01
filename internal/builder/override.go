@@ -210,11 +210,8 @@ func (s *Service) overrideView(ctx context.Context, r store.Request) (*api.Overr
 	}
 	o, why := r.Override()
 	cut := r.CutLinks()
-	if o == nil && why == "" {
-		if len(cut) == 0 {
-			return nil, nil
-		}
-		return &api.Override{Hash: r.Latest().GateHash(), CutLinks: cut}, nil
+	if o == nil && why == "" && len(cut) == 0 {
+		return nil, nil
 	}
 	if why == "" {
 		plain, err := s.Builder.plainUndo(ctx, r)
@@ -230,7 +227,11 @@ func (s *Service) overrideView(ctx context.Context, r store.Request) (*api.Overr
 	if why != "" {
 		return &api.Override{Blocked: why}, nil
 	}
-	return &api.Override{Hash: o.Hash, Failed: o.Failed, CutLinks: cut}, nil
+	out := &api.Override{Hash: r.Latest().GateHash(), CutLinks: cut}
+	if o != nil {
+		out.Failed = o.Failed
+	}
+	return out, nil
 }
 
 const whyNautMoved = "naut isn't as it was when Cuttle started. Restart cuttle serve, which restarts the units too, with a --naut that can be run"

@@ -1,6 +1,8 @@
 package system
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -44,6 +46,10 @@ type LinksBefore struct {
 	Blind map[string][]string `json:"blind,omitempty"`
 	// Broken is what is wrong with the links already, each as CutText.
 	Broken []string `json:"broken,omitempty"`
+	// Unparsed has, by unit, a hash of each links.yaml that can't be read, with the files made from it.
+	// Nothing says what such a unit reads, so its fault is the one before only when all of them are as
+	// they were.
+	Unparsed map[string]string `json:"unparsed,omitempty"`
 	// Unknown are the units of which not all could be read. No rule goes by those.
 	Unknown []string `json:"unknown,omitempty"`
 }
@@ -77,6 +83,12 @@ func LinksOf(dir string) (*LinksBefore, error) {
 		if !info.ok || info.tagsUnread || info.badLinks {
 			out.Unknown = append(out.Unknown, u)
 		}
+		if info.badLinks {
+			if out.Unparsed == nil {
+				out.Unparsed = map[string]string{}
+			}
+			out.Unparsed[u] = c.linksSum("units/" + u)
+		}
 		if info.links != nil {
 			out.Files[u] = *info.links
 			for _, r := range info.links.Reads {
@@ -90,7 +102,7 @@ func LinksOf(dir string) (*LinksBefore, error) {
 		}
 		out.Tags[u] = sortedKeys(info.tags)
 	}
-	c.checkLinks(names, units, on, nil)
+	c.checkLinks(names, units, on, nil, nil)
 	for _, f := range c.findings {
 		if f.ID == IDLinksCut {
 			out.Broken = append(out.Broken, f.Message)
@@ -127,16 +139,35 @@ func (c *checker) loadLinks(u, dir string, info *unitInfo) {
 	}
 	if err != nil {
 		info.links, info.badLinks = nil, true
+		if was := c.unparsed[u]; was != "" && was != c.linksSum(dir) {
+			defer func(b []string) { c.broken = b }(c.broken)
+			c.broken = nil // the same words, about other files
+		}
 		c.addLink(u, p, IDLinks, "%s: %v", links.Name, err)
 	}
 }
 
+// linksSum is a hash of the links.yaml in dir and the files made from it, of each what is there.
+func (c *checker) linksSum(dir string) string {
+	h := sha256.New()
+	for _, n := range append([]string{links.Name}, links.Made...) {
+		b, err := c.read(dir + "/" + n)
+		if err != nil {
+			fmt.Fprintf(h, "%s: %v\n", n, err)
+			continue
+		}
+		fmt.Fprintf(h, "%s: %d\n%s\n", n, len(b), b)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // checkLinks holds each links.yaml against the units that it reads, and the change against what
-// was read before it. on is where system.yaml has each unit run.
-func (c *checker) checkLinks(names []string, units map[string]*unitInfo, on map[string]string, was *LinksBefore) {
+// was read before it. on is where system.yaml has each unit run. was is what the rules go by, and
+// before what the notes on the card do: a revert has only the second.
+func (c *checker) checkLinks(names []string, units map[string]*unitInfo, on map[string]string, was, before *LinksBefore) {
 	for _, u := range names {
 		if info := units[u]; info != nil && info.links != nil {
-			c.linksOf(u, info, units, on, was)
+			c.linksOf(u, info, units, on, was, before)
 		}
 	}
 	if was == nil {
@@ -167,7 +198,7 @@ func (c *checker) checkLinks(names []string, units map[string]*unitInfo, on map[
 	}
 }
 
-func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, on map[string]string, was *LinksBefore) {
+func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, on map[string]string, was, before *LinksBefore) {
 	dir := "units/" + u
 	file := dir + "/" + links.Name
 	for _, m := range links.Made {
@@ -205,7 +236,7 @@ func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, 
 		if o := units[r.From]; o != nil && o.ok && !o.tagsUnread && r.From != u {
 			c.linkedTags(u, file, r, o, was)
 		}
-		if was != nil && !slices.ContainsFunc(was.Files[u].Reads, func(b links.Read) bool { return reflect.DeepEqual(b, r) }) {
+		if before != nil && !slices.ContainsFunc(before.Files[u].Reads, func(b links.Read) bool { return reflect.DeepEqual(b, r) }) {
 			names := make([]string, len(r.Tags))
 			for i, t := range r.Tags {
 				names[i] = t.Tag
@@ -214,7 +245,7 @@ func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, 
 				u, count(len(r.Tags), "tag"), r.From, r.From), names, false), maxFinding)})
 		}
 		if !c.looksAt(dir, r) {
-			c.put(Finding{Warning: true, Note: was != nil && slices.Contains(was.Blind[u], r.From), Unit: u, File: file, ID: IDLinksOnline, Message: clipText(fmt.Sprintf(
+			c.put(Finding{Warning: true, Note: before != nil && slices.Contains(before.Blind[u], r.From), Unit: u, File: file, ID: IDLinksOnline, Message: clipText(fmt.Sprintf(
 				"nothing in %s looks at %s. While it is FALSE, from the first scan on, the values of %s are old or were never there, and one that hangs shows only after about 45 s. "+
 					"Say what holds then. A link's values aren't proven: logic that protects people or equipment doesn't belong on it", u, r.Online(), r.From), maxFinding)})
 		}

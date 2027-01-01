@@ -126,6 +126,8 @@ type checker struct {
 	// there before (IDLinksBroken, LinksBefore.Broken).
 	revert bool
 	broken []string
+	// unparsed is LinksBefore.Unparsed.
+	unparsed map[string]string
 }
 
 func open(dir string) (*checker, error) {
@@ -252,7 +254,7 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 	defer c.root.Close()
 	c.revert = ch.Revert
 	if ch.Links != nil {
-		c.broken = ch.Links.Broken
+		c.broken, c.unparsed = ch.Links.Broken, ch.Links.Unparsed
 	}
 	c.checkLabels() // first: a bad system.yaml ends the check
 
@@ -311,7 +313,7 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 	if ch.Revert { // what is taken out can't wait for a request before it
 		was = nil
 	}
-	c.checkLinks(names, units, on, was)
+	c.checkLinks(names, units, on, was, ch.Links)
 	for _, u := range names {
 		if units[u] != nil {
 			c.unkept(u, units[u], ch.Unkept, true)
@@ -676,6 +678,11 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 			}
 		}
 		info.publisher(dir, file, m)
+	}
+	// What a unit publishes in the links' group comes to its readers as if Cuttle had sent it, and the
+	// node can be another unit's. So nothing may say that group itself, to whatever broker.
+	if scalar(get(get(m, "sparkplug"), "group-id")) == links.Group {
+		c.addLink(u, file, IDLinks, "its sparkplug: section has the group-id %s, which is the one that units read each other's tags in: other units could take its values for another unit's. Give it another group-id", links.Group)
 	}
 	var drivers []*yaml.Node
 	if d := get(m, "driver"); d != nil {

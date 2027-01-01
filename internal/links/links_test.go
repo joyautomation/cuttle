@@ -178,6 +178,11 @@ func TestManifest(t *testing.T) {
 	if s.Sparkplug["edge-node"] != "mine" {
 		t.Errorf("a unit's own publishing: %+v", s.Sparkplug)
 	}
+	for _, none := range []string{"sparkplug:\n", "sparkplug: ~\n", "sparkplug: null\n"} {
+		if _, s = made(t, own+none, false, broker); s.Sparkplug["edge-node"] != "scada" {
+			t.Errorf("%q: %+v", none, s.Sparkplug)
+		}
+	}
 	for _, bad := range []string{"", "- a\n", "drivers: memory\n", "drivers: [memory]\n", "a: 1\na: 2\n"} {
 		if b, err := Manifest([]byte(bad), "scada", true, broker); err == nil {
 			t.Errorf("%q gives %q", bad, b)
@@ -251,5 +256,44 @@ func TestMake(t *testing.T) {
 	dir = t.TempDir()
 	if _, err := f.Make(dir, fakeNaut(t, dir, "sparkplug_types.st", "tags/links.yaml")); err == nil || !strings.Contains(err.Error(), "sparkplug_manifest.yaml") {
 		t.Errorf("without a file: %v", err)
+	}
+}
+
+// A manifest that can't be written whole is left as it was.
+func TestPrepareLeavesTheOldManifest(t *testing.T) {
+	const own = "name: scada\n"
+	dir := t.TempDir()
+	p := dir + "/" + manifestName
+	if err := os.WriteFile(p, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stuck := p + ".cuttle-new"
+	if err := os.MkdirAll(stuck+"/x", 0o755); err != nil { // the new one can't be written there
+		t.Fatal(err)
+	}
+	if err := Prepare(dir, "scada", broker); err == nil {
+		t.Error("no error")
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != own {
+		t.Errorf("%q, %v", b, err)
+	}
+	if err := os.RemoveAll(stuck); err != nil {
+		t.Fatal(err)
+	}
+	out := t.TempDir() + "/x"
+	if err := os.Symlink(out, stuck); err != nil {
+		t.Fatal(err)
+	}
+	if err := Prepare(dir, "scada", broker); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(p); err != nil || !strings.Contains(string(b), "edge-node: scada") {
+		t.Errorf("%q, %v", b, err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Errorf("more is left: %v", ents)
+	}
+	if _, err := os.Lstat(out); err == nil {
+		t.Error("written through a link")
 	}
 }

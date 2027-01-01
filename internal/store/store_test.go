@@ -75,6 +75,46 @@ func TestCheckApprove(t *testing.T) {
 	}
 }
 
+// A revert that breaks links is approved only with the hash of the checks that say so.
+func TestCheckApproveOfBrokenLinks(t *testing.T) {
+	var wrong *WrongStateError
+	var stale *StaleError
+	with := func(id string, revert bool) (Request, string) {
+		r := reviewed()
+		if revert {
+			r.RevertOf = Reverts("r-20261209-0001")
+		}
+		r.Latest().Gate[0].Diagnostics = []Diagnostic{{Severity: SevWarning, ID: id, Message: "scada reads Level"}}
+		return r, r.Latest().GateHash()
+	}
+	r, hash := with(LinksCut, true)
+	if err := r.CheckApprove(2, "c2", "t2", hash); err != nil {
+		t.Errorf("refused: %v", err)
+	}
+	if err := r.CheckApprove(2, "c2", "t2", ""); !errors.As(err, &wrong) {
+		t.Errorf("without a word about it: %v", err)
+	}
+	if err := r.CheckApprove(2, "c2", "t2", hash[1:]+"0"); !errors.As(err, &stale) {
+		t.Errorf("another hash: %v", err)
+	}
+	r.Latest().Gate[0].Diagnostics[0].Message += " and Flow"
+	if err := r.CheckApprove(2, "c2", "t2", hash); !errors.As(err, &stale) {
+		t.Errorf("the hash of the checks before: %v", err)
+	}
+	for name, c := range map[string]struct {
+		id     string
+		revert bool
+	}{"broken before": {LinksBroken, true}, "no revert": {LinksCut, false}} {
+		r, hash := with(c.id, c.revert)
+		if err := r.CheckApprove(2, "c2", "t2", ""); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := r.CheckApprove(2, "c2", "t2", hash); !errors.As(err, &stale) {
+			t.Errorf("%s, accepted although there is nothing to accept: %v", name, err)
+		}
+	}
+}
+
 func TestApprovalRecordsTheDecision(t *testing.T) {
 	r := reviewed()
 	at := time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)

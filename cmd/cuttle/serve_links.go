@@ -9,7 +9,7 @@ import (
 )
 
 func addLinkBroker(fs *flag.FlagSet) *string {
-	return fs.String("link-broker", "", "the MQTT broker on this machine that the units read each other's tags over (tcp://127.0.0.1:<port>), without a password. Every unit then publishes ALL its tags there, and any program on this machine can read them, and can publish as a unit. Without it, links are cut off. It needs "+links.NautNeeded())
+	return fs.String("link-broker", "", "the MQTT broker on this machine that the units that run here read each other's tags over (tcp://127.0.0.1:<port>), without a password. Every unit then publishes ALL its tags there, and any program on this machine can read them, and can publish as a unit. Without it, links are cut off. It needs "+links.NautNeeded()+". On the builder, agents and cards go by this flag and naut of the builder's own machine: an instance that follows has its own, and its own page says so when its links are off")
 }
 
 // linkBroker is where the units' links go, and whether naut is too old for them. That is no reason

@@ -250,43 +250,29 @@ func mustList(w *world) []store.Request {
 	return all
 }
 
-// Neither what naut is now nor what became of the undone change stands against accepting a broken
-// link, as for any approval of passed checks. Only a person on the front is offered it.
-func TestNothingElseHoldsUpABrokenLink(t *testing.T) {
+// Only a person on the front is offered to accept a broken link. What was undone doesn't come into it
+// as long as the revert is the plain undo of it (TestBrokenLinksAreAcceptedOfAPlainUndoOnly).
+func TestWhoAcceptsABrokenLink(t *testing.T) {
 	const a = "units/scada: it reads Level of well-1"
-	for what, twist := range map[string]func(e *orderEnv, s *Service, target string){
-		"another naut": func(_ *orderEnv, s *Service, _ string) { s.NautMoved, s.NautNow = nautSays(api.NautChanged) },
-		"no plain undo": func(e *orderEnv, _ *Service, target string) {
-			_, err := e.st.Update(target, func(x *store.Request) error { x.Merge = e.ws.commits[x.Merge].parent; return nil })
-			e.ok(err)
-		},
-	} {
-		e, s, target, rv := overrideEnv(t, cutGate(a))
-		twist(e, s, target)
-		d := e.detail(s, rv)
-		if d.Override == nil || d.Override.Hash == "" || d.Override.Blocked != "" {
-			t.Fatalf("%s, the card: %+v", what, d.Override)
+	e, s, _, rv := overrideEnv(t, cutGate(a))
+	d := e.detail(s, rv)
+	for who, c := range map[string]api.Caller{"an agent": agent, "nobody": {From: authz.Front}} {
+		if x, err := s.Get(e.ctx, c, rv); err != nil || x.Override != nil {
+			t.Errorf("%s is offered it: %v %+v", who, err, x.Override)
 		}
-		for who, c := range map[string]api.Caller{"an agent": agent, "nobody": {From: authz.Front}} {
-			if x, err := s.Get(e.ctx, c, rv); err != nil || x.Override != nil {
-				t.Errorf("%s is offered it: %v %+v", who, err, x.Override)
-			}
-			if _, err := s.Approve(e.ctx, c, rv, approveBody(d)); err == nil {
-				t.Errorf("%s approved it", who)
-			}
-		}
-		_, err := s.Approve(e.ctx, front, rv, approveBody(d))
-		if err != nil {
-			t.Errorf("%s: %v", what, err)
+		if _, err := s.Approve(e.ctx, c, rv, approveBody(d)); err == nil {
+			t.Errorf("%s approved it", who)
 		}
 	}
+	_, err := s.Approve(e.ctx, front, rv, approveBody(d))
+	e.ok(err)
 	// With failed checks beside it, one step takes both, and names both.
-	e, s, _, rv := overrideEnv(t, append(ruleFailed(testFailed), cutGate(a)...))
-	d := e.detail(s, rv)
+	e, s, _, rv = overrideEnv(t, append(ruleFailed(testFailed), cutGate(a)...))
+	d = e.detail(s, rv)
 	if d.Override == nil || d.Override.Hash == "" || len(d.Override.Failed) != 1 || !slices.Equal(d.Override.CutLinks, []string{a}) || !hasFlag(e.get(rv), store.FlagLinksCut) {
 		t.Errorf("with failed checks: %+v %+v", d.Override, e.get(rv).Flags)
 	}
-	_, err := s.Approve(e.ctx, front, rv, approveBody(d))
+	_, err = s.Approve(e.ctx, front, rv, approveBody(d))
 	e.ok(err)
 }
 
@@ -345,5 +331,53 @@ func TestTheFlagsOfLinksAreOfTheLastChecks(t *testing.T) {
 	r.Rounds[0].Gate = nil
 	if left := withCuts(r, two); len(left) != 1 {
 		t.Errorf("%+v", left)
+	}
+}
+
+// Broken links are accepted on the same terms as failed checks: of a plain undo, and as the naut that
+// runs says it.
+func TestBrokenLinksAreAcceptedOfAPlainUndoOnly(t *testing.T) {
+	const a = "units/scada: it reads Level of well-1"
+	e, s, target, rv := overrideEnv(t, cutGate(a))
+	s.NautMoved, s.NautNow = nautSays(api.NautChanged)
+	d := e.detail(s, rv)
+	if d.Override == nil || d.Override.Hash != "" || d.Override.Blocked != whyNautMoved {
+		t.Errorf("another naut, the card: %+v", d.Override)
+	}
+	b := approveBody(d)
+	b.Override = last(e.get(rv)).GateHash()
+	if _, err := s.Approve(e.ctx, front, rv, b); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), whyNautMoved) {
+		t.Errorf("another naut, approved: %v", err)
+	}
+	s.NautMoved, s.NautNow = nautSays("")
+	_, err := e.st.Update(target, func(x *store.Request) error { x.Merge = e.ws.commits[x.Merge].parent; return nil })
+	e.ok(err)
+	if d = e.detail(s, rv); d.Override == nil || d.Override.Hash != "" || !strings.Contains(d.Override.Blocked, "no longer a plain undo of "+target) {
+		t.Errorf("no plain undo, the card: %+v", d.Override)
+	}
+	if _, err := s.Approve(e.ctx, front, rv, b); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "plain undo") {
+		t.Errorf("no plain undo, approved: %v", err)
+	}
+	e.want(rv, store.Review)
+}
+
+// A revert that brings a link back says that no value comes over it, as the change that first brought it did.
+func TestARevertThatBringsALinkSaysThatTheyAreOff(t *testing.T) {
+	base, _ := svcSetup(t, editLift)
+	e := withOrderGate(base)
+	e.b.LinksOff = "Cuttle runs without --link-broker"
+	head, _ := e.ws.Head(e.ctx)
+	e.ws.commits[head].files["units/lift/links.yaml"] = readsWell
+	id := e.inReview(map[string]string{"units/lift/links.yaml": ""})
+	if r := e.get(id); hasFlag(r, store.FlagLinksOff) {
+		t.Errorf("it takes one away: %+v", r.Flags)
+	}
+	e.ok(e.approve(id))
+	e.one()
+	e.want(id, store.Applied)
+	rv := e.revert(id)
+	e.one()
+	if r := e.want(rv, store.Review); !hasFlag(r, store.FlagLinksOff) {
+		t.Errorf("%+v", r.Flags)
 	}
 }
