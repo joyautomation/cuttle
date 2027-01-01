@@ -242,3 +242,18 @@ func TestARevertOfARevertOnItsWay(t *testing.T) {
 		t.Errorf("b came %v after a", apart)
 	}
 }
+
+// A revert among them counts wherever it stands in the list.
+func TestTakesOutSeesARevertAnywhere(t *testing.T) {
+	x, rv, y := store.Request{ID: "x"}, store.Request{ID: "rv", RevertOf: store.Reverts("x")}, store.Request{ID: "y"}
+	r := store.Request{ID: "r", RevertOf: store.Reverts("rv", "y")}
+	for _, all := range [][]store.Request{{x, rv, y, r}, {r, y, rv, x}} {
+		if !takesOut(all, r).again {
+			t.Errorf("not seen in %v", all)
+		}
+	}
+	// Another revert that it doesn't take out, and the change that one took out, are nothing to it.
+	if takesOut([]store.Request{x, rv, y}, store.Request{ID: "r", RevertOf: store.Reverts("y")}).again {
+		t.Error("seen where there is none")
+	}
+}
