@@ -21,10 +21,11 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
   give byte-identical output, and golden tests rely on that. What the CLI adds is the id of a
   unit's committed tree, for which it asks `git` (section 3a).
 - **The folders may be a stranger's.** `reef gap` writes nothing, runs no program that a folder
-  names, follows no link below the three folders (the three themselves may be links), opens
-  regular files only, and bounds what it reads and makes (section 2, "Limits"). Control
-  characters, and the characters that turn or hide text, are printed as escapes (`\x1b`,
-  `\u202e`), in the report, its JSON and its errors. A hard link can't be told from a file, so
+  names, follows no link below the three folders (the three themselves may be links; `git` itself
+  follows one in the place of the design's `.git`, and answers with the id of a tree only), opens
+  regular files only, and bounds what it reads and makes (section 2, "Limits"). No control
+  character, and none that turns or hides text, is printed as it is: in the report, its JSON and its
+  errors it is an escape (`\x1b`, `\u202e`) or, in some texts of a device, a space. A hard link can't be told from a file, so
   one is read.
 - **`--at` is an input, not the clock.** When `--at` is left out, the CLI (not the gap package)
   uses the current time, and prints it in the output so the run can be repeated exactly. It does
@@ -94,7 +95,8 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
 ### Limits
 
 Each is far above what a real site has. In the design, going past one is an error (exit 2); in a
-capture or a run, the evidence is `unreadable`, but for a VLAN list (last row).
+capture or a run, the evidence is `unreadable`, but for a VLAN list (last row). How many files a
+folder holds has no limit, nor has what `git` reads in the design's `.git`.
 
 | What | At most |
 |---|---|
@@ -102,6 +104,7 @@ capture or a run, the evidence is `unreadable`, but for a VLAN list (last row).
 | a YAML file of the design | 4 MiB, and what its aliases repeat is counted |
 | a switch's config template | 256 KiB |
 | what a template makes | 4 MiB, and 16 KiB in one `print`, `printf`, `html` or the like |
+| the time that `git` gets for all units together | 30 seconds; a unit without an answer by then has no design tree |
 | what a template does | 1,000,000 steps, so templates and ranges within each other end |
 | what the VLAN lists of one config expand to | 262,016 lines (4094 VLANs, 64 times); a list past it is not expanded and never counts as membership |
 
@@ -149,6 +152,12 @@ captures/<kind>/<target>/<taken-at>/   # e.g. captures/redfish-inventory/v1/node
   in the place of a kind hides any number of targets, so it ends the report (exit 2). Other
   regular files (a note, a `.gitkeep`) are no evidence and are passed over.
 - **A kind ends with its version** (`v1`), and that is how its folder is told from a target's.
+  This version of `reef gap` reads only the kinds named in section 3, each in that one version. A
+  capture of a declared target in **another version of such a kind** (`v2`, also `V1`, another
+  spelling of the kind, or no version) is evidence like any other, but `unreadable`: when it is the newest, the
+  checks that read the kind are open, whatever an older `v1` says; when a newer `v1` is there, that
+  one counts. For a target that the design does not declare, one is listed only for a switch or an
+  instance.
 - **A capture later than `--at` is left out as a whole**, whatever it holds. Without `--at` that is
   the present by this machine's clock, so the captures of a collector whose clock runs fast are
   not seen until that time has come, and the one before them counts. Keep the clocks in step.
@@ -168,7 +177,8 @@ results/<run-at>/results.json   # {run, site, results:[{id, status, at, by, deta
   has a name that is not a time (it then counts as newer than all), or has no `results.json` that
   can be read. Names that start with a dot are temporary, as in the captures folder. A result entry
   with a bad time or status, or with an `at` later than `--at` in a run that counts, counts as the
-  newest for its test, as `unreadable`. The same test twice in one
+  newest for its test, as `unreadable`. One whose time is bad, or that its run has twice, makes room only for a result of a later
+  run that is itself dated after the bad one's run; one with a late `at` for none. The same test twice in one
   run is `unreadable`. The same holds for captures: an unreadable capture is still the newest of
   its (kind, target).
 - A manual test is signed off by a result entry with `by` set to a person. That is a record in
@@ -254,8 +264,9 @@ reef reads only its contract fields (`schema`, `diagnostics[].file/line/severity
   and it prints schema `reef.instance/v1`, which this version does not know. The next change adds
   it. Until then an `instance.json` that names any schema but `cuttle.instance/v1`, or none, is
   `unreadable`, and so is the `applied` finding of every unit on an instance that has a
-  `reef-instance` or `reef.instance` capture of any version, or a `cuttle-instance` one of another
-  version than `v1`, whatever its other captures say. None is ever `ok`.
+  `reef-instance` or `reef.instance` capture of any version and any time, whatever its other captures
+  say. (A `cuttle-instance` capture of another version follows the rule for every kind, section 2.)
+  None is ever `ok`.
 - **Applied tree (`plc/<id>/applied`).** The instance's capture lists the unit, `apply_result`
   and `health` are both `ok` (anything else is `differs`), and the unit's `tree` equals the tree
   id of the design's `cuttle/units/<unit>`. Trees, not commits. The design's tree id is a gap
@@ -591,7 +602,8 @@ a fix worked. The text output hides `ok` by default.
   `baseline/hw-03/result`. The one exception is `unexpected` findings, which have no design
   entry: their ID uses the observed name, escaped. Captures of one undeclared switch under several
   kinds are a finding each, `switch/<target>/present/<kind>`; so is one of a declared switch under
-  another kind than its own.
+  the kind of another OS than its own. Such a capture is listed and never open, and the switch is
+  judged by those of its own OS.
 - **`entity`** is the name as written in the design (`HW-03`); only the `id` is escaped.
 - **IDs always fit.** If an ID would pass 200 characters, its last segment is cut and ends with
   `-` and the first 12 hex digits of the SHA-256 of the full segment, so it stays unique and
@@ -659,7 +671,9 @@ how old the evidence is. A finding is **open** unless its status is `ok` and its
   a switch with `scope: declared`, whose undeclared running blocks are `unexpected`
   (section 3, "Switch scope"), and a standalone Incus host with `incus.scope: declared`, whose
   undeclared instances are `unexpected` (section 3b, "Host scope"). Declared blocks and guests
-  keep `missing` and `differs`. Only these two exceptions exist; a cluster's extras stay `differs`.
+  keep `missing` and `differs`. Only these two exceptions exist for what a capture holds;
+  a cluster's extras stay `differs`. (A whole capture of a declared switch under another OS is `unexpected`
+  too, section 4.)
 - Keeping the two apart means a stale finding still shows the last expected and observed values,
   and a gap that goes from fresh to stale does not look like a new problem.
 - Maximum ages have defaults per capture kind (Redfish inventory 7 days, running config 24 hours,
