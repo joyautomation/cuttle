@@ -60,6 +60,7 @@ func blocksRig(t *testing.T, pairs ...string) *savedRig {
 		t.Fatalf("first apply: %+v\n%s", ua, b)
 	}
 	time.Sleep(3 * time.Second) // naut saves
+	g.until("naut's first save, late on a busy machine", func() bool { return g.live() != "" })
 	return g
 }
 
@@ -108,8 +109,8 @@ func TestARealNautNamesWhatOfABlockIsLost(t *testing.T) {
 // The same blocks again lose nothing, at the apply and in the load that the card shows.
 func TestARealNautLosesNoBlockThatStays(t *testing.T) {
 	g := blocksRig(t)
-	saved := g.saved()
-	if len(g.blocks().Locals["main"]) == 0 {
+	saved, before := g.live(), g.blocks()
+	if len(before.Locals["main"]) == 0 {
 		t.Fatalf("nothing of the blocks is saved: %s", saved)
 	}
 	if ua := g.change(); !ua.OK || ua.Lost != nil || ua.Stays != nil {
@@ -119,6 +120,9 @@ func TestARealNautLosesNoBlockThatStays(t *testing.T) {
 	a := DryAfter([]byte(saved), []byte(g.saved()), []byte("sim-only: started from the project's retain.json: 1 tag, 0 instances with retained members, 1 task with retained locals\n"))
 	if a.Why != "" || len(a.Lines) > 0 || len(a.Values) > 0 {
 		t.Errorf("%+v", a)
+	}
+	if now := g.blocks(); !reflect.DeepEqual(now, before) { // DryAfter looks for what is gone, not at what a value is now
+		t.Errorf("saved\n%s, before\n%s", now.Locals["main"], before.Locals["main"])
 	}
 }
 
