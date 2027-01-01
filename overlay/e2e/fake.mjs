@@ -96,7 +96,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	const line = (which) => ({ severity: 'info', id: 'cuttle/screens-opened', message: `${which} screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.` });
 	const note = (message) => ({ severity: 'warning', id: 'cuttle/screens-not-checked', message });
 	opened.rounds.at(-1).gate.push(
-		step('booster', true, line('All'), { severity: 'warning', id: 'cuttle/rule-off', message: 'These screens asked for another address and didn\'t get it. The unit switches naut\'s warning about that off (check: disable: in nautilus.yaml), so naut doesn\'t say which address: "/a".' }, { severity: 'warning', id: 'hmi/render-warning', message: `in the browser run, by naut or a page: "hmi: screen /a (phone): <b>${'x'.repeat(200)}</b>"` }),
+		step('booster', true, line('All'), { severity: 'warning', id: 'cuttle/rule-off', message: 'These screens asked for another address and didn\'t get it. The unit switches naut\'s warning about that off (check: disable: in nautilus.yaml, or @allow in the screen\'s page), so naut doesn\'t say which address: "/a".' }, { severity: 'warning', id: 'hmi/render-warning', message: `in the browser run, by naut or a page: "hmi: screen /a (phone): <b>${'x'.repeat(200)}</b>"` }),
 		step('well-site', true, note(`These screens were NOT checked: "/${'long'.repeat(20)}" (its address has a variable part, so there is no one page to open).`), line('The other')),
 		step('epic', true, note("The unit's own screens were NOT checked: the gate has no browser that can open them.")),
 		step('rig', false, { severity: 'error', id: 'hmi/render-error', message: 'in the browser run, by naut or a page: "hmi: screen / (phone): throws: Error: boom". The gate\'s browser has no WebGL.' }));
@@ -135,7 +135,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-revturn', waits, { title: 'Revert: Seal-in rung', revert_of: 'r-applied', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: undefined, waiting: { why: 'round', text: 'waiting for the runner that works on r-1 to end its round' } });
 	const override = fixture('detail_override');
 	add('r-override', override);
-	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus ebe6bf2b0a93 in a clean clone, restart Cuttle with it, then reject this revert and file it again" } });
+	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus 8f104cc144cb in a clean clone, restart Cuttle with it, then reject this revert and file it again" } });
 	add('r-overwords', override, { title: 'Long words' });
 	// Its checks passed, and it leaves a link broken.
 	add('r-cutlinks', override, { override: { hash: '7c2e'.repeat(16), cut_links: ['units/overview: it reads Level of lift-station as LREAL, and there it is INT', 'units/overview: ' + 'A'.repeat(120)] } });

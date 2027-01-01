@@ -40,8 +40,8 @@ const (
 
 // The components that naut gives no ports from a .component.json.
 var builtinComponents = map[string]bool{
-	"Tank": true, "Heater": true, "Pump": true, "Valve": true, "Gauge": true, "Sparkline": true,
-	"CommandButton": true, "WriteToggle": true, "OffPage": true, "SetpointGroup": true,
+	"Tank": true, "Heater": true, "Pump": true, "PeristalticPump": true, "Valve": true, "Motor": true, "Conveyor": true,
+	"Loop": true, "Gauge": true, "Sparkline": true, "CommandButton": true, "WriteToggle": true, "OffPage": true, "SetpointGroup": true,
 }
 
 // servesBuilt says whether naut draws none of the unit's mimics: .naut/hmi holds a build, or

@@ -214,6 +214,8 @@ When the request needs a unit that isn't there yet:
 - Assign it: in system.yaml, add { unit: <name>, on: <instance> } under assign. A unit that no instance has never runs, and the checks refuse it.
 - Simulate it: no real driver, device or address in nautilus.yaml. A program with a task of its own plays the equipment and moves the values, so that a person can watch the unit work. Give a tag that this program writes the role state: with no driver, nothing feeds an input.
 - Test it: a file <something>_test.yaml in the unit, with a test for each thing that the request says the unit does. The checks refuse a new unit without a test.
+- Order its tasks: under tasks: in nautilus.yaml, a task that feeds another goes before it: what reads and scales the inputs first, then what decides, then what sums up. At a start naut scans each task once in that order, before the first output. A task that stands before its source decides on start values at every start, not now and then.
+- Test the start: a test that puts the unit in Auto, with inputs at which nothing may run, and asserts after the first scans that nothing was called.
 
 ## Taking a unit away
 

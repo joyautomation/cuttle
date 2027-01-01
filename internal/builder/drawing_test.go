@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -574,13 +575,30 @@ func TestMainMovesDuringADroppedDrawingRound(t *testing.T) {
 	}
 }
 
+// Each rule of the pinned naut about a screen's look goes back to the agent.
+func TestLookWarningsAreNauts(t *testing.T) {
+	ids, err := os.ReadFile("../store/testdata/naut-check-ids.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"hmi/render-warning": true}
+	for _, id := range strings.Fields(string(ids)) {
+		if strings.HasPrefix(id, "render/") && id != "render/allow-unused" { // about the switch, not the look
+			want[id] = true
+		}
+	}
+	if len(want) < 12 || !maps.Equal(LookWarnings, want) {
+		t.Errorf("%v, want %v", LookWarnings, want)
+	}
+}
+
 func TestCountDrawing(t *testing.T) {
 	warn := func(id string) store.Diagnostic {
 		return store.Diagnostic{Severity: store.SevWarning, ID: id, File: "units/a/x.mimic.json", Message: "m"}
 	}
 	g := []store.GateStep{
 		{Unit: "a", Step: store.StepCheck, Diagnostics: []store.Diagnostic{warn("mimics/warning"), warn("hmi/render-warning"), warn("st/warning")}},
-		{Unit: "a", Step: store.StepScreens, Diagnostics: []store.Diagnostic{warn("hmi/render-warning"), warn("hmi/render-blocked"), warn("mimics/warning"),
+		{Unit: "a", Step: store.StepScreens, Diagnostics: []store.Diagnostic{warn("hmi/render-warning"), warn("render/overlap"), warn("render/allow-unused"), warn("hmi/render-blocked"), warn("mimics/warning"),
 			{Severity: store.SevError, ID: "hmi/render-warning"}, {Severity: store.SevInfo, ID: truncated, Message: "4 more findings not shown"}, {Severity: store.SevInfo, ID: truncated, Message: "9 more findings not shown", Stock: true},
 			{Severity: store.SevWarning, ID: "hmi/render-warning", Message: "naut's", Stock: true}}},
 		{Step: store.StepCuttleCheck, Diagnostics: []store.Diagnostic{warn("cuttle/screen-unpiped"), warn("cuttle/retain")}},
@@ -589,10 +607,10 @@ func TestCountDrawing(t *testing.T) {
 	for _, w := range ofDrawing(g) {
 		got = append(got, string(w.Step)+" "+w.ID+" "+w.Unit)
 	}
-	if want := []string{"check mimics/warning a", "screens hmi/render-warning a", "cuttle-check cuttle/screen-unpiped a"}; !slices.Equal(got, want) {
+	if want := []string{"check mimics/warning a", "screens hmi/render-warning a", "screens render/overlap a", "cuttle-check cuttle/screen-unpiped a"}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
-	if n := countDrawing(g); n != 7 {
+	if n := countDrawing(g); n != 8 {
 		t.Errorf("count %d", n)
 	}
 }

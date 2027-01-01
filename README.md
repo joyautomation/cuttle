@@ -297,6 +297,10 @@ If only rules or tests fail on the revert, its card offers **Approve although ch
 than what the plant ran before the change. A failed build, and a check that didn't finish, can't be approved. The offer
 needs the `naut` of step 2, built from that commit in a clean clone: with a newer one, or one built with `-tags` or
 without its commit in it (`-buildvcs=false`), all checks work as before, but failed ones can't be approved.
+A newer naut can also bring errors that can't be approved. So a revert to a version that once passed can be refused after an
+update: naut 0.25.0 has `retain/no-store` (a tag says `retain: true`, and `nautilus.yaml` has no `retain:` section) and
+`style/error` (the style file can't be read, or has something in it that naut doesn't know). The card names the rule and the
+file. File a change that does what the revert was for and mends that file too.
 When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
 commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
 on its way there and no revert of it is open. If Cuttle ends before that try has a result, each start of Cuttle makes it again

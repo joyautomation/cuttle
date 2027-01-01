@@ -26,13 +26,23 @@ import (
 // from before, whole, and the card says why (setAside).
 
 // drawingWarnings are the warnings about a drawing, by the gate's step and the ID. naut's are
-// those of store.NautPin. hmi/render-warning is all that naut says of a page it opened in a
-// browser: a pipe drawn wrong, a text under one, contrast. mimics/warning is about the file of
-// a screen, and what it names.
+// those of store.NautPin. render/... are all that naut says of the look of a page it opened in a
+// browser: a pipe drawn wrong, a text under one, contrast. An older naut says hmi/render-warning for
+// each. mimics/warning is about the file of a screen, and what it names. Not here: mimics/unpiped,
+// which Cuttle says itself, and mimics/port-outside, which only warns of a stub that sticks out.
 var drawingWarnings = map[store.GateStepName]map[string]bool{
-	store.StepScreens:     {"hmi/render-warning": true},
+	store.StepScreens:     LookWarnings,
 	store.StepCheck:       {"mimics/warning": true},
 	store.StepCuttleCheck: {system.IDScreenPipe: true},
+}
+
+// LookWarnings are naut's warnings about the look of a screen that it opened in a browser: a rule each, and
+// the one ID that an older naut has for them all.
+var LookWarnings = map[string]bool{
+	"hmi/render-warning": true, "render/below-fold": true, "render/contrast": true, "render/crossed-pipe": true,
+	"render/drawing-scrolls": true, "render/outside-drawing": true, "render/overlap": true,
+	"render/pipe-through-text": true, "render/sideways": true, "render/small-drawing": true,
+	"render/small-text": true, "render/unrouted-pipe": true,
 }
 
 const (
