@@ -33,7 +33,7 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	if why == "" {
 		return errors.New("nothing here shows that the repo is from a copy, so reef serve starts the units also without the git server. Nothing was changed")
 	}
-	silent, err := reader.Gone(ctx)
+	silent, doubt, err := reader.Gone(ctx)
 	if err != nil {
 		return err
 	}
@@ -81,6 +81,9 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	fmt.Fprintln(w, "\nSince that version a unit can have moved to another instance. If one still runs there, or on a machine that ran as this one,\n"+
 		"two controllers will drive the same outputs. Look at each instance that there is. If you are in doubt about one unit, stop\n"+
 		"here: none starts then. If the git server is only away for a time, stop here too, and wait for it.")
+	if doubt != "" { // last, right above the names: further up it is read over
+		fmt.Fprintf(w, "\n%s\n", doubt)
+	}
 	in := bufio.NewReader(stdin)
 	typed := func(ask, want string) error {
 		fmt.Fprintf(w, "%s. Type %s: ", ask, want)

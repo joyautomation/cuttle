@@ -212,7 +212,7 @@ func newer(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, state,
 	}
 	name = own.Builder
 	if n, err = reader.Newer(ctx, repo, own, keys, head); err != nil {
-		if _, gone := reader.Gone(ctx); gone == nil {
+		if _, _, gone := reader.Gone(ctx); gone == nil {
 			err = fmt.Errorf("%w. Wait for the git server if it is only away. If it is gone for good, run the same command with --server-gone", err)
 		}
 		return "", n, err

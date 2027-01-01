@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,6 +147,60 @@ func TestServerGoneIsForThisBuilder(t *testing.T) {
 	says(1, "system.yaml has no such instance", "c\n", at("c.pub"))
 	says(0, "No other machine runs as a. Type a: ", "a\n", at("a.pub"))
 	says(1, "nothing here shows that the repo is from a copy", "a\n", at("a.pub"))
+}
+
+// GitHub says 404 also to a token without rights, and then the typed names are all that stands between two controllers and the
+// same outputs: so the warning stands right above the first name, and only when the server said so.
+func TestNotFoundIsDoubtedAboveTheNames(t *testing.T) {
+	dir := t.TempDir()
+	at := func(n string) string { return filepath.Join(dir, n) }
+	k, err := goahead.NewKey("a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Write(at("a")); err != nil {
+		t.Fatal(err)
+	}
+	repo := signedRepo(t, k, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}, {unit: pump, on: a}]\nroles: [{role: builder, on: a}]\n")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(at("bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"token": "x\n", "builder-marker.json": "{", "bin/git": "#!/bin/sh\nexec " + git + " -c http.sslVerify=false \"$@\"\n"} {
+		if err := os.WriteFile(at(name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(at("bin/git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", at("bin")+":"+os.Getenv("PATH"))
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	asked := func(remote string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if got := builderCmd(t.Context(), []string{"catch-up", "--server-gone", "--repo", repo, "--state", dir, "--remote", remote, "--remote-token-file", at("token"),
+			"--signing-key", at("a.pub")}, strings.NewReader("no\n"), &out, &out); got != 1 || !strings.Contains(out.String(), "not confirmed") {
+			t.Fatalf("%d: %s", got, out.String())
+		}
+		return out.String()
+	}
+	out := asked(srv.URL + "/o/r")
+	above, _, _ := strings.Cut(out, "lift runs nowhere else. Type lift:")
+	parts := strings.Split(strings.TrimSuffix(above, "\n"), "\n\n")
+	last := parts[len(parts)-1]
+	for _, w := range []string{"CHECK THE TOKEN", "404", "token without rights"} {
+		if !strings.Contains(last, w) {
+			t.Errorf("no %q right above the first name, but %q, in %s", w, last, out)
+		}
+	}
+	if out := asked("file://" + at("none.git")); strings.Contains(out, "CHECK THE TOKEN") {
+		t.Errorf("a warning about the token where none was refused: %s", out)
+	}
 }
 
 // The units that a person is asked of are those of the version that serve starts on without the git server, which can be older

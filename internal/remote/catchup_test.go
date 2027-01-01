@@ -137,14 +137,14 @@ func TestAServerThatIsGone(t *testing.T) {
 	tree := strings.TrimSpace(git(t, full, "hash-object", "-w", "-t", "tree", "/dev/null"))
 	git(t, full, "update-ref", "refs/heads/main", strings.TrimSpace(git(t, full, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit-tree", "-m", "x", tree)))
 	for name, c := range map[string]struct {
-		url, gone, err string
-		trusts, noGit  bool
+		url, gone, err       string
+		trusts, noGit, doubt bool
 	}{
 		"no such path":        {url: "file://" + empty + ".not", gone: "does not appear to be a git repository"},
 		"an empty repo":       {url: "file://" + empty, gone: "neither a main nor a go-ahead"},
 		"a main alone":        {url: "file://" + full, err: "without --server-gone"},
 		"nobody listens":      {url: closed.URL + "/o/r", gone: "127.0.0.1"},
-		"no such repo":        {url: answers(404), trusts: true, gone: "CHECK THE TOKEN"},
+		"no such repo":        {url: answers(404), trusts: true, gone: "not found", doubt: true},
 		"a broken server":     {url: answers(500), trusts: true, gone: "500"},
 		"the token is old":    {url: answers(401), trusts: true, err: "refuses what it was asked with"},
 		"no right":            {url: answers(403), trusts: true, err: "refuses what it was asked with"},
@@ -161,16 +161,16 @@ func TestAServerThatIsGone(t *testing.T) {
 			if c.noGit {
 				f.r.git = filepath.Join(t.TempDir(), "git")
 			}
-			why, err := (&Reader{f.r}).Gone(ctx)
-			if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || !strings.Contains(why, c.gone) {
-				t.Errorf("%q, %v", why, err)
+			why, doubt, err := (&Reader{f.r}).Gone(ctx)
+			if (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) || !strings.Contains(why, c.gone) || strings.Contains(doubt, "CHECK THE TOKEN") != c.doubt {
+				t.Errorf("%q, %q, %v", why, doubt, err)
 			}
 		})
 	}
 	f := newFixture(t, func(x *Config) { x.URL = "file://" + empty })
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
-	if why, err := (&Reader{f.r}).Gone(ended); err == nil {
+	if why, _, err := (&Reader{f.r}).Gone(ended); err == nil {
 		t.Errorf("told to stop: %q", why)
 	}
 }
