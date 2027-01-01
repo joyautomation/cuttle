@@ -113,7 +113,7 @@ func promote(ctx context.Context, o promoteOpts, stdin io.Reader, stdout, stderr
 func sayPromote(w io.Writer, now goahead.Record, me string, held []goahead.PublicKey) {
 	for _, i := range now.Instances {
 		if i.Commit != now.Instances[0].Commit {
-			fmt.Fprint(w, "A CHANGE IS HALFWAY: the instances are on different versions, see below. They stay there until a person goes on with it or reverts it.\n\n")
+			fmt.Fprint(w, "THE INSTANCES ARE ON DIFFERENT VERSIONS, see below: a change is halfway, or one of them was held back from it.\nEach stays where it is until a person decides.\n\n")
 			break
 		}
 	}

@@ -100,7 +100,7 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	}
 
 	code, out := run("b\n", at("s"), at("b"))
-	if code != 0 || strings.Contains(out, "HALFWAY") {
+	if code != 0 || strings.Contains(out, "DIFFERENT VERSIONS") {
 		t.Fatalf("%d %s", code, out)
 	}
 	last := -1
@@ -118,15 +118,15 @@ func TestBuilderPromoteCommand(t *testing.T) {
 	}
 }
 
-// What a person reads first is that a change is halfway.
-func TestPromoteSaysThatAChangeIsHalfway(t *testing.T) {
+// What a person reads first is that the instances aren't on one version.
+func TestPromoteSaysThatTheVersionsDiffer(t *testing.T) {
 	t.Parallel()
 	one, two := strings.Repeat("1", 40), strings.Repeat("2", 40)
 	for _, c := range [][]string{{one, one, two}, {one, two, two}, {one, one, one}} {
 		r := goahead.Record{Builder: "a", Instances: []goahead.Instance{{Name: "a", Commit: c[0]}, {Name: "b", Commit: c[1]}, {Name: "c", Commit: c[2]}}}
 		var out bytes.Buffer
 		sayPromote(&out, r, "b", nil)
-		if got, want := strings.HasPrefix(out.String(), "A CHANGE IS HALFWAY"), c[0] != c[2]; got != want {
+		if got, want := strings.HasPrefix(out.String(), "THE INSTANCES ARE ON DIFFERENT VERSIONS"), c[0] != c[2]; got != want {
 			t.Errorf("%v: %s", c, out.String())
 		}
 		for _, i := range r.Instances {
@@ -154,7 +154,7 @@ func began(t *testing.T, state string) (ps []string) {
 // Three real Cuttles, of which b becomes the builder while a, the old one, still runs. No controller is touched for it on
 // any machine, c obeys b, and a sends out nothing more.
 func TestAPromoteMovesNoController(t *testing.T) {
-	p := newPairOf(t, threeSystem, []string{"well", "tank"})
+	p := newPairOf(t, threeSystem, []string{"lift", "well", "tank"})
 	key := filepath.Join(filepath.Dir(p.key), "b")
 	p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
 	syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
@@ -170,10 +170,10 @@ func TestAPromoteMovesNoController(t *testing.T) {
 		p.run(true, "instance", "add", x.name, "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, x.name+".join"))
 		x.join()
 	}
-	// The controllers on b outlive its serve, as a real naut does.
+	// The controllers on b (and c) outlive its serve, as a real naut does.
 	p.naut = p.script("naut-stays", strings.Replace(servingNaut(t), "CUTTLE_TEST_FAKE_NAUT=1 exec", "CUTTLE_TEST_FAKE_NAUT_STAYS=1 CUTTLE_TEST_FAKE_NAUT=1 exec", 1))
 	t.Cleanup(func() {
-		for _, pid := range pidsIn(t, p.state) {
+		for _, pid := range append(pidsIn(t, p.state), pidsIn(t, filepath.Join(p.tmp, "c-state"))...) {
 			if n, err := strconv.Atoi(pid); err == nil {
 				syscall.Kill(n, syscall.SIGKILL)
 			}

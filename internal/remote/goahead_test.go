@@ -1325,11 +1325,8 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 		g.ok(g.r.CheckMain(ctx, g.main))
 		g.change("one")
 		mine := g.main
-		theirs := g.merge("f", "theirs")
-		g.server("fetch", "-q", g.sys, theirs)
+		theirs := g.server("commit-tree", mine+"^{tree}", "-p", mine, "-m", "theirs") // Cuttle's repo doesn't have it
 		g.server("update-ref", "refs/heads/main", theirs)
-		git(t, g.sys, "update-ref", "refs/heads/main", mine)
-		g.main = mine
 		var err error
 		if g.key, err = goahead.NewKey("plc-1", g.key.System); err != nil {
 			t.Fatal(err)
