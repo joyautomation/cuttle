@@ -90,7 +90,7 @@ func TestAPushThatIsEndedLateHasLanded(t *testing.T) {
 	g.r.git = filepath.Join(t.TempDir(), "git")
 	late := filepath.Join(t.TempDir(), "late")
 	writeScript(t, g.r.git, real+` "$@" || exit
-case " $* " in *" push "*) truncate -s 65M "$GIT_OBJECT_DIRECTORY/x"; echo >> `+late+`; sleep 300;; esac
+case " $* " in *" push "*) echo >> `+late+`; truncate -s 65M "$GIT_OBJECT_DIRECTORY/x"; sleep 300;; esac
 `)
 	g.ok(g.r.CheckMain(ctx, g.main))
 	main := g.merge("f", "2")

@@ -54,7 +54,7 @@ func instanceCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		key := fs.String("signing-key", "", "the builder's key, the private file or its .pub")
 		out := fs.String("out", "", "the new file to carry to the instance")
 		others := &stringList{}
-		fs.Var(others, "builder-key", "another builder's .pub file (repeat for each)")
+		fs.Var(others, "builder-key", "the .pub file of another instance that may become the builder, also of this one (repeat for each)")
 		run = func() error {
 			if *repo == "" || *key == "" || *out == "" {
 				return errUsage
@@ -112,8 +112,8 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 		} else if err != nil {
 			return err
 		}
-		if k.Builder == name {
-			return fmt.Errorf("%s is a builder: %s is its key. Only another instance can follow it", name, p)
+		if i == 0 && k.Builder == name { // one of the others may be its own: it can become the builder later
+			return fmt.Errorf("%s is the builder: %s is its key. Only another instance can follow it", name, p)
 		}
 		keys = append(keys, k)
 	}
@@ -144,6 +144,9 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	rec, err := ks.Open(record, sig)
 	if err != nil {
 		return err
+	}
+	if rec.Builder == name {
+		return fmt.Errorf("%s is the builder: it signed the newest go-ahead on the git server, number %d. Only another instance can follow it", name, rec.Number)
 	}
 	in, ok := rec.For(name)
 	if !ok {

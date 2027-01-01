@@ -1269,11 +1269,13 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, part, ok := strings.Cut(string(doc), "### A key was stolen or lost")
-	_, part, ok2 := strings.Cut(part, "```sh\ngit ")
-	lines, _, ok3 := strings.Cut(part, "```")
-	if !ok || !ok2 || !ok3 {
-		t.Fatal("the docs have no lines")
+	part, _, _ = strings.Cut(part, "\n## ")
+	blocks := strings.Split(part, "```")
+	if !ok || len(blocks) != 5 || !strings.HasPrefix(blocks[1], "sh\ngit ls-remote ") || !strings.HasPrefix(blocks[3], "sh\ngit ") {
+		t.Fatalf("the docs have other lines: %q", blocks)
 	}
+	look, push, _ := strings.Cut(strings.TrimPrefix(blocks[1], "sh\n"), "\n") // for several instances
+	lines := strings.TrimPrefix(blocks[3], "sh\ngit ")
 	for name, sys := range map[string]string{"one": oneInstance, "two": twoInstances} {
 		for _, lost := range []bool{false, true} { // the system repo's go-aheads too
 			t.Run(fmt.Sprint(name, " lost ", lost), func(t *testing.T) {
@@ -1315,6 +1317,44 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 				}
 			})
 		}
+	}
+	// Who stole the key has moved the server's main too, or taken it away.
+	moved := func(t *testing.T, sys string, gone bool) {
+		t.Parallel()
+		g := newGoFixture(t, sys)
+		g.ok(g.r.CheckMain(ctx, g.main))
+		g.change("one")
+		mine := g.main
+		theirs := g.server("commit-tree", mine+"^{tree}", "-p", mine, "-m", "theirs") // Cuttle's repo doesn't have it
+		if g.server("update-ref", "refs/heads/main", theirs); gone {
+			g.server("update-ref", "-d", "refs/heads/main")
+			theirs = ""
+		}
+		var err error
+		if g.key, err = goahead.NewKey("plc-1", g.key.System); err != nil {
+			t.Fatal(err)
+		}
+		do := func(what, id string) error {
+			return typed(t, t.TempDir(), "set -e\n"+strings.NewReplacer("~/system.git", g.sys, "https://git.example.com/plant.git", "file://"+g.remote, "ID-THAT-IT-PRINTED", id).Replace(what))
+		}
+		g.ok(do(look, ""))
+		if do(push, mine) == nil || g.at(mainRef) != theirs {
+			t.Error("main was pushed over what nobody looked at")
+		}
+		g.ok(do(push, theirs))
+		g.ok(do("git "+lines, ""))
+		g.open()
+		if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil {
+			t.Fatalf("%q %v", warn, err)
+		}
+		g.change("two")
+		if r := g.has(g.main); r.Key != g.key.ID() || r.Number != 2 {
+			t.Errorf("%+v", r)
+		}
+	}
+	for name, sys := range map[string]string{"one": oneInstance, "two": twoInstances} {
+		t.Run("main was moved "+name, func(t *testing.T) { moved(t, sys, false) })
+		t.Run("main is gone "+name, func(t *testing.T) { moved(t, sys, true) })
 	}
 	// They don't undo a step-down.
 	g := newGoFixture(t, twoInstances)
@@ -1389,4 +1429,145 @@ func TestTheLastGoAheadSaysThatThereWereSeveral(t *testing.T) {
 	g.server("config", "--unset", "receive.advertiseAtomic")
 	g.ok(g.r.PushMain(ctx, out))
 	g.has(out)
+}
+
+// Another builder takes over inside a push that moves main alone: the go-ahead for it was there before. The
+// server doesn't see that, so the builder looks once more, and doesn't go on with the change.
+func TestAnotherBuilderTakesOverAsMainMoves(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	first := g.main
+	c := g.merge("f", "one")
+	g.ok(g.r.PushMain(ctx, c))
+	g.server("update-ref", "refs/heads/main", first) // the go-ahead landed, and main didn't
+	g.r.sign.step = func(s string) {
+		if s == "main pushed" {
+			g.put(g.other, 2, 9)
+		}
+	}
+	g.refused(g.r.PushMain(ctx, c), "plc-2 is the builder now (term 2)")
+	if g.at(mainRef) != c || g.goRefs()["replaced-by"] == "" {
+		t.Errorf("main %s, refs %v", g.at(mainRef), g.goRefs())
+	}
+	// And with nobody else there it goes on.
+	g = newGoFixture(t, twoInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	first = g.main
+	c = g.merge("f", "one")
+	g.ok(g.r.PushMain(ctx, c))
+	g.server("update-ref", "refs/heads/main", first)
+	looked := false
+	g.r.sign.step = func(s string) { looked = looked || s == "main pushed" }
+	g.ok(g.r.PushMain(ctx, c))
+	g.has(c)
+	if !looked {
+		t.Error("main didn't go alone")
+	}
+}
+
+// The same with a look after the push that the server refuses, or that finds the go-ahead gone: main is there, so the
+// first is no refusal, which would end the request. The next try goes through.
+func TestTheLookAfterMainMovedFails(t *testing.T) {
+	t.Parallel()
+	start := func(sys string, at func(g *goFixture)) (*goFixture, string, error) {
+		g := newGoFixture(t, sys)
+		g.ok(g.r.CheckMain(ctx, g.main))
+		first := g.main
+		c := g.merge("f", "one")
+		g.ok(g.r.PushMain(ctx, c))
+		g.server("update-ref", "refs/heads/main", first)
+		g.r.sign.step = func(s string) {
+			if s == "main pushed" {
+				at(g)
+			}
+		}
+		err := g.r.PushMain(ctx, c)
+		g.r.sign.step = func(string) {}
+		return g, c, err
+	}
+	for name, at := range map[string]func(g *goFixture){
+		"refs": func(g *goFixture) { g.ok(os.Rename(g.remote, g.remote+".away")) },
+		// The refs are read, and then the newer go-ahead isn't given.
+		"go-ahead": func(g *goFixture) {
+			g.put(g.other, 2, 9)
+			g.r.trace = func(argv, _ []string) {
+				if slices.Contains(argv, "fetch") {
+					g.r.trace = nil
+					g.ok(os.Rename(g.remote, g.remote+".away"))
+				}
+			}
+		},
+	} {
+		g, c, err := start(twoInstances, at)
+		if ref := (*builder.RefusedError)(nil); err == nil || errors.As(err, &ref) || !strings.Contains(err.Error(), "isn't known") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if g.goRefs()["replaced-by"] != "" {
+			t.Errorf("%s: it stepped down", name)
+		}
+		g.ok(os.Rename(g.remote+".away", g.remote))
+		if name == "go-ahead" {
+			g.refused(g.r.PushMain(ctx, c), "plc-2 is the builder now (term 2)")
+			continue
+		}
+		g.ok(g.r.PushMain(ctx, c))
+		g.has(c)
+	}
+
+	gone := func(g *goFixture) { g.server("update-ref", "-d", goRef) }
+	g, c, err := start(oneInstance, gone)
+	g.ok(err)
+	g.has(c) // put back
+	g, _, err = start(twoInstances, gone)
+	g.refused(err, "gone from the git server")
+	if g.at(goRef) != "" {
+		t.Error("it was put back, though another builder can have taken over")
+	}
+}
+
+// Another instance was made the builder while the server had an old go-ahead: whoever obeys this builder's last one
+// refuses it. So this builder doesn't step down, writes nothing over it, and names no command.
+func TestAnotherBuilderTookOverAnOldGoAhead(t *testing.T) {
+	t.Parallel()
+	for name, n := range map[string]int{"below": -1, "the same number": 0, "above": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newGoFixture(t, twoInstances)
+			g.ok(g.r.CheckMain(ctx, g.main))
+			g.change("one")
+			g.change("two")
+			last, on := g.goRefs()["go"], g.main
+			r, _ := g.record(g.sys, last)
+			// One of ours that waits doesn't count: nobody has it.
+			g.hook("pre-receive", "exit 1")
+			if g.r.PushMain(ctx, g.merge("f", "three")) == nil || g.goRefs()["pending"] == "" {
+				t.Fatal("none waits")
+			}
+			g.hook("pre-receive", "")
+			theirs := g.put(g.other, 2, uint64(int(r.Number)+n))
+			g.log = nil
+			for range 2 {
+				if n > 0 {
+					g.refused(g.r.PushMain(ctx, g.main), "plc-2 is the builder now (term 2)")
+				} else {
+					err := g.r.PushMain(ctx, g.main)
+					g.refused(err, "plc-2 was made the builder (term 2) over an old go-ahead")
+					if err != nil && builder.CutText(err.Error()) != err.Error() {
+						t.Errorf("a card cuts it: %v", err)
+					}
+				}
+				g.open()
+			}
+			if stepped := g.goRefs()["replaced-by"] != ""; stepped != (n > 0) {
+				t.Errorf("stepped down: %v", stepped)
+			}
+			if g.at(goRef) != theirs || g.at(mainRef) != on || g.goRefs()["go"] != last {
+				t.Error("something was pushed or saved")
+			}
+			if said := strings.Join(g.log, "\n"); strings.Contains(said, "git --git-dir") {
+				t.Errorf("a command: %s", said)
+			}
+		})
+	}
 }

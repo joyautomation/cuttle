@@ -155,6 +155,35 @@ func (r *Repo) KeepFetched(ctx context.Context, commit string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.keep(ctx, commit); err != nil {
+		return err
+	}
+	if _, err := r.run(ctx, nil, nil, "update-ref", "--no-deref", obeyed, commit); err != nil {
+		return err
+	}
+	for d := path.Dir(obeyed); d != "."; d = path.Dir(d) {
+		if _, err := r.sync(filepath.Join(r.dir, d)); err != nil {
+			return fmt.Errorf("gitws: syncing %s: %w", d, err)
+		}
+	}
+	return nil
+}
+
+// KeepGoAhead is KeepFetched for a go-ahead with all that it leads to: the ones before it, and every version that they
+// name. An instance that becomes the builder needs them, to follow the last one and to push. No ref is put on it.
+// Who made the commits around the signed files isn't known, so this can keep more than the builder made, within
+// the limits of a fetch.
+func (r *Repo) KeepGoAhead(ctx context.Context, commit string) error {
+	if err := checkOID("go-ahead", commit); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.keep(ctx, commit)
+}
+
+// keep puts what commit leads to among the repo's own objects, and on the disk.
+func (r *Repo) keep(ctx context.Context, commit string) error {
 	short, cancel := context.WithTimeout(ctx, r.keepTime)
 	dir, err := r.packKept(short, commit)
 	late := short.Err() != nil && ctx.Err() == nil
@@ -171,18 +200,7 @@ func (r *Repo) KeepFetched(ctx context.Context, commit string) error {
 	if err := r.movePacks(dir); err != nil {
 		return err
 	}
-	if err := Sync(r.dir); err != nil {
-		return err
-	}
-	if _, err := r.run(ctx, nil, nil, "update-ref", "--no-deref", obeyed, commit); err != nil {
-		return err
-	}
-	for d := path.Dir(obeyed); d != "."; d = path.Dir(d) {
-		if _, err := r.sync(filepath.Join(r.dir, d)); err != nil {
-			return fmt.Errorf("gitws: syncing %s: %w", d, err)
-		}
-	}
-	return nil
+	return Sync(r.dir)
 }
 
 // Parents are the parents, in order, of a commit that a server gave. The builder's go-ahead has one for the go-ahead

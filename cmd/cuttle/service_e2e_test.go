@@ -36,7 +36,7 @@ func TestFakeNautProcess(t *testing.T) {
 	// can't stop it. (The script's -test.timeout ends it in any case.)
 	serve := os.Getppid()
 	go func() {
-		for os.Getppid() == serve {
+		for os.Getppid() == serve || os.Getenv("CUTTLE_TEST_FAKE_NAUT_STAYS") != "" {
 			time.Sleep(200 * time.Millisecond)
 		}
 		os.Exit(0)
