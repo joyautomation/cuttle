@@ -155,9 +155,42 @@ func steppedDown(ctx context.Context, store GoStore, saved map[string]string) er
 		return ctx.Err()
 	}
 	if err != nil || x.Builder == "" {
-		return stop("another builder has taken over, and its go-ahead saved here can't be read: this Reef puts nothing on the git server any more")
+		return takenOver{stop("another builder has taken over, and its go-ahead saved here can't be read: this Reef puts nothing on the git server any more")}
 	}
-	return stop(replaced, x.Builder, x.Term)
+	return takenOver{stop(replaced, x.Builder, x.Term)}
+}
+
+// takenOver is a refusal because another instance is the builder now.
+type takenOver struct{ error }
+
+func (e takenOver) Unwrap() error { return e.error }
+
+// TakenOver says that another instance was made the builder, by what the last look at the go-aheads found, "" when none
+// was: a standing notice, also where no request tells of it.
+func (r *Remote) TakenOver() string {
+	if s := r.over.Load(); s != nil {
+		return *s
+	}
+	return ""
+}
+
+// mayUnsigned is unsigned.mayPush, and heeds it.
+func (r *Remote) mayUnsigned(ctx context.Context, commit string) (signedBefore bool, err error) {
+	if signedBefore, err = r.unsigned.mayPush(ctx, commit); err != nil {
+		r.heed(err)
+	}
+	return signedBefore, err
+}
+
+// heed keeps what TakenOver says. What only couldn't be looked at changes nothing.
+func (r *Remote) heed(err error) {
+	var x takenOver
+	if errors.As(err, &x) {
+		s := x.Error()
+		r.over.Store(&s)
+	} else if err == nil {
+		r.over.Store(nil)
+	}
 }
 
 // mayPush refuses a push of main at commit without a key, when one with a key was here
@@ -188,7 +221,7 @@ func (u *unsigned) mayPush(ctx context.Context, commit string) (signedBefore boo
 
 // StartWithoutKey is StartSigning for a start without a key. The server isn't asked.
 func (r *Remote) StartWithoutKey(ctx context.Context, head string) (warn string, err error) {
-	before, err := r.unsigned.mayPush(ctx, head)
+	before, err := r.mayUnsigned(ctx, head)
 	var ref *builder.RefusedError
 	switch {
 	case errors.As(err, &ref):
@@ -283,12 +316,13 @@ func givenUp(number uint64) string { return "given-up/" + strconv.FormatUint(num
 
 const replacedOverOld = "%s was made the builder (term %d) over an old go-ahead: its number is %d, and this Reef's last one is number %d. This Reef puts nothing on the git server. Look at every instance's own page first: which builder each one obeys can differ"
 
-const replaced = "%s is the builder now (term %d): this Reef puts nothing on the git server any more"
+const replaced = "%s is the builder now (term %d): this Reef puts nothing on the git server any more. An instance can still obey this one: its own page says which builder it obeys"
 
 // settle gives the go-ahead that the server has, which the next one follows; the zero
 // value when there is none on the server and none was ever there. When the server's isn't
 // one that this Reef made, or is gone, it says so as a refusal, or puts it back.
-func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, error) {
+func (r *Remote) settle(ctx context.Context, srv refs, several bool) (_ known, err error) {
+	defer func() { r.heed(err) }()
 	s := r.sign
 	saved, err := s.store.GoRefs(ctx)
 	if err != nil {
@@ -351,7 +385,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 	if x.Number <= last.rec.Number {
 		// Not a step-down: whoever obeys this Reef's last one refuses that. No command is named here, since those
 		// that obeyed the new term would refuse the old one for good if it were put back.
-		return known{}, stop(replacedOverOld, x.Builder, x.Term, x.Number, last.rec.Number)
+		return known{}, takenOver{stop(replacedOverOld, x.Builder, x.Term, x.Number, last.rec.Number)}
 	}
 	// A copy without its parents: they may hold commits that this repo lacks.
 	oid, err := s.store.WriteGoAhead(ctx, rec, sig, nil)
@@ -361,7 +395,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 	if err != nil {
 		return known{}, err
 	}
-	return known{}, stop(replaced, x.Builder, x.Term)
+	return known{}, takenOver{stop(replaced, x.Builder, x.Term)}
 }
 
 // putBack is what a person does to have the last go-ahead on the server again.
@@ -1038,7 +1072,7 @@ func (r *Remote) CanSign(ctx context.Context, commit string, ask bool) error {
 		if !ask {
 			return nil // its push can wait, a revert's way onto the plant can't
 		}
-		_, err := r.unsigned.mayPush(ctx, commit)
+		_, err := r.mayUnsigned(ctx, commit)
 		return err
 	}
 	if !oidRe.MatchString(commit) {

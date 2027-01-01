@@ -128,10 +128,10 @@ func TestInstanceCommand(t *testing.T) {
 		}
 	}
 
-	// In a system where a is no more the builder, but its key is given.
+	// b has the role in system.yaml, as the builder before a had: a signs, so b can follow it.
 	other := signedRepo(t, a, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: []\nroles: [{role: builder, on: b}]\n")
-	if code, out := run("", "add", "b", "--repo", other, "--signing-key", at("a"), "--out", at("no.join")); code != 1 || !strings.Contains(out, "b is the builder in system.yaml") {
-		t.Errorf("the builder of system.yaml: %d %s", code, out)
+	if code, out := run("", "add", "b", "--repo", other, "--signing-key", at("a"), "--out", at("old.join")); code != 0 {
+		t.Errorf("the one with the role in system.yaml: %d %s", code, out)
 	}
 
 	// c has become the builder by its go-ahead, and system.yaml still says a. In whichever order the keys come.

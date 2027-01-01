@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -38,6 +39,7 @@ type pair struct {
 	jar                http.CookieJar
 	build, tell        []string // the builder's flags, and more of b's
 	env                []string // more of the builder's environment
+	on                 string   // the IP that b listens on, "" for 127.0.0.1
 }
 
 // newPair has a run and its agent edit well, which is b's. b hasn't joined yet. more are
@@ -50,13 +52,19 @@ func newPair(t *testing.T, more ...string) *pair {
 // newPairOf is newPair with that system, whose agent edits all of these units.
 func newPairOf(t *testing.T, system string, units []string, more ...string) *pair {
 	t.Helper()
+	return newPairWith(t, system, units, nil, more...)
+}
+
+// newPairWith is newPairOf with files of its own in the repo, before the builder's first start.
+func newPairWith(t *testing.T, system string, units []string, own map[string]string, more ...string) *pair {
+	t.Helper()
 	files, edit := map[string]string{}, "#!/bin/sh\ncat >/dev/null\n"
 	for _, u := range units {
 		files["units/"+u+"/nautilus.yaml"] = "name: " + u + "\n"
 		files["units/"+u+"/programs/main.st"] = "PROGRAM main\nEND_PROGRAM\n"
 		edit += "echo '(* edited *)' >> units/" + u + "/programs/main.st\n"
 	}
-	e := newE2ESystem(t, system, files)
+	e := newE2ESystem(t, system, files, own)
 	e.script("naut", servingNaut(t))
 	p := &pair{e2e: e, name: "b", unit: "well", server: filepath.Join(e.tmp, "remote.git"), state: filepath.Join(e.tmp, "b-state"),
 		tokenFile: filepath.Join(e.tmp, "remote.token"), gitLog: filepath.Join(e.tmp, "git.log")}
@@ -154,7 +162,7 @@ func (p *pair) again(c *client, id string) {
 // follow starts b, and signs in on its page.
 func (p *pair) follow() (*proc, *client) {
 	p.t.Helper()
-	addr := net.JoinHostPort("127.0.0.1", fmt.Sprint(freePort(p.t)))
+	addr := net.JoinHostPort(cmp.Or(p.on, "127.0.0.1"), fmt.Sprint(freePort(p.t)))
 	p.bOrigin = "http://" + addr
 	lo := unitPorts()
 	f := start(p.t, "follower", []string{"REEF_TOKEN=" + p.token, "PATH=" + filepath.Join(p.tmp, "gitbin") + ":" + os.Getenv("PATH")}, p.reef, append([]string{"serve",

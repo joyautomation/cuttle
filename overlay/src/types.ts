@@ -417,6 +417,10 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	ahead?: AheadRevert[];
 	/** there on an instance that runs what the builder has signed for it, and has no requests of its own */
 	follows?: Follows;
+	/** there on a builder that a person made the builder, until it is started as one */
+	promoted?: Promoted;
+	/** on one that was started as the builder: another instance is that now */
+	taken_over?: string;
 	/** the instances that follow this builder, as they report themselves; the front's own page only */
 	instances?: ReportedInstance[];
 }
@@ -450,7 +454,11 @@ export interface Follows {
 	held?: { by: string; at: string; left: string; units: GoBackUnit[]; down?: string[] };
 	/** why nobody can say whether units are held: new versions wait */
 	hold_unread?: string;
+	/** this instance is the builder, and why it can't build: nobody does */
+	cant_build?: string;
 }
+/** How an instance that followed became the builder. by: the name that was given, which nobody checked. no_ci: no check on the git server is waited for */
+export interface Promoted { by: string; at: string; no_ci?: boolean }
 export interface GoBackUnit { unit: string; to: string }
 /** applied_at and ok: absent until the units had their result */
 export interface AheadRevert { elsewhere?: Elsewhere[]; request: string; by: string; at: string; applied_at?: string; ok?: boolean; again?: Again }

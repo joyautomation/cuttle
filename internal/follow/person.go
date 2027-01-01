@@ -41,6 +41,10 @@ func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return Joined{}, err
 	}
+	// The same keys in another order are the same keys: each builder writes its own first.
+	if old, err := d.identity(); err == nil && sameKeys(old.builders, j.Builders) {
+		j.Builders = old.builders
+	}
 	b, err := encodeIdentity(j.System, j.Instance, j.Builders)
 	if err != nil {
 		return Joined{}, err
@@ -112,6 +116,17 @@ func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
 	return out, nil
 }
 
+func sameKeys(a, b []goahead.PublicKey) bool {
+	ids := func(l []goahead.PublicKey) (all []string) {
+		for _, k := range l {
+			all = append(all, k.ID()+" "+k.Builder)
+		}
+		slices.Sort(all)
+		return all
+	}
+	return slices.Equal(ids(a), ids(b))
+}
+
 func newer(l Last, s goahead.State) bool {
 	return l.Term > s.Term || l.Term == s.Term && l.Number > s.Number
 }
@@ -176,4 +191,26 @@ func (d *Dir) Builders() []goahead.PublicKey {
 		return nil
 	}
 	return slices.Clone(id.builders)
+}
+
+// Follows is the builder that the instance here obeyed last, "" when it has obeyed none yet. joined: one has joined here.
+func (d *Dir) Follows() (builder string, joined bool, err error) {
+	id, err := d.identity()
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", true, err
+	}
+	st, err := d.load(id)
+	return st.rec.Builder, true, err
+}
+
+// Name is the name of the instance that joined here.
+func (d *Dir) Name() (string, error) {
+	id, err := d.identity()
+	if err != nil {
+		return "", fmt.Errorf("%s isn't the state folder of an instance that joined: %w", d.path, err)
+	}
+	return id.instance, nil
 }

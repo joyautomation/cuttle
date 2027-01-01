@@ -52,7 +52,6 @@ func guardPorts(inst *instance.Instance, all bool, f *atomic.Pointer[front.Front
 		return "", false
 	}}
 	if inst.Twins != nil { // a following instance has none
-		inst.Twins.Guard = inst.Guard
-		inst.Twins.Guard.Origins = inst.Origins
+		inst.GuardTwins(inst.Twins)
 	}
 }

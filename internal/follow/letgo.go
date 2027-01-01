@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/joyautomation/reef/internal/api"
 )
@@ -74,8 +73,8 @@ const maxBy = 200
 // AskLetGo has serve let go of what the person was shown, now or at its next start.
 func (d *Dir) AskLetGo(h Holds, by string, at time.Time) error {
 	by = strings.TrimSpace(by)
-	if by == "" || len(by) > maxBy || strings.ContainsFunc(by, unicode.IsControl) {
-		return errors.New("say who you are, in one short line: the name is saved")
+	if err := checkBy(by); err != nil {
+		return err
 	}
 	id, err := d.identity()
 	if err != nil {

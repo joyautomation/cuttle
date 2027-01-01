@@ -992,3 +992,50 @@ func TestARefusedPushTellsTheHooksWords(t *testing.T) {
 		t.Errorf("%q", ref.Why)
 	}
 }
+
+// What an instance needs before it signs that it builds: nothing moves for the look, and each thing that is missing says so.
+func TestMayLead(t *testing.T) {
+	g := newGoFixture(t, twoInstances)
+	if err := g.r.PushMain(ctx, g.main); err != nil {
+		t.Fatal(err)
+	}
+	tip, before := g.at(goRef), g.server("for-each-ref")
+	ci := &ghFake{}
+	srv := httptest.NewServer(ci)
+	defer srv.Close()
+	cfg := g.r.cfg
+	cfg.NoCI, cfg.Checks, cfg.APIBase, cfg.Repo = false, []string{"gate"}, srv.URL, "acme/plant"
+	with, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range map[string]*Remote{"without a CI": g.r, "with one": with} {
+		if main, err := r.MayLead(ctx, tip); err != nil || main != g.main {
+			t.Errorf("%s: %q %v", name, main, err)
+		}
+	}
+	if len(ci.seen) != 1 || !strings.Contains(ci.seen[0].URL.Path, g.main) {
+		t.Errorf("the CI was asked %d times", len(ci.seen))
+	}
+	for _, status := range []int{401, 500} { // one that only doesn't answer now refuses too: nobody knows whether it ever will
+		ci.mu.Lock()
+		ci.status = status
+		ci.mu.Unlock()
+		if _, err := with.MayLead(ctx, tip); err == nil || !strings.Contains(err.Error(), "the CI can't be asked") {
+			t.Errorf("a CI that answers %d: %v", status, err)
+		}
+	}
+	if _, err := g.r.MayLead(ctx, g.main); err == nil || !strings.Contains(err.Error(), "can't push") {
+		t.Errorf("over another go-ahead than the server's: %v", err)
+	}
+	if now := g.server("for-each-ref"); now != before {
+		t.Errorf("the look moved %q to %q", before, now)
+	}
+	cfg = g.r.cfg
+	cfg.URL = "file://" + filepath.Join(t.TempDir(), "none.git")
+	if gone, err := New(cfg); err != nil {
+		t.Fatal(err)
+	} else if _, err := gone.MayLead(ctx, tip); err == nil {
+		t.Error("a server that isn't there")
+	}
+}

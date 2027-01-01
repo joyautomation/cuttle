@@ -258,11 +258,14 @@ func (f *Follower) heldTo(ctx context.Context) (to, back map[string]string, err 
 	if err != nil {
 		return nil, nil, err
 	}
+	keeps := f.keeps()
 	for _, n := range units {
 		u := f.st.Units[n]
 		switch s, ok := f.way.Held.Units[n]; {
 		case ok:
 			to[n] = s.Commit
+		case keeps && u.Good != "" && !f.same(ctx, u.Good, now.Commit, n):
+			to[n] = u.Good
 		case u.Refused == now.Commit && u.Good != "":
 			to[n] = u.Good
 		default:
@@ -402,6 +405,8 @@ func (f *Follower) person(ctx context.Context, do func(ctx context.Context) erro
 	c := click{do, make(chan error, 1)}
 	select {
 	case f.clicks <- c:
+	case <-f.over:
+		return wrongState("this instance doesn't follow a builder any more: look at the page again")
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -436,7 +441,25 @@ func (f *Follower) askUnlessClicked(ctx context.Context) (heard bool) {
 
 func (f *Follower) clicked(ctx context.Context, c click) {
 	c.done <- c.do(ctx)
-	f.apply(ctx)
+	if !f.ended {
+		f.apply(ctx)
+	}
+}
+
+// Between has the loop run do between two rounds: no version is brought to a unit meanwhile. With end the loop
+// has done its last: Run returns, the units stay as they are, and a later click is refused. do gets the loop's
+// context, so it goes on when the one who asks is gone. It runs whatever state the instance is in, also while a person
+// holds its units or none may start, so it looks at that itself. end counts with an error too: what do began by then
+// can't be taken back, and no loop may be left beside it.
+func (f *Follower) Between(ctx context.Context, do func(ctx context.Context) (end bool, err error)) error {
+	return f.person(ctx, func(ctx context.Context) error {
+		end, err := do(ctx)
+		if end {
+			f.ended = true
+			close(f.over)
+		}
+		return err
+	})
 }
 
 func wrongState(format string, a ...any) error {

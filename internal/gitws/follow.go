@@ -285,3 +285,30 @@ func (r *Repo) Titles(ctx context.Context, from, to, unit string, most int) ([]s
 	}
 	return ts, nil
 }
+
+// BringMain has main be at commit, or after it: the repo of an instance that follows has none, and the one that becomes
+// the builder goes on from there. A main that has commit in it stays. One beside it is an error, and nothing moves.
+func (r *Repo) BringMain(ctx context.Context, commit string) error {
+	if err := checkOID("version", commit); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	old, err := r.line(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/main")
+	if err != nil {
+		return err
+	}
+	was := strings.Repeat("0", len(commit)) // git's word for: there must be none
+	if old != "" {
+		if in, err := r.After(ctx, old, commit); in || err != nil {
+			return err
+		}
+		if in, err := r.After(ctx, commit, old); err != nil {
+			return err
+		} else if !in {
+			return fmt.Errorf("gitws: main is at %s here, which isn't on the way to %s or after it", old, commit)
+		}
+		was = old
+	}
+	return r.setRef(ctx, "main", commit, old, was)
+}

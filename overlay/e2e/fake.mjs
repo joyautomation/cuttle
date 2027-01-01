@@ -279,6 +279,7 @@ export function start(frontPort, unitPort, opts = {}) {
 		for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id: 'r-diagram', state: 'review', round })}\n\n`);
 	};
 	state.moveNaut = (kind) => { state.naut = kind; for (const r of streams) r.write(`event: instance\ndata: ${JSON.stringify({ instance: 'dev-1', runners: [], units: [], naut_moved: kind })}\n\n`); };
+	state.cut = () => { for (const r of streams) r.end(); }; // as the front does when its role changes
 	state.saved = (not_copied, kept) => { for (const r of streams) r.write(`event: instance\ndata: ${JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: '', not_copied, kept }] })}\n\n`); };
 	state.tell = (id) => { const d = details[id]; for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id, state: d.state, round: d.round })}\n\n`); };
 	/** the event of a request alone, also of one that has no card here */

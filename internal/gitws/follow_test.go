@@ -532,3 +532,34 @@ func TestTitles(t *testing.T) {
 		t.Error("an option passed as a version")
 	}
 }
+
+// main goes forward to the version that a new builder goes on from, and never back or aside.
+func TestBringMain(t *testing.T) {
+	t.Parallel()
+	r, one := newRepo(t, map[string]string{"units/p/nautilus.yaml": "name: p\n"})
+	two := commitOf(t, r, one, "two")
+	three := commitOf(t, r, two, "three")
+	beside := commitOf(t, r, one, "beside")
+	is := func(want string) {
+		t.Helper()
+		if got, err := r.Head(ctx); err != nil || got != want {
+			t.Errorf("main is at %s (%v), want %s", got, err, want)
+		}
+	}
+	if _, err := r.run(ctx, nil, nil, "update-ref", "-d", "refs/heads/main"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ bring, main string }{{two, two}, {two, two}, {three, three}, {one, three}, {two, three}} {
+		if err := r.BringMain(ctx, c.bring); err != nil {
+			t.Fatal(err)
+		}
+		is(c.main)
+	}
+	if err := r.BringMain(ctx, beside); err == nil {
+		t.Error("main went aside")
+	}
+	if err := r.BringMain(ctx, "main"); err == nil {
+		t.Error("a name for a version")
+	}
+	is(three)
+}

@@ -132,7 +132,7 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 	}
 	if why == "" {
 		// Override or not: a system.yaml that serve couldn't start on again never merges.
-		if why, err = b.wouldStrand(ctx, r.Latest().Commit); err != nil {
+		if why, err = b.wouldStrand(ctx, r.Base, r.Latest().Commit); err != nil {
 			return false, err
 		}
 		if why == "" {
@@ -161,9 +161,46 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 	return err == nil, err
 }
 
-// wouldStrand is why commit must not reach main: its system.yaml can't be read, or is one
+// keepsRole is why this instance couldn't build any more after the change from base whose system.yaml is sys, "" when
+// it can. Without a go-ahead the role in the file says who builds. With one the signature does: then a change may leave
+// the role as it is, which can be another's after a promote, or put it on the one that builds.
+func (b *Builder) keepsRole(ctx context.Context, base string, sys *system.System) (string, error) {
+	leader := ""
+	if b.Leader != nil {
+		var err error
+		if leader, err = b.Leader(ctx); err != nil {
+			return "", err
+		}
+	}
+	can := sys.CanServe(b.Instance)
+	if leader == "" {
+		if can != nil {
+			return cantMove(can), nil
+		}
+		return "", nil
+	}
+	if leader != b.Instance {
+		return leader + " is the builder now, by its signed go-ahead, so nothing is approved here", nil
+	}
+	if err := sys.Names(b.Instance); err != nil {
+		return cantMove(err), nil
+	}
+	if can == nil {
+		return "", nil
+	}
+	old, err := b.System(base)
+	if err != nil {
+		return "", fmt.Errorf("reading system.yaml of %s: %w", base, err)
+	}
+	if old.Builder() != sys.Builder() {
+		return fmt.Sprintf("it gives the builder's role in system.yaml to %s, and %s builds. Nothing was changed: a person does that with promote, on %s itself (reef builder promote)", sys.Builder(), leader, sys.Builder()), nil
+	}
+	return "", nil
+}
+
+// wouldStrand is why commit, a change from base, must not reach main: its system.yaml can't be read, or is one
 // that this instance couldn't start on again. "" for no reason.
-func (b *Builder) wouldStrand(ctx context.Context, commit string) (string, error) {
+func (b *Builder) wouldStrand(ctx context.Context, base, commit string) (string, error) {
 	if b.System == nil {
 		return "", nil
 	}
@@ -177,14 +214,13 @@ func (b *Builder) wouldStrand(ctx context.Context, commit string) (string, error
 	}
 	sys, err := b.System(commit)
 	if err == nil {
-		err = sys.CanServe(b.Instance)
-		if err == nil {
+		why, err := b.keepsRole(ctx, base, sys)
+		if err == nil && why == "" {
 			b.mu.Lock()
 			b.canStart = commit
 			b.mu.Unlock()
-			return "", nil
 		}
-		return cantMove(err), nil
+		return why, err
 	}
 	if Ending(ctx) {
 		return "", contract.ErrCutOff // the approval stays for the next start

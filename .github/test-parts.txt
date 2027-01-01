@@ -12,6 +12,11 @@
 1 cmd/reef TestAStopBeforeTheFirstSaveKeepsTheVersionAndTheList
 1 cmd/reef TestTheUnitsKeepToTheCheckedNaut
 1 cmd/reef TestSevenRequestsFromNothing
+1 cmd/reef TestAPromotedBuilderThatWasReplaced
+1 cmd/reef TestAChangeGoesFromOneInstanceToTheNext
+1 cmd/reef TestAnAgentRunsReefCheck
+1 cmd/reef TestTheCardOfAChangeMadeBeforeAFailedOne
+1 cmd/reef TestAStopAfterAnAnswerThatNeverCame
 1 internal/serve TestNautHostRestartKeepsRetainAndTracksPort
 1 internal/serve TestAFailedApplyKeepsSavedValues
 1 internal/serve TestASecondUndoOfTheSameNotes
@@ -32,6 +37,9 @@
 2 cmd/reef TestAListOfAnOlderReefOnTheCard
 2 cmd/reef TestARevertGoesOntoThePlantBeforeItsPush
 2 cmd/reef TestARevertThatFailsTakesTheTickedValuesWithIt
+2 cmd/reef TestServeKilledAtEachStepOfASignedPush
+2 cmd/reef TestAChangeThatFailsTakesTheTickedInitialValueWithIt
+2 cmd/reef TestAnInstanceFollowsPastARefusedMain
 1 internal/serve TestRealLinkFrozenBroker
 2 internal/gate *
 2 internal/serve TestAHalvedSavedFileHoldsUpNoApply
@@ -57,6 +65,10 @@
 3 cmd/reef TestNewSandboxRoots
 3 cmd/reef TestRunnerSubscriptionStart
 3 cmd/reef TestOwnRunnerBackToBack
+3 cmd/reef TestAnInstanceReports
+3 cmd/reef TestARebootAndARevertDuringAWindow
+3 cmd/reef TestTryAgainWithSavedValues
+3 cmd/reef TestAnAgentTakesAUnitAway
 3 internal/serve *
 4 cmd/reef *
 4 internal/gate TestRealNautScreensInTheSandbox

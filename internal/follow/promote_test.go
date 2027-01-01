@@ -38,10 +38,10 @@ func (b *promoBox) newKey(name string) *goahead.PrivateKey {
 	return k
 }
 
-func yes(goahead.Record) error { return nil }
+func yes(Found) error { return nil }
 
 // promote is one run of the command. died: it was killed at b.kill.
-func (b *promoBox) promote(key *goahead.PrivateKey, word func(goahead.Record) error) (r goahead.Record, already bool, err error, died bool) {
+func (b *promoBox) promote(key *goahead.PrivateKey, word func(Found) error) (r goahead.Record, already bool, err error, died bool) {
 	b.t.Helper()
 	f := b.open()
 	token := filepath.Join(b.t.TempDir(), "token")
@@ -102,9 +102,9 @@ func TestAnInstanceBecomesTheBuilder(t *testing.T) {
 	})
 	main := b.git(b.server, "for-each-ref", "refs/heads")
 	asked := 0
-	word := func(r goahead.Record) error {
-		if asked++; r.Number != b.last.Number || r.Builder != "a" {
-			t.Errorf("asked about %+v", r)
+	word := func(f Found) error {
+		if asked++; f.Record.Number != b.last.Number || f.Record.Builder != "a" || f.Hash != b.prev || f.Main != b.main {
+			t.Errorf("asked about %+v", f)
 		}
 		return nil
 	}
@@ -212,7 +212,7 @@ func TestTheGoAheadMovesWhileAPersonReads(t *testing.T) {
 	t.Parallel()
 	b := newPromoBox(t)
 	b.start()
-	_, _, err, _ := b.promote(b.mine, func(goahead.Record) error {
+	_, _, err, _ := b.promote(b.mine, func(Found) error {
 		b.version(map[string]string{"units/tank/nautilus.yaml": unitY + "# two\n"})
 		b.sign(nil)
 		return nil
@@ -258,7 +258,7 @@ func TestWhoCannotBecomeTheBuilder(t *testing.T) {
 	for name, c := range map[string]struct {
 		do   func(b *promoBox)
 		key  func(b *promoBox) *goahead.PrivateKey
-		word func(goahead.Record) error
+		word func(Found) error
 		want string
 	}{
 		"another instance's key": {key: func(b *promoBox) *goahead.PrivateKey { return b.third }, want: "the key is that of c, and this instance is b"},
@@ -270,7 +270,7 @@ func TestWhoCannotBecomeTheBuilder(t *testing.T) {
 			return k
 		}, want: "the key is for system"},
 		"a key that nobody holds": {key: func(b *promoBox) *goahead.PrivateKey { return b.newKey("b") }, want: "doesn't hold the public key"},
-		"a person says no":        {word: func(goahead.Record) error { return no }, want: "no"},
+		"a person says no":        {word: func(Found) error { return no }, want: "no"},
 		"no git server":           {do: func(b *promoBox) { b.down = true }, want: errDown.Error()},
 		"no go-ahead":             {do: func(b *promoBox) { b.git(b.server, "update-ref", "-d", "refs/reef/go") }, want: "the git server has no go-ahead"},
 		"an older go-ahead": {do: func(b *promoBox) {
@@ -307,7 +307,7 @@ func TestWhoCannotBecomeTheBuilder(t *testing.T) {
 				key = c.key(b)
 			}
 			if word == nil {
-				word = func(goahead.Record) error {
+				word = func(Found) error {
 					if name != "another instance's key" {
 						t.Error("a person was asked")
 					}
@@ -325,5 +325,48 @@ func TestWhoCannotBecomeTheBuilder(t *testing.T) {
 				t.Errorf("saved: %q", got)
 			}
 		})
+	}
+}
+
+// A main can't be chosen among versions of which none has all the others: nothing is signed, and a person reads why.
+func TestNobodyGoesOnFromVersionsThatParted(t *testing.T) {
+	t.Parallel()
+	b := newPromoBox(t)
+	b.start()
+	one := b.main
+	two := b.version(map[string]string{"units/tank/nautilus.yaml": unitY + "# two\n"})
+	twoFiles := b.record().Instances[0].Files
+	b.main = one // the next one comes after it, beside two
+	b.version(map[string]string{"units/tank/nautilus.yaml": unitY + "# three\n"})
+	r := b.record()
+	r.Instances[0].Commit, r.Instances[0].Files = two, twoFiles
+	rec, sig, err := b.key.Sign(r)
+	b.must(err)
+	b.put(rec, sig, b.lastC, two, b.main)
+	before := b.git(b.server, "for-each-ref")
+	_, _, err, _ = b.promote(b.mine, func(Found) error { t.Error("a person was asked"); return nil })
+	for _, want := range []string{"nothing was signed", "a may run " + two, "b may run " + b.main, "docs/Git-server.md"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v, want %q", err, want)
+		}
+	}
+	if now := b.git(b.server, "for-each-ref"); now != before {
+		t.Errorf("the server has %q, had %q", now, before)
+	}
+}
+
+// One that was the builder before, and was replaced, is no longer so once it is the builder again.
+func TestTheBuilderOnceMore(t *testing.T) {
+	t.Parallel()
+	b := newPromoBox(t)
+	b.start()
+	own := OpenDir(b.state).Repo()
+	b.promote(b.mine, yes)
+	b.git(own, "update-ref", "refs/reef/replaced-by", "refs/reef/go")
+	if _, already, err, _ := b.promote(b.mine, yes); err != nil || !already {
+		t.Fatal(already, err)
+	}
+	if got := b.git(own, "for-each-ref", "refs/reef/replaced-by"); got != "" {
+		t.Errorf("it still says that another one builds: %s", got)
 	}
 }

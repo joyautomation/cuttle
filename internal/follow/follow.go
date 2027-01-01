@@ -2,6 +2,7 @@ package follow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,15 +66,18 @@ type Follower struct {
 	Server Server
 	Repo   Repo
 	Plant  Plant
+	Own    Own           // nil: this instance never builds
 	Poll   time.Duration // between two questions to the server
 	Logf   func(format string, a ...any)
 
 	id      identity
-	hold    hold   // why no unit may start
-	applied bool   // the units had an apply of what st obeys, since this start
-	last    string // the version of the last apply that came to its end
-	lacks   bool   // that one left a unit down, or didn't try the version on it
-	began   bool   // the first apply has come: nothing of an earlier serve runs
+	hold    hold                  // why no unit may start
+	applied bool                  // the units had an apply of what st obeys, since this start
+	last    string                // the version of the last apply that came to its end
+	tried   contract.ApplyRequest // that apply, and what came of it (Took)
+	came    contract.ApplyResult
+	lacks   bool // that one left a unit down, or didn't try the version on it
+	began   bool // the first apply has come: nothing of an earlier serve runs
 
 	fmu sync.Mutex // an export asks st and way for a hash at any time; only this package's loop changes them
 	st  state
@@ -83,6 +87,8 @@ type Follower struct {
 	moved  bool   // the units had their turn for the hold, since this start and since the click
 
 	clicks  chan click
+	over    chan struct{} // closed when the loop has done its last (Between)
+	ended   bool          // the same, for the loop itself
 	cmu     sync.Mutex
 	waiting int    // clicks that the loop hasn't done
 	cutAsk  func() // ends the question to the server that is under way
@@ -137,7 +143,7 @@ func (f *Follower) Open() error {
 	if err != nil {
 		return fmt.Errorf("%s: %w. Run reef instance join again", f.Dir.file(identityFile), err)
 	}
-	f.id, f.clicks = id, make(chan click)
+	f.id, f.clicks, f.over = id, make(chan click), make(chan struct{})
 	return nil
 }
 
@@ -181,6 +187,23 @@ func (f *Follower) tell(change func(n *api.Follows)) {
 // Start brings the units up: on the newest go-ahead if the server gives it in time, else on
 // the saved one. It returns once they had their turn, or when none may start.
 func (f *Follower) Start(ctx context.Context) {
+	if word, ok := f.ready(ctx); ok {
+		f.begin(ctx, word)
+	}
+}
+
+// Ready reads what is saved, and says whether units may start on this machine: not on a state from a copy, until a
+// person confirms it. News says why not. For a start that is the builder's: it starts the units itself, and asks again.
+func (f *Follower) Ready(ctx context.Context) bool {
+	_, ok := f.ready(ctx)
+	if ok {
+		f.hold = free
+	}
+	return ok
+}
+
+// ready is that. word: a person has just said that they may.
+func (f *Follower) ready(ctx context.Context) (word, ok bool) {
 	f.Dir.each(trialPrefix, func(name string) { os.RemoveAll(f.Dir.file(name)) })
 	if err := f.Repo.SweepFetch(ctx); err != nil {
 		f.Logf("reef serve: what an earlier fetch left can't all be removed: %v", err)
@@ -191,8 +214,8 @@ func (f *Follower) Start(ctx context.Context) {
 		if errors.Is(err, os.ErrNotExist) {
 			why = "it is gone"
 		}
-		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop reef serve, make a new file on the builder with reef instance add, run reef instance join here, and start it again.")
-		return
+		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop reef serve, make a new file on the builder with reef instance add, run reef instance join here, and start it again. "+OwnFile)
+		return word, false
 	}
 	f.setState(st)
 	f.openWay()
@@ -200,19 +223,19 @@ func (f *Follower) Start(ctx context.Context) {
 	if st.Marker.blind() || f.Dir.look(f.Dir.file(st.Marker.Name)).blind() {
 		f.Logf("reef serve: WARNING: this file system doesn't show whether the state folder was put back from a copy. Before you put one back, read \"Put an instance back from a copy\" in docs/Git-server.md")
 	}
-	word := f.Dir.isConfirmed(st)
+	word = f.Dir.isConfirmed(st)
 	why := f.Dir.restored(st)
 	if why != "" && !word {
 		f.holds(copyHold, "The state folder is from a copy: "+why+". If no other copy of "+f.id.instance+" runs, confirm it on this machine: reef instance confirm --state "+quote(f.Dir))
-		return
+		return word, false
 	}
 	if word && !f.confirmed() {
-		return
+		return word, false
 	}
 	if why == "" {
 		f.Dir.sweepMarkers(f.st.Marker.Name) // one that a save which was cut off left
 	}
-	f.begin(ctx, word)
+	return word, true
 }
 
 func quote(d *Dir) string { return strings.TrimSuffix(d.path, "/follow") }
@@ -241,6 +264,7 @@ func (f *Follower) confirmed() bool {
 // begin is the start once the state may be used. word: a person has just said that it may.
 func (f *Follower) begin(ctx context.Context, word bool) {
 	f.hold = free
+	f.adopted(ctx)
 	c, cancel := context.WithTimeout(ctx, StartWait)
 	heard := f.ask(c) // a click waits for it: cut off, it would start the units on a version that isn't the newest
 	cancel()
@@ -268,7 +292,7 @@ func (f *Follower) begin(ctx context.Context, word bool) {
 func (f *Follower) Run(ctx context.Context) {
 	t := time.NewTicker(f.Poll)
 	defer t.Stop()
-	for {
+	for !f.ended {
 		f.turn(ctx)
 		select {
 		case <-ctx.Done():
@@ -546,8 +570,6 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 				return nil
 			case !has:
 				return refuse("it names %s, and system.yaml of the version %s doesn't", me, c)
-			case sys.Builder() == me:
-				return refuse("the version %s makes %s the builder, and this instance follows another one", c, me)
 			}
 			// The builder has checked it, and a person may have approved a revert whose checks
 			// failed. These rules are what keeps a unit off this machine's own files.
@@ -739,13 +761,19 @@ func (f *Follower) apply(ctx context.Context) {
 		f.stay(ctx)
 		return
 	}
-	if !f.began || f.last == c {
-		req.Back, req.Stay = map[string]string{}, map[string]string{}
+	refused := map[string]string{} // of those in Stay: the others had no turn with c
+	keeps := f.keeps()
+	if !f.began || f.last == c || keeps {
+		req.Back, req.Stay, req.Why = map[string]string{}, map[string]string{}, map[string]string{}
 		for n, u := range f.st.Units {
 			switch {
 			case u.Good == "" || u.Good == c:
 			case u.Refused == c:
 				req.Stay[n] = u.Good
+				refused[n] = u.Good
+			case keeps && !f.same(ctx, u.Good, c, n):
+				req.Stay[n] = u.Good
+				req.Why[n] = "this instance is the builder, and can't bring a unit a change now"
 			default:
 				req.Back[n] = u.Good
 			}
@@ -760,7 +788,8 @@ func (f *Follower) apply(ctx context.Context) {
 		return
 	}
 	f.began, f.applied, f.last = true, true, c
-	f.took(ctx, res, signed{c, h}, func(string) string { return c }, req.Stay)
+	f.tried, f.came = req, res
+	f.took(ctx, res, signed{c, h}, func(string) string { return c }, refused)
 }
 
 // took saves what the units did with an apply that was to bring each to what to gives. now is the version that is
@@ -793,7 +822,16 @@ func (f *Follower) took(ctx context.Context, res contract.ApplyResult, now signe
 		case want == c && x.Good != c && !untried: // a full disk, say, is no word against the version
 			x.Refused = c
 		}
-		if !u.OK {
+		if !u.OK && untried && u.NotTried && u.Commit != "" && f.Own != nil && f.keeps() {
+			// It may have had that version, when serve was killed before this was noted.
+			if f.Own.Holds(ctx, want, u.Commit) {
+				f.Logf("reef serve: %s is on %s, the version before %s: %s", u.Unit, u.Commit, want, u.Error)
+			} else {
+				f.Logf("reef serve: %s is on %s, which it ran last, and not on %s: %s", u.Unit, u.Commit, want, u.Error)
+			}
+		} else if !u.OK && untried && u.NotTried {
+			f.Logf("reef serve: %s stays on %s, and hasn't had the version %s: %s", u.Unit, cmp.Or(u.Commit, "nothing"), want, u.Error)
+		} else if !u.OK {
 			f.Logf("reef serve: %s didn't take the version %s: %s", u.Unit, want, u.Error)
 		}
 		s.Units[u.Unit] = x

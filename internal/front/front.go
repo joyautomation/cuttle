@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/joyautomation/reef/internal/api"
@@ -76,6 +77,8 @@ type Front struct {
 	// Logf gets a line when logins are refused for too many tries. Nil: none.
 	Logf func(string, ...any)
 
+	turned       atomic.Pointer[turned] // nil: the fields above
+	firstOver    chan struct{}          // closed at the first Turn
 	once         sync.Once
 	mu           sync.Mutex
 	sessions     map[string]time.Time   // random session id -> expiry
@@ -125,6 +128,7 @@ func CheckToken(token string) error {
 
 func (f *Front) init() {
 	f.once.Do(func() {
+		f.firstOver = make(chan struct{})
 		f.sessions = map[string]time.Time{}
 		f.fails = map[string][]time.Time{}
 		f.creates = make(chan struct{}, maxCreates)
@@ -156,10 +160,10 @@ func (f *Front) routes() []route {
 		{"/_reef/api/logic/diagram", noBearer(f.logicDiagram)},
 		{"/_reef/api/stream", noBearer(f.stream)},
 		{"/_reef/api/", noBearer(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })},
-		{"/_reef/runner/", orNone(f.Runner)},
-		{"/_reef/instance/", orNone(f.Instances)},
-		{"/_reef/service/", orNone(f.ServiceAPI)},
-		{AgentPath, orNone(f.Agent)},
+		{"/_reef/runner/", f.byRole(func(r Role) http.Handler { return r.Runner })},
+		{"/_reef/instance/", f.byRole(func(r Role) http.Handler { return r.Instances })},
+		{"/_reef/service/", f.byRole(func(r Role) http.Handler { return r.ServiceAPI })},
+		{AgentPath, f.byRole(func(r Role) http.Handler { return r.Agent })},
 		{AgentPath + "/", http.HandlerFunc(http.NotFound)},
 		{"/_reef/", http.HandlerFunc(f.assets)},
 	}
@@ -613,7 +617,7 @@ func (f *Front) requests(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		res, err := f.Service.List(r.Context(), c, q)
+		res, err := f.role().Service.List(r.Context(), c, q)
 		reply(w, http.StatusOK, res, err)
 	case http.MethodPost:
 		c, ok := f.check(w, r, authz.Create)
@@ -634,7 +638,7 @@ func (f *Front) requests(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-		res, err := f.Service.Create(r.Context(), c, in)
+		res, err := f.role().Service.Create(r.Context(), c, in)
 		reply(w, http.StatusCreated, res, err)
 	default:
 		w.Header().Set("Allow", "GET, POST")
@@ -663,7 +667,7 @@ func (f *Front) request(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, &api.Error{Code: api.CodeNotFound, Message: "no such request"})
 		return
 	}
-	res, err := f.Service.Get(r.Context(), c, id)
+	res, err := f.role().Service.Get(r.Context(), c, id)
 	reply(w, http.StatusOK, res, err)
 }
 
@@ -702,67 +706,67 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 	case "answer":
 		var b api.AnswerBody
 		if decode(w, r, &b) {
-			res, err := f.Service.Answer(ctx, c, id, b)
+			res, err := f.role().Service.Answer(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "comment":
 		var b api.CommentBody
 		if decode(w, r, &b) {
-			res, err := f.Service.Comment(ctx, c, id, b)
+			res, err := f.role().Service.Comment(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "approve":
 		var b api.ApproveBody
 		if decode(w, r, &b) {
-			res, err := f.Service.Approve(ctx, c, id, b)
+			res, err := f.role().Service.Approve(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "apply-now":
 		var b api.ApplyNowBody
 		if decode(w, r, &b) {
-			res, err := f.Service.ApplyNow(ctx, c, id, b)
+			res, err := f.role().Service.ApplyNow(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "apply-again":
 		var b api.ApplyAgainBody
 		if decode(w, r, &b) {
-			res, err := f.Service.ApplyAgain(ctx, c, id, b)
+			res, err := f.role().Service.ApplyAgain(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "rollout":
 		var b api.RolloutBody
 		if decode(w, r, &b) {
-			res, err := f.Service.Rollout(ctx, c, id, b)
+			res, err := f.role().Service.Rollout(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "reject":
 		var b api.RejectBody
 		if decode(w, r, &b) {
-			res, err := f.Service.Reject(ctx, c, id, b)
+			res, err := f.role().Service.Reject(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "plan":
 		var b api.PlanBody
 		if decode(w, r, &b) {
-			res, err := f.Service.ApprovePlan(ctx, c, id, b)
+			res, err := f.role().Service.ApprovePlan(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "plan-step":
 		var b api.PlanStepBody
 		if decode(w, r, &b) {
-			res, err := f.Service.FileStep(ctx, c, id, b)
+			res, err := f.role().Service.FileStep(ctx, c, id, b)
 			reply(w, http.StatusCreated, res, err)
 		}
 	case "plan-steer":
 		var b api.PlanSteerBody
 		if decode(w, r, &b) {
-			res, err := f.Service.SteerPlan(ctx, c, id, b)
+			res, err := f.role().Service.SteerPlan(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "stop":
 		var b api.StopBody
 		if decode(w, r, &b) {
-			res, err := f.Service.Stop(ctx, c, id, b)
+			res, err := f.role().Service.Stop(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "revert":
@@ -775,28 +779,28 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 		if _, err := body.Peek(1); err != io.EOF && !decode(w, r, &b) { // it can have no body
 			return
 		}
-		res, err := f.Service.Revert(ctx, c, id, b)
+		res, err := f.role().Service.Revert(ctx, c, id, b)
 		reply(w, http.StatusCreated, res, err)
 	case "pickup":
 		var b api.PickupBody
 		if decode(w, r, &b) {
-			res, err := f.Service.Pickup(ctx, c, id, b)
+			res, err := f.role().Service.Pickup(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "drop":
-		res, err := f.Service.Drop(ctx, c, id)
+		res, err := f.role().Service.Drop(ctx, c, id)
 		reply(w, http.StatusOK, res, err)
 	case "share":
-		res, err := f.Service.Share(ctx, c, id)
+		res, err := f.role().Service.Share(ctx, c, id)
 		reply(w, http.StatusOK, res, err)
 	case "events":
-		res, err := f.Service.Events(ctx, c, id)
+		res, err := f.role().Service.Events(ctx, c, id)
 		reply(w, http.StatusOK, res, err)
 	case "lost":
-		res, err := f.Service.Lost(ctx, c, id)
+		res, err := f.role().Service.Lost(ctx, c, id)
 		reply(w, http.StatusOK, res, err)
 	case "diagram":
-		res, err := f.Service.Diagram(ctx, c, id, r.URL.Query().Get("path"))
+		res, err := f.role().Service.Diagram(ctx, c, id, r.URL.Query().Get("path"))
 		reply(w, http.StatusOK, res, err)
 	}
 }
@@ -829,7 +833,7 @@ func (f *Front) logicDiagram(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "unit is required")
 		return
 	}
-	res, err := f.Service.LogicDiagram(r.Context(), c, unit, task)
+	res, err := f.role().Service.LogicDiagram(r.Context(), c, unit, task)
 	reply(w, http.StatusOK, res, err)
 }
 
@@ -840,7 +844,7 @@ func (f *Front) instance(w http.ResponseWriter, r *http.Request) {
 	if _, ok := f.check(w, r, authz.Instance); !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, f.Instance(r.Context()))
+	writeJSON(w, http.StatusOK, f.role().Instance(r.Context()))
 }
 
 // hold is POST /instance/go-back and /let-go. It answers with the instance as it is then: the units move after that.
@@ -857,15 +861,16 @@ func (f *Front) hold(do func(h Here, ctx context.Context, by, commit string) err
 		if !decode(w, r, &b) {
 			return
 		}
-		if f.Here == nil {
+		now := f.role()
+		if now.Here == nil {
 			writeErr(w, &api.Error{Code: api.CodeWrongState, Message: "this is a builder: take a change back with a revert"})
 			return
 		}
-		if err := do(f.Here, r.Context(), c.User, b.Commit); err != nil {
+		if err := do(now.Here, r.Context(), c.User, b.Commit); err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, f.Instance(r.Context()))
+		writeJSON(w, http.StatusOK, now.Instance(r.Context()))
 	}
 }
 
@@ -901,7 +906,8 @@ func (f *Front) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	ch, err := f.Service.Subscribe(ctx, c, last)
+	now := f.role()
+	ch, err := now.Service.Subscribe(ctx, c, last)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -922,6 +928,8 @@ func (f *Front) stream(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-now.over:
 			return
 		case <-tk.C:
 			io.WriteString(w, ": hb\n\n")
@@ -962,7 +970,7 @@ func (f *Front) attachment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	a, body, err := f.Service.Attachment(r.Context(), rid, aid, tok)
+	a, body, err := f.role().Service.Attachment(r.Context(), rid, aid, tok)
 	if err != nil {
 		http.NotFound(w, r)
 		return

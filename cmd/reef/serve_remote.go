@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/gatebrowser"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
@@ -115,6 +117,13 @@ type signingKeys struct {
 	others []goahead.PublicKey
 }
 
+// otherKey is the error for another instance's key.
+type otherKey struct{ of, name string }
+
+func (e otherKey) Error() string {
+	return fmt.Sprintf("--signing-key is the key of %s, and this instance is %s", e.of, e.name)
+}
+
 // keys reads the key files, for the instance name. state and repo are serve's own folders:
 // a key in one of them, or where a sandbox can read, is refused.
 func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
@@ -133,7 +142,7 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 		return k, err
 	}
 	if key.Builder != name {
-		return k, fmt.Errorf("--signing-key is the key of %s, and this instance is %s (REEF_INSTANCE)", key.Builder, name)
+		return k, otherKey{key.Builder, name}
 	}
 	k.key = key
 	for _, p := range *f.builderKeys {
@@ -145,6 +154,43 @@ func (f *remoteFlags) keys(name, repo, state string) (signingKeys, error) {
 	}
 	_, err = goahead.NewKeys(append([]goahead.PublicKey{key.Public()}, k.others...)...)
 	return k, err
+}
+
+// unlikeSaved is a line for the log of a builder's start where reef builder promote has saved what to build with, and
+// these flags say something else. "" for none. The flags count.
+func (f *remoteFlags) unlikeSaved(state string) string {
+	was, err := follow.OpenDir(state).Builds()
+	if err != nil { // none, or a start with --follow says what is wrong with it
+		return ""
+	}
+	path := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil && p != "" {
+			return abs
+		}
+		return p
+	}
+	sorted := func(l []string) []string { return slices.Compact(slices.Sorted(slices.Values(l))) }
+	var other []string
+	for _, x := range []struct {
+		flag string
+		same bool
+	}{
+		{"--signing-key", path(*f.signingKey) == was.SigningKey},
+		{"--remote", *f.url == was.Remote},
+		{"--remote-token-file", path(*f.tokenFile) == was.TokenFile},
+		{"--remote-no-ci", *f.noCI == was.NoCI},
+		{"--remote-ci-check", slices.Equal(sorted(*f.checks), sorted(was.Checks))},
+		{"--remote-ci-api", *f.api == was.CIAPI},
+		{"--remote-ci-repo", *f.repo == was.CIRepo},
+	} {
+		if !x.same {
+			other = append(other, x.flag)
+		}
+	}
+	if len(other) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("what it builds with now isn't what was given to reef builder promote: %s. What this start was given counts. A start with --follow goes by what was given then", strings.Join(other, ", "))
 }
 
 // keyPlaces refuses a key file in one of own, serve's folders, or where a sandbox can read.
@@ -164,9 +210,26 @@ func keyPlaces(files []string, own ...string) error {
 // noLimits is for the log of a machine where remote.LimitsHold says no.
 const noLimits = "reef serve: WARNING: this machine doesn't hold git to a limit on its memory. So the git server can make it take all there is: use one that you trust"
 
-// startSigning has rem sign with the keys, for those that who allows, and looks once at what the git server has. That
-// look can sign too, so who is there before it. warn is for the log. An error ends serve.
-func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Repo, logf func(string, ...any)) (warn string, err error) {
+// giveKeys has rem sign with the keys from now on, for those that who allows. Nothing is signed by it.
+func giveKeys(rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Repo, logf func(string, ...any)) error {
+	r, ok := rem.(*remote.Remote)
+	switch {
+	case !ok: // no remote
+		return nil
+	case k.key == nil:
+		r.WithoutKey(repo, logf)
+		return nil
+	}
+	if err := r.Sign(repo, k.key, k.others, logf); err != nil {
+		return err
+	}
+	r.Order(who)
+	return nil
+}
+
+// startSigning looks once at what the git server has. That look can sign and push, so giveKeys was there before it.
+// warn is for the log. An error ends serve.
+func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, repo *gitws.Repo, logf func(string, ...any)) (warn string, err error) {
 	r, ok := rem.(*remote.Remote)
 	if !ok {
 		return "", nil // no remote
@@ -179,13 +242,8 @@ func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, who re
 		return "", err
 	}
 	if k.key == nil {
-		r.WithoutKey(repo, logf)
 		return r.StartWithoutKey(ctx, head)
 	}
-	if err := r.Sign(repo, k.key, k.others, logf); err != nil {
-		return "", err
-	}
-	r.Order(who)
 	ctx, cancel := context.WithTimeout(ctx, builder.StartProbe)
 	defer cancel()
 	return r.StartSigning(ctx, head)

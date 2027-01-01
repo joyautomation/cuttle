@@ -23,10 +23,12 @@ import (
 	"github.com/joyautomation/reef/internal/gate"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/instance"
+	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/sandbox"
 	"github.com/joyautomation/reef/internal/serve"
 	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 	"github.com/joyautomation/reef/internal/twin"
 	"github.com/joyautomation/reef/internal/unitread"
 )
@@ -37,14 +39,16 @@ type deps struct {
 	Export serve.ExportFunc
 	Head   func(ctx context.Context) (string, error)
 	Runner sandbox.Runner
+	Leader func(ctx context.Context) (string, error) // remote.Leader
 }
 
 // plantStart is the start apply: it ends the controllers that a killed serve left
 // running, every one before the first unit starts, and only once the commit's
 // system.yaml reads. A start that can't happen leaves them controlling.
 type plantStart struct {
-	inst  *instance.Instance
-	nauts *serve.NautHost
+	inst   *instance.Instance
+	nauts  *serve.NautHost
+	leader func(ctx context.Context) (string, error) // builder.Builder.Leader
 }
 
 func (p plantStart) Apply(ctx context.Context, req contract.ApplyRequest) (contract.ApplyResult, error) {
@@ -52,11 +56,25 @@ func (p plantStart) Apply(ctx context.Context, req contract.ApplyRequest) (contr
 	if err != nil {
 		return contract.ApplyResult{}, fmt.Errorf("reading system.yaml at %s: %w", req.Commit, err)
 	}
-	if err := sys.CanServe(p.inst.Name); err != nil {
+	leader, err := p.leader(ctx)
+	if err == nil {
+		err = canServe(sys, leader, p.inst.Name)
+	}
+	if err != nil {
 		return contract.ApplyResult{}, err
 	}
 	p.nauts.EndLeftovers(ctx)
 	return p.inst.Apply(ctx, req)
+}
+
+// canServe says why the units of the instance name can't start under reef serve without --follow. The role in the
+// file counts only as long as no go-ahead says who builds (leader). One that was replaced runs its units all the
+// same, since nobody else may: it just approves and pushes nothing.
+func canServe(sys *system.System, leader, name string) error {
+	if leader == "" {
+		return sys.CanServe(name)
+	}
+	return sys.Names(name)
 }
 
 // startPlant is the start apply: every assigned unit on the commit that builder.Start
@@ -87,9 +105,9 @@ func startPlant(ctx context.Context, inst contract.Applier, s builder.Start) (bu
 
 // newDeps opens the system repo (a bare repo made by gitws.Init, owned by us
 // with mode 0700) and the request store. The caller holds serve.LockState:
-// opening the repo changes files.
-func newDeps(ctx context.Context, repo, state string, runner sandbox.Runner, logf func(string, ...any)) (*deps, error) {
-	r, err := gitws.Open(ctx, repo, filepath.Join(state, "git"), logf)
+// opening the repo changes files. scratch is the repo's folder in state, "git" but where another one has that.
+func newDeps(ctx context.Context, repo, state, scratch string, runner sandbox.Runner, logf func(string, ...any)) (*deps, error) {
+	r, err := gitws.Open(ctx, repo, filepath.Join(state, scratch), logf)
 	if err != nil {
 		return nil, fmt.Errorf("system repo %s: %w", repo, err)
 	}
@@ -103,6 +121,7 @@ func newDeps(ctx context.Context, repo, state string, runner sandbox.Runner, log
 	return &deps{
 		Repo: r, Store: st, Head: r.Head, Export: r.Export,
 		Runner: runner,
+		Leader: func(ctx context.Context) (string, error) { return remote.Leader(ctx, r) },
 	}, nil
 }
 
@@ -169,6 +188,7 @@ func nautVersion(ctx context.Context, naut string) (string, error) {
 
 // serviceOpts are the builder's settings from serve.
 type serviceOpts struct {
+	Twins       *twin.Manager  // never nil
 	Naut        string         // the naut tool path, for the gate
 	NautVersion string         // Reef's naut version, for takes
 	Tokens      builder.Tokens // the runner token registry, for revocation
@@ -193,15 +213,15 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 		return nil, err
 	}
 	g := &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser}
-	inst.Nauts.CheckFields = g.CheckFields
 	b := &builder.Builder{
-		Store: d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran, Wanted: inst.Rec.Wanted,
+		Leader: d.Leader,
+		Store:  d.Store, WS: d.Repo, Twins: o.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran, Wanted: inst.Rec.Wanted,
 		Instance: name, System: inst.Nauts.System,
 		State: state, Attachments: att,
 		Gate:        g,
 		NautVersion: o.NautVersion, Version: reefVersion(), Tokens: o.Tokens, Times: o.Times, Timeout: o.Timeout,
 		Remote: o.Remote, RemoteTimes: o.RemoteTimes,
-		ContextBuilder: &contextb.Builder{Live: liveValues(inst.Nauts.Port)},
+		ContextBuilder: &contextb.Builder{Instance: name, Live: liveValues(inst.Nauts.Port)},
 	}
 	status := func(ctx context.Context) (api.InstanceStatus, error) { return inst.Status(ctx), nil }
 	svc, err := builder.NewService(d.Store, b, name, status)

@@ -171,8 +171,8 @@ git command to use. The units keep running.
 | it has this Reef's own key, and this Reef didn't make it | this machine or its system repo was restored from a copy | Take the server's over with the command in the log. Reef then says that the server's `main` is newer than the one here. Stop `serve`, take that over too with the next command in the log, and start it again |
 | the same | **somebody has a copy of the key** | See below |
 | the go-ahead saved in the system repo doesn't hold with the keys given | `serve` was given a new key | See below |
-| another instance is the builder now | it has taken over, with its own key | This Reef pushes nothing any more |
-| another instance was made the builder over an old go-ahead | the server had an old go-ahead when it took over | Put nothing back yet: an instance that obeys the new builder would refuse the old one for good. Look on every instance's own page first which builder it obeys |
+| another instance is the builder now | it has taken over, with its own key | This Reef pushes nothing any more. It can [follow the new one](#make-it-the-builder-when-the-builder-is-lost) |
+| another instance was made the builder over an old go-ahead | the server had an old go-ahead when it took over | Put nothing back: an instance that obeys the new builder would refuse the old one for good. See [Some instances obey the old builder](#some-instances-obey-the-old-builder) |
 
 ### A key was stolen or lost
 
@@ -529,14 +529,98 @@ reef instance-token add --state ~/state --name plc-2 --requests --out plc-2.toke
   before it refuses the whole file `instances.json`, and with it every report. Finish or reject the open requests of instances first:
   an older Reef drops the mark that says where they came from, and it doesn't come back.
 
+### Make it the builder, when the builder is lost
+
+An instance that follows can become the builder while its units run: no controller is stopped for it. That takes two things
+that you prepare while the builder is well, for `plc-2` here:
+
+- its own key: `reef builder-key new --name plc-2 --out ~/keys/plc-2.key --system-from plc-1.key.pub`;
+- **every** instance, `plc-2` too, has joined with a file that names `plc-2.key.pub` (`reef instance add ... --builder-key`).
+  The others obey nothing that `plc-2` signs otherwise.
+
+Then, when the builder is lost, on `plc-2`, as the user that runs `reef serve`:
+
+```sh
+reef builder promote --state ~/state --by ann --signing-key ~/keys/plc-2.key \
+  --remote https://github.com/acme/plant.git --remote-token-file ~/keys/push.token --remote-ci-check gate
+```
+
+`reef serve --follow` can go on running, and has to be of the same version. The token must be one that can push. Name the CI's
+checks as you would for `reef serve`, or give `--remote-no-ci`. The command makes and checks all that a builder needs. What is
+missing it says, and the instance follows on as before. Then it shows the newest go-ahead, and signs only once you have typed
+the instance's name. It refuses while a person holds the units there on an older version, and when no single version holds all
+those that the instances may run. Nobody checks the name after `--by`: it is saved, and the page shows it.
+
+Afterwards:
+
+- The service file of `plc-2` stays as it is, with `--follow`. Each start sees by the signed go-ahead who builds.
+- No runner is connected. Make new tokens on `plc-2` with `reef runner-token add`. The old builder's don't work there.
+- The other instances obey `plc-2` by themselves. To see them on its page, make each a token there with
+  `reef instance-token add`, and give it the address of `plc-2` as its `--report`.
+- The role in `system.yaml` may still name the old builder. The signed go-ahead counts. A request can put it right.
+- To start it as an ordinary builder later (`--repo ~/state/follow/system.git`, without `--follow`), wait until a
+  change has gone through it: before that, such a start is refused, and also while a person holds units there. Then **the
+  machine's controllers stay down** until it is started with `--follow`, so change the service file on the day itself, and
+  watch that start. Give it all flags of a builder. They count, and the log says which ones aren't what the command was
+  given. A later start with `--follow` goes back to what the command was given.
+- Revoke the old builder's access to the git server, if the machine is gone for good.
+
+When the page says in red that nobody builds, `plc-2` is the builder and something it needs is gone, such as a key file. Put it
+back, or run the command again with the right files. The units run on. At a start they get the version that each of them ran,
+also without the git server, and no unit gets a change until `plc-2` builds again. A person can still press **Go back** there.
+`plc-2` doesn't build while units are held, and the page says by whom. It goes on by itself once somebody lets go.
+
+**Keep the file that `plc-2` joined with** (`plc-2.join`), on another machine too. When the saved state of `plc-2` is lost or
+damaged after it was made the builder, **none of its controllers starts**, with `--follow` or without, and `plc-2` can't make a
+file for itself. The one it joined with is the way out: with `reef serve` stopped, run
+`reef instance join plc-2.join --state ~/state --old-file`, and start it with `--follow`. It goes by the newest go-ahead that
+it signed itself, and builds again. **If its service was without `--follow`, change the service file too, for good:** each later
+start without it is refused, and the controllers stay down. What each unit didn't take before is forgotten with the lost state.
+
+**The old builder comes back.** It sends out nothing more and says who builds, if it was started with `--builder-key
+plc-2.key.pub`; add that first if not. To have it follow, and keep the values that its controllers saved:
+
+1. Start its `reef serve` once, and wait until the log says `plc-2 is the builder now`. Stop it.
+2. On `plc-2`: `reef instance add plc-1 --repo ~/state/follow/system.git --signing-key ~/keys/plc-2.key.pub --builder-key
+   plc-1.key.pub --out plc-1.join`. Carry the file to `plc-1`.
+3. On `plc-1`: `reef instance join plc-1.join --state <its state folder> --was-builder <its --repo>`.
+4. Change its service to `reef serve --follow`, with the new `REEF_TOKEN` that the join printed. Do it on the same day: a
+   start without `--follow` is refused from now on, and **the machine's controllers stay down** until the one with it.
+
+The tokens of its runners, services and agents don't count any more: the join moves their files aside, in the state folder.
+Remove them from the runners. If `plc-1` is made the builder again one day, make new ones.
+
+### Some instances obey the old builder
+
+This happens when the git server was put back from a copy, or is a mirror that is behind, and an instance is made the builder
+over the old go-ahead there. An instance that had heard of more from the old builder refuses the new one, and runs on as it was.
+The others obey the new one. The old builder says in red that the new one was made the builder **over an old go-ahead**.
+
+There is one way out: everybody goes on with the new builder. Putting the old go-ahead back helps nobody, since those that
+obey the new builder would refuse it for good. With `plc-2` as the new builder and `plc-1` as the old one:
+
+1. Open every instance's own page, and write down which builder it obeys. Approve nothing on `plc-1` any more.
+2. Write down the changes on `plc-1` that were approved after the copy of the git server was made. `plc-2` doesn't have them.
+   **An instance that obeyed them goes back to the version of `plc-2` in step 4**, so see first that its plant can take that.
+3. On `plc-2`, file those changes anew and approve them. They go to the instances that obey `plc-2`, and wait for the others.
+4. For each instance that still obeys `plc-1`, such as `plc-3`, make a file on `plc-2`:
+   `reef instance add plc-3 --repo ~/state/follow/system.git --signing-key ~/keys/plc-2.key.pub --builder-key plc-1.key.pub
+   --out plc-3.join`. On `plc-3`, stop `reef serve`, run `reef instance join plc-3.join --state ~/state`, and start it again.
+   Its page then names `plc-2`. Its saved values and its sign-in token stay.
+5. Then the old builder: see **The old builder comes back** above. Its log says `plc-2 is the builder now` only once the number of
+   `plc-2`'s go-ahead is higher than its own last one. Until then approve changes on `plc-2`, and start `plc-1` again after that.
+
+`plc-1` giving up doesn't bring the others along: an instance that refuses `plc-2` goes on refusing it until step 4.
+
 ### Join again
 
-- **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. An
+- **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. (For
+  an instance that was made the builder itself, see [there](#make-it-the-builder-when-the-builder-is-lost).) An
   old file works too, but go-aheads from after it was made could then be played back to the instance, so after a day `join`
   wants `--old-file`.
 - **The builder has other keys:** join with `--new-keys`, and only while the machine can reach the git server. Until the
   instance has heard a go-ahead that the new keys signed, none of its units runs.
-- With the same keys, `join` never goes below the go-ahead that the instance has obeyed.
+- With the same keys, `join` never goes below the go-ahead that the instance has obeyed, unless the file is of a later builder.
 
 ### Put an instance back from a copy
 
