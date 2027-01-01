@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // clock is a test clock for the builder: now plus whatever was added.
@@ -820,7 +820,7 @@ func TestSweep(t *testing.T) {
 }
 
 // Recover's first pass: a lease whose context.tar never got written is
-// dropped as Cuttle's own failure; others get a fresh TTL and their
+// dropped as Reef's own failure; others get a fresh TTL and their
 // deadline moves on by the downtime.
 func TestRecoverLeases(t *testing.T) {
 	e := setup(t, editLift)
@@ -872,9 +872,9 @@ func TestApprovalWaitsForTheSlot(t *testing.T) {
 	e.want(a, store.Applied)
 }
 
-// TimedOut is Cuttle's own word when its clock says so: the context was
+// TimedOut is Reef's own word when its clock says so: the context was
 // fetched more than the timeout plus a minute ago.
-func TestTimedOutByCuttle(t *testing.T) {
+func TestTimedOutByReef(t *testing.T) {
 	e := setup(t, editLift)
 	e.b.Times.TTL = time.Hour
 	ck := e.clock()
@@ -885,7 +885,7 @@ func TestTimedOutByCuttle(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := e.get(id)
-	if x := got.Latest(); !x.TimedOut || x.TimedOutBy != "cuttle" {
+	if x := got.Latest(); !x.TimedOut || x.TimedOutBy != "reef" {
 		t.Errorf("round %+v", x)
 	}
 	e.steps()

@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
-	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/reef/internal/budget"
 	"io"
 	"net"
 	"net/http"
@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/modelproxy"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/modelproxy"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // fakeRunner records the Spec and plays a script: it may call the model

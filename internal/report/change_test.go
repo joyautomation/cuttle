@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 var (
@@ -297,7 +297,7 @@ func TestTooOld(t *testing.T) {
 	if got := ask(2); !reflect.DeepEqual(got, []string{"b", "c", "new"}) {
 		t.Errorf("nobody reported: %v", got)
 	}
-	d.send("b", good(1)) // from a Cuttle that doesn't know the field
+	d.send("b", good(1)) // from a Reef that doesn't know the field
 	if got := ask(2); !reflect.DeepEqual(got, []string{"b", "c", "new"}) {
 		t.Errorf("no field: %v", got)
 	}

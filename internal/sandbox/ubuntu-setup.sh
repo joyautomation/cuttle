@@ -1,48 +1,48 @@
 #!/bin/sh
-# Cuttle's sandbox setup for Ubuntu 24.04. The owner's page is docs/Ubuntu-setup.md.
+# Reef's sandbox setup for Ubuntu 24.04. The owner's page is docs/Ubuntu-setup.md.
 #
 # Whoever has sudo writes this script to a file of their own, reads that file and
-# runs that same file. ACCOUNT is the account that runs Cuttle:
+# runs that same file. ACCOUNT is the account that runs Reef:
 #
-#   sudo -u ACCOUNT cuttle sandbox-setup | cat > ~/cuttle-sandbox-setup.sh
-#   less ~/cuttle-sandbox-setup.sh
-#   sudo sh ~/cuttle-sandbox-setup.sh GROUP    install; do it all again after an update of bubblewrap
-#   sudo sh ~/cuttle-sandbox-setup.sh --undo   take it all away again
+#   sudo -u ACCOUNT reef sandbox-setup | cat > ~/reef-sandbox-setup.sh
+#   less ~/reef-sandbox-setup.sh
+#   sudo sh ~/reef-sandbox-setup.sh GROUP    install; do it all again after an update of bubblewrap
+#   sudo sh ~/reef-sandbox-setup.sh --undo   take it all away again
 #
-# GROUP is a group that holds only the accounts that run Cuttle.
+# GROUP is a group that holds only the accounts that run Reef.
 #
 # Why: Ubuntu lets a program make user namespaces only if it has an AppArmor
-# profile that says so. Cuttle's sandbox is made of them, through bubblewrap.
+# profile that says so. Reef's sandbox is made of them, through bubblewrap.
 # This installs two files and changes nothing else. Ubuntu's own bubblewrap
 # and its limit stay as they are:
 #
-#   /opt/cuttle/libexec/cuttle-bwrap   a copy of /usr/bin/bwrap that only root and GROUP can run
-#   /etc/apparmor.d/cuttle-bwrap       a profile that lifts the limit for that copy
+#   /opt/reef/libexec/reef-bwrap   a copy of /usr/bin/bwrap that only root and GROUP can run
+#   /etc/apparmor.d/reef-bwrap       a profile that lifts the limit for that copy
 #
 # What it opens: everyone in GROUP can make user namespaces through the copy,
-# and Ubuntu's limit no longer holds for what runs inside Cuttle's sandbox, the
+# and Ubuntu's limit no longer holds for what runs inside Reef's sandbox, the
 # agent's code included. There, bubblewrap itself turns user namespaces off.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 umask 022
 
-copy=/opt/cuttle/libexec/cuttle-bwrap
-profile=/etc/apparmor.d/cuttle-bwrap
-newprofile=/etc/apparmor.d/.cuttle-bwrap.new # AppArmor skips names with a dot first
+copy=/opt/reef/libexec/reef-bwrap
+profile=/etc/apparmor.d/reef-bwrap
+newprofile=/etc/apparmor.d/.reef-bwrap.new # AppArmor skips names with a dot first
 limit=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 loaded=/sys/kernel/security/apparmor/profiles
 made=  # the directories this run made
 half=  # the file under /opt it is writing
 
-say() { echo "cuttle sandbox setup: $*"; }
+say() { echo "reef sandbox setup: $*"; }
 stop() { say "$*" >&2; exit 1; }
 
 profile_text() {
   cat <<'PROFILE'
 abi <abi/4.0>,
 include <tunables/global>
-profile cuttle-bwrap /opt/cuttle/libexec/cuttle-bwrap flags=(unconfined) {
+profile reef-bwrap /opt/reef/libexec/reef-bwrap flags=(unconfined) {
   userns,
 }
 PROFILE
@@ -60,7 +60,7 @@ is_loaded() {
   list=$(cat "$loaded") || stop "can't read $loaded, so can't tell whether the profile is loaded"
   case "
 $list" in *"
-cuttle-bwrap ("*) return 0 ;; esac
+reef-bwrap ("*) return 0 ;; esac
   return 1
 }
 
@@ -75,19 +75,19 @@ undo() {
   # The profile first: without it the copy has no exemption, whatever comes next.
   if is_loaded; then profile_text | apparmor_parser -K -R || true; fi
   rm -f "$profile" "$newprofile"
-  if is_loaded; then stop "NOT undone: AppArmor still has the profile cuttle-bwrap loaded"; fi
-  for d in /opt /opt/cuttle /opt/cuttle/libexec; do
+  if is_loaded; then stop "NOT undone: AppArmor still has the profile reef-bwrap loaded"; fi
+  for d in /opt /opt/reef /opt/reef/libexec; do
     if ! [ -e "$d" ] && ! [ -L "$d" ]; then break; fi
     check_dir "$d" " The profile is gone, but nothing under /opt was touched: look there yourself"
   done
   rm -f "$copy" "$copy.new"
-  rmdir /opt/cuttle/libexec /opt/cuttle 2>/dev/null || true
+  rmdir /opt/reef/libexec /opt/reef 2>/dev/null || true
   say "undone"
-  [ ! -e /opt/cuttle ] || say "/opt/cuttle stays, since it holds other files"
+  [ ! -e /opt/reef ] || say "/opt/reef stays, since it holds other files"
 }
 
 install_copy() {
-  [ -n "$1" ] || stop "name a group that holds only the accounts that run Cuttle"
+  [ -n "$1" ] || stop "name a group that holds only the accounts that run Reef"
   entry=$(getent group -- "$1") || stop "there is no group $1"
   group=${entry%%:*} rest=${entry#*:*:}
   gid=${rest%%:*} members=${rest#*:}
@@ -105,7 +105,7 @@ install_copy() {
 
   trap tidy EXIT
   trap 'exit 1' HUP INT TERM
-  for d in /opt /opt/cuttle /opt/cuttle/libexec; do
+  for d in /opt /opt/reef /opt/reef/libexec; do
     if ! [ -e "$d" ] && ! [ -L "$d" ]; then mkdir -m 0755 "$d"; made="$d $made"; fi
     check_dir "$d"
   done
@@ -122,7 +122,7 @@ install_copy() {
   install -o root -g "$group" -m 0750 /usr/bin/bwrap "$half"
   mv -fT "$half" "$copy"
 
-  say "done. Start Cuttle again."
+  say "done. Start Reef again."
   say "the group $group (gid $gid) can now make user namespaces through $copy."
   say "In it are the accounts listed as its members (${members:-none}) AND every account that has gid $gid as its primary group, which no such list shows."
 }

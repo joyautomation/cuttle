@@ -14,8 +14,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // Git calls it a conflict when a later change touched a YAML list right beside the items that a
@@ -44,7 +44,7 @@ func (r *Repo) revertTree(ctx context.Context, commit, onto, parent string) (bui
 		return git, err
 	}
 	for _, p := range git.Paths {
-		if ext := strings.ToLower(path.Ext(p)); ext != ".yaml" && ext != ".yml" || inCuttle(p) {
+		if ext := strings.ToLower(path.Ext(p)); ext != ".yaml" && ext != ".yml" || inReef(p) {
 			return git, nil
 		}
 	}

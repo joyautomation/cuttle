@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter/fake"
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/adapter/fake"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // applied makes a request, applies it, and returns its id; from then on
@@ -30,7 +30,7 @@ func applied(t *testing.T, e *env) string {
 }
 
 // 1. A revert never runs an agent: whatever queued its next round, the
-// round is the revert, by cuttle.
+// round is the revert, by reef.
 func TestRecheckRevertNeverRunsAnAgent(t *testing.T) {
 	for _, kind := range []store.RoundKind{store.RoundComment, store.RoundRestart, store.RoundRebase, store.RoundAnswers} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestRecheckRevertNeverRunsAnAgent(t *testing.T) {
 			e.step()
 			r := e.want(rv.ID, store.Review)
 			for _, x := range r.Rounds {
-				if x.Kind != store.RoundRevert || x.Agent != CuttleAgent {
+				if x.Kind != store.RoundRevert || x.Agent != ReefAgent {
 					t.Errorf("round %+v", x)
 				}
 			}
@@ -76,7 +76,7 @@ func TestRecheckRevertGateFailRunsNoFix(t *testing.T) {
 	e.step()
 	r := e.want(rv.ID, store.Review)
 	for _, x := range r.Rounds {
-		if x.Agent != CuttleAgent {
+		if x.Agent != ReefAgent {
 			t.Errorf("round %+v", x)
 		}
 	}
@@ -257,7 +257,7 @@ func TestRecheckEmptyUser(t *testing.T) {
 // 7. The record file's attachments have no url key at all.
 func TestRecheckRecordNoURLKey(t *testing.T) {
 	r := store.Request{ID: "r-20261210-0001", Title: "t", Text: "t", Attachments: []store.Attachment{
-		{ID: "a1", Name: "n.png", Mime: "image/png", Size: 3, Kind: store.Upload, URL: "/_cuttle/files/x/a1/secret"}}}
+		{ID: "a1", Name: "n.png", Mime: "image/png", Size: 3, Kind: store.Upload, URL: "/_reef/files/x/a1/secret"}}}
 	rec := string(Record(r))
 	if strings.Contains(rec, `"url"`) || strings.Contains(rec, "secret") || !strings.Contains(rec, `"name": "n.png"`) {
 		t.Errorf("record: %s", rec)

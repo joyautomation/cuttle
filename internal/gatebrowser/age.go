@@ -25,7 +25,7 @@ var (
 // Days is the browser's age at now, in whole days.
 func (p Pin) Days(now time.Time) int { return int(now.Sub(p.Released.Time).Hours()) / 24 }
 
-// MayRender is asked before every render, since Cuttle runs for months: nil, or
+// MayRender is asked before every render, since Reef runs for months: nil, or
 // an error with ErrTooOld or ErrClock in it. now is the time.
 func (p Pin) MayRender(now time.Time) error {
 	released := p.Released.Format(time.DateOnly)

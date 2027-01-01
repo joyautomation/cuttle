@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A chain is undone newest first, as one commit with no branch or commit between, and says which
@@ -35,7 +35,7 @@ func TestSeveralAreUndoneAsOneCommit(t *testing.T) {
 		t.Errorf("its parent is %s, not main: %v", p, err)
 	}
 	files := treeFiles(t, r, made.Commit)
-	if files[f] != "a1\n" || files[g] != "b2\n" || files["units/a/new.st"] != "" || files[".cuttle/requests/"+id2+".md"] == "" {
+	if files[f] != "a1\n" || files[g] != "b2\n" || files["units/a/new.st"] != "" || files[".reef/requests/"+id2+".md"] == "" {
 		t.Errorf("%q", files)
 	}
 	for i, l := range [][]string{{m1, m2}, {m3, m1}} {
@@ -226,7 +226,7 @@ func (p *undoer) reverted(id, of string) {
 		p.t.Fatalf("%+v %v", rp, err)
 	}
 	m, err := p.r.Merge(ctx, builder.MergeSpec{ID: id, Onto: head, Commit: rp.Commit, Tree: rp.Tree, Record: []byte("rec\n"),
-		Message: "m", Trailers: [][2]string{{"Cuttle-Request", id}, {"Cuttle-Approved-By", "admin"}}})
+		Message: "m", Trailers: [][2]string{{"Reef-Request", id}, {"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		p.t.Fatal(err)
 	}

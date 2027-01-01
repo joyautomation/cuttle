@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // keepHost is a fakeHost that keeps copies.
@@ -19,7 +19,7 @@ type keepHost struct {
 	got       []Kept // what each roll-back was given
 	well      int
 	lost      []string         // each ask for what wasn't taken over
-	cut       bool             // Cuttle ends while it is asked
+	cut       bool             // Reef ends while it is asked
 	staysOnly bool             // it takes all of it over, and a saved value wins over a new initial one
 	lostNone  bool             // the version that starts takes all of it over
 	gives     bool             // it has something to give back
@@ -71,7 +71,7 @@ func (k *keepHost) Lost(_ context.Context, u, c string, x Kept) (lost, stays *co
 }
 func (k *keepHost) Ending() bool { return k.cut && len(k.lost) > 0 }
 
-// Cuttle ends while the version, which is well, is asked what it didn't take over: no result,
+// Reef ends while the version, which is well, is asked what it didn't take over: no result,
 // and nothing is stopped or put back. The next start's result has the answer.
 func TestAnEndWhileTheListIsMadeCutsOff(t *testing.T) {
 	h, r := keepRig("a")
@@ -106,7 +106,7 @@ func TestARollBackGetsTheCopyOfItsOwnStart(t *testing.T) {
 	}{
 		{"a restart", "a", contract.ApplyRequest{Commit: "bad", Prev: "a", Changed: restartFiles},
 			[]string{"try u", "stop u", "start u bad", "stop u", "back u a"}},
-		{"a start of Cuttle", "", contract.ApplyRequest{Commit: "bad", Back: map[string]string{"u": "a"}},
+		{"a start of Reef", "", contract.ApplyRequest{Commit: "bad", Back: map[string]string{"u": "a"}},
 			[]string{"need", "start u bad", "stop u", "back u a"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -152,7 +152,7 @@ func TestTheResultSaysThatTheOldValuesAreNotBack(t *testing.T) {
 }
 
 // A start that failed with nothing to go back to gives back what it took: after the stop, which brings what the
-// version saved. Not when Cuttle ends, which says nothing of the version, and not beside a roll-back.
+// version saved. Not when Reef ends, which says nothing of the version, and not beside a roll-back.
 func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
 	for name, c := range map[string]struct {
 		commit string
@@ -205,7 +205,7 @@ func TestAFailedStartWithNothingToGoBackToGivesBack(t *testing.T) {
 	h.healthy = func(string, string) error { over.over = true; return errors.New("not running") }
 	r.Host = over
 	if _, err := r.Apply(context.Background(), contract.ApplyRequest{Commit: "b"}); !errors.Is(err, contract.ErrCutOff) || !reflect.DeepEqual(h.calls, []string{"start u b", "stop u"}) {
-		t.Errorf("Cuttle ends: %v, calls %q", err, h.calls)
+		t.Errorf("Reef ends: %v, calls %q", err, h.calls)
 	}
 }
 

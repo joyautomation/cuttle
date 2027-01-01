@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // fakeSaved is a plant whose units run what runs says.
@@ -498,7 +498,7 @@ func TestAnOldAnswerDoesNotStay(t *testing.T) {
 	e.f.starts("lift", "run-5", "no such commit")
 	e.one()
 	e.wants(x, "lift trouble:")
-	// After a restart of Cuttle there is none, and it is made again.
+	// After a restart of Reef there is none, and it is made again.
 	e.f.starts("lift", "run-6", base)
 	e.b.mu.Lock()
 	e.b.savedBy = map[string]savedCheck{}
@@ -886,7 +886,7 @@ type noExport struct{ *memWS }
 
 func (noExport) Export(context.Context, string, string) error { return errors.New("git broke") }
 
-// A git error is no answer for good: Cuttle tries again, and not all the time.
+// A git error is no answer for good: Reef tries again, and not all the time.
 func TestAGitErrorIsTriedAgain(t *testing.T) {
 	for _, what := range []string{"the change", "main", "the export"} {
 		t.Run(what, func(t *testing.T) {

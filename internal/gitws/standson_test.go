@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 type goodGate struct{}
@@ -110,7 +110,7 @@ func TestAnApprovalIsOfTheListedValues(t *testing.T) {
 		if err != nil || !strings.Contains(fmt.Sprintf("%+v", d.StandsOn), c.card) {
 			t.Errorf("%s: the card has %+v, %v", name, d.StandsOn, err)
 		}
-		if name == "a name that git refuses" && !strings.Contains(fmt.Sprintf("%+v", d.StandsOn), `"a:b.yaml" has a name that Cuttle takes for no file`) {
+		if name == "a name that git refuses" && !strings.Contains(fmt.Sprintf("%+v", d.StandsOn), `"a:b.yaml" has a name that Reef takes for no file`) {
 			t.Errorf("%s: %+v", name, d.StandsOn)
 		}
 		if c.state != store.Review {

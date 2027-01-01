@@ -8,13 +8,13 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // What a change has to say about anything that moves. The agent answers a fixed list of
-// cases in its final message. Cuttle looks only at whether each is answered: whether an
+// cases in its final message. Reef looks only at whether each is answered: whether an
 // answer is right it doesn't know, and never says.
 
 // moveCases are the cases, in the order of the card, by the names that the brief gives them.
@@ -107,7 +107,7 @@ type Declared struct {
 	Unclear  []string // the units with a manifest or such a file that can't be read
 }
 
-// movesIn is what Cuttle can tell of a change from base to commit: store.MovesOutput when
+// movesIn is what Reef can tell of a change from base to commit: store.MovesOutput when
 // it touches control in a unit that has an output before or after it, store.MovesUnsure when
 // it touches control and no such unit has one, "" when it touches none. In a unit with a
 // manifest or a tag file that can't be read, any file can be control.
@@ -126,7 +126,7 @@ func (b *Builder) movesIn(ctx context.Context, base, commit string, changed []st
 	units, all := map[string]bool{}, false
 	for _, p := range changed {
 		u := UnitOf(p)
-		if strings.HasPrefix(p, ".cuttle/") || noControl(p) && !slices.Contains(d.TagFiles, path.Clean(p)) && !slices.Contains(d.Unclear, u) {
+		if strings.HasPrefix(p, ".reef/") || noControl(p) && !slices.Contains(d.TagFiles, path.Clean(p)) && !slices.Contains(d.Unclear, u) {
 			continue
 		}
 		units[u] = true
@@ -142,10 +142,10 @@ func (b *Builder) movesIn(ctx context.Context, base, commit string, changed []st
 }
 
 // workedRound is the round whose work the latest one carries: that itself, or, after a clean
-// rebase, which is Cuttle's own, the round that was rebased. Nil: there is none.
+// rebase, which is Reef's own, the round that was rebased. Nil: there is none.
 func workedRound(r store.Request) *store.Round {
 	for i := len(r.Rounds) - 1; i >= 0; i-- {
-		if x := &r.Rounds[i]; x.Kind != store.RoundRebase || x.Agent != CuttleAgent {
+		if x := &r.Rounds[i]; x.Kind != store.RoundRebase || x.Agent != ReefAgent {
 			return x
 		}
 	}

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 type fakeFleet struct {
@@ -82,7 +82,7 @@ func TestFreeze(t *testing.T) {
 		"one unit": {well, nil, boxes{box("a", nil, nil), box("b", []string{"well"}, nil), box("c", nil, nil)}},
 		"a file that every unit may read": {map[string]string{"shared/limits.yaml": "x"}, nil,
 			boxes{box("a", []string{"lift"}, nil), box("b", []string{"tank", "well"}, nil), box("c", []string{"booster"}, nil)}},
-		"nothing that runs": {map[string]string{"units/well/README.md": "x", ".cuttle/requests/r.md": "x"}, nil,
+		"nothing that runs": {map[string]string{"units/well/README.md": "x", ".reef/requests/r.md": "x"}, nil,
 			boxes{box("a", nil, nil), box("b", nil, nil), box("c", nil, nil)}},
 		"a unit goes": {map[string]string{"system.yaml": moved}, nil,
 			boxes{box("a", nil, nil), box("b", nil, []string{"tank"}), box("c", nil, nil)}},
@@ -226,7 +226,7 @@ func TestFreezeCannotTell(t *testing.T) {
 		"the last go-ahead":  func(_ *env, f *fakeFleet) { f.err = errors.New("no") },
 		"the change":         func(e *env, _ *fakeFleet) { e.onMain(map[string]string{"system.yaml": "{"}) },
 		"what one was given": func(_ *env, f *fakeFleet) { delete(f.seen, "c"); f.landed.Commits["c"] = "gone" },
-		"Cuttle ends": func(e *env, _ *fakeFleet) {
+		"Reef ends": func(e *env, _ *fakeFleet) {
 			ctx, end := context.WithCancel(e.ctx)
 			end()
 			e.ctx = ctx
@@ -385,7 +385,7 @@ func TestARolloutBeginsWithTheMerge(t *testing.T) {
 			}
 		})
 	}
-	// Cuttle can end between the two writes of giving up: nobody may be brought to a change that nobody knows.
+	// Reef can end between the two writes of giving up: nobody may be brought to a change that nobody knows.
 	t.Run("ended while it was given up", func(t *testing.T) {
 		e, f, id, _ := start(t)
 		e.b.Store = &failApplying{Store: e.st, n: 1} // it is on main, and not saved as that

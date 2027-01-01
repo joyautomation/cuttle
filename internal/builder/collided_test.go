@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func TestCollided(t *testing.T) {

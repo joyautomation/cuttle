@@ -84,7 +84,7 @@ func TestParseLabels(t *testing.T) {
 	}
 }
 
-// cuttle check fails a bad map, whatever else is wrong, and passes a repo
+// reef check fails a bad map, whatever else is wrong, and passes a repo
 // without one.
 func TestCheckLabels(t *testing.T) {
 	ids := func(files map[string]string) []string {

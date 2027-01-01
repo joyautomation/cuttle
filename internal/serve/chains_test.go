@@ -1,6 +1,6 @@
 package serve
 
-// Versions that Cuttle's end cut off in their first try, and what the ones after them start with and say.
+// Versions that Reef's end cut off in their first try, and what the ones after them start with and say.
 
 import (
 	"context"
@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
-// cutOff is Cuttle killed in the first health wait of to, which has a place and saved b.
+// cutOff is Reef killed in the first health wait of to, which has a place and saved b.
 func (s *savedHost) cutOff(to, b string, bare ...string) {
 	s.t.Helper()
 	if s.h.Running()["u"] != "" {
@@ -479,7 +479,7 @@ func TestInitialValuesFromTheProjectAreSaid(t *testing.T) {
 	}
 }
 
-// Where results are kept in memory only, the first one of the next Cuttle says what the one before it had.
+// Where results are kept in memory only, the first one of the next Reef says what the one before it had.
 func TestTheFirstResultRepeatsTheOneBefore(t *testing.T) {
 	for _, repeat := range []bool{true, false} {
 		s := newSavedHost(t)
@@ -521,7 +521,7 @@ func TestTheFirstResultRepeatsTheOneBefore(t *testing.T) {
 	if l := s.h.saidBefore("u", savedCopy{n: n, from: "c3", to: "c3"}); l != nil {
 		t.Errorf("its own: %+v", l)
 	}
-	// The second result is of the same Cuttle that gave the first.
+	// The second result is of the same Reef that gave the first.
 	s = newSavedHost(t)
 	s.runsA()
 	s.again()
@@ -562,7 +562,7 @@ func TestTheNextResultAfterARollBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Remove(s.h.retainPath("u")) // it saved nothing
-	s.without(".start")            // the roll-back was an older Cuttle's
+	s.without(".start")            // the roll-back was an older Reef's
 	if ua := s.apply("c5", "", nil); !ua.OK || aside(ua.Lost) {
 		t.Errorf("said already: %+v, lost %+v (%s)", ua, ua.Lost, s.kinds())
 	}

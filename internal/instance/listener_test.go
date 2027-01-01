@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 // A unit's listener knows its own origin as a browser sends it, with an IPv6

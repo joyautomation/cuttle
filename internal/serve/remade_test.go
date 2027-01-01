@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 // history is what the repo says of every version since c1: whether the unit was deleted in
@@ -81,7 +81,7 @@ func TestAUnitThatIsMadeAgain(t *testing.T) {
 			if s.has() != freshStart || !reflect.DeepEqual(kindsOf(ua.Lost), want) || ua.Stays != nil {
 				t.Fatalf("started on %s, lost %+v, stays %+v", s.has(), ua.Lost, ua.Stays)
 			}
-			// What it saves itself is its own, at each later start of its process and of Cuttle.
+			// What it saves itself is its own, at each later start of its process and of Reef.
 			s.saves(stateB)
 			s.h.SaveRetain()
 			s.h.setAside("u", "c3", true)
@@ -111,7 +111,7 @@ func TestTheFileOfADeletedUnitGoes(t *testing.T) {
 	}
 }
 
-// Cuttle died before the old file was gone. The next start finds out again whose it is.
+// Reef died before the old file was gone. The next start finds out again whose it is.
 func TestACrashWhileAUnitIsMadeAgain(t *testing.T) {
 	for _, step := range []string{"copied", "recorded", "aside copied"} {
 		t.Run(step, func(t *testing.T) {
@@ -147,7 +147,7 @@ func TestACrashWhileAUnitIsMadeAgain(t *testing.T) {
 	}
 }
 
-// One that an older Cuttle started with the old values has worked with them since: they are its own.
+// One that an older Reef started with the old values has worked with them since: they are its own.
 func TestAnUpdateTakesNoValuesFromAUnitThatRan(t *testing.T) {
 	s := newSavedHost(t)
 	s.wasDeleted()
@@ -171,7 +171,7 @@ func TestAnUpdateTakesNoValuesFromAUnitThatRan(t *testing.T) {
 	}
 }
 
-// What the new unit saved before the old file was set aside is its own: that stays, also when Cuttle
+// What the new unit saved before the old file was set aside is its own: that stays, also when Reef
 // dies right then.
 func TestAUnitMadeAgainThatSavesFirst(t *testing.T) {
 	for _, dies := range []bool{false, true} {
@@ -312,7 +312,7 @@ func TestAUnitMadeAgainOnAFullDisk(t *testing.T) {
 	}
 }
 
-// Cuttle died before the first result, and the new unit had saved values by then: those are its own, even
+// Reef died before the first result, and the new unit had saved values by then: those are its own, even
 // if somebody entered all the old ones again. The result that comes now still says what was set aside.
 func TestAUnitMadeAgainKeepsWhatItSavedBeforeTheResult(t *testing.T) {
 	for _, saved := range []string{stateB, stateA} {
@@ -530,7 +530,7 @@ func TestAUnitMadeAgainWhoseProcessCannotStart(t *testing.T) {
 	}
 }
 
-// Cuttle dies while the values are put back, or before the version was found to be sick.
+// Reef dies while the values are put back, or before the version was found to be sick.
 func TestACrashWhileTheValuesAreGivenBack(t *testing.T) {
 	for _, step := range []string{"recorded", "aside", "noted", "set aside", "put back"} {
 		for _, next := range []string{"c2", "c4"} {

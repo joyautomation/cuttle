@@ -82,7 +82,7 @@ func WaitOrEnd(ctx context.Context, h Handle, grace, more time.Duration) (int, e
 			l = &Left{h: h}
 		}
 	}
-	log.Printf("cuttle: %s %v", l, ErrLeft)
+	log.Printf("reef: %s %v", l, ErrLeft)
 	return -1, fmt.Errorf("sandbox: %s %w", l, ErrLeft)
 }
 
@@ -202,7 +202,7 @@ func (h *bwrapHandle) findScope(proc, root string, unseen func()) {
 // that ends sooner can be missed on a machine where nothing is wrong.
 const scopeSoon = time.Second
 
-// unseenOnce: one line for each start of Cuttle, whichever Bwrap ran the sandbox.
+// unseenOnce: one line for each start of Reef, whichever Bwrap ran the sandbox.
 var unseenOnce sync.Once
 
 // logUnseen logs, the first time only, that a sandbox's scope was never seen.
@@ -211,7 +211,7 @@ func (b *Bwrap) logUnseen(h *bwrapHandle) {
 		return
 	}
 	unseenOnce.Do(func() {
-		b.Logf("sandbox: %s ended, and Cuttle never saw its scope below /sys/fs/cgroup. For such a run it can only guess that no process is left. This is said once", h)
+		b.Logf("sandbox: %s ended, and Reef never saw its scope below /sys/fs/cgroup. For such a run it can only guess that no process is left. This is said once", h)
 	})
 }
 

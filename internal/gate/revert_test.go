@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // aRule is an ID that a person can take upon themselves (store.OnlyRules).
@@ -81,7 +81,7 @@ func TestARevertGoesOnAfterAFailedRule(t *testing.T) {
 				continue
 			}
 			w := string(s.Step)
-			if hasID([]store.GateStep{s}, "cuttle/skipped") {
+			if hasID([]store.GateStep{s}, "reef/skipped") {
 				w += "?"
 			} else if !s.OK {
 				w += "!"
@@ -185,7 +185,7 @@ func TestManyErrorsDontHideThatNoScreenWasLookedAt(t *testing.T) {
 		if d := s.Diagnostics[n]; d.ID != ScreensNotChecked || d.Severity != store.SevWarning {
 			t.Errorf("%d errors: behind them is %+v", n, d)
 		}
-		if cut := hasID([]store.GateStep{*s}, "cuttle/truncated"); cut != (n == maxDiags) {
+		if cut := hasID([]store.GateStep{*s}, "reef/truncated"); cut != (n == maxDiags) {
 			t.Errorf("%d errors: cut is %v", n, cut)
 		}
 	}
@@ -242,33 +242,33 @@ func TestTestFinished(t *testing.T) {
 
 // A revert takes away the tests that the reverted change added, with their unit or
 // without it. An agent could make a failing test pass that way; a revert's content is
-// Cuttle's.
+// Reef's.
 func TestARevertMayRemoveTests(t *testing.T) {
 	for _, revert := range []bool{true, false} {
 		// The unit stays, and has another suite or none.
 		for _, files := range []map[string]string{nil, {"b_test.yaml": "x", "test.json": strings.Replace(passEv, "u_test", "b_test", 1)}} {
 			g, exp := setup(t, map[string]map[string]string{"u": unitFiles(files)})
 			st := gateAs(t, revert, g, exp, []string{"units/u/u_test.yaml"}, "u")
-			if allOK(st) != revert || hasID(st, "cuttle/tests-removed") == revert {
+			if allOK(st) != revert || hasID(st, "reef/tests-removed") == revert {
 				t.Errorf("revert %v, %d files: %+v", revert, len(files), st)
 			}
 		}
 		// The unit goes.
 		g, exp := setup(t, map[string]map[string]string{"b": unitFiles(nil)})
 		st := gateAs(t, revert, g, exp, []string{"system.yaml", "units/a/main.st", "units/a/a_test.yaml"}, "a")
-		if allOK(st) != revert || hasID(st, "cuttle/tests-removed") == revert {
+		if allOK(st) != revert || hasID(st, "reef/tests-removed") == revert {
 			t.Errorf("revert %v, the unit goes: %+v", revert, st)
 		}
 	}
 	// No more than that: a suite without a case, and a unit that is gone but still
 	// assigned, fail as always.
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(map[string]string{"a_test.yaml": "", "u_test.yaml": "x", "test.json": passEv})})
-	if st := gateAs(t, true, g, exp, []string{"units/u/a_test.yaml"}, "u"); allOK(st) || !hasID(st, "cuttle/suite-empty") {
+	if st := gateAs(t, true, g, exp, []string{"units/u/a_test.yaml"}, "u"); allOK(st) || !hasID(st, "reef/suite-empty") {
 		t.Errorf("a suite without a case: %+v", st)
 	}
 	g, exp = setup(t, nil)
 	os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: 1\ninstances: [{name: a}]\nassign: [{unit: gone, on: a}]\n"), 0o644)
-	if st := gateAs(t, true, g, exp, []string{"units/gone/a_test.yaml"}, "gone"); allOK(st) || !hasID(st, "cuttle/unchecked") {
+	if st := gateAs(t, true, g, exp, []string{"units/gone/a_test.yaml"}, "gone"); allOK(st) || !hasID(st, "reef/unchecked") {
 		t.Errorf("a unit that is still assigned: %+v", st)
 	}
 }
@@ -343,15 +343,15 @@ func TestAnAddedUnitMustHaveATest(t *testing.T) {
 		sev    store.DiagSeverity
 		told   bool
 	}{
-		{"added", none, []string{"a", "u"}, false, "cuttle/no-tests", store.SevError, true},
-		{"added, a suite where naut doesn't look", hidden, []string{"u"}, false, "cuttle/no-tests", store.SevError, true},
-		{"added, a suite without a case", empty, []string{"u"}, false, "cuttle/nothing-tested", store.SevError, true},
+		{"added", none, []string{"a", "u"}, false, "reef/no-tests", store.SevError, true},
+		{"added, a suite where naut doesn't look", hidden, []string{"u"}, false, "reef/no-tests", store.SevError, true},
+		{"added, a suite without a case", empty, []string{"u"}, false, "reef/nothing-tested", store.SevError, true},
 		{"added, with a case", unitFiles(map[string]string{"u_test.yaml": "x", "test.json": passEv}), []string{"u"}, false, "", "", false},
-		{"there before", none, nil, false, "cuttle/no-tests", store.SevWarning, false},
-		{"another one is added", none, []string{"a"}, false, "cuttle/no-tests", store.SevWarning, false},
-		{"there before, a suite without a case", empty, nil, false, "cuttle/nothing-tested", store.SevError, false},
-		{"a revert", none, []string{"u"}, true, "cuttle/no-tests", store.SevWarning, false},
-		{"a revert, a suite without a case", empty, []string{"u"}, true, "cuttle/nothing-tested", store.SevError, false},
+		{"there before", none, nil, false, "reef/no-tests", store.SevWarning, false},
+		{"another one is added", none, []string{"a"}, false, "reef/no-tests", store.SevWarning, false},
+		{"there before, a suite without a case", empty, nil, false, "reef/nothing-tested", store.SevError, false},
+		{"a revert", none, []string{"u"}, true, "reef/no-tests", store.SevWarning, false},
+		{"a revert, a suite without a case", empty, []string{"u"}, true, "reef/nothing-tested", store.SevError, false},
 	} {
 		g, exp := setup(t, map[string]map[string]string{"u": c.files})
 		st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"u"}, Changed: []string{"units/u/nautilus.yaml"}, Added: c.added, Revert: c.revert})
@@ -429,7 +429,7 @@ func TestALookRunsNoTests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if steps(st, store.StepTest, "u") != nil || steps(st, store.StepCheck, "u") == nil || steps(st, store.StepHMIBuild, "u") == nil || steps(st, store.StepCuttleCheck, "") == nil {
+	if steps(st, store.StepTest, "u") != nil || steps(st, store.StepCheck, "u") == nil || steps(st, store.StepHMIBuild, "u") == nil || steps(st, store.StepReefCheck, "") == nil {
 		t.Errorf("%+v", st)
 	}
 }

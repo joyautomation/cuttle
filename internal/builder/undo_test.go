@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func ids(rs []api.UndoRef) string {
@@ -149,7 +149,7 @@ func (e *orderEnv) count() int {
 }
 
 // Main moves between the filing and the approval, and the revert overlaps now: its card says so
-// before the approval, and after it the revert fails with Cuttle's words and names what is in the way.
+// before the approval, and after it the revert fails with Reef's words and names what is in the way.
 func TestARevertThatOverlapsLater(t *testing.T) {
 	e := orderSetup(t)
 	x := e.onPlant(lift("1"))

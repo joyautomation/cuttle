@@ -4,12 +4,12 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 func stageFixture(t *testing.T) (*Repo, string, builder.Ingested, builder.MergeSpec) {
 	t.Helper()
-	r, main := newRepo(t, map[string]string{"units/a/a.st": "a1\n", ".cuttle/requests/old.md": "old\n"})
+	r, main := newRepo(t, map[string]string{"units/a/a.st": "a1\n", ".reef/requests/old.md": "old\n"})
 	dir := export(t, r, main)
 	write(t, dir, "units/a/a.st", "a2\n")
 	ing, err := r.Ingest(ctx, id1, main, dir, nil)
@@ -17,7 +17,7 @@ func stageFixture(t *testing.T) (*Repo, string, builder.Ingested, builder.MergeS
 		t.Fatal(err)
 	}
 	return r, main, ing, builder.MergeSpec{ID: id1, Onto: main, Commit: ing.Commit, Tree: ing.Tree, Record: []byte("rec\n"),
-		Message: "a2 (request " + id1 + ")", Trailers: [][2]string{{"Cuttle-Request", id1}, {"Cuttle-Approved-By", "admin"}}}
+		Message: "a2 (request " + id1 + ")", Trailers: [][2]string{{"Reef-Request", id1}, {"Reef-Approved-By", "admin"}}}
 }
 
 // Stage builds the commit Merge would, with main left alone; Land moves
@@ -39,7 +39,7 @@ func TestStageThenLandIsTheStagedCommit(t *testing.T) {
 		t.Fatal("main is not the staged commit")
 	}
 	sameMap(t, "landed", treeFiles(t, r, staged), map[string]string{
-		"units/a/a.st": "a2\n", ".cuttle/requests/old.md": "old\n", ".cuttle/requests/" + id1 + ".md": "rec\n"})
+		"units/a/a.st": "a2\n", ".reef/requests/old.md": "old\n", ".reef/requests/" + id1 + ".md": "rec\n"})
 	// Merge builds the same tree and message as Stage did.
 	r2, _, _, spec2 := stageFixture(t)
 	m, err := r2.Merge(ctx, spec2)
@@ -80,7 +80,7 @@ func TestLandRefusals(t *testing.T) {
 	}
 	// No approver: refused like Merge.
 	noAppr := spec
-	noAppr.Trailers = [][2]string{{"Cuttle-Request", id1}}
+	noAppr.Trailers = [][2]string{{"Reef-Request", id1}}
 	if _, err := r.Land(ctx, noAppr, staged); err == nil {
 		t.Error("landed with no approver")
 	}
@@ -114,7 +114,7 @@ func TestLandNeverLandsAfterMainMoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	m2, err := r.Merge(ctx, builder.MergeSpec{ID: id2, Onto: main, Commit: o.Commit, Tree: o.Tree, Record: []byte("r2\n"),
-		Message: "o", Trailers: [][2]string{{"Cuttle-Request", id2}, {"Cuttle-Approved-By", "admin"}}})
+		Message: "o", Trailers: [][2]string{{"Reef-Request", id2}, {"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestDropStage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := "refs/heads/cuttle-stage/" + id1
+	ref := "refs/heads/reef-stage/" + id1
 	if _, err := r.run(ctx, nil, nil, "rev-parse", "--verify", "-q", ref); err != nil {
 		t.Fatalf("no staged ref for %s: %v", staged, err)
 	}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // addPAT issues a personal access token and returns its entry and string.
@@ -62,7 +62,7 @@ func TestThreeKindsApart(t *testing.T) {
 	}
 	for _, f := range []string{FileName, ServiceFileName} {
 		if raw, _ := os.ReadFile(filepath.Join(state, f)); strings.Contains(string(raw), "expires_at") {
-			t.Errorf("%s has an expiry: an older cuttle refuses the whole file", f)
+			t.Errorf("%s has an expiry: an older reef refuses the whole file", f)
 		}
 	}
 	if _, err := regs[PATPrefix].AddMemory("x", PATPrefix+"abc", "", now); err == nil {
@@ -142,7 +142,7 @@ func TestAddPATRefuses(t *testing.T) {
 		"unknown owner": {"laptop", "mallory", 90, false},
 		"bad owner":     {"laptop", "Admin Two", 90, false},
 		"bad name":      {"my laptop", "", 90, false},
-		"trailer name":  {"a\nCuttle-By: x", "", 90, false},
+		"trailer name":  {"a\nReef-By: x", "", 90, false},
 		"no name":       {"", "", 90, false},
 	} {
 		state, out := t.TempDir(), filepath.Join(t.TempDir(), "pat")

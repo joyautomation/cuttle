@@ -14,7 +14,7 @@
 //   - Every git call gets explicit GIT_DIR and GIT_WORK_TREE (an empty dir
 //     of the builder's own), an environment built from an allowlist, and
 //     the -c flags
-//   - Every commit message and trailer is Cuttle's own text.
+//   - Every commit message and trailer is Reef's own text.
 package gitws
 
 import (
@@ -34,7 +34,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // Limits on what ingest takes from an agent's tree.
@@ -148,7 +148,7 @@ func Init(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.MkdirTemp("", "cuttle-git-init-")
+	tmp, err := os.MkdirTemp("", "reef-git-init-")
 	if err != nil {
 		return err
 	}
@@ -176,11 +176,11 @@ func Open(ctx context.Context, dir, scratch string, logf func(format string, a .
 	if err := r.dropEmpty(ctx); err != nil {
 		return nil, err
 	}
-	// What the refs name may be from a Cuttle that didn't sync, seconds ago. An
+	// What the refs name may be from a Reef that didn't sync, seconds ago. An
 	// error is no reason not to start: it can be an old one, of any program's
 	// file on that disk. Then the first change syncs every object.
 	if err := r.syncAll(ctx, ""); err != nil {
-		r.logf("%v; what an older Cuttle wrote there in the last minute may not survive a power cut until a change goes through. "+
+		r.logf("%v; what an older Reef wrote there in the last minute may not survive a power cut until a change goes through. "+
 			"The first one syncs every object, which can take long", err)
 	}
 	return r, nil
@@ -338,10 +338,10 @@ func (r *Repo) env(extra []string) []string {
 		"GIT_NO_REPLACE_OBJECTS=1",
 		"GIT_LITERAL_PATHSPECS=1",
 		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_AUTHOR_NAME=Cuttle",
-		"GIT_AUTHOR_EMAIL=cuttle@localhost",
-		"GIT_COMMITTER_NAME=Cuttle",
-		"GIT_COMMITTER_EMAIL=cuttle@localhost",
+		"GIT_AUTHOR_NAME=Reef",
+		"GIT_AUTHOR_EMAIL=reef@localhost",
+		"GIT_COMMITTER_NAME=Reef",
+		"GIT_COMMITTER_EMAIL=reef@localhost",
 		"GIT_AUTHOR_DATE=" + date,
 		"GIT_COMMITTER_DATE=" + date,
 	}

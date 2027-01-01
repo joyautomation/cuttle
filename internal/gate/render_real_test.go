@@ -9,25 +9,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
-// The screen rule against the real naut at the pin (CUTTLE_TEST_NAUT) and its
-// examples (CUTTLE_TEST_NAUT_SRC), once in the gate's real sandbox, which has
+// The screen rule against the real naut at the pin (REEF_TEST_NAUT) and its
+// examples (REEF_TEST_NAUT_SRC), once in the gate's real sandbox, which has
 // no browser that works, and once on this machine with its own Chrome. An
 // unknown reason or value can't be made with a real naut: TestScreensRule has
 // those.
 
 func realNaut(t *testing.T) (naut, examples string) {
 	t.Helper()
-	naut, src := os.Getenv("CUTTLE_TEST_NAUT"), os.Getenv("CUTTLE_TEST_NAUT_SRC")
+	naut, src := os.Getenv("REEF_TEST_NAUT"), os.Getenv("REEF_TEST_NAUT_SRC")
 	if naut == "" || src == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC are not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT and REEF_TEST_NAUT_SRC are not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT and CUTTLE_TEST_NAUT_SRC to run the gate against a real naut")
+		t.Skip("set REEF_TEST_NAUT and REEF_TEST_NAUT_SRC to run the gate against a real naut")
 	}
 	return naut, filepath.Join(src, "examples")
 }
@@ -200,7 +200,7 @@ func TestRealNautScreensInTheSandbox(t *testing.T) {
 	root, exp := realExport(t, examples)
 	g := &Gate{Naut: naut, Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true}, Scratch: filepath.Join(root, "scratch"), Timeout: 3 * time.Minute}
 	if w := g.NautWarning(context.Background()); w != "" {
-		t.Errorf("cuttle serve would warn of the naut at the pin: %s", w)
+		t.Errorf("reef serve would warn of the naut at the pin: %s", w)
 	}
 	const noBrowser = "the gate has no browser that can open them"
 	runReal(t, g, exp, map[string]realWant{
@@ -259,7 +259,7 @@ func TestRealNautScreensWithABrowser(t *testing.T) {
 	host := &sandbox.Unsafe{Allow: []sandbox.Profile{sandbox.Gate}, AnyBrowserForTests: true}
 	// A short path: Chrome makes a socket under it, whose path has at most 107
 	// characters. (In the sandbox it is /scratch.)
-	scratch, err := os.MkdirTemp("/tmp", "cuttle-gate-")
+	scratch, err := os.MkdirTemp("/tmp", "reef-gate-")
 	if err != nil {
 		t.Fatal(err)
 	}

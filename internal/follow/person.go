@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 // OldFile is the age from which a join file is used only with a person's extra word.
@@ -141,7 +141,7 @@ func (d *Dir) both() (identity, state, error) {
 func (d *Dir) Copy() (Copy, error) {
 	id, s, err := d.both()
 	if err != nil {
-		return Copy{}, fmt.Errorf("%w. Join again: cuttle instance join", err)
+		return Copy{}, fmt.Errorf("%w. Join again: reef instance join", err)
 	}
 	c := Copy{Instance: id.instance, Why: d.restored(s), Number: s.Seen.Number}
 	if s.obeys() {

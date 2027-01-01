@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnertoken"
 )
 
 // AgentPath is the MCP server's one route.
-const AgentPath = "/_cuttle/mcp"
+const AgentPath = "/_reef/mcp"
 
 // maxAgentBody caps one MCP message.
 const maxAgentBody = 64 << 10
@@ -29,7 +29,7 @@ var bodyWait = 10 * time.Second
 // the bearer is checked, then the call is counted, and only then is anything
 // read from the body, so the MCP library sees no byte from a caller without a
 // token, and a slow body counts too. It reads no cookie.
-// /_cuttle/api, the runner API and the service API refuse its token.
+// /_reef/api, the runner API and the service API refuse its token.
 type Agent struct {
 	// Lookup checks a bearer: the token's name and its owner, or an error
 	// for an unknown, expired or revoked token, or a token file that can't

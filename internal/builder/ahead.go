@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A revert can go onto the plant before the remote has it: undoing a bad change must not
@@ -172,7 +172,7 @@ func (b *Builder) ApplyOffer(ctx context.Context, r store.Request) (*api.ApplyOf
 func (b *Builder) ApplyNow(ctx context.Context, id, by string, seen ApplySeen) (store.Request, error) {
 	b.init()
 	if b.Remote == nil {
-		return store.Request{}, &store.WrongStateError{Why: "Cuttle runs without a git server"}
+		return store.Request{}, &store.WrongStateError{Why: "Reef runs without a git server"}
 	}
 	r, err := b.Store.Get(id)
 	if err != nil {
@@ -234,7 +234,7 @@ func (b *Builder) saveClick(r store.Request, by string, seen ApplySeen, g goes) 
 	})
 }
 
-// whyNow is Cuttle's words for what kept the revert waiting: they go into a commit.
+// whyNow is Reef's words for what kept the revert waiting: they go into a commit.
 func whyNow(t store.Trouble) string {
 	switch t {
 	case store.TroubleDown:
@@ -592,11 +592,11 @@ func (b *Builder) applyFirst(ctx context.Context, r store.Request) (store.Reques
 	return r, nil
 }
 
-// unasked is all that can be said of a push when Cuttle runs without a remote now: a try from
+// unasked is all that can be said of a push when Reef runs without a remote now: a try from
 // before can have arrived.
-const unasked = "not known to be on the git server: Cuttle runs without one now"
+const unasked = "not known to be on the git server: Reef runs without one now"
 
-// neverPushed ends a revert that is on the plant when Cuttle runs without a remote now.
+// neverPushed ends a revert that is on the plant when Reef runs without a remote now.
 func (b *Builder) neverPushed(r store.Request) error {
 	_, err := b.Store.Transition(r.ID, endState(r.Apply), store.From(store.Applying, func(x *store.Request) error {
 		noTrouble(x)
@@ -633,7 +633,7 @@ func (b *Builder) pushAhead(ctx context.Context, r store.Request) error {
 		// Only r is ahead, and it holds main: its merge is main's head.
 		err = b.Remote.PushMain(ctx, r.Merge)
 	} else if err == nil {
-		// Without the key that Cuttle had, it can be that main alone isn't enough.
+		// Without the key that Reef had, it can be that main alone isn't enough.
 		err = b.Remote.CanSign(ctx, r.Merge, true)
 	}
 	return err
@@ -649,7 +649,7 @@ func (b *Builder) pushTrouble(ctx context.Context, r store.Request, ref *Refused
 	return store.TroubleRefused, ref.Why, ""
 }
 
-// offerBranch pushes the merged revert r, whose push of main was refused, as cuttle/<id>.
+// offerBranch pushes the merged revert r, whose push of main was refused, as reef/<id>.
 // A protected main can want CI's yes to this very commit, and somebody who may let it in
 // finds it there (GitFix). up: it is there. checks is what CI says of it, for the card. A
 // failure is no news: the push of main was refused already.
@@ -742,7 +742,7 @@ func (b *Builder) resting(r store.Request) *api.Waiting {
 		return nil
 	}
 	return &api.Waiting{Why: api.WaitLocal, Text: fmt.Sprintf(
-		"a step failed on Cuttle's own machine (a full disk, for example), so this is tried again in %s. The log of cuttle serve says what it was",
+		"a step failed on Reef's own machine (a full disk, for example), so this is tried again in %s. The log of reef serve says what it was",
 		max(left.Round(time.Second), time.Second))}
 }
 

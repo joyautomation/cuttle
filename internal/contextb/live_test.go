@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 // section is the "Live values" section for a unit that declares tags.

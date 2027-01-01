@@ -5,7 +5,7 @@ package builder
 // the git server either, but for the names in Stays, which an approval keeps. It decides nothing.
 //
 // The loop makes it after the request reached its review, so it holds up neither its twin nor its
-// approval, and again whenever it no longer holds: after a restart of Cuttle, when a unit was
+// approval, and again whenever it no longer holds: after a restart of Reef, when a unit was
 // started anew since, and when main has other files of the unit since. An approval puts the change
 // on what main has, so there is an answer only while the unit runs what main has, and the change
 // was made on that. Files that restart nothing (a note, a test) may differ. What is loaded then is
@@ -27,10 +27,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // SavedChecker loads a change with a copy of what a unit has saved (twin.Manager.CheckSaved).
@@ -70,7 +70,7 @@ type Stays interface {
 }
 
 // savedSettles is how long after a unit's start the copy of its saved file can still be the one
-// from before it: naut saves within 2 s, and Cuttle copies that every 5 s.
+// from before it: naut saves within 2 s, and Reef copies that every 5 s.
 const savedSettles = 10 * time.Second
 
 // savedAgain is how long an answer stays that a git error is in.
@@ -80,7 +80,7 @@ const savedAgain = time.Minute
 type savedCheck struct {
 	commit, base string
 	head         string    // main's, before the check began
-	failed       bool      // Cuttle couldn't tell which units it is about
+	failed       bool      // Reef couldn't tell which units it is about
 	again        time.Time // when to make it once more although it holds, zero for never
 	units        map[string]savedUnit
 }

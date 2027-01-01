@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // What naut agents can do, and what becomes of it: a guide without naut's marks, or why

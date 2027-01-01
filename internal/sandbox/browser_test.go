@@ -15,7 +15,7 @@ import (
 func TestBwrapRefusesABrowser(t *testing.T) {
 	b := newTB(t)
 	for _, p := range []Profile{Agent, Gate, Twin} {
-		for _, v := range []string{"", "None", "none ", "/opt/cuttle/bin/chromium"} {
+		for _, v := range []string{"", "None", "none ", "/opt/reef/bin/chromium"} {
 			h, err := b.Start(context.Background(), Spec{Profile: p, Argv: []string{"/bin/true"}, Env: map[string]string{"NAUT_BROWSER": v}})
 			if err == nil {
 				h.Wait()
@@ -33,7 +33,7 @@ func TestBwrapRefusesABrowser(t *testing.T) {
 	}
 }
 
-// naut check (the real one, CUTTLE_TEST_NAUT) doesn't look for a browser, even
+// naut check (the real one, REEF_TEST_NAUT) doesn't look for a browser, even
 // with one on PATH that works in the sandbox: Chrome behind a wrapper that turns
 // Chrome's own sandbox off. The control runs the same check without the switch.
 func TestBwrapRealNautFindsNoBrowser(t *testing.T) {
@@ -43,9 +43,9 @@ func TestBwrapRealNautFindsNoBrowser(t *testing.T) {
 		}
 		t.Skip(what)
 	}
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
-		missing("CUTTLE_TEST_NAUT is not set")
+		missing("REEF_TEST_NAUT is not set")
 	}
 	chrome, err := exec.LookPath("google-chrome")
 	if err == nil {

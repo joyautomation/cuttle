@@ -34,7 +34,7 @@ const (
 
 	// signed comes before the record's bytes in what is signed, so that a signature
 	// made with this key for another purpose never fits a record.
-	signed = "cuttle go-ahead v1\n"
+	signed = "reef go-ahead v1\n"
 
 	// maxCount is the largest term or number: what every JSON reader holds exactly.
 	maxCount = 1 << 53
@@ -108,7 +108,7 @@ var (
 // check is every rule on the record by itself.
 func (r Record) check() error {
 	if r.V != Format {
-		return fmt.Errorf("its format is version %d, and this Cuttle knows version %d", r.V, Format)
+		return fmt.Errorf("its format is version %d, and this Reef knows version %d", r.V, Format)
 	}
 	if !systemRe.MatchString(r.System) {
 		return errors.New("its system id is not valid")
@@ -129,10 +129,10 @@ func (r Record) check() error {
 		return errors.New("its time is not valid")
 	}
 	if !r.Complete {
-		return errors.New("it says that it doesn't name every instance, which this Cuttle can't obey")
+		return errors.New("it says that it doesn't name every instance, which this Reef can't obey")
 	}
 	if len(r.Moves) > 0 {
-		return errors.New("it moves a unit to another instance, which this Cuttle can't do")
+		return errors.New("it moves a unit to another instance, which this Reef can't do")
 	}
 	if len(r.Instances) == 0 {
 		return errors.New("it names no instance")
@@ -262,7 +262,7 @@ func (k *Keys) Open(record, signature []byte) (Record, error) {
 	}
 	// The decoder takes a field twice, in capitals, or not at all.
 	if again, err := r.encode(); err != nil || !bytes.Equal(again, record) {
-		return Record{}, refuse("it isn't written as Cuttle writes it: a field is missing, there twice or spelled otherwise")
+		return Record{}, refuse("it isn't written as Reef writes it: a field is missing, there twice or spelled otherwise")
 	}
 	if r.System != k.system {
 		return Record{}, refuse("it is for system %s, and this one is %s", r.System, k.system)

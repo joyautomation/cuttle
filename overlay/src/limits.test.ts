@@ -79,7 +79,7 @@ describe('login', () => {
 		const got = login('t', waits);
 		expect(made).toHaveBeenCalledWith(ACT_LIMIT);
 		limit.abort();
-		expect(await got).toEqual({ ok: false, message: 'Cannot reach Cuttle' });
+		expect(await got).toEqual({ ok: false, message: 'Cannot reach Reef' });
 		made.mockRestore();
 	});
 });

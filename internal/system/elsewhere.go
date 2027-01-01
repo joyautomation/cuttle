@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // on is the instance that unit is assigned to, "" for none.

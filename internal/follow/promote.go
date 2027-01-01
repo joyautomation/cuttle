@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 // Pusher is the git server as the instance that becomes the builder needs it: remote.Remote.
@@ -96,14 +96,14 @@ func (f *Follower) mayPromote(key *goahead.PrivateKey) error {
 		return fmt.Errorf("the key is that of %s, and this instance is %s", key.Builder, me)
 	case !slices.ContainsFunc(f.id.builders, func(p goahead.PublicKey) bool { return p.ID() == key.ID() }):
 		return fmt.Errorf("this instance doesn't hold the public key that goes with it, so the others don't either, as far as is known here: they would obey nothing that %s signs. "+
-			"Every instance, this one too, has to join with a file that names it (cuttle instance add --builder-key)", me)
+			"Every instance, this one too, has to join with a file that names it (reef instance add --builder-key)", me)
 	}
 	st, err := f.Dir.load(f.id)
 	if err != nil {
-		return fmt.Errorf("the saved go-ahead can't be used: %w. Run cuttle instance join here with a new file", err)
+		return fmt.Errorf("the saved go-ahead can't be used: %w. Run reef instance join here with a new file", err)
 	}
 	if why := f.Dir.restored(st); why != "" {
-		return fmt.Errorf("the state folder is from a copy: %s. Start cuttle serve --follow first, and see that it follows", why)
+		return fmt.Errorf("the state folder is from a copy: %s. Start reef serve --follow first, and see that it follows", why)
 	}
 	f.setState(st)
 	return nil

@@ -75,13 +75,13 @@
 			d = r;
 		} catch (e) {
 			if (mine !== seq) return;
-			msg = readFailed = e instanceof ApiError ? clean(e.message) : 'Cannot reach Cuttle';
+			msg = readFailed = e instanceof ApiError ? clean(e.message) : 'Cannot reach Reef';
 			// Held buttons come back only with a read: ask again, unless the server said no.
 			const answered = e instanceof ApiError && e.status < 500;
 			if (!answered && at !== untrack(() => readAt)) retry = setTimeout(load, 3000);
 		}
 	}
-	// What Cuttle's last start did is not in the request: only an ended one can have it.
+	// What Reef's last start did is not in the request: only an ended one can have it.
 	let inst = $state<InstanceEvent>();
 	// So can a revert that is on the plant before its push: it is still applying.
 	const ended = $derived(d?.state === 'rolling-out' || d?.state === 'stopped' || d?.state === 'applied' || d?.state === 'applied-here' || d?.state === 'unconfirmed' || d?.state === 'merged' || d?.state === 'apply-failed' || (d?.state === 'applying' && !!d.decision?.apply_now));
@@ -165,13 +165,13 @@
 			else if (e instanceof ApiError && (e.body.code === 'stale_round' || e.body.code === 'wrong_state')) {
 				msg = e.body.code === 'stale_round' ? 'A newer round arrived. Review it before approving.' : clean(e.message);
 				await Promise.all([load(), anyLost && loadLost()]); // what refused it shows before the buttons are back
-			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
+			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Reef';
 		} finally { busy = false; }
 	}
 
 	// Nothing is tried again by itself: the request is read, and the person goes by what it says.
 	function unanswered(kept: Draft, more = '') {
-		kept.noAnswer = `No answer from Cuttle: this may or may not have reached it. Look at what the request says before you try again.${more}`;
+		kept.noAnswer = `No answer from Reef: this may or may not have reached it. Look at what the request says before you try again.${more}`;
 		kept.lost++;
 	}
 
@@ -234,7 +234,7 @@
 	$effect(() => { void qkey; if (!untrack(() => d) || untrack(() => draft.qkey) === qkey) return; draft.qkey = qkey; draft.answers = untrack(() => questions).map(() => ''); });
 
 	const sentPlan = (r: Detail) => ((draft.stepsWere = draft.steps.slice()), r); // nothing of the list is left to lose
-	/** Changes the approved plan, and says whether Cuttle took it. A refused text is said at its box, as long as that is there. */
+	/** Changes the approved plan, and says whether Reef took it. A refused text is said at its box, as long as that is there. */
 	async function steer(s: Steer): Promise<{ ok: boolean; why: string }> {
 		let ok = false, why = '';
 		await act(() => client.steerPlan(d!.id, s).then((r) => ((ok = true), r)));
@@ -253,7 +253,7 @@
 			else if (e instanceof ApiError && e.body.code === 'wrong_state') {
 				msg = clean(e.message);
 				await load(); // what is in the way shows before the button is back
-			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Cuttle';
+			} else msg = e instanceof ApiError ? clean(`${e.body.code}: ${e.message}`) : 'Cannot reach Reef';
 		}
 		finally { busy = false; }
 	}
@@ -337,7 +337,7 @@
 	{#if d.refs?.length}
 		<p class="refs" aria-label="Filed for">Filed by {clean(d.service || d.by)} for {#each d.refs as r, i}{i ? ', ' : ''}<code>{clean(r.kind)}:{clean(r.id)}</code>{/each}</p>
 	{:else if d.of_plan}
-		<p class="refs" aria-label="Filed by">Filed by Cuttle for {clean(d.by)}: step {d.of_plan.step} of {d.of_plan.of} of <a href="#/requests/{encodeURIComponent(d.of_plan.wish)}">a plan</a>{#if d.plan_from}. {planFiledOn(d)}{/if}</p>
+		<p class="refs" aria-label="Filed by">Filed by Reef for {clean(d.by)}: step {d.of_plan.step} of {d.of_plan.of} of <a href="#/requests/{encodeURIComponent(d.of_plan.wish)}">a plan</a>{#if d.plan_from}. {planFiledOn(d)}{/if}</p>
 	{:else if d.from_instance}
 		<p class="refs" aria-label="Filed by">{filedOn(d)}</p>
 	{:else if d.via}
@@ -566,7 +566,7 @@
 				{/each}
 				{#if !d.apply.ok && !d.apply.units.length && d.remote?.detail && !head.whole}<p>{clean(d.remote.detail)}</p>{/if}
 				{#if !d.apply.ok && d.state !== 'applying'}<p class="meta">{d.remote?.detail && !d.apply.units.length ? '' : 'Main keeps the change. '}{again ? 'Try again, above, puts it on the plant once more. ' : ''}A revert files a new request.</p>{/if}
-				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Cuttle, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
+				{#if !d.apply.ok && d.decision?.overrode}<p class="notice">It was approved although checks failed, and main keeps it. After a restart of Reef, a unit that still can't run it goes back to what it ran before, and stays off if there is nothing to go back to.</p>{/if}
 			{/if}
 			{#each sinceStart as l}<p class="notice">{l}</p>{/each}
 			{#if canRevert(d)}{@render undo()}<div class="reverts"><button disabled={wait || !!d.undo?.overlap || !!d.undo?.out} onclick={() => revert()}>Revert this change</button>{#if together}<button disabled={wait} onclick={() => revert(together.ids)}>{together.label}</button>{/if}</div>{/if}
@@ -661,7 +661,7 @@
 					{#if override.more}<p>And {override.more} more, in the checks above.</p>{/if}
 				</div>
 				{#if sure === override.hash}
-					<p class="flag red" role="alert"><b>{override.count}, listed above. The screens were not looked at by Cuttle.</b> Cuttle puts this revert on the plant anyway.{#if d.undo?.mixed}{' '}{NOT_RUN_BEFORE}{/if} A unit that doesn't start with it is put back as it runs now.</p>
+					<p class="flag red" role="alert"><b>{override.count}, listed above. The screens were not looked at by Reef.</b> Reef puts this revert on the plant anyway.{#if d.undo?.mixed}{' '}{NOT_RUN_BEFORE}{/if} A unit that doesn't start with it is put back as it runs now.</p>
 					<button class="reject" disabled={wait || settling} onclick={() => approveAnyway(override.hash)}>Approve anyway</button>
 					<button disabled={wait} onclick={() => (sure = '')}>Back</button>
 				{:else}
@@ -733,7 +733,7 @@
 	.back { display: flex; gap: 12px; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; } .back input { width: 22px; height: 22px; flex: none; margin: 0; }
 	.actions { display: grid; gap: 12px; margin-top: 24px; }
 	textarea { width: 100%; box-sizing: border-box; background: #111; color: inherit; border: 1px solid #555; border-radius: 6px; padding: 10px; font: inherit; }
-	/* Cuttle's own numbers stand outside the box that holds the agent's words, whose headings can say anything. */
+	/* Reef's own numbers stand outside the box that holds the agent's words, whose headings can say anything. */
 	section[aria-label="Questions beside the change"] h4 { margin: 20px 0 8px; font-size: 17px; } .said { padding: 4px 12px; background: #1b1b19; border-left: 4px solid #555; border-radius: 0 6px 6px 0; overflow-wrap: anywhere; }
 	section[aria-label="Questions"] label { display: grid; gap: 8px; margin: 16px 0; }
 	button { cursor: pointer; border: 1px solid #666; border-radius: 6px; background: #2a2a27; color: inherit; padding: 10px 16px; min-height: 44px; font: inherit; }

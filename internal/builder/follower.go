@@ -4,10 +4,10 @@ import (
 	"context"
 	"slices"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Requests that an instance which follows this builder files for the people at its pages
@@ -32,7 +32,7 @@ func InstanceBy(instance string) string { return runnertoken.Owner + " on " + in
 // from the page of a unit that isn't the instance's there. "" is its front.
 func (s *Service) itsUnit(ctx context.Context, instance, unit string) error {
 	if s.UnitsOf == nil {
-		return &api.Error{Code: api.CodeWrongInstance, Message: "no instance follows this Cuttle"}
+		return &api.Error{Code: api.CodeWrongInstance, Message: "no instance follows this Reef"}
 	}
 	its, err := s.UnitsOf(ctx, instance)
 	if err != nil {

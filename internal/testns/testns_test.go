@@ -42,7 +42,7 @@ func TestAProcessOutsideIsOutOfReach(t *testing.T) {
 	}
 	a := Args(dir, self, "-test.run=^TestHelperInside$", "-test.v")
 	c := exec.Command(a[0], a[1:]...)
-	c.Env = append(os.Environ(), "CUTTLE_TESTNS_DECOY="+strconv.Itoa(decoy.Process.Pid))
+	c.Env = append(os.Environ(), "REEF_TESTNS_DECOY="+strconv.Itoa(decoy.Process.Pid))
 	out, err := c.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "--- PASS: TestHelperInside") {
 		t.Fatalf("inside: %v\n%s", err, out)
@@ -54,7 +54,7 @@ func TestAProcessOutsideIsOutOfReach(t *testing.T) {
 
 // TestHelperInside is the other half of the test above.
 func TestHelperInside(t *testing.T) {
-	pid, err := strconv.Atoi(os.Getenv("CUTTLE_TESTNS_DECOY"))
+	pid, err := strconv.Atoi(os.Getenv("REEF_TESTNS_DECOY"))
 	if err != nil {
 		t.Skip("a helper of TestAProcessOutsideIsOutOfReach")
 	}

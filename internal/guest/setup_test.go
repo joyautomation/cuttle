@@ -13,16 +13,16 @@ import (
 )
 
 // The checks of the account and of the disk, with the real sudo, user manager
-// and user database, in a guest that `cuttle guest-setup` made. CI runs this
+// and user database, in a guest that `reef guest-setup` made. CI runs this
 // there as the runner's account. The mounts aren't checked: no kind has its
 // list yet.
 func TestGuestFromTheSetup(t *testing.T) {
-	if os.Getenv("CUTTLE_TEST_GUEST") != "1" {
+	if os.Getenv("REEF_TEST_GUEST") != "1" {
 		t.Skip("only in a guest that guest-setup made")
 	}
 	h := ThisHost()
 	vm := "apple"
-	if os.Getenv("CUTTLE_TEST_FIREWALL") != "" {
+	if os.Getenv("REEF_TEST_FIREWALL") != "" {
 		vm = "microsoft"
 		// What a guest for Hyper-V has beyond the others. (CI's machine only has the
 		// name: no UEFI and none of Hyper-V's devices.)
@@ -61,10 +61,10 @@ func TestGuestFromTheSetup(t *testing.T) {
 }
 
 // The runner's look for sockets that the guest's firewall can't stop, with the
-// real kernel. CUTTLE_TEST_FAMILIES is the family that the runner must name, or
+// real kernel. REEF_TEST_FAMILIES is the family that the runner must name, or
 // "none" when it must pass.
 func TestFamiliesFromTheSetup(t *testing.T) {
-	want := os.Getenv("CUTTLE_TEST_FAMILIES")
+	want := os.Getenv("REEF_TEST_FAMILIES")
 	if want == "" {
 		t.Skip("only in a guest that guest-setup made for Hyper-V")
 	}
@@ -80,7 +80,7 @@ func TestFamiliesFromTheSetup(t *testing.T) {
 }
 
 // The runner's look at the guest's firewall, with the real one, as the
-// runner's account. CUTTLE_TEST_FIREWALL says what must be the case:
+// runner's account. REEF_TEST_FIREWALL says what must be the case:
 //
 //	on        the rules are loaded, and the kernel has SMC
 //	off       they aren't: the control, without which "on" proves nothing
@@ -89,7 +89,7 @@ func TestFamiliesFromTheSetup(t *testing.T) {
 //	blocked   the rules are loaded, and the kernel can't load SMC
 //	older     the same with an older script's rules
 func TestFirewallFromTheSetup(t *testing.T) {
-	state, cuttle := os.Getenv("CUTTLE_TEST_FIREWALL"), os.Getenv("CUTTLE_TEST_CUTTLE")
+	state, reef := os.Getenv("REEF_TEST_FIREWALL"), os.Getenv("REEF_TEST_REEF")
 	if state == "" {
 		t.Skip("only in a guest that guest-setup made for Hyper-V")
 	}
@@ -120,11 +120,11 @@ func TestFirewallFromTheSetup(t *testing.T) {
 		t.Errorf("%s: TCP: %v; SMC: %v", state, tcp, smc)
 	}
 	h := ThisHost()
-	g := &Guest{host: h, Reach: Reach{Cuttle: cuttle}}
+	g := &Guest{host: h, Reach: Reach{Reef: reef}}
 	err = g.checkEgress(t.Context())
 	t.Logf("the runner's check: %v", err)
 	if hole := map[string]string{"off": "can reach this guest itself (", "old": "can reach this guest itself, by SMC (",
-		"last": "to this guest itself, by SMC (", "older": "its rules are an older script's, which let more in or out: run `cuttle guest-setup`'s script again"}[state]; hole != "" {
+		"last": "to this guest itself, by SMC (", "older": "its rules are an older script's, which let more in or out: run `reef guest-setup`'s script again"}[state]; hole != "" {
 		if err == nil || !strings.Contains(err.Error(), hole) {
 			t.Errorf("%s: the runner's check says: %v", state, err)
 		}

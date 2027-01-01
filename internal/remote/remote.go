@@ -1,5 +1,5 @@
 // Package remote is CI/CD mode's remote: the customer's git
-// remote and its CI. Cuttle pushes an approved change to a branch, reads
+// remote and its CI. Reef pushes an approved change to a branch, reads
 // the remote's CI result for that exact commit, and pushes main only after
 // CI passed. It implements builder.Remote.
 //
@@ -27,8 +27,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gitws"
 )
 
 // Config is one remote.
@@ -43,7 +43,7 @@ type Config struct {
 	// NoCI is a git server without CI: nothing there is waited for. It goes with no
 	// Checks, APIBase or Repo.
 	NoCI       bool
-	Exe        string // the cuttle binary, for askpass; default os.Executable
+	Exe        string // the reef binary, for askpass; default os.Executable
 	Git        string // git binary; default from PATH
 	GitTimeout time.Duration
 }
@@ -144,7 +144,7 @@ func New(cfg Config) (*Remote, error) {
 	}
 	// The askpass script holds paths only, never the token.
 	r.ask = filepath.Join(cfg.Scratch, "askpass.sh")
-	// It starts Cuttle, for a git that can be under a limit on memory that isn't meant for that.
+	// It starts Reef, for a git that can be under a limit on memory that isn't meant for that.
 	script := "#!/bin/sh\n" + gitws.LiftMemory + "\nexec " + shQuote(r.cfg.Exe) + " git-askpass \"$@\"\n"
 	if err := os.WriteFile(r.ask, []byte(script), 0o700); err != nil {
 		return nil, err
@@ -154,7 +154,7 @@ func New(cfg Config) (*Remote, error) {
 
 var lookRe = regexp.MustCompile(`^(?:look|push)-[0-9]+$`) // as scratchRepo and runPush name them
 
-// sweepLooks removes what looks and pushes left in scratch that a kill of Cuttle cut off. Its caller holds
+// sweepLooks removes what looks and pushes left in scratch that a kill of Reef cut off. Its caller holds
 // the lock on the state folder, and none has begun. Only folders right in scratch go, and no link is
 // followed. What can't be removed is left for the next start: it is in nobody's way.
 func sweepLooks(scratch string) {
@@ -269,8 +269,8 @@ func (r *Remote) env() []string {
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_ASKPASS=" + r.ask,
-		"CUTTLE_ASKPASS_FILE=" + r.cfg.TokenFile,
-		"CUTTLE_ASKPASS_HOST=" + r.host,
+		"REEF_ASKPASS_FILE=" + r.cfg.TokenFile,
+		"REEF_ASKPASS_HOST=" + r.host,
 		"GIT_OPTIONAL_LOCKS=0",
 	}
 	if r.objects != "" {
@@ -300,7 +300,7 @@ type gitErr struct {
 	code int
 	over bool // git printed more than is taken
 	none bool // git didn't run: the text is this machine's, and no answer
-	own  bool // git came to a limit of Cuttle's, on its memory or on what a push writes: no answer of the server's either
+	own  bool // git came to a limit of Reef's, on its memory or on what a push writes: no answer of the server's either
 }
 
 func (e *gitErr) Error() string { return e.text }
@@ -343,9 +343,9 @@ func (r *Remote) run(ctx context.Context, a ...string) (string, error) {
 		}
 		own := r.memory > 0 && outOfMemory(errb.String())
 		if own { // first, as the card cuts the end
-			txt = fmt.Sprintf("Cuttle gives git at most %d MB of memory to talk to a git server, whatever this machine has\n", r.memory>>10) + txt
+			txt = fmt.Sprintf("Reef gives git at most %d MB of memory to talk to a git server, whatever this machine has\n", r.memory>>10) + txt
 		} else if r.memory > 0 && r.scheme != "file" && tooLarge(errb.String()) {
-			txt = fmt.Sprintf("Cuttle lets git write no file over %d MB for what a git server sends\n", lookBlocks>>11) + txt
+			txt = fmt.Sprintf("Reef lets git write no file over %d MB for what a git server sends\n", lookBlocks>>11) + txt
 		}
 		return out.String(), &gitErr{text: r.scrubbed(txt), code: code, none: none, own: own}
 	}
@@ -442,8 +442,8 @@ func oneLine(s string) string {
 
 // CheckMain implements builder.Remote.
 func (r *Remote) CheckMain(ctx context.Context, head string) error {
-	// First whether this Cuttle is still the builder: when it isn't, a main that has moved
-	// is the new builder's, and nobody must be told how to put Cuttle's own back.
+	// First whether this Reef is still the builder: when it isn't, a main that has moved
+	// is the new builder's, and nobody must be told how to put Reef's own back.
 	if r.sign == nil {
 		if _, err := r.unsigned.mayPush(ctx, head); err != nil {
 			return err
@@ -469,7 +469,7 @@ func (r *Remote) CheckMain(ctx context.Context, head string) error {
 	return r.readyOr(ctx, head)
 }
 
-// HeldHead implements builder.Remote: the newest commit on Cuttle's main
+// HeldHead implements builder.Remote: the newest commit on Reef's main
 // that the remote's main holds. It is head when the remote has it, the
 // remote's own main when that is an ancestor of head (the commits after it
 // are not pushed), and head for an empty remote (nothing was ever pushed to
@@ -505,11 +505,11 @@ func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
 
 func diverged(theirs string) *builder.RefusedError {
 	return &builder.RefusedError{Diverged: true, Theirs: theirs,
-		Why: "the remote's main (" + theirs[:12] + ") holds commits Cuttle's main doesn't: someone changed it by hand"}
+		Why: "the remote's main (" + theirs[:12] + ") holds commits Reef's main doesn't: someone changed it by hand"}
 }
 
 // MainHolds implements builder.Remote. A remote with no main holds nothing, and one whose
-// main is a commit that Cuttle's repo lacks isn't known to hold it: both are a no.
+// main is a commit that Reef's repo lacks isn't known to hold it: both are a no.
 func (r *Remote) MainHolds(ctx context.Context, commit string) (bool, error) {
 	if !oidRe.MatchString(commit) {
 		return false, errors.New("remote: bad commit")
@@ -543,9 +543,9 @@ func (r *Remote) PushBranch(ctx context.Context, id, commit string) error {
 	if !idRe.MatchString(id) || !oidRe.MatchString(commit) {
 		return errors.New("remote: bad id or commit")
 	}
-	// cuttle/<id> is Cuttle's own namespace: a re-stage (a sibling commit
+	// reef/<id> is Reef's own namespace: a re-stage (a sibling commit
 	// after a failed delete) may replace it. Main is never forced.
-	return r.push(ctx, "+"+commit+":refs/heads/cuttle/"+id)
+	return r.push(ctx, "+"+commit+":refs/heads/reef/"+id)
 }
 
 // KeepBranch implements builder.Remote.
@@ -553,7 +553,7 @@ func (r *Remote) KeepBranch(ctx context.Context, id, commit string) error {
 	if !idRe.MatchString(id) || !oidRe.MatchString(commit) {
 		return errors.New("remote: bad id or commit")
 	}
-	return r.push(ctx, commit+":refs/heads/cuttle/"+id)
+	return r.push(ctx, commit+":refs/heads/reef/"+id)
 }
 
 // PushMain implements builder.Remote: fast-forward only, never forced. With a key, a
@@ -579,7 +579,7 @@ func (r *Remote) DeleteBranch(ctx context.Context, id string) error {
 	if !idRe.MatchString(id) {
 		return errors.New("remote: bad id")
 	}
-	err := r.push(ctx, ":refs/heads/cuttle/"+id)
+	err := r.push(ctx, ":refs/heads/reef/"+id)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "remote ref does not exist") {
 		return nil
 	}

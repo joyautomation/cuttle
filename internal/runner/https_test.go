@@ -1,6 +1,6 @@
 package runner
 
-// Cuttle on another machine: which addresses a runner takes, whose
+// Reef on another machine: which addresses a runner takes, whose
 // certificates it trusts, and that its token goes nowhere else.
 
 import (
@@ -29,7 +29,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // goodTake is a take that the client sends: one that isn't valid never leaves
@@ -43,26 +43,26 @@ func TestCheckServers(t *testing.T) {
 		"http://127.0.0.1:8080": both, "http://127.0.0.1:8080/": both, "http://[::1]:8080": both,
 		"http://localhost:8080": both, "http://127.0.0.1": both, "http://127.8.8.8:1": both,
 
-		"https://cuttle.example": remote, "https://cuttle.example/": remote, "https://cuttle.example.ts.net:8443": remote,
+		"https://reef.example": remote, "https://reef.example/": remote, "https://reef.example.ts.net:8443": remote,
 		"https://10.0.0.5:8443": remote, "https://100.101.102.103:8443": remote, "https://[fd7a:115c:a1e0::1]:8443": remote,
 		"https://127.0.0.1:8443": remote, "https://localhost:8443": remote,
 
 		// plain http leaves this machine
 		"http://10.0.0.5:8080": none, "http://192.168.1.5": none, "http://100.101.102.103:8080": none,
-		"http://[fd7a:115c:a1e0::1]:8080": none, "http://cuttle.example:8080": none, "http://cuttle.example.ts.net": none,
+		"http://[fd7a:115c:a1e0::1]:8080": none, "http://reef.example:8080": none, "http://reef.example.ts.net": none,
 		"http://0.0.0.0:8080": none, "http://[::]:8080": none, "http://localhost.example:8080": none,
 		"http://127.0.0.1.example": none, "http://127.1:8080": none, "http://2130706433:8080": none,
 		// more than an origin, or less
-		"https://u:p@cuttle.example": none, "https://u@cuttle.example": none, "http://u:p@127.0.0.1": none,
-		"https://cuttle.example/x": none, "http://127.0.0.1:8080/x": none, "https://cuttle.example//": none,
-		"https://cuttle.example?x=1": none, "https://cuttle.example?": none, "http://127.0.0.1:8080?": none,
-		"https://cuttle.example#x": none, "https://cuttle.example#": none, "http://127.0.0.1:8080#": none,
-		"ftp://127.0.0.1": none, "unix:///run/cuttle": none, "cuttle.example:8443": none, "//cuttle.example": none,
-		"https:cuttle.example": none, "127.0.0.1:8080": none, "": none, "/": none,
+		"https://u:p@reef.example": none, "https://u@reef.example": none, "http://u:p@127.0.0.1": none,
+		"https://reef.example/x": none, "http://127.0.0.1:8080/x": none, "https://reef.example//": none,
+		"https://reef.example?x=1": none, "https://reef.example?": none, "http://127.0.0.1:8080?": none,
+		"https://reef.example#x": none, "https://reef.example#": none, "http://127.0.0.1:8080#": none,
+		"ftp://127.0.0.1": none, "unix:///run/reef": none, "reef.example:8443": none, "//reef.example": none,
+		"https:reef.example": none, "127.0.0.1:8080": none, "": none, "/": none,
 		"https://": none, "https://:8443": none, "http://:8080": none, "https://0.0.0.0:8443": none, "https://[::]:8443": none,
-		"https://cuttle.example:": none, "https://cuttle.example:0": none, "https://cuttle.example:65536": none,
-		"https://cuttle.example:0443": none, "https://cuttle.example:https": none,
-		"https://*.example": none, "https://cuttle.example.": none, "https://[fe80::1%25eth0]:8443": none, "https://a b": none,
+		"https://reef.example:": none, "https://reef.example:0": none, "https://reef.example:65536": none,
+		"https://reef.example:0443": none, "https://reef.example:https": none,
+		"https://*.example": none, "https://reef.example.": none, "https://[fe80::1%25eth0]:8443": none, "https://a b": none,
 	} {
 		for name, check := range map[string]func(string) (*url.URL, error){"CheckServer": CheckServer, "CheckRunnerServer": CheckRunnerServer} {
 			ok := want == both || want == remote && name == "CheckRunnerServer"
@@ -103,7 +103,7 @@ func TestPlainHTTPStaysHere(t *testing.T) {
 		t.Errorf("https: %v", err)
 	}
 	// Whatever address the client was made with.
-	made, _ := url.Parse("https://cuttle.example")
+	made, _ := url.Parse("https://reef.example")
 	c := NewClient(made, testToken, nil)
 	c.Server, _ = url.Parse("http://192.0.2.7")
 	if _, err := c.Take(t.Context(), goodTake); !errors.Is(err, errElsewhere) || !IsNet(err) {

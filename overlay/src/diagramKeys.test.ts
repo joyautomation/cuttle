@@ -6,12 +6,12 @@ import { diffMessage, hasPositionKeys } from './diagramKeys';
 // The tests run the viewer's OWN diff functions at the pinned commit
 // (overlay/diagram/NAUTILUS_PIN): what is checked is what the person sees.
 // They need the built cache (`npm run build:diagram`); CI sets
-// CUTTLE_REQUIRE_VIEWER so a missing cache fails there instead of skipping.
+// REEF_REQUIRE_VIEWER so a missing cache fails there instead of skipping.
 const pin = /commit=([0-9a-f]{40})/.exec(readFileSync(join(process.cwd(), 'diagram/NAUTILUS_PIN'), 'utf8'))![1];
 // vitest runs in overlay/
 const ui = join(process.cwd(), '.diagram-cache', pin, 'tree/tools/vscode-iec/webview-ui/src');
 const have = existsSync(join(ui, 'ladder.ts'));
-if (!have && process.env.CUTTLE_REQUIRE_VIEWER) throw new Error('the pinned viewer source is missing: run npm run build:diagram');
+if (!have && process.env.REEF_REQUIRE_VIEWER) throw new Error('the pinned viewer source is missing: run npm run build:diagram');
 
 if (!have) console.warn('diagramKeys tests SKIPPED: the pinned viewer source is missing. Run `npm run build && npm run build:diagram` in overlay/ first.');
 describe.skipIf(!have)('viewer diff by key (pinned viewer)', async () => {

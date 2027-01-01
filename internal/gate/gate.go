@@ -20,10 +20,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // Limits on what one naut check may hand back. The output comes from a
@@ -47,7 +47,7 @@ const (
 // A revert goes on only after a failure that a person could override
 // (store.CanOverride), so that they know whether the unit still builds. A change
 // to system.yaml runs all of these on every assigned unit. Then the screens of
-// the units whose build passed are opened in the browser (open.go), also after a failed test. Then cuttle check
+// the units whose build passed are opened in the browser (open.go), also after a failed test. Then reef check
 // on the whole system, in this process. An empty change gets one passing step
 // with an info line saying nothing was checked.
 type Gate struct {
@@ -150,8 +150,8 @@ func (g *Gate) Run(ctx context.Context, spec builder.GateSpec) (steps []store.Ga
 	// process. A panic on one is a failing verdict, not a crash of the builder.
 	defer func() {
 		if r := recover(); r != nil {
-			steps, err = []store.GateStep{{Step: store.StepCuttleCheck, OK: false, ReqIDs: []string{},
-				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/check-panic", Message: clip(fmt.Sprint("the gate panicked: ", r), 300)}}}}, nil
+			steps, err = []store.GateStep{{Step: store.StepReefCheck, OK: false, ReqIDs: []string{},
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "reef/check-panic", Message: clip(fmt.Sprint("the gate panicked: ", r), 300)}}}}, nil
 		}
 	}()
 	before := readNaut(g.Naut)
@@ -209,7 +209,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 			// The agent's tree holds a unit directory that breaks the name
 			// rule: a verdict the agent can read and fix, not a fault.
 			steps = append(steps, store.GateStep{Unit: clip(u, 100), Step: store.StepCheck, ReqIDs: []string{},
-				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/bad-unit-name", Message: fmt.Sprintf("the unit name %q breaks the unit name rule", clip(u, 100))}}})
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "reef/bad-unit-name", Message: fmt.Sprintf("the unit name %q breaks the unit name rule", clip(u, 100))}}})
 			continue
 		}
 		udir := filepath.Join(spec.Dir, "units", u)
@@ -222,7 +222,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		}
 		if !fi.IsDir() { // a file or a link where the unit directory should be
 			steps = append(steps, store.GateStep{Unit: u, Step: store.StepCheck, ReqIDs: []string{},
-				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/unit-not-a-directory", Message: "units/" + u + " is not a plain directory"}}})
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "reef/unit-not-a-directory", Message: "units/" + u + " is not a plain directory"}}})
 			continue
 		}
 		step, said, err := g.check(ctx, u, udir, spec.Revert, browser, pinned)
@@ -305,14 +305,14 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 				continue
 			}
 			steps = append(steps, store.GateStep{Unit: u, Step: store.StepTest, OK: false, ReqIDs: []string{},
-				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/tests-removed",
+				Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "reef/tests-removed",
 					Message: "the change removes the test suite " + clip(gone[u][0], 200) + " with everything else in units/" + u + ": " + why}}})
 		}
 	}
 	// Every changed path must lie in a unit that was checked. A path outside
 	// units/, or in a unit that was removed, is not covered by naut check, and
 	// one checked unit must not make the whole change green.
-	// system.yaml and runner-labels.yaml are covered by cuttle check, which runs below on any
+	// system.yaml and runner-labels.yaml are covered by reef check, which runs below on any
 	// non-empty change. A unit the change removed is covered only when
 	// system.yaml no longer assigns it.
 	if len(spec.Changed) > 0 || len(spec.Units) > 0 {
@@ -336,9 +336,9 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 				cs.OK, cs.Finished = false, true
 			}
 		}
-		if !spec.Revert && hasID([]store.GateStep{cs}, system.IDSchema) { // cuttle check ends there
+		if !spec.Revert && hasID([]store.GateStep{cs}, system.IDSchema) { // reef check ends there
 			cs.Diagnostics = append(cs.Diagnostics, store.Diagnostic{Severity: store.SevInfo, ID: skippedID,
-				Message: "cuttle check couldn't read system.yaml, so it didn't look at any unit: its rules for units were NOT checked"})
+				Message: "reef check couldn't read system.yaml, so it didn't look at any unit: its rules for units were NOT checked"})
 		}
 		steps = append(steps, cs)
 	}
@@ -368,17 +368,17 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 		for i := range shown {
 			shown[i] = clip(shown[i], 200)
 		}
-		msg := "changes that neither naut check nor cuttle check covers (outside units/ and the system file, or in a unit that is gone but still assigned): " + strings.Join(shown, ", ")
+		msg := "changes that neither naut check nor reef check covers (outside units/ and the system file, or in a unit that is gone but still assigned): " + strings.Join(shown, ", ")
 		if len(unchecked) > len(shown) {
 			msg += fmt.Sprintf(" and %d more", len(unchecked)-len(shown))
 		}
 		steps = append(steps, store.GateStep{Step: store.StepCheck, OK: false, ReqIDs: []string{},
-			Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "cuttle/unchecked", Message: msg}}})
+			Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "reef/unchecked", Message: msg}}})
 	}
 	if len(steps) == 0 {
 		if len(spec.Changed) == 0 {
 			return []store.GateStep{{Step: store.StepCheck, OK: true, ReqIDs: []string{},
-				Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/nothing-to-check", Message: "the change is empty, so naut check had nothing to run"}}}}, nil
+				Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "reef/nothing-to-check", Message: "the change is empty, so naut check had nothing to run"}}}}, nil
 		}
 		return nil, errors.New("gate: nothing to report") // unreachable: a non-empty change with no checked unit is unchecked above
 	}
@@ -390,7 +390,7 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 func goesOn(s store.GateStep, revert bool) bool { return s.OK || revert && s.OnlyRules() }
 
 // skippedID is the finding of a step, or a part of one, that wasn't run.
-const skippedID = "cuttle/skipped"
+const skippedID = "reef/skipped"
 
 // notRun is a step that couldn't run because of what failed before it. It isn't OK, so
 // nobody takes it for one that passed.
@@ -445,7 +445,7 @@ var unitRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 func validUnit(u string) bool { return unitRe.MatchString(u) }
 
 // timeoutID is the finding of a run that was stopped for its time.
-const timeoutID = "cuttle/timeout"
+const timeoutID = "reef/timeout"
 
 // outcome is one sandboxed naut run, before anyone reads its output.
 type outcome struct {
@@ -477,10 +477,10 @@ func (g *Gate) exec(ctx context.Context, unit, udir string, name store.GateStepN
 
 	return g.finish(ctx, g.Runner, sandbox.Spec{
 		Profile:   sandbox.Gate,
-		Argv:      append([]string{"/cuttle-bin/naut"}, args...),
+		Argv:      append([]string{"/reef-bin/naut"}, args...),
 		Dir:       "/work",
 		Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch"},
-		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/cuttle-bin/naut"}, {Src: udir, Dst: "/work"}},
+		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/reef-bin/naut"}, {Src: udir, Dst: "/work"}},
 		ReadWrite: []sandbox.Bind{{Src: scratch, Dst: "/scratch"}},
 	}, unit, name, args)
 }
@@ -532,7 +532,7 @@ func (g *Gate) finish(ctx context.Context, r sandbox.Runner, spec sandbox.Spec, 
 		return nil, nil, fmt.Errorf("gate: wait for naut %s: %w", args[0], w.err)
 	}
 	if out.over {
-		return fail("cuttle/output-too-large", fmt.Sprintf("naut %s printed more than 4 MiB", args[0]))
+		return fail("reef/output-too-large", fmt.Sprintf("naut %s printed more than 4 MiB", args[0]))
 	}
 	o := &outcome{code: w.code, out: out.buf.String(), stderr: errb.buf.String()}
 	if e := strings.TrimSpace(clip(o.stderr, 500)); e != "" {
@@ -584,10 +584,10 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 		}
 	}
 	if err != nil || res.Schema == nil || *res.Schema != SchemaVersion || res.Files == nil || res.Errors == nil || res.Diagnostics == nil {
-		return fail("cuttle/no-json", fmt.Sprintf("naut check --json gave no complete schema-%d JSON (exit %d)%s", SchemaVersion, o.code, detail))
+		return fail("reef/no-json", fmt.Sprintf("naut check --json gave no complete schema-%d JSON (exit %d)%s", SchemaVersion, o.code, detail))
 	}
 	if *res.Files == 0 {
-		return fail("cuttle/nothing-checked", "naut check compiled no files in this unit"+detail)
+		return fail("reef/nothing-checked", "naut check compiled no files in this unit"+detail)
 	}
 	hasErr, listed := *res.Errors != 0, 0
 	diags := make([]store.Diagnostic, 0, len(*res.Diagnostics))
@@ -663,7 +663,7 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 		if diags[maxDiags].Severity == store.SevError {
 			step.Finished = false // an error isn't listed: one of naut's, or the gate's own
 		}
-		diags = append(diags[:maxDiags], store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more diagnostics not shown", more)})
+		diags = append(diags[:maxDiags], store.Diagnostic{Severity: store.SevInfo, ID: "reef/truncated", Message: fmt.Sprintf("%d more diagnostics not shown", more)})
 	}
 	if notice != "" { // the first of the warnings, put in after the cut, which can't hide it then
 		at := slices.IndexFunc(diags, func(d store.Diagnostic) bool { return d.Severity != store.SevError })
@@ -686,9 +686,9 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 	step.OK = o.code == 0 && !hasErr && (res.OK == nil || *res.OK) && (!incomplete || excused)
 	switch {
 	case incomplete && !excused && o.code == 0 && *res.Errors == 0: // said however else the step fails
-		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean", Message: clip(whyIncomplete(own, below, pinned), maxMessage)})
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "reef/not-clean", Message: clip(whyIncomplete(own, below, pinned), maxMessage)})
 	case !step.OK && !hasErrorDiag(step.Diagnostics):
-		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "reef/not-clean",
 			Message: fmt.Sprintf("naut check did not pass cleanly (exit %d, ok and complete as reported)%s", o.code, detail)})
 	}
 	said.left, said.second = res.RenderSkipped, excused

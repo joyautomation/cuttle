@@ -12,7 +12,7 @@ for (const [id, body, what, ended] of [
 	['r-again', { phase: 'merge', round: 1, reason: 'Not this week.' }, "It isn't merged, and the request ends.", 'Withdrawn by admin before it was merged; approved by admin (round 1).'],
 ] as const) {
 	test(`${id}: Withdraw says what it does, sends the round and the reason, and the card says how it ended`, async ({ page }) => {
-		await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+		await page.goto(fake.front + '/_reef/#/requests/' + id);
 		const card = page.locator('article.card'), box = card.getByLabel('Withdraw', { exact: true });
 		await expect(box).toContainText(what + ' Nothing has changed on main.');
 		await box.getByLabel('Reason to withdraw').fill('Not this week.');
@@ -27,7 +27,7 @@ for (const [id, body, what, ended] of [
 test('what is out for CI, in review or ended has no Withdraw; a rejection says who and why', async ({ page }) => {
 	const card = page.locator('article.card');
 	for (const id of ['r-ci', 'r-cifailed', 'r-withdrawn', 'r-rejected']) {
-		await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+		await page.goto(fake.front + '/_reef/#/requests/' + id);
 		await expect(card.locator('.meta').first()).toContainText({ 'r-ci': 'approved', 'r-cifailed': 'review' }[id] ?? 'rejected');
 		await expect(card.getByRole('button', { name: 'Withdraw' })).toHaveCount(0);
 	}
@@ -36,7 +36,7 @@ test('what is out for CI, in review or ended has no Withdraw; a rejection says w
 
 test('long names and reasons stay inside a phone', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-wordsgone');
+	await page.goto(fake.front + '/_reef/#/requests/r-wordsgone');
 	await expect(page.getByLabel('How it ended')).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

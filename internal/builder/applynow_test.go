@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func (e *orderEnv) service() *Service {
@@ -258,7 +258,7 @@ func TestARevertThatRestsSaysSo(t *testing.T) {
 	}
 }
 
-// A click that Cuttle didn't follow is on the card with its reason, until the next one.
+// A click that Reef didn't follow is on the card with its reason, until the next one.
 func TestADroppedClickIsSaid(t *testing.T) {
 	e := aheadCase(t, "checkmain")
 	s := e.service()
@@ -404,7 +404,7 @@ func TestASecondClickIsRefused(t *testing.T) {
 		e.ck.add(6 * time.Minute)
 		e.b.Step(e.ctx)
 	}
-	if r := e.want(rv2, store.Applied); r.Decision.ApplyNow != nil || trailer(e.ws.commits[r.Merge], "Cuttle-Sent-Before-Push") != "" {
+	if r := e.want(rv2, store.Applied); r.Decision.ApplyNow != nil || trailer(e.ws.commits[r.Merge], "Reef-Sent-Before-Push") != "" {
 		t.Errorf("%+v", r.Decision)
 	}
 }

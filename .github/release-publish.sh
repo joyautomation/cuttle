@@ -17,11 +17,11 @@ repo=${GITHUB_REPOSITORY:?}
 
 # Exactly these files, each in SHA256SUMS with its own sum.
 want=(
-  "cuttle-mcp_${tag}_darwin_amd64.tar.gz"
-  "cuttle-mcp_${tag}_darwin_arm64.tar.gz"
-  "cuttle-mcp_${tag}_windows_amd64.zip"
-  "cuttle_${tag}_linux_amd64.tar.gz"
-  "cuttle_${tag}_linux_arm64.tar.gz"
+  "reef-mcp_${tag}_darwin_amd64.tar.gz"
+  "reef-mcp_${tag}_darwin_arm64.tar.gz"
+  "reef-mcp_${tag}_windows_amd64.zip"
+  "reef_${tag}_linux_amd64.tar.gz"
+  "reef_${tag}_linux_arm64.tar.gz"
 )
 expected=$(printf '%s\n' "${want[@]}" SHA256SUMS | LC_ALL=C sort)
 present=$(cd "$dir" && find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)

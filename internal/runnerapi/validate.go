@@ -19,7 +19,7 @@ var (
 	versionRE = regexp.MustCompile(`^[A-Za-z0-9._:+-]{1,64}$`)
 	processRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	leaseRE   = regexp.MustCompile(`^l-[a-z2-7]{26}$`)
-	tokenRE   = regexp.MustCompile(`^cuttle_rt_[A-Za-z0-9_-]{43}$`)
+	tokenRE   = regexp.MustCompile(`^reef_rt_[A-Za-z0-9_-]{43}$`)
 	matchRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 	dayRE     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
@@ -51,7 +51,7 @@ func ValidToken(s string) bool { return tokenRE.MatchString(s) }
 
 // ParseNautVersion takes the version from `naut --version`'s output
 // ("nautilus 0.23.1-dev+6387492fc\n" gives "0.23.1-dev+6387492fc"). Both
-// ends use it: Cuttle for its own naut, the runner for its --naut.
+// ends use it: Reef for its own naut, the runner for its --naut.
 func ParseNautVersion(out string) (string, error) {
 	f := strings.Fields(out)
 	if len(f) != 2 || f[0] != "nautilus" || !ValidVersion(f[1]) {
@@ -66,7 +66,7 @@ var ErrBodyTooLarge = errors.New("body too large")
 // DecodeStrict decodes one JSON value from r into v. A body over max bytes
 // is ErrBodyTooLarge; an unknown field, a second value or trailing
 // non-space is an error. The server answers these as 413 too_large and
-// 400 validation; the runner uses it on Cuttle's answers too.
+// 400 validation; the runner uses it on Reef's answers too.
 func DecodeStrict(r io.Reader, max int64, v any) error {
 	b, err := io.ReadAll(io.LimitReader(r, max+1))
 	if err != nil {
@@ -87,7 +87,7 @@ func DecodeStrict(r io.Reader, max int64, v any) error {
 }
 
 // DecodeTolerant is DecodeStrict that ignores unknown fields: for what a
-// runner reads from Cuttle (job.json), so that a field a newer Cuttle adds
+// runner reads from Reef (job.json), so that a field a newer Reef adds
 // doesn't stop an older runner.
 func DecodeTolerant(r io.Reader, max int64, v any) error {
 	b, err := io.ReadAll(io.LimitReader(r, max+1))
@@ -219,7 +219,7 @@ func (b ReleaseBody) Validate() error {
 }
 
 // ValidateEvents checks one events call: at most EventsCallMax events, each
-// of a known kind with UTF-8 text. Cuttle then cuts each text to
+// of a known kind with UTF-8 text. Reef then cuts each text to
 // EventTextMax (CutText), drops a cost event whose text isn't an integer
 // from 0 to CostMicroMax, and replaces a skewed at.
 func ValidateEvents(evs []Event) error {

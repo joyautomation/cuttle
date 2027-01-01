@@ -1,4 +1,4 @@
-// A fake Cuttle: a "front" listener (overlay + API) and a "unit" listener (a plant page
+// A fake Reef: a "front" listener (overlay + API) and a "unit" listener (a plant page
 // with the overlay injected, like the proxy does). Records what the API received.
 import http from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
@@ -85,7 +85,7 @@ export function start(frontPort, unitPort, opts = {}) {
 
 	// Two units whose screens naut could not open, or not all of them: the checks pass with a notice.
 	const blind = clone(review); blind.id = 'r-blind';
-	const unseen = (unit, message) => ({ unit, step: 'check', ok: true, req_ids: [], diagnostics: [{ severity: 'warning', id: 'cuttle/screens-not-checked', message }] });
+	const unseen = (unit, message) => ({ unit, step: 'check', ok: true, req_ids: [], diagnostics: [{ severity: 'warning', id: 'reef/screens-not-checked', message }] });
 	blind.rounds.at(-1).gate.push(
 		unseen('booster', "The unit's own screens were NOT checked: the gate has no browser that can open them."),
 		unseen('well-site', `The unit's own screens were NOT checked: "web" was built outside naut, which serves it but doesn't open it. These were NOT checked either: "spare" (it belongs to another project inside this unit, which naut doesn't open).`));
@@ -93,10 +93,10 @@ export function start(frontPort, unitPort, opts = {}) {
 	// The step that opens them: all, some, none, and one that failed.
 	const opened = clone(review); opened.id = 'r-screens';
 	const step = (unit, ok, ...diagnostics) => ({ unit, step: 'screens', ok, req_ids: [], diagnostics });
-	const line = (which) => ({ severity: 'info', id: 'cuttle/screens-opened', message: `${which} screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.` });
-	const note = (message) => ({ severity: 'warning', id: 'cuttle/screens-not-checked', message });
+	const line = (which) => ({ severity: 'info', id: 'reef/screens-opened', message: `${which} screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.` });
+	const note = (message) => ({ severity: 'warning', id: 'reef/screens-not-checked', message });
 	opened.rounds.at(-1).gate.push(
-		step('booster', true, line('All'), { severity: 'warning', id: 'cuttle/rule-off', message: 'These screens asked for another address and didn\'t get it. The unit switches naut\'s warning about that off (check: disable: in nautilus.yaml, or @allow in the screen\'s page), so naut doesn\'t say which address: "/a".' }, { severity: 'warning', id: 'hmi/render-warning', message: `in the browser run, by naut or a page: "hmi: screen /a (phone): <b>${'x'.repeat(200)}</b>"` }),
+		step('booster', true, line('All'), { severity: 'warning', id: 'reef/rule-off', message: 'These screens asked for another address and didn\'t get it. The unit switches naut\'s warning about that off (check: disable: in nautilus.yaml, or @allow in the screen\'s page), so naut doesn\'t say which address: "/a".' }, { severity: 'warning', id: 'hmi/render-warning', message: `in the browser run, by naut or a page: "hmi: screen /a (phone): <b>${'x'.repeat(200)}</b>"` }),
 		step('well-site', true, note(`These screens were NOT checked: "/${'long'.repeat(20)}" (its address has a variable part, so there is no one page to open).`), line('The other')),
 		step('epic', true, note("The unit's own screens were NOT checked: the gate has no browser that can open them.")),
 		step('rig', false, { severity: 'error', id: 'hmi/render-error', message: 'in the browser run, by naut or a page: "hmi: screen / (phone): throws: Error: boom". The gate\'s browser has no WebGL.' }));
@@ -129,13 +129,13 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-shared', waits, { title: 'Shared by bob', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: ['pickup'], waiting: { why: 'runner', text: 'waiting for a runner' } });
 	add('r-wordsci', ci, { title: 'Long words', can: ['stop-ci', 'pickup', 'drop'], by: W('by'), picked_by: W('picker'), remote: { ...ci.remote, detail: W('cidetail'), url: 'javascript:alert(1)' } });
 	add('r-wordswait', waits, { title: 'Long words', can: ['pickup', 'drop'], by: W('by'), picked_by: W('picker'), waiting: { why: 'labels', text: 'needs ' + W('label') } });
-	// An approval without a remote and a revert, which wait for Cuttle's turn: no runner takes them.
+	// An approval without a remote and a revert, which wait for Reef's turn: no runner takes them.
 	const checks = { why: 'checks', text: 'waiting for the checks of r-1 to end. Opening screens in a browser is part of them, which can take some minutes' };
 	add('r-turn', ci, { can: undefined, remote: undefined, waiting: checks });
 	add('r-revturn', waits, { title: 'Revert: Seal-in rung', revert_of: 'r-applied', picked_by: undefined, picked_at: undefined, pickup_text: undefined, can: undefined, waiting: { why: 'round', text: 'waiting for the runner that works on r-1 to end its round' } });
 	const override = fixture('detail_override');
 	add('r-override', override);
-	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus 8f104cc144cb in a clean clone, restart Cuttle with it, then reject this revert and file it again" } });
+	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus 8f104cc144cb in a clean clone, restart Reef with it, then reject this revert and file it again" } });
 	add('r-overwords', override, { title: 'Long words' });
 	// Its checks passed, and it leaves a link broken.
 	add('r-cutlinks', override, { override: { hash: '7c2e'.repeat(16), cut_links: ['units/overview: it reads Level of lift-station as LREAL, and there it is INT', 'units/overview: ' + 'A'.repeat(120)] } });
@@ -168,7 +168,7 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-undotag', review, { title: 'Revert: Seal-in rung', revert_of: 'r-undo', undo: { of: undo.of, later: [], clean: true } });
 	{ // the gate then refuses the build of the screens, and nobody can approve that
 		const d = details['r-undotag'], gate = d.rounds.at(-1).gate, unit = gate[0].unit;
-		gate[0].diagnostics.push({ severity: 'warning', id: 'cuttle/screen-lost-tag', message: "With this revert, a screen uses a tag that the unit doesn't have: p.mimic.json: equipment a's levelPct binds Gone. Take it off the screen first, with a change of its own." });
+		gate[0].diagnostics.push({ severity: 'warning', id: 'reef/screen-lost-tag', message: "With this revert, a screen uses a tag that the unit doesn't have: p.mimic.json: equipment a's levelPct binds Gone. Take it off the screen first, with a change of its own." });
 		const said = { unit, step: 'hmi-build', ok: false, req_ids: [], diagnostics: [{ severity: 'error', id: 'naut/hmi-build', message: "error: p.mimic.json: equipment a's levelPct binds Gone, which the project doesn't declare" }] };
 		d.rounds.at(-1).gate = [...gate.filter((g) => g.step !== 'hmi-build' && g.step !== 'screens'), said];
 		d.override = { blocked: `the build of the screens of ${unit} failed. File a change that fixes it instead` };
@@ -285,35 +285,35 @@ export function start(frontPort, unitPort, opts = {}) {
 	state.moved = (id, to) => { for (const r of streams) r.write(`event: request.state\ndata: ${JSON.stringify({ id, state: to, round: 1 })}\n\n`); };
 	const pageFor = (twin) => `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1"><body style="margin:0"><div data-mimic-file="lift.mimic.json" style="width:min(600px,100%);height:400px">
 <div data-eq-id="pump-2" style="position:absolute;left:100px;top:100px;width:80px;height:80px;background:#69c">pump</div></div>
-<script type="module" src="${front}/_cuttle/overlay.js${twin ? '?mode=twin' : ''}"></script></body>`;
+<script type="module" src="${front}/_reef/overlay.js${twin ? '?mode=twin' : ''}"></script></body>`;
 
 	const frontSrv = http.createServer(async (req, res) => {
 		const origin = req.headers.origin;
 		const path = (req.url || '').split('?')[0];
-		if (opts.unauth && path.startsWith('/_cuttle/api/requests') && req.method !== 'OPTIONS') {
+		if (opts.unauth && path.startsWith('/_reef/api/requests') && req.method !== 'OPTIONS') {
 			if (origin === unit) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Credentials', 'true'); }
 			res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":{"code":"unauthenticated","message":"no session"}}'); return;
 		}
 		// Signed out: like the real server a 401 carries no CORS headers, so a unit page only sees a failed fetch.
-		if (opts.unauth && path === '/_cuttle/api/logic/diagram' && req.method !== 'OPTIONS') { res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":{"code":"unauthenticated","message":"no session"}}'); return; }
-		if (path.startsWith('/_cuttle/api')) state.api.push({ origin, method: req.method, path });
+		if (opts.unauth && path === '/_reef/api/logic/diagram' && req.method !== 'OPTIONS') { res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":{"code":"unauthenticated","message":"no session"}}'); return; }
+		if (path.startsWith('/_reef/api')) state.api.push({ origin, method: req.method, path });
 		// Like the real server: a unit origin may only create (and list), with credentials.
-		if (origin === unit && (path === '/_cuttle/api/requests' && ['POST', 'GET', 'OPTIONS'].includes(req.method) || path === '/_cuttle/api/logic/diagram' && ['GET', 'OPTIONS'].includes(req.method)) || origin === unit && path === '/_cuttle/api/stream') {
+		if (origin === unit && (path === '/_reef/api/requests' && ['POST', 'GET', 'OPTIONS'].includes(req.method) || path === '/_reef/api/logic/diagram' && ['GET', 'OPTIONS'].includes(req.method)) || origin === unit && path === '/_reef/api/stream') {
 			res.setHeader('Access-Control-Allow-Origin', origin);
 			res.setHeader('Access-Control-Allow-Credentials', 'true');
 			res.setHeader('Vary', 'Origin');
 		}
-		if (path === '/_cuttle/login' && req.method === 'POST') {
+		if (path === '/_reef/login' && req.method === 'POST') {
 			const chunks = []; for await (const c of req) chunks.push(c);
 			const tok = JSON.parse(Buffer.concat(chunks).toString()).token;
 			if (tok === 'slow') { res.writeHead(429, { 'Retry-After': '1' }).end(); return; }
-			const ok = tok === 'good' && req.headers['x-cuttle-req'] === '1';
+			const ok = tok === 'good' && req.headers['x-reef-req'] === '1';
 			state.logins = (state.logins ?? 0) + 1;
 			res.writeHead(ok ? 204 : 401).end(); return;
 		}
-		if ((path === '/_cuttle/' || path === '/_cuttle/login') && !origin) { res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><body><script type="module" src="/_cuttle/overlay.js"></script></body>`); return; }
+		if ((path === '/_reef/' || path === '/_reef/login') && !origin) { res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><body><script type="module" src="/_reef/overlay.js"></script></body>`); return; }
 		// The diagram viewer's files, with the real server's headers (internal/front diagramHeaders).
-		const dg = /^\/_cuttle\/diagram\/(host\.html|[A-Za-z0-9._-]+\.(?:js|css))$/.exec(path);
+		const dg = /^\/_reef\/diagram\/(host\.html|[A-Za-z0-9._-]+\.(?:js|css))$/.exec(path);
 		if (dg && (req.method === 'GET' || req.method === 'HEAD')) {
 			if (!existsSync(dist('diagram/' + dg[1]))) { res.writeHead(404).end(); return; }
 			const type = dg[1].endsWith('.html') ? 'text/html' : dg[1].endsWith('.css') ? 'text/css' : 'text/javascript';
@@ -321,7 +321,7 @@ export function start(frontPort, unitPort, opts = {}) {
 				'content-security-policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts; frame-ancestors ${front} ${unit}` })
 				.end(readFileSync(dist('diagram/' + dg[1]))); return;
 		}
-		if (path === '/_cuttle/api/logic/diagram' && req.method === 'GET') {
+		if (path === '/_reef/api/logic/diagram' && req.method === 'GET') {
 			state.logicCalls++;
 			const task = new URL(req.url, front).searchParams.get('task');
 			const wait = state.logicDelay;
@@ -332,7 +332,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (!l) { res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":{"code":"not_found","message":"no such unit or task"}}'); return; }
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(l)); return;
 		}
-		const dm = /^\/_cuttle\/api\/requests\/r-diagram\/diagram$/.exec(path);
+		const dm = /^\/_reef\/api\/requests\/r-diagram\/diagram$/.exec(path);
 		if (dm) {
 			const f = new URL(req.url, front).searchParams.get('path');
 			const d = state.diagrams[f];
@@ -347,7 +347,7 @@ export function start(frontPort, unitPort, opts = {}) {
 			if (res.destroyed) return;
 			res.writeHead(200, { 'content-type': 'application/json' }).end(body); return;
 		}
-		const m = /^\/_cuttle\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|plan-steer|plan-step|plan|revert|events|lost|stop|rollout|pickup|drop))?$/.exec(path);
+		const m = /^\/_reef\/api\/requests\/([^/]+)(?:\/(approve|answer|apply-now|apply-again|comment|reject|plan-steer|plan-step|plan|revert|events|lost|stop|rollout|pickup|drop))?$/.exec(path);
 		if (m && details[m[1]]) {
 			if (!m[2]) state.gets[m[1]] = (state.gets[m[1]] ?? 0) + 1;
 			if (m[2] === 'events') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ round: 2, events: [{ id: m[1], at: '2026-12-09T18:06:10Z', kind: 'text', text: 'Reading the interlocks.' }, { id: m[1], at: '2026-12-09T18:06:20Z', kind: 'tool', text: 'Edit \u001b[31mmain.st' }, ...(state.events[m[1]] ?? [])] })); return; }
@@ -399,15 +399,15 @@ export function start(frontPort, unitPort, opts = {}) {
 			}
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(details[m[1]])); return;
 		}
-		if (path === '/_cuttle/api/instance' && req.method === 'GET') {
+		if (path === '/_reef/api/instance' && req.method === 'GET') {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ instance: 'dev-1', runners: [], units: [{ unit: 'lift-station', commit: 'c', tree: 't', healthy: true, port: 1, url: unit }, started.units[1]],
 				unpushed_revert: { ...started.unpushed_revert, request: 'r-unpushed' }, start_failed: ['r-unpushed', 'r-ahead'].map((request) => ({ ...started.start_failed[0], request })), ahead: state.ahead, naut_moved: state.naut })); return;
 		}
-		if (path === '/_cuttle/api/requests' && req.method === 'GET') {
+		if (path === '/_reef/api/requests' && req.method === 'GET') {
 			res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ requests: [{ id: 'r-1', title: 'Pump trip draft', state: 'working', round: 1, cost_usd: 0.1, by: 'a', created_at: '', updated_at: '', unit: 'u', flags_count: 0 }, ...Object.values(details).filter((d) => state.listed(d.id)).map((d) => ({ id: d.id, title: d.title, state: d.state, round: d.round, cost_usd: d.cost_usd, by: d.by, via: d.via, from_instance: d.from_instance, created_at: d.created_at, updated_at: d.updated_at, unit: d.where.unit, flags_count: d.flags.length, picked_by: d.picked_by, waiting: d.waiting?.why,
 				remote_wait: d.can?.includes('stop-ci') ? 'ci' : d.can?.includes('stop-push') ? 'push' : undefined }))] })); return;
 		}
-		if (path === '/_cuttle/api/stream') {
+		if (path === '/_reef/api/stream') {
 			res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
 			res.write(': hi\n\n');
 			streams.add(res); res.on('close', () => streams.delete(res));
@@ -417,20 +417,20 @@ export function start(frontPort, unitPort, opts = {}) {
 			return;
 		}
 		// The overlay is a cross-origin module script, so it needs CORS (no credentials).
-		if (path === '/_cuttle/overlay.js' && origin) res.setHeader('Access-Control-Allow-Origin', '*');
-		// Like the real server, API calls need the X-Cuttle-Req header (a preflight on cross-origin calls).
-		if (path.startsWith('/_cuttle/api') && path !== '/_cuttle/api/stream' && req.method !== 'OPTIONS' && req.headers['x-cuttle-req'] !== '1') { res.writeHead(403).end(); return; }
-		if (req.method === 'OPTIONS') { res.setHeader('Access-Control-Allow-Headers', 'X-Cuttle-Req, Content-Type'); res.setHeader('Access-Control-Allow-Methods', 'GET, POST'); }
+		if (path === '/_reef/overlay.js' && origin) res.setHeader('Access-Control-Allow-Origin', '*');
+		// Like the real server, API calls need the X-Reef-Req header (a preflight on cross-origin calls).
+		if (path.startsWith('/_reef/api') && path !== '/_reef/api/stream' && req.method !== 'OPTIONS' && req.headers['x-reef-req'] !== '1') { res.writeHead(403).end(); return; }
+		if (req.method === 'OPTIONS') { res.setHeader('Access-Control-Allow-Headers', 'X-Reef-Req, Content-Type'); res.setHeader('Access-Control-Allow-Methods', 'GET, POST'); }
 		if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
-		const asset = /^\/_cuttle\/([A-Za-z0-9._-]+\.(?:js|css))$/.exec(path);
+		const asset = /^\/_reef\/([A-Za-z0-9._-]+\.(?:js|css))$/.exec(path);
 		if (asset && asset[1] !== 'overlay.js' && existsSync(dist(asset[1]))) {
 			if (origin) res.setHeader('Access-Control-Allow-Origin', '*');
 			// Like the real server (internal/front secure): a no-cors load from another origin is refused.
 			res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
 			res.writeHead(200, { 'content-type': asset[1].endsWith('.css') ? 'text/css' : 'text/javascript' }).end(readFileSync(dist(asset[1]))); return;
 		}
-		if (path === '/_cuttle/overlay.js') { res.writeHead(200, { 'content-type': 'text/javascript' }).end(js); return; }
-		if (req.url === '/_cuttle/api/requests' && req.method === 'POST') {
+		if (path === '/_reef/overlay.js') { res.writeHead(200, { 'content-type': 'text/javascript' }).end(js); return; }
+		if (req.url === '/_reef/api/requests' && req.method === 'POST') {
 			const chunks = []; for await (const c of req) chunks.push(c);
 			const body = Buffer.concat(chunks).toString('latin1');
 			state.created.push({ origin, body });

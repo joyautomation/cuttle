@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 const passEv = `{"suite":"u_test.yaml","name":"a","line":1,"passed":true,"status":"passed"}` + "\n"
@@ -43,22 +43,22 @@ func TestNautTestPassFailAndFailOpenProbes(t *testing.T) {
 		id    string
 	}{
 		{"passes", map[string]string{"u_test.yaml": "x", "test.json": passEv}, true, ""},
-		{"a failed case", map[string]string{"u_test.yaml": "x", "test.json": passEv + failEv, "test.exit": "1"}, false, "cuttle/test-failed"},
-		{"a failed case with exit 0", map[string]string{"u_test.yaml": "x", "test.json": passEv + failEv}, false, "cuttle/test-failed"},
-		{"skipped case", map[string]string{"u_test.yaml": "x", "test.json": passEv + `{"suite":"u_test.yaml","name":"s","status":"skipped"}` + "\n"}, false, "cuttle/test-failed"},
-		{"passed true but status missing", map[string]string{"u_test.yaml": "x", "test.json": `{"suite":"u_test.yaml","name":"a","passed":true}` + "\n"}, false, "cuttle/test-failed"},
-		{"status passed but passed missing", map[string]string{"u_test.yaml": "x", "test.json": `{"suite":"u_test.yaml","name":"a","status":"passed"}` + "\n"}, false, "cuttle/test-failed"},
+		{"a failed case", map[string]string{"u_test.yaml": "x", "test.json": passEv + failEv, "test.exit": "1"}, false, "reef/test-failed"},
+		{"a failed case with exit 0", map[string]string{"u_test.yaml": "x", "test.json": passEv + failEv}, false, "reef/test-failed"},
+		{"skipped case", map[string]string{"u_test.yaml": "x", "test.json": passEv + `{"suite":"u_test.yaml","name":"s","status":"skipped"}` + "\n"}, false, "reef/test-failed"},
+		{"passed true but status missing", map[string]string{"u_test.yaml": "x", "test.json": `{"suite":"u_test.yaml","name":"a","passed":true}` + "\n"}, false, "reef/test-failed"},
+		{"status passed but passed missing", map[string]string{"u_test.yaml": "x", "test.json": `{"suite":"u_test.yaml","name":"a","status":"passed"}` + "\n"}, false, "reef/test-failed"},
 		{"requirement lines after the cases", map[string]string{"u_test.yaml": "x", "test.json": passEv + `{"type":"requirement","requirement":"R1","status":"passed","tests":1,"ran":1,"failed":0}` + "\n"}, true, ""},
-		{"a requirement line with failures", map[string]string{"u_test.yaml": "x", "test.json": passEv + `{"type":"requirement","requirement":"R1","status":"failed","tests":1,"ran":1,"failed":1}` + "\n"}, false, "cuttle/test-failed"},
-		{"requirement lines only", map[string]string{"u_test.yaml": "x", "test.json": `{"type":"requirement","requirement":"R1","status":"passed","tests":1,"ran":1,"failed":0}` + "\n"}, false, "cuttle/nothing-tested"},
-		{"all passed but exit 1", map[string]string{"u_test.yaml": "x", "test.json": passEv, "test.exit": "1"}, false, "cuttle/not-clean"},
-		{"no output, suites exist", map[string]string{"u_test.yaml": "x"}, false, "cuttle/nothing-tested"},
-		{"garbage output", map[string]string{"u_test.yaml": "x", "test.json": "panic: boom\n"}, false, "cuttle/no-json"},
-		{"truncated line", map[string]string{"u_test.yaml": "x", "test.json": passEv + `{"suite":"u_te`}, false, "cuttle/no-json"},
+		{"a requirement line with failures", map[string]string{"u_test.yaml": "x", "test.json": passEv + `{"type":"requirement","requirement":"R1","status":"failed","tests":1,"ran":1,"failed":1}` + "\n"}, false, "reef/test-failed"},
+		{"requirement lines only", map[string]string{"u_test.yaml": "x", "test.json": `{"type":"requirement","requirement":"R1","status":"passed","tests":1,"ran":1,"failed":0}` + "\n"}, false, "reef/nothing-tested"},
+		{"all passed but exit 1", map[string]string{"u_test.yaml": "x", "test.json": passEv, "test.exit": "1"}, false, "reef/not-clean"},
+		{"no output, suites exist", map[string]string{"u_test.yaml": "x"}, false, "reef/nothing-tested"},
+		{"garbage output", map[string]string{"u_test.yaml": "x", "test.json": "panic: boom\n"}, false, "reef/no-json"},
+		{"truncated line", map[string]string{"u_test.yaml": "x", "test.json": passEv + `{"suite":"u_te`}, false, "reef/no-json"},
 		{"suite in a subdirectory", map[string]string{"sub/z_test.yaml": "x", "test.json": passEv}, true, ""},
-		{"a hidden-directory suite is not a suite", map[string]string{".hid/z_test.yaml": "x"}, true, "cuttle/no-tests"},
-		{"no suites at all", nil, true, "cuttle/no-tests"},
-		{"timeout", map[string]string{"u_test.yaml": "x", "hang": ""}, false, "cuttle/timeout"},
+		{"a hidden-directory suite is not a suite", map[string]string{".hid/z_test.yaml": "x"}, true, "reef/no-tests"},
+		{"no suites at all", nil, true, "reef/no-tests"},
+		{"timeout", map[string]string{"u_test.yaml": "x", "hang": ""}, false, "reef/timeout"},
 	}
 	for _, c := range cases {
 		g, exp := setup(t, map[string]map[string]string{"u": unitFiles(c.files)})
@@ -97,14 +97,14 @@ func TestTestsRemovedOrRenamedFail(t *testing.T) {
 		g, exp := setup(t, map[string]map[string]string{"u": files})
 		st := runChanged(t, g, exp, []string{"units/u/u_test.yaml"}, "u")
 		ts := steps(st, store.StepTest, "u")
-		if ts == nil || ts.OK || !hasID([]store.GateStep{*ts}, "cuttle/tests-removed") || allOK(st) {
+		if ts == nil || ts.OK || !hasID([]store.GateStep{*ts}, "reef/tests-removed") || allOK(st) {
 			t.Errorf("%s: %+v", name, st)
 		}
 	}
 	// A rename: old path missing, new path present.
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(map[string]string{"new_test.yaml": "x", "test.json": `{"suite":"new_test.yaml","name":"a","passed":true,"status":"passed"}` + "\n"})})
 	st := runChanged(t, g, exp, []string{"units/u/old_test.yaml", "units/u/new_test.yaml"}, "u")
-	if ts := steps(st, store.StepTest, "u"); ts == nil || ts.OK || !hasID(st, "cuttle/tests-removed") {
+	if ts := steps(st, store.StepTest, "u"); ts == nil || ts.OK || !hasID(st, "reef/tests-removed") {
 		t.Errorf("rename: %+v", st)
 	}
 	// Changing (not removing) a suite is fine, and a path under a dot dir is no suite.
@@ -119,7 +119,7 @@ func TestTestsRemovedOrRenamedFail(t *testing.T) {
 func TestSuiteReplacedByADirectoryFails(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(map[string]string{"u_test.yaml/x": "y"})})
 	st := runChanged(t, g, exp, []string{"units/u/u_test.yaml", "units/u/u_test.yaml/x"}, "u")
-	if ts := steps(st, store.StepTest, "u"); ts == nil || ts.OK || !hasID(st, "cuttle/tests-removed") || allOK(st) {
+	if ts := steps(st, store.StepTest, "u"); ts == nil || ts.OK || !hasID(st, "reef/tests-removed") || allOK(st) {
 		t.Fatalf("%+v", st)
 	}
 }
@@ -130,7 +130,7 @@ func TestChangedSuiteWithNoCasesFails(t *testing.T) {
 		"a_test.yaml": "tests: []", "b_test.yaml": "x",
 		"test.json": `{"suite":"b_test.yaml","name":"a","passed":true,"status":"passed"}` + "\n"})})
 	st := runChanged(t, g, exp, []string{"units/u/a_test.yaml"}, "u")
-	if ts := steps(st, store.StepTest, "u"); ts == nil || ts.OK || !hasID(st, "cuttle/suite-empty") {
+	if ts := steps(st, store.StepTest, "u"); ts == nil || ts.OK || !hasID(st, "reef/suite-empty") {
 		t.Fatalf("%+v", st)
 	}
 	// An untouched empty suite is not this change's doing.
@@ -191,7 +191,7 @@ func TestSystemStepFailsTheGate(t *testing.T) {
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(nil)})
 	os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: 1\ninstances: [{name: a}]\nassign: [{unit: u, on: a},{unit: ghost, on: a}]\n"), 0o644)
 	st := runChanged(t, g, exp, []string{"system.yaml"})
-	cs := steps(st, store.StepCuttleCheck, "")
+	cs := steps(st, store.StepReefCheck, "")
 	if cs == nil || cs.OK || allOK(st) || !strings.Contains(cs.Diagnostics[0].Message, "ghost") {
 		t.Fatalf("%+v", st)
 	}
@@ -224,7 +224,7 @@ func TestDeletedSuiteAlwaysFails(t *testing.T) {
 		"dot file in a subdirectory":         {[]string{"units/a/t/.hidden_test.yaml"}, []string{"a"}},
 	} {
 		st := runChanged(t, g, exp, c.changed, c.units...)
-		if allOK(st) || !hasID(st, "cuttle/tests-removed") {
+		if allOK(st) || !hasID(st, "reef/tests-removed") {
 			t.Errorf("%s: %+v", name, st)
 		}
 	}
@@ -298,13 +298,13 @@ func TestCheckPanicIsAFailingFinding(t *testing.T) {
 	defer func() { checkSystem = old }()
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(nil)})
 	st := runChanged(t, g, exp, []string{"units/u/x"}, "u")
-	cs := steps(st, store.StepCuttleCheck, "")
-	if cs == nil || cs.OK || !hasID(st, "cuttle/check-panic") {
+	cs := steps(st, store.StepReefCheck, "")
+	if cs == nil || cs.OK || !hasID(st, "reef/check-panic") {
 		t.Fatalf("%+v", st)
 	}
 }
 
-// A panic while the gate reads agent files outside cuttle check (the
+// A panic while the gate reads agent files outside reef check (the
 // assignment read in Run) is a failing verdict too.
 func TestPanicInRunIsAFailingVerdict(t *testing.T) {
 	old := assignedUnits
@@ -312,12 +312,12 @@ func TestPanicInRunIsAFailingVerdict(t *testing.T) {
 	defer func() { assignedUnits = old }()
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(nil)})
 	st, err := g.Run(context.Background(), builder.GateSpec{Dir: exp, Units: []string{"u"}, Changed: []string{"units/u/x"}})
-	if err != nil || allOK(st) || !hasID(st, "cuttle/check-panic") {
+	if err != nil || allOK(st) || !hasID(st, "reef/check-panic") {
 		t.Fatalf("%v %+v", err, st)
 	}
 }
 
-// A warning from cuttle check shows as a warning and does not fail the step.
+// A warning from reef check shows as a warning and does not fail the step.
 func TestCheckWarningDoesNotFail(t *testing.T) {
 	old := checkSystem
 	checkSystem = func(string, system.Change) ([]system.Finding, error) {
@@ -326,18 +326,18 @@ func TestCheckWarningDoesNotFail(t *testing.T) {
 	defer func() { checkSystem = old }()
 	g, exp := setup(t, map[string]map[string]string{"u": unitFiles(nil)})
 	st := runChanged(t, g, exp, []string{"units/u/x"}, "u")
-	cs := steps(st, store.StepCuttleCheck, "")
+	cs := steps(st, store.StepReefCheck, "")
 	if cs == nil || !cs.OK || len(cs.Diagnostics) != 1 || cs.Diagnostics[0].Severity != store.SevWarning {
 		t.Fatalf("%+v", cs)
 	}
 }
 
-// cuttle check stops at a system.yaml that it can't read, and says what it didn't look at.
+// reef check stops at a system.yaml that it can't read, and says what it didn't look at.
 func TestABadSystemFileSaysWhatWasNotChecked(t *testing.T) {
 	for _, revert := range []bool{false, true} {
 		g, exp := setup(t, map[string]map[string]string{"u": unitFiles(nil)})
 		os.WriteFile(filepath.Join(exp, "system.yaml"), []byte("version: [1]\n"), 0o644)
-		s := steps(gateAs(t, revert, g, exp, []string{"units/u/x"}, "u"), store.StepCuttleCheck, "")
+		s := steps(gateAs(t, revert, g, exp, []string{"units/u/x"}, "u"), store.StepReefCheck, "")
 		if s == nil || s.OK || hasID([]store.GateStep{*s}, skippedID) == revert {
 			t.Errorf("revert %v: %+v", revert, s)
 		}

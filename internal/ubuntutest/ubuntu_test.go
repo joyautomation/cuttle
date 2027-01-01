@@ -13,21 +13,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gate"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gate"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 func TestGateRunsAUnitWithTheLimitOn(t *testing.T) {
-	if os.Getenv("CUTTLE_TEST_UBUNTU_LIMIT") != "1" {
+	if os.Getenv("REEF_TEST_UBUNTU_LIMIT") != "1" {
 		t.Skip("only for CI's job with Ubuntu's limit on")
 	}
 	if b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err != nil || strings.TrimSpace(string(b)) != "1" {
 		t.Fatalf("the limit isn't on: %q %v", b, err)
 	}
-	naut, err := filepath.EvalSymlinks(os.Getenv("CUTTLE_TEST_NAUT"))
+	naut, err := filepath.EvalSymlinks(os.Getenv("REEF_TEST_NAUT"))
 	if err != nil {
-		t.Fatal("CUTTLE_TEST_NAUT:", err)
+		t.Fatal("REEF_TEST_NAUT:", err)
 	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // failed is a plant whose lift didn't take the last change, which changes both units: lift was
@@ -144,8 +144,8 @@ func TestWhenItCannotBeTriedAgain(t *testing.T) {
 		"pushed, and there is no git server now": {func(e *crashEnv, id string) {
 			set(e, id, func(x *store.Request) { x.Remote = &store.RemoteGate{MainPushed: true} })
 		}, true},
-		"a newer one never left Cuttle":                               {func(e *crashEnv, _ string) { e.unpushed() }, true},
-		"a newer one never left Cuttle, and a start put it on a unit": {func(e *crashEnv, _ string) { e.h.runs["tank"] = e.unpushed() }, false},
+		"a newer one never left Reef":                               {func(e *crashEnv, _ string) { e.unpushed() }, true},
+		"a newer one never left Reef, and a start put it on a unit": {func(e *crashEnv, _ string) { e.h.runs["tank"] = e.unpushed() }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, _, id := failed(t)
@@ -266,7 +266,7 @@ func (e *orderEnv) saidOf() (said string) {
 	return said
 }
 
-// Cuttle ends in the middle of the try. The start makes it, with the way back to what the unit
+// Reef ends in the middle of the try. The start makes it, with the way back to what the unit
 // ran, and its result is the click's: no unit is changed over once more after it. That is so with
 // a record on main above the merge as well, and when the start leaves the unit down.
 func TestADeathInTheTry(t *testing.T) {
@@ -407,7 +407,7 @@ func TestKeptLines(t *testing.T) {
 }
 
 // Cut off at any write or call after the click, with a git server and without, and with a record
-// on main above the merge: it gets there, and no Cuttle changes the unit over twice.
+// on main above the merge: it gets there, and no Reef changes the unit over twice.
 func TestATryCutOffAnywhereEndsRight(t *testing.T) {
 	for _, on := range []string{"no remote", "remote", "a record above"} {
 		for _, how := range []string{"died after", "failed before", "done, reported failed"} {
@@ -465,7 +465,7 @@ func TestATryCutOffAnywhereEndsRight(t *testing.T) {
 }
 
 // The card offers it to a person at the front page only, with what is needed for the click. A
-// marker that an older Cuttle saved is shown in the one place.
+// marker that an older Reef saved is shown in the one place.
 func TestTheCardOffersToTryAChangeAgain(t *testing.T) {
 	e, _, id := failed(t)
 	s := e.service()
@@ -493,7 +493,7 @@ func TestTheCardOffersToTryAChangeAgain(t *testing.T) {
 	}
 }
 
-// Cuttle ends in the middle of the try, and is started with a git server that it didn't have
+// Reef ends in the middle of the try, and is started with a git server that it didn't have
 // before. The start has made the try: what it came to is saved, whatever else has changed.
 func TestATryThatTheStartMadeIsSaved(t *testing.T) {
 	e, _, id := failed(t)
@@ -876,7 +876,7 @@ func TestAStartAfterAClickThatTriedNothing(t *testing.T) {
 	}
 }
 
-// Cuttle ended in a click's try, and at the start neither version ran on the lift. The result
+// Reef ended in a click's try, and at the start neither version ran on the lift. The result
 // names the old one still, so the next start knows what to start.
 func TestAResultOfAStartNamesTheOldVersionOfAUnitThatIsDown(t *testing.T) {
 	e, good, id := failed(t)

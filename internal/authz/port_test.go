@@ -158,7 +158,7 @@ func TestPortAndAPIApart(t *testing.T) {
 	}
 }
 
-// Cuttle's list of addresses and the listener must agree on whose page it
+// Reef's list of addresses and the listener must agree on whose page it
 // is: a port that has gone to something else since is nobody's own page.
 func TestPortListAndListenerAgree(t *testing.T) {
 	for name, c := range map[string]struct {

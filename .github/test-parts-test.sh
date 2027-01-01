@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 top=$(mktemp -d)
 trap 'rm -rf "$top"' EXIT
 failed=0
-m=github.com/joyautomation/cuttle
+m=github.com/joyautomation/reef
 export TEST_PARTS=$top/parts CHROME_TESTS='WithChrome$' PATH=$top/bin:$PATH
 cat >"$TEST_PARTS" <<'EOF'
 # a comment
@@ -21,7 +21,7 @@ EOF
 mkdir "$top/bin"
 cat >"$top/bin/go" <<'EOF'
 #!/usr/bin/env bash
-m=github.com/joyautomation/cuttle
+m=github.com/joyautomation/reef
 if [ "$1" = list ]; then shift; [ "$1" = ./... ] && set -- a b c d; printf "$m/%s\n" "${@#./}"; exit; fi
 if [[ " $* " == *" -list "* ]]; then printf '%b' "$LISTED"; exit "${LIST_EXIT:-0}"; fi
 echo "$*" >>"$CALLS"

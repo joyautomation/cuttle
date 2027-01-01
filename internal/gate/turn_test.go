@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // asked is a browser whose answers the test chooses, on a clock of its own.
@@ -663,12 +663,12 @@ func TestAStepLeavesNothing(t *testing.T) {
 // may not bind is opened from its copy, and nothing of it is left after.
 func TestRealNautOpensACopyWithChrome(t *testing.T) {
 	naut, _ := realNaut(t)
-	shell := os.Getenv("CUTTLE_TEST_SHELL")
+	shell := os.Getenv("REEF_TEST_SHELL")
 	if shell == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_SHELL is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_SHELL is not set")
 		}
-		t.Skip("CUTTLE_TEST_SHELL isn't set")
+		t.Skip("REEF_TEST_SHELL isn't set")
 	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

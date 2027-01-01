@@ -20,12 +20,12 @@
 		const msg = post;
 		if (!host) return;
 		const f = openDiagram(host, { base, title, onFail: onfail, onEscape: () => { if (full) closeFull(); } });
-		if (live) f.send({ type: 'cuttleReadOnly' });
+		if (live) f.send({ type: 'reefReadOnly' });
 		f.send(msg);
 		// Full screen, and Show logic on a desktop (a pointer you can aim): open at a readable size,
 		// labels of 12 px or more. A touch card stays at the fit until it is tapped open.
 		// The review card keeps the viewer's fit on a desktop (every mark in view; the card names them in a line).
-		if (full || (live && !touch)) f.send({ type: 'cuttleZoom', target: READABLE });
+		if (full || (live && !touch)) f.send({ type: 'reefZoom', target: READABLE });
 		return () => f.close();
 	});
 	function openFull() { full = true; }

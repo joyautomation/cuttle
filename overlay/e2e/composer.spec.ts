@@ -22,7 +22,7 @@ test('composer on a unit page: r opens it, point mode records the element, send 
 	const c = fake.state.created[0];
 	expect(c.origin).toBe(fake.unit);
 	// A unit origin makes exactly one API call: the create.
-	expect(fake.state.api.filter((r: { origin: string }) => r.origin === fake.unit && r.method !== 'OPTIONS').map((r: { method: string; path: string }) => `${r.method} ${r.path}`)).toEqual(['POST /_cuttle/api/requests']);
+	expect(fake.state.api.filter((r: { origin: string }) => r.origin === fake.unit && r.method !== 'OPTIONS').map((r: { method: string; path: string }) => `${r.method} ${r.path}`)).toEqual(['POST /_reef/api/requests']);
 	expect(c.body).toContain('Make the pump bigger');
 	expect(c.body).toContain('"element":"pump-2"');
 	expect(c.body).toContain('"file":"lift.mimic.json"');
@@ -48,9 +48,9 @@ test('the panel lists requests and follows a live state change', async ({ page }
 
 test('a twin page has a way back to the front, as a plain link (a twin may not call the API)', async ({ page }) => {
 	const calls: string[] = [];
-	page.on('request', (r) => { if (r.url().includes('/_cuttle/api/')) calls.push(r.url()); });
+	page.on('request', (r) => { if (r.url().includes('/_reef/api/')) calls.push(r.url()); });
 	await page.goto(fake.unit + '/twin');
-	await expect(page.getByRole('link', { name: 'Back to the review' })).toHaveAttribute('href', fake.front + '/_cuttle/');
+	await expect(page.getByRole('link', { name: 'Back to the review' })).toHaveAttribute('href', fake.front + '/_reef/');
 	await page.waitForTimeout(500);
 	expect(calls).toEqual([]);
 });

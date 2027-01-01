@@ -26,7 +26,7 @@ describe('openDiagram', () => {
 		const f = host.querySelector('iframe')!;
 		expect(f.getAttribute('sandbox')).toBe('allow-scripts');
 		expect(f.getAttribute('sandbox')).not.toContain('same-origin');
-		expect(f.src).toBe('http://127.0.0.1:8080/_cuttle/diagram/host.html');
+		expect(f.src).toBe('http://127.0.0.1:8080/_reef/diagram/host.html');
 		d.close();
 		expect(host.querySelector('iframe')).toBeNull();
 	});
@@ -35,7 +35,7 @@ describe('openDiagram', () => {
 		openDiagram(hostDiv(), { base: 'http://x' });
 		await flush();
 		expect(fetched).toHaveLength(1);
-		expect(fetched[0].url).toBe('http://x/_cuttle/diagram/host.html');
+		expect(fetched[0].url).toBe('http://x/_reef/diagram/host.html');
 		expect(fetched[0].init).toMatchObject({ method: 'HEAD', credentials: 'omit' });
 	});
 

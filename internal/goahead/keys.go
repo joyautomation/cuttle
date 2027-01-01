@@ -56,8 +56,8 @@ func (PrivateKey) MarshalText() ([]byte, error) { return []byte(hidden), nil }
 func (k *PrivateKey) Public() PublicKey { return k.PublicKey }
 
 const (
-	kindPrivate = "cuttle builder key, private"
-	kindPublic  = "cuttle builder key, public"
+	kindPrivate = "reef builder key, private"
+	kindPublic  = "reef builder key, public"
 	maxKeyFile  = 4096
 )
 

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
-// Where each value of the list (standson.go) came from. The agent says it in its final message; Cuttle looks for the
+// Where each value of the list (standson.go) came from. The agent says it in its final message; Reef looks for the
 // words that it quotes in what a person wrote. Words that are found don't show that they are about this value: the
 // card has them, so that a person can judge. Nothing here changes what an approval is of.
 
@@ -36,7 +36,7 @@ type standsName struct {
 	keys       []string
 }
 
-// written is a text of a person, or of an agent where Cuttle can't tell.
+// written is a text of a person, or of an agent where Reef can't tell.
 type written struct {
 	own   []rune // with one space for all white space
 	low   []rune // own as squeezed gives it, one for one, with nothing to find where a proposal is taken
@@ -130,7 +130,7 @@ func personWrote(r store.Request, n int, notText bool, plan string) []written {
 	return out
 }
 
-// planOf is the request whose approved plan has r as a step, by Cuttle's record of that plan. step: r's text is a
+// planOf is the request whose approved plan has r as a step, by Reef's record of that plan. step: r's text is a
 // step's, which an agent wrote; that a person approved it, or changed some of it, doesn't make its words theirs.
 func planOf(all []store.Request, r store.Request) (wish *store.Request, step bool) {
 	for i := range all {
@@ -397,10 +397,10 @@ func rowsNamed(names []standsName, n string) []int {
 }
 
 // changedRound is the round whose work the card shows (tip): a later one can have ended with questions or with
-// nothing, and a clean rebase is Cuttle's own. Nil: there is none.
+// nothing, and a clean rebase is Reef's own. Nil: there is none.
 func changedRound(r store.Request) *store.Round {
 	for i := len(r.Rounds) - 1; i >= 0; i-- {
-		if x := &r.Rounds[i]; x.Commit != "" && (x.Kind != store.RoundRebase || x.Agent != CuttleAgent) {
+		if x := &r.Rounds[i]; x.Commit != "" && (x.Kind != store.RoundRebase || x.Agent != ReefAgent) {
 			return x
 		}
 	}

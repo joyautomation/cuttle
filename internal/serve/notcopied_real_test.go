@@ -1,6 +1,6 @@
 package serve
 
-// Saved values over the cap with a real naut (CUTTLE_TEST_NAUT), and the way out of it.
+// Saved values over the cap with a real naut (REEF_TEST_NAUT), and the way out of it.
 
 import (
 	"bytes"
@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // until copies as serve's timer does, until ok.
@@ -29,7 +29,7 @@ func (g *savedRig) until(what string, ok func() bool) {
 	}
 }
 
-// Saved values past 4 MiB are the unit's own again after a restart of Cuttle.
+// Saved values past 4 MiB are the unit's own again after a restart of Reef.
 func TestLargeSavedValuesSurviveARestart(t *testing.T) {
 	const tags = "  - { name: LevelSP, role: setpoint, type: REAL, init: 60.0 }\n  - { name: Recipe, role: setpoint, type: \"ARRAY[1..600000] OF DINT\" }\n"
 	g := newSavedRig(t, map[string]string{"c1": probeTree(t, tags, countProgram)})
@@ -80,10 +80,10 @@ func TestTheWayOutOfSavedValuesOverTheCap(t *testing.T) {
 	if n := g.h.NotCopied("probe"); n == nil || n.Why != contract.NotCopiedTooBig || n.Copy == nil {
 		t.Fatalf("over the cap: %+v", n)
 	}
-	if ua := g.apply(shrink); ua.OK || !ua.Untouched || !strings.Contains(ua.Error, "Restarting Cuttle applies the change") {
+	if ua := g.apply(shrink); ua.OK || !ua.Untouched || !strings.Contains(ua.Error, "Restarting Reef applies the change") {
 		t.Fatalf("the change that shrinks them, while the unit runs: %+v", ua)
 	}
-	g.h.StopAll() // cuttle serve ends
+	g.h.StopAll() // reef serve ends
 	if ua := g.apply(contract.ApplyRequest{Commit: "c3", Back: map[string]string{"probe": "c2"}}); !ua.OK {
 		t.Fatalf("and starts: %+v", ua)
 	}
@@ -109,7 +109,7 @@ func TestTheWayOutOfSavedValuesOverTheCap(t *testing.T) {
 	}
 	keptHas()
 
-	// The values grow again and Cuttle restarts. A run went well in between, so a new period
+	// The values grow again and Reef restarts. A run went well in between, so a new period
 	// begins: neither file gives way, and the first stays as it was.
 	first, err := os.ReadFile(filepath.Join(g.h.StateDir, g.h.Kept("probe")[0].File))
 	if err != nil {
@@ -136,7 +136,7 @@ func TestTheWayOutOfSavedValuesOverTheCap(t *testing.T) {
 	}
 }
 
-// What a person typed is still in the first kept file after two more restarts of Cuttle.
+// What a person typed is still in the first kept file after two more restarts of Reef.
 func TestTheFirstKeptFileOutlivesRestarts(t *testing.T) {
 	const small = "  - { name: LevelSP, role: setpoint, type: REAL, init: 60.0 }\n"
 	const big = small + "  - { name: Recipe, role: setpoint, type: \"ARRAY[1..2000000] OF DINT\" }\n"

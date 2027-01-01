@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
-// dead is Cuttle killed in the health wait of to, a version without a place that runs, before any
+// dead is Reef killed in the health wait of to, a version without a place that runs, before any
 // result of it is kept.
 func (s *savedHost) dead(to, prev string, bare ...string) {
 	s.t.Helper()
@@ -221,7 +221,7 @@ func TestTheCopiesThatNameWhatRanSinceStay(t *testing.T) {
 	}
 }
 
-// Cuttle ended before c3's result said that the values were set aside. The next version's says it.
+// Reef ended before c3's result said that the values were set aside. The next version's says it.
 func TestTheNextResultSaysWhatWasSetAside(t *testing.T) {
 	for next, kind := range map[string]string{"c5": contract.LostAside, "c4": contract.LostNoStore} {
 		t.Run(next, func(t *testing.T) {
@@ -283,7 +283,7 @@ func TestTheNextResultLeavesOutWhatWasTicked(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.setAsideNow()
-	// Approved while c4 runs; Cuttle dies before c4's result.
+	// Approved while c4 runs; Reef dies before c4's result.
 	if err := s.h.writePut("u", "r-1", putFile{Approved: approvedAt, Values: []PutValue{tagPut("SP", "71.5", "")}}); err != nil {
 		t.Fatal(err)
 	}

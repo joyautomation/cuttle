@@ -13,8 +13,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // What the gate makes of a render: a second naut check of a unit, with the
@@ -111,11 +111,11 @@ const (
 	renderNoGL   = "hmi/no-webgl" // an error: a 3D page got no WebGL, by three.js or by naut's 3D kit
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
-	renderBlock  = "hmi/render-blocked"  // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
-	deadOption   = "style/dead-option"   // a warning that only the browser run gives: an option of the style file that changes nothing
-	renderOther  = "hmi/other"           // naut has no such ID
-	warningsOff  = "cuttle/warnings-off" // the check step fails: the unit keeps back what naut would have warned of. Not ruleOff, which is the notice of a pass
-	ruleOff      = builder.RuleOff       // the gate's own words about a rule that the unit switches off
+	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
+	deadOption   = "style/dead-option"  // a warning that only the browser run gives: an option of the style file that changes nothing
+	renderOther  = "hmi/other"          // naut has no such ID
+	warningsOff  = "reef/warnings-off"  // the check step fails: the unit keeps back what naut would have warned of. Not ruleOff, which is the notice of a pass
+	ruleOff      = builder.RuleOff      // the gate's own words about a rule that the unit switches off
 )
 
 // judge decides. It reads nothing but r.
@@ -247,7 +247,7 @@ func (r renderRun) leftOut(res *checkOut, no3D map[string]bool, warns []diag) ve
 			known = append(known, leftOutWhy(s))
 			others++
 		default:
-			return fails(fmt.Sprintf("naut left %s out for a reason that cuttle doesn't know: %s", name(s.Page), name(s.Reason)))
+			return fails(fmt.Sprintf("naut left %s out for a reason that reef doesn't know: %s", name(s.Page), name(s.Reason)))
 		}
 	}
 	notLoaded := len(missed)
@@ -308,7 +308,7 @@ func quiet(silent []silenced, has map[string]bool) (out []store.Diagnostic, bad 
 		switch {
 		case slices.Contains(silent[:i], s):
 		case s.ID != renderBlock:
-			return nil, "the unit switches off a rule of naut's that cuttle can't do without (check: disable: in nautilus.yaml, @allow in the screen's page, or \"allow\" in its mimic), and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
+			return nil, "the unit switches off a rule of naut's that reef can't do without (check: disable: in nautilus.yaml, @allow in the screen's page, or \"allow\" in its mimic), and it would have spoken of " + name(s.Page) + ": " + name(s.ID)
 		case !has[s.Page]: // or a page could choose what the notice says
 			return nil, "naut names a screen that the unit doesn't have: " + name(s.Page)
 		default:
@@ -405,7 +405,7 @@ func (v verdict) step(unit string) store.GateStep {
 	}
 	if s.OK && len(s.Diagnostics) == 0 || !s.OK && !hasErrorDiag(s.Diagnostics) {
 		s.OK = false
-		s.Diagnostics = append(s.Diagnostics, fails("the gate has no verdict on the screens, which is a fault in Cuttle").diags...)
+		s.Diagnostics = append(s.Diagnostics, fails("the gate has no verdict on the screens, which is a fault in Reef").diags...)
 	}
 	return s
 }
@@ -491,7 +491,7 @@ func shown(errs, warns []diag, no3D, stock map[string]bool) []store.Diagnostic {
 		if len(out) == maxFindings {
 			return
 		}
-		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that cuttle doesn't know: %q", cut(d.Message))}
+		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that reef doesn't know: %q", cut(d.Message))}
 		if d.ID == renderError || d.ID == renderNoGL || d.ID == renderFailed || ofLook(d.ID) || d.ID == renderBlock || d.ID == deadOption {
 			x.ID, x.Message = d.ID, inBrowser+strconv.Quote(cut(d.Message))
 		}
@@ -528,10 +528,10 @@ func shown(errs, warns []diag, no3D, stock map[string]bool) []store.Diagnostic {
 	}
 	more, stocks := len(errs)+len(theirs)-(len(out)-listed), len(warns)-len(theirs)-listed
 	if more > 0 {
-		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings not shown", more)})
+		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "reef/truncated", Message: fmt.Sprintf("%d more findings not shown", more)})
 	}
 	if stocks > 0 {
-		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "cuttle/truncated", Message: fmt.Sprintf("%d more findings about naut's own pages not shown", stocks), Stock: true})
+		out = append(out, store.Diagnostic{Severity: store.SevInfo, ID: "reef/truncated", Message: fmt.Sprintf("%d more findings about naut's own pages not shown", stocks), Stock: true})
 	}
 	return out
 }

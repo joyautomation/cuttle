@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // chrome is what the watcher prints about a Chrome that has all its walls.
@@ -95,7 +95,7 @@ func TestCheckBrowser(t *testing.T) {
 		// It may have been in the middle of its start: a second try, which must be right in all.
 		{"a renderer without its filter, once", []string{bad, good}, 0, "its own sandbox as it must: renderer has", ""},
 		{"a renderer that never has its filter", []string{bad, bad}, 0, "renderer has", "its own sandbox as it must: renderer has"},
-		{"another wall missing the second time", []string{bad, strings.Replace(good, "kind=browser ", "kind=new ", 1)}, 0, "renderer has", "a kind of process that Cuttle doesn't know"},
+		{"another wall missing the second time", []string{bad, strings.Replace(good, "kind=browser ", "kind=new ", 1)}, 0, "renderer has", "a kind of process that Reef doesn't know"},
 		{"a wall missing, then a kind that wasn't seen", []string{bad, unseen}, 0, "renderer has", "no zygote-unsandboxed process"},
 		{"a wall missing, then no answer", []string{bad, "x"}, 0, "renderer has", "no answer"},
 		{"a wall missing, and a kind that wasn't seen", []string{strings.Replace(bad, "kind=zygote-unsandboxed ", "x=", 1), bad}, 0, "renderer has", "renderer has"},

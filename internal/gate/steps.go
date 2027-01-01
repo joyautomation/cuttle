@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // checkSystem is system.CheckChange, a variable so a test can force a panic.
@@ -68,7 +68,7 @@ const newNeedsTest = "This unit is new, and a new unit needs a test that naut ru
 const maxFailed = 50
 
 // testStep runs naut test on one unit. changed is every path the change
-// touches; export is the export root. A revert may take suites away: Cuttle makes its
+// touches; export is the export root. A revert may take suites away: Reef makes its
 // content, and it is what was there before. isNew: the change adds the unit, and no revert
 // does, so it must have a test case.
 func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed []string, isNew, revert bool) (store.GateStep, error) {
@@ -88,7 +88,7 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 			continue
 		}
 		if fi, err := os.Lstat(filepath.Join(export, filepath.FromSlash(path.Clean(p)))); err != nil || !fi.Mode().IsRegular() {
-			add(store.SevError, "cuttle/tests-removed", "the change removes or renames the test suite "+clip(p, 200))
+			add(store.SevError, "reef/tests-removed", "the change removes or renames the test suite "+clip(p, 200))
 		}
 	}
 	suites, err := suiteFiles(udir)
@@ -98,9 +98,9 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 	if len(suites) == 0 {
 		const none = "the unit has no *_test.yaml suites, so nothing was tested"
 		if isNew {
-			add(store.SevError, "cuttle/no-tests", none+". "+newNeedsTest)
+			add(store.SevError, "reef/no-tests", none+". "+newNeedsTest)
 		} else if step.OK {
-			add(store.SevWarning, "cuttle/no-tests", none)
+			add(store.SevWarning, "reef/no-tests", none)
 		}
 		return step, nil
 	}
@@ -129,7 +129,7 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 			// counts failures can only add one.
 			if ev.Failed > 0 {
 				failed++
-				add(store.SevError, "cuttle/test-failed", clip(fmt.Sprintf("%s: %d failed", strings.TrimSpace(ev.Type+" "+ev.Requirement), ev.Failed), 500))
+				add(store.SevError, "reef/test-failed", clip(fmt.Sprintf("%s: %d failed", strings.TrimSpace(ev.Type+" "+ev.Requirement), ev.Failed), 500))
 			}
 			continue
 		}
@@ -143,12 +143,12 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 				others++
 			}
 			if failed <= maxFailed {
-				add(store.SevError, "cuttle/test-failed", clip(fmt.Sprintf("%s: %s: %s", ev.Suite, ev.Name, orStr(ev.Status, "no status")), 500))
+				add(store.SevError, "reef/test-failed", clip(fmt.Sprintf("%s: %s: %s", ev.Suite, ev.Name, orStr(ev.Status, "no status")), 500))
 			}
 		}
 	}
 	if parseErr != nil {
-		add(store.SevError, "cuttle/no-json", fmt.Sprintf("naut test -json gave output the gate cannot read (exit %d)%s", o.code, o.detail))
+		add(store.SevError, "reef/no-json", fmt.Sprintf("naut test -json gave output the gate cannot read (exit %d)%s", o.code, o.detail))
 		return step, nil
 	}
 	if n == 0 {
@@ -156,7 +156,7 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 		if isNew {
 			msg += ". " + newNeedsTest
 		}
-		add(store.SevError, "cuttle/nothing-tested", msg)
+		add(store.SevError, "reef/nothing-tested", msg)
 		return step, nil
 	}
 	// A suite file the change touched must still hold test cases.
@@ -166,14 +166,14 @@ func (g *Gate) testStep(ctx context.Context, unit, udir, export string, changed 
 		}
 		rel := strings.TrimPrefix(path.Clean(p), "units/"+unit+"/")
 		if fi, err := os.Lstat(filepath.Join(udir, filepath.FromSlash(rel))); err == nil && fi.Mode().IsRegular() && seen[rel] == 0 {
-			add(store.SevError, "cuttle/suite-empty", "the test suite "+clip(rel, 200)+" has no test cases")
+			add(store.SevError, "reef/suite-empty", "the test suite "+clip(rel, 200)+" has no test cases")
 		}
 	}
 	if o.code != 0 {
 		if step.OK {
-			add(store.SevError, "cuttle/not-clean", fmt.Sprintf("naut test exited %d with every test case reported passed%s", o.code, o.detail))
+			add(store.SevError, "reef/not-clean", fmt.Sprintf("naut test exited %d with every test case reported passed%s", o.code, o.detail))
 		} else if failed == 0 {
-			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean", Message: fmt.Sprintf("naut test exited %d%s", o.code, o.detail)})
+			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "reef/not-clean", Message: fmt.Sprintf("naut test exited %d%s", o.code, o.detail)})
 		}
 	}
 	// naut test ends with 1 after failed tests; a crash and a wrong call end with 2.
@@ -200,7 +200,7 @@ func hasHMI(udir string) bool { return screenFile(udir) != "" }
 func screenFile(udir string) string {
 	m, err := readScreenKeys(udir)
 	if err != nil {
-		return "nautilus.yaml, which cuttle can't read"
+		return "nautilus.yaml, which reef can't read"
 	}
 	if hmi := m.Server.HMI; hmi != "" { // first: with it naut looks for nothing else
 		return "server.hmi in nautilus.yaml, " + name(hmi)
@@ -320,27 +320,27 @@ func (g *Gate) hmiStep(ctx context.Context, unit, udir string) (step store.GateS
 	}
 	step.OK = o.code == 0 && done
 	if !step.OK && !hasErrorDiag(step.Diagnostics) {
-		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/not-clean",
+		step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "reef/not-clean",
 			Message: fmt.Sprintf("naut hmi build did not report a build (exit %d)%s", o.code, o.detail)})
 	}
 	return step, o.out, nil
 }
 
-// systemStep runs cuttle check (internal/system) on the export of the change ch.
+// systemStep runs reef check (internal/system) on the export of the change ch.
 func systemStep(export string, ch system.Change) (step store.GateStep, err error) {
-	step = store.GateStep{Step: store.StepCuttleCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+	step = store.GateStep{Step: store.StepReefCheck, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 	// A panic in the check, on a file the agent shaped, is a failing verdict
 	// the agent can read, not a crash of the builder.
 	defer func() {
 		if r := recover(); r != nil {
 			step.OK, step.Finished = false, false
-			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "cuttle/check-panic", Message: clip(fmt.Sprint("cuttle check panicked: ", r), 300)})
+			step.Diagnostics = append(step.Diagnostics, store.Diagnostic{Severity: store.SevError, ID: "reef/check-panic", Message: clip(fmt.Sprint("reef check panicked: ", r), 300)})
 			err = nil
 		}
 	}()
 	fs, err := checkSystem(export, ch)
 	if err != nil {
-		return step, fmt.Errorf("gate: cuttle check: %w", err)
+		return step, fmt.Errorf("gate: reef check: %w", err)
 	}
 	for _, f := range fs {
 		sev := store.SevError

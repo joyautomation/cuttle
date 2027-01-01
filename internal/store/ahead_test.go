@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // Only ApplyNow of an approval that is there can change without a transition: nothing of

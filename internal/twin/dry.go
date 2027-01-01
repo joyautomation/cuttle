@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 const (
@@ -60,7 +60,7 @@ func (l *dryLog) all() []byte {
 // CheckSaved says which of unit's saved values the change in exportDir would lose: it runs the
 // change as a twin does, with a copy of what the unit has saved, until naut has saved once. It has
 // no port and no socket. What it prints, and any error's text, can hold the plant's values: they
-// go nowhere, the log gets Cuttle's own words only.
+// go nowhere, the log gets Reef's own words only.
 //
 // It also says which new initial values the unit won't use. For that the version that runs may
 // have to be loaded too, once: that is as long again.
@@ -69,7 +69,7 @@ func (m *Manager) CheckSaved(ctx context.Context, h *serve.NautHost, id, unit, e
 	h.AddStays(ctx, &a, unit, exportDir, func(runs string) serve.DryAnswer {
 		x, step := m.checkSaved(ctx, h, id, unit, runs, nil)
 		if x.Why != "" && ctx.Err() == nil {
-			log.Printf("cuttle: %s: the initial values of what the unit runs couldn't be found out: %s%s", id, x.Why, step)
+			log.Printf("reef: %s: the initial values of what the unit runs couldn't be found out: %s%s", id, x.Why, step)
 		}
 		return *x
 	})
@@ -93,7 +93,7 @@ func (m *Manager) CheckPutBack(ctx context.Context, h *serve.NautHost, id, unit,
 func (m *Manager) loadSaved(ctx context.Context, h *serve.NautHost, id, unit, exportDir string, with func([]byte) ([]byte, error)) serve.DryAnswer {
 	a, step := m.checkSaved(ctx, h, id, unit, exportDir, with)
 	if a.Why != "" && ctx.Err() == nil {
-		log.Printf("cuttle: %s: what it does to the saved values of a unit couldn't be checked: %s%s", id, a.Why, step)
+		log.Printf("reef: %s: what it does to the saved values of a unit couldn't be checked: %s%s", id, a.Why, step)
 	}
 	return *a
 }
@@ -239,12 +239,12 @@ func (r *unitRun) clear(m *Manager) {
 		return
 	}
 	if wipe(r.dir) != nil {
-		log.Printf("cuttle: a folder of a check of saved values couldn't be removed: %s", r.dir)
+		log.Printf("reef: a folder of a check of saved values couldn't be removed: %s", r.dir)
 	}
 	os.Remove(filepath.Dir(r.dir)) // the request's, when it is empty
 }
 
-// SweepSaved removes what a Cuttle that was killed left of its checks.
+// SweepSaved removes what a Reef that was killed left of its checks.
 func (m *Manager) SweepSaved() error {
 	dir := filepath.Join(m.StateDir, SavedDir)
 	ents, err := os.ReadDir(dir)

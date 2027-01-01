@@ -7,8 +7,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 type spyDiagrams struct{ calls [][3]string }
@@ -111,7 +111,7 @@ func TestDiagramEndpoint(t *testing.T) {
 }
 
 // naut reads program and library files from a unit's root and lib/ (its
-// stproject.LibDir); programs/ is Cuttle's own convention. hmi/,
+// stproject.LibDir); programs/ is Reef's own convention. hmi/,
 // tests/ and the rest it ignores.
 func TestDiagramFile(t *testing.T) {
 	for p, want := range map[string]bool{

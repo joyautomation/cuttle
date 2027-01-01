@@ -1,6 +1,6 @@
 package store
 
-import "github.com/joyautomation/cuttle/internal/contract"
+import "github.com/joyautomation/reef/internal/contract"
 
 // A revert can go onto the plant before the remote has it (Decision.ApplyNow). It stays
 // applying until its push is through, and holds main that long. These say how far it is.
@@ -79,7 +79,7 @@ func (r Request) Shown() State {
 	return AppliedHere
 }
 
-// ShownV1 is Shown for a service: cuttle.instance/v1 and the service API have no "merged",
+// ShownV1 is Shown for a service: reef.instance/v1 and the service API have no "merged",
 // and a reader that waits for "applied" must not wait for ever. The result names the units.
 // They have no word for a rollout either: one on its way is "applying", and one that stopped is
 // "apply-failed", which can become "applying" again.

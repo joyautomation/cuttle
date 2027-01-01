@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => { opts = {}; fake = await start(18391, 18411
 test.afterEach(() => fake.close());
 const sent = () => fake.state.decisions.map((x: { action: string; body: string }) => [x.action, JSON.parse(x.body)]);
 const open = async (page: Page, id: string) => {
-	await page.goto(`${fake.front}/_cuttle/#/requests/${id}`);
+	await page.goto(`${fake.front}/_reef/#/requests/${id}`);
 	const plan = page.locator('article.card').getByRole('region', { name: 'Plan', exact: true });
 	await expect(plan).toBeVisible();
 	return plan;
@@ -23,7 +23,7 @@ test('the list is edited, and approved as it is seen', async ({ page }) => {
 	const plan = await open(page, 'r-plan'), boxes = plan.getByRole('textbox', { name: /^Step/ });
 	await expect(boxes).toHaveCount(3);
 	await expect(page.getByRole('button', { name: 'Use all proposals' })).toHaveCount(0);
-	await expect(plan).toContainText('Cuttle files step 1 at once, and each next one by itself');
+	await expect(plan).toContainText('Reef files step 1 at once, and each next one by itself');
 	await fits(page);
 	await plan.getByRole('button', { name: 'Move step 3 up' }).click();
 	await expect(boxes.nth(1)).toHaveValue(/^Add a booster/);
@@ -35,8 +35,8 @@ test('the list is edited, and approved as it is seen', async ({ page }) => {
 	await expect(plan).toContainText('Step 1 has no text.');
 	// What was typed outlives a look at the list, and a new read of the card.
 	await boxes.nth(0).fill('Add a tank <b>of</b> 60 m3.\n');
-	await page.goto(`${fake.front}/_cuttle/#/`);
-	await page.goto(`${fake.front}/_cuttle/#/requests/r-plan`);
+	await page.goto(`${fake.front}/_reef/#/`);
+	await page.goto(`${fake.front}/_reef/#/requests/r-plan`);
 	fake.state.tell('r-plan');
 	await expect(boxes.nth(0)).toHaveValue('Add a tank <b>of</b> 60 m3.\n');
 	const second = await boxes.nth(1).inputValue();
@@ -76,11 +76,11 @@ test('edited steps outlive the end of the session; without an edit the sign-in p
 	await page.reload();
 	await expect(box).toHaveValue(/^Add a unit tank/);
 	await box.fill('Add a tank of 60 m3.');
-	await plan.getByRole('button', { name: /^Approve this list/ }).click(); // Cuttle has it now
+	await plan.getByRole('button', { name: /^Approve this list/ }).click(); // Reef has it now
 	await expect(plan).toContainText('Approved by admin.');
 	opts.unauth = true;
 	fake.state.tell('r-plan');
-	await expect(page).toHaveURL(/\/_cuttle\/login\?next=/);
+	await expect(page).toHaveURL(/\/_reef\/login\?next=/);
 });
 
 test('back to the list of the agent, and a rejection', async ({ page }) => {
@@ -96,15 +96,15 @@ test('back to the list of the agent, and a rejection', async ({ page }) => {
 
 test('a plan that runs says so, and is stopped; its open step goes on', async ({ page }) => {
 	const plan = await open(page, 'r-planopen'), how = plan.getByLabel('How the plan is');
-	await expect(how).toContainText('Cuttle files the next step by itself');
+	await expect(how).toContainText('Reef files the next step by itself');
 	await expect(plan.getByRole('button')).toHaveText(['Stop the plan']);
 	await expect(plan).toContainText('Step 2 goes on: withdraw or reject it on its own card');
 	await expect(plan.getByText(/^Filed /)).toHaveCount(2);
 	await fits(page);
 	await plan.getByRole('button', { name: 'Stop the plan' }).click();
-	await expect(how).toHaveText('The plan is stopped: Cuttle files nothing. Stopped by admin.');
+	await expect(how).toHaveText('The plan is stopped: Reef files nothing. Stopped by admin.');
 	await plan.getByRole('button', { name: 'Let the plan go on after step 2' }).click();
-	await expect(how).toContainText('Cuttle files the next step by itself');
+	await expect(how).toContainText('Reef files the next step by itself');
 	expect(sent()).toEqual([['plan-steer', { do: 'stop' }], ['plan-step', { step: 2, last: 'r-20261209-0012' }]]);
 });
 
@@ -219,16 +219,16 @@ test('a step whose request may be another one: the row links it, and the plan ca
 test('a done plan whose stop is not saved says so', async ({ page }) => {
 	const d = fake.state.details['r-planned'];
 	d.plan.now = 'done'; delete d.plan.why;
-	d.plan_view = { budget_usd: 10, states: ['applied', 'applied', 'applied'], why: "Cuttle couldn't save how the plan stands." };
+	d.plan_view = { budget_usd: 10, states: ['applied', 'applied', 'applied'], why: "Reef couldn't save how the plan stands." };
 	const plan = await open(page, 'r-planned');
-	await expect(plan.getByText("Cuttle couldn't save how the plan stands.")).toBeVisible();
+	await expect(plan.getByText("Reef couldn't save how the plan stands.")).toBeVisible();
 	await expect(plan.getByRole('button')).toHaveCount(0);
 });
 
 test('a step says which plan it is of', async ({ page }) => {
-	await page.goto(`${fake.front}/_cuttle/#/requests/r-step`);
+	await page.goto(`${fake.front}/_reef/#/requests/r-step`);
 	const by = page.getByLabel('Filed by');
-	await expect(by).toContainText('Filed by Cuttle for admin: step 3 of 3 of a plan. The plan came from a request that was filed on plc-2.');
+	await expect(by).toContainText('Filed by Reef for admin: step 3 of 3 of a plan. The plan came from a request that was filed on plc-2.');
 	await expect(by.getByRole('link')).toHaveAttribute('href', '#/requests/r-20261209-0010');
 });
 
@@ -319,7 +319,7 @@ test('no text of an agent makes a card that is too much for a phone', async ({ p
 		d.rounds.at(-1).questions = Array<string>(n).fill(one);
 		await page.goto('about:blank');
 		const t = Date.now();
-		await page.goto(`${fake.front}/_cuttle/#/requests/r-planended`);
+		await page.goto(`${fake.front}/_reef/#/requests/r-planended`);
 		await expect(page.getByRole('region', { name: 'Questions', exact: true }).getByRole('textbox')).toHaveCount(n);
 		const px = await height();
 		if (process.env.SHOW) console.log('questions', what, n, Date.now() - t, px);
@@ -338,6 +338,6 @@ test('a plan that an instance asked for says whose its steps are, before the app
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	// A step of a plan that was asked for here says nothing of it.
 	delete fake.state.details['r-step'].plan_from;
-	await page.goto(`${fake.front}/_cuttle/#/requests/r-step`);
-	await expect(page.getByLabel('Filed by')).toHaveText('Filed by Cuttle for admin: step 3 of 3 of a plan');
+	await page.goto(`${fake.front}/_reef/#/requests/r-step`);
+	await expect(page.getByLabel('Filed by')).toHaveText('Filed by Reef for admin: step 3 of 3 of a plan');
 });

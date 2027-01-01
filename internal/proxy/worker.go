@@ -53,7 +53,7 @@ func changeWorker(resp *http.Response) {
 		return
 	}
 	if enc := strings.ToLower(resp.Header.Get("Content-Encoding")); enc != "" && enc != "identity" {
-		log.Printf("cuttle: proxy: not changing a %q-encoded service worker", enc)
+		log.Printf("reef: proxy: not changing a %q-encoded service worker", enc)
 		return
 	}
 	body := bufio.NewReaderSize(resp.Body, maxPrologue)

@@ -92,7 +92,7 @@ func NewHTTPClient(roots *x509.CertPool) *http.Client {
 		DisableCompression:    true,
 		// An upload sends Expect: 100-continue, so a refusal answered before
 		// the body is read (lease_lost, no_space) arrives as an answer when
-		// the runner talks to Cuttle itself. A proxy in between may ask for
+		// the runner talks to Reef itself. A proxy in between may ask for
 		// the body anyway and the refusal then come as a reset: that is
 		// retried, and the heartbeat says what became of the lease.
 		ExpectContinueTimeout: 5 * time.Second,
@@ -155,7 +155,7 @@ func (e *tlsError) Error() string {
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") }
 
 // CheckServer checks --server where only plain http to this machine will do
-// (cuttle status, serve's own runner): an origin, http://host[:port], on
+// (reef status, serve's own runner): an origin, http://host[:port], on
 // loopback.
 func CheckServer(s string) (*url.URL, error) {
 	u, err := origin(s)
@@ -168,7 +168,7 @@ func CheckServer(s string) (*url.URL, error) {
 	return u, nil
 }
 
-// CheckRunnerServer checks cuttle runner's --server: an https origin on any
+// CheckRunnerServer checks reef runner's --server: an https origin on any
 // host, or a plain http one on loopback.
 func CheckRunnerServer(s string) (*url.URL, error) { return origin(s) }
 

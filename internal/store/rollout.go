@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 // Rollout is how a merged change goes from one instance to the next. A request without one is in a system
@@ -63,7 +63,7 @@ type RolloutStop struct {
 	Next string `json:"next,omitempty"`
 	// Revert is the request that takes the change out and that By approved with this stop.
 	Revert string `json:"revert,omitempty"`
-	// Said is what the git server or this Cuttle said, with rollout.NotSigned.
+	// Said is what the git server or this Reef said, with rollout.NotSigned.
 	Said string `json:"said,omitempty"`
 	// Hold is what stopped it, with rollout.HeldThere.
 	Hold *rollout.Hold `json:"hold,omitempty"`

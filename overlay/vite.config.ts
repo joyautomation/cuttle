@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { bundledList } from './bundledList.ts';
 
-// One self-contained ES module: /_cuttle/overlay.js (CSS is injected by the component's shadow root).
+// One self-contained ES module: /_reef/overlay.js (CSS is injected by the component's shadow root).
 export default defineConfig({
 	plugins: [svelte({ compilerOptions: { css: 'injected' } }), bundledList('.bundled/overlay.json')],
 	// The same file: what a worker holds is in the bundle too.

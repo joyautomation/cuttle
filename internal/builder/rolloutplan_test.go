@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const wellST = "units/well/programs/main.st" // of b
@@ -151,7 +151,7 @@ func (w *world) stoppedAtB() string {
 }
 
 // Those that have the change go back first. What somebody put on main by hand goes out with the revert, and the card
-// names it. Cuttle's own records are no such thing.
+// names it. Reef's own records are no such thing.
 func TestThePlanOfARevert(t *testing.T) {
 	w := newWorld(t)
 	h := w.approved(map[string]string{every: "h"})
@@ -238,7 +238,7 @@ func TestACommitByHandBeforeTheApproval(t *testing.T) {
 	}
 }
 
-// Another commit after the click: it is asked again, also when Cuttle starts in between, and when the revert goes on
+// Another commit after the click: it is asked again, also when Reef starts in between, and when the revert goes on
 // without touching that commit's files. The approval of what the card shows then gets through.
 func TestACommitByHandAfterTheApproval(t *testing.T) {
 	for _, start := range []bool{false, true} {
@@ -264,7 +264,7 @@ func TestACommitByHandAfterTheApproval(t *testing.T) {
 	}
 }
 
-// A record of Cuttle's own is no reason to ask again.
+// A record of Reef's own is no reason to ask again.
 func TestARecordAfterTheApproval(t *testing.T) {
 	w := newWorld(t)
 	h := w.stoppedAtB()

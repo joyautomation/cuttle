@@ -4,7 +4,7 @@ package serve
 // or as another one of the same name, which starts from its own initial values.
 //
 // What a start found out is written down beside its copy, before that is made, and every later start of
-// the same version goes by it. So a copy without it is of an older Cuttle, which had the unit start with
+// the same version goes by it. So a copy without it is of an older Reef, which had the unit start with
 // the values: they are its own since. Every start also writes down there whether its version has a place
 // to save: an instance that follows another can't read the files of a version that was cut off any more.
 
@@ -20,7 +20,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 // startNote is <n>.start beside the copies; n is that of the copy.
@@ -167,7 +167,7 @@ func (h *NautHost) decide(unit, commit string) (remade, untold bool) {
 		yes, err = h.remade(h.Ctx, unit, c.to, commit, commit) // git can be slow just once
 	}
 	if err != nil {
-		log.Printf("cuttle: %s: whether it was deleted and made again since its values were saved can't be told, so it starts with them: %v", unit, err)
+		log.Printf("reef: %s: whether it was deleted and made again since its values were saved can't be told, so it starts with them: %v", unit, err)
 	}
 	return yes, err != nil
 }
@@ -186,7 +186,7 @@ func (h *NautHost) noteStarts(unit, commit, kind, udir string) (maybe bool) {
 		n.Remade, n.Untold = h.decide(unit, commit)
 	}
 	if err := h.writeNote(unit, c.n+1, n); err != nil {
-		log.Printf("cuttle: WARNING: %s: what is known of its start on %s can't be written down: %v", unit, short(commit), h.plain(err))
+		log.Printf("reef: WARNING: %s: what is known of its start on %s can't be written down: %v", unit, short(commit), h.plain(err))
 	}
 	return n.inDoubt()
 }
@@ -203,7 +203,7 @@ func (h *NautHost) startsRemade(unit, commit string, b []byte) bool {
 }
 
 // SavedByEarlier says of unit, which has something saved, whether version, which is made of main at head,
-// starts from its initial values all the same, and when Cuttle wrote the saved file last.
+// starts from its initial values all the same, and when Reef wrote the saved file last.
 func (h *NautHost) SavedByEarlier(ctx context.Context, unit, head, version string) (remade bool, written time.Time) {
 	l := h.savedLock(unit)
 	l.Lock()
@@ -214,7 +214,7 @@ func (h *NautHost) SavedByEarlier(ctx context.Context, unit, head, version strin
 	l.Unlock()
 	remade, err := h.remade(ctx, unit, by, head, version)
 	if err != nil && ctx.Err() == nil {
-		log.Printf("cuttle: %s: whether it was deleted and made again since its values were saved can't be told: %v", unit, err)
+		log.Printf("reef: %s: whether it was deleted and made again since its values were saved can't be told: %v", unit, err)
 	}
 	return remade, written
 }
@@ -236,11 +236,11 @@ func (h *NautHost) GiveBack(unit, commit string, k reconcile.Kept) (bool, error)
 		return false, nil
 	}
 	if _, err := h.readCopy(unit, c.name); err != nil {
-		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. The copy is %s", unit, err, c.name)
+		log.Printf("reef: WARNING: %s: the values of the earlier unit are not put back: %v. The copy is %s", unit, err, c.name)
 		return false, h.plain(err)
 	}
 	if err := writeSynced(filepath.Join(h.beforeDir(unit), noteFile), []byte(c.name)); err != nil {
-		log.Printf("cuttle: WARNING: %s: the values of the earlier unit are not put back: %v. They are in the copy %s", unit, err, c.name)
+		log.Printf("reef: WARNING: %s: the values of the earlier unit are not put back: %v. They are in the copy %s", unit, err, c.name)
 		return false, h.plain(err)
 	}
 	testHookStep("noted")
@@ -270,7 +270,7 @@ func (h *NautHost) noteOn(unit string, set func(*startNote)) {
 	}
 	n, err := h.readNote(unit, c)
 	if err != nil {
-		log.Printf("cuttle: WARNING: %s: what is known of its last start can't be read, so nothing is added to it: %v", unit, h.plain(err))
+		log.Printf("reef: WARNING: %s: what is known of its last start can't be read, so nothing is added to it: %v", unit, h.plain(err))
 		return
 	}
 	was := n
@@ -279,6 +279,6 @@ func (h *NautHost) noteOn(unit string, set func(*startNote)) {
 		return
 	}
 	if err := h.writeNote(unit, c.n, n); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("cuttle: %s: %v", unit, h.plain(err))
+		log.Printf("reef: %s: %v", unit, h.plain(err))
 	}
 }

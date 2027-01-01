@@ -15,12 +15,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 // What only naut can say of the tag links: that the files made from a links.yaml are what naut
@@ -186,11 +186,11 @@ func (l *linker) made(ctx context.Context, spec builder.GateSpec, u string, f li
 	var fault error
 	made, err := f.Make(dir, func() error {
 		o, bad, err := l.g.finish(ctx, l.g.Runner, sandbox.Spec{
-			Profile: sandbox.Gate, Argv: append([]string{"/cuttle-bin/naut"}, links.ImportArgs...), Dir: "/scratch",
+			Profile: sandbox.Gate, Argv: append([]string{"/reef-bin/naut"}, links.ImportArgs...), Dir: "/scratch",
 			Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch"},
-			ReadOnly:  []sandbox.Bind{{Src: l.g.Naut, Dst: "/cuttle-bin/naut"}},
+			ReadOnly:  []sandbox.Bind{{Src: l.g.Naut, Dst: "/reef-bin/naut"}},
 			ReadWrite: []sandbox.Bind{{Src: dir, Dst: "/scratch"}},
-		}, u, store.StepCuttleCheck, links.ImportArgs)
+		}, u, store.StepReefCheck, links.ImportArgs)
 		switch {
 		case err != nil:
 			fault = err
@@ -217,7 +217,7 @@ func (l *linker) made(ctx context.Context, spec builder.GateSpec, u string, f li
 	case err != nil:
 		l.add(id, u, file, "the files for it can't be made: %v", err)
 	case len(stale) > 0:
-		l.add(id, u, file, "%s in units/%s: not what `cuttle links` makes of %s. Run it, and don't edit what it makes", strings.Join(stale, ", "), u, links.Name)
+		l.add(id, u, file, "%s in units/%s: not what `reef links` makes of %s. Run it, and don't edit what it makes", strings.Join(stale, ", "), u, links.Name)
 	}
 	return nil
 }
@@ -274,7 +274,7 @@ func (l *linker) wrong(ctx context.Context, tree, owner string, t links.Tag, of 
 }
 
 // bare is a copy of the unit for naut to run, without its server: section, whose sign-in would
-// keep Cuttle out, and whose screens would be built.
+// keep Reef out, and whose screens would be built.
 func (g *Gate) bare(ctx context.Context, udir string) (unitCopy, string, error) {
 	c, err := g.copyUnit(ctx, udir)
 	switch {
@@ -312,7 +312,7 @@ func (g *Gate) typesOf(ctx context.Context, unit, udir string) (tags ownerTags, 
 		return tags, "", err
 	}
 	defer removeAll(scratch)
-	socks, err := os.MkdirTemp("", "cuttle-gate-") // short, and never in the sandbox
+	socks, err := os.MkdirTemp("", "reef-gate-") // short, and never in the sandbox
 	if err != nil {
 		return tags, "", err
 	}
@@ -325,10 +325,10 @@ func (g *Gate) typesOf(ctx context.Context, unit, udir string) (tags ownerTags, 
 		// The gate's profile has no sockets. A twin's is for this: naut run on what nobody has
 		// approved, in a network of its own that leads nowhere.
 		Profile:   sandbox.Twin,
-		Argv:      []string{"/cuttle-bin/naut", "run", "--sim-only", "--sim-drivers=offline", "--state-dir", "/scratch/state", "-m", "nautilus.yaml", "."},
+		Argv:      []string{"/reef-bin/naut", "run", "--sim-only", "--sim-drivers=offline", "--state-dir", "/scratch/state", "-m", "nautilus.yaml", "."},
 		Dir:       "/work",
 		Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch", "NAUTILUS_ADDR": fmt.Sprintf("127.0.0.1:%d", typesPort)},
-		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/cuttle-bin/naut"}, {Src: c.dir, Dst: "/work"}},
+		ReadOnly:  []sandbox.Bind{{Src: g.Naut, Dst: "/reef-bin/naut"}, {Src: c.dir, Dst: "/work"}},
 		ReadWrite: []sandbox.Bind{{Src: scratch, Dst: "/scratch"}},
 		Forwards:  []sandbox.Forward{{Dir: sandbox.In, Port: typesPort, Socket: sock}},
 		Stdout:    io.Discard, Stderr: &errb,
@@ -422,7 +422,7 @@ func (g *Gate) fieldsOf(ctx context.Context, unit, udir, tag string, want links.
 	if err := links.PutFields(c.dir, all); err != nil {
 		return "", err
 	}
-	o, bad, err := g.exec(ctx, unit, c.dir, store.StepCuttleCheck, links.FieldsArgs...)
+	o, bad, err := g.exec(ctx, unit, c.dir, store.StepReefCheck, links.FieldsArgs...)
 	if err != nil {
 		return "", err
 	}
@@ -441,15 +441,15 @@ func (g *Gate) fieldsOf(ctx context.Context, unit, udir, tag string, want links.
 // unit that is to run (serve.NautHost.CheckFields). It can run before Sweep, so nothing of it is where that removes.
 func (g *Gate) CheckFields(ctx context.Context, naut, unit, dir string) ([]byte, int, error) {
 	if naut != g.Naut {
-		return nil, 0, fmt.Errorf("the unit was started from %s, and the checks run another naut: restart cuttle serve", naut)
+		return nil, 0, fmt.Errorf("the unit was started from %s, and the checks run another naut: restart reef serve", naut)
 	}
-	scratch, err := os.MkdirTemp("", "cuttle-fields-run-")
+	scratch, err := os.MkdirTemp("", "reef-fields-run-")
 	if err != nil {
 		return nil, 0, err
 	}
 	defer removeAll(scratch)
 	apart := &Gate{Naut: g.Naut, Runner: g.Runner, Scratch: scratch, Timeout: g.Timeout}
-	o, bad, err := apart.exec(ctx, unit, dir, store.StepCuttleCheck, links.FieldsArgs...)
+	o, bad, err := apart.exec(ctx, unit, dir, store.StepReefCheck, links.FieldsArgs...)
 	switch {
 	case err != nil:
 		return nil, 0, err

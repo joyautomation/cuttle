@@ -19,7 +19,7 @@ git -C "$src" fetch -q --depth 1 "$repo" "$commit"
 git -C "$src" checkout -q FETCH_HEAD
 (cd "$src" && go build -o "$RUNNER_TEMP/naut" ./cmd/naut)
 {
-  echo "CUTTLE_TEST_NAUT=$RUNNER_TEMP/naut"
-  echo "CUTTLE_TEST_NAUT_SRC=$src"
-  echo "CUTTLE_TEST_HMI_UNIT=$src/examples/lift-station"
+  echo "REEF_TEST_NAUT=$RUNNER_TEMP/naut"
+  echo "REEF_TEST_NAUT_SRC=$src"
+  echo "REEF_TEST_HMI_UNIT=$src/examples/lift-station"
 } >> "$GITHUB_ENV"

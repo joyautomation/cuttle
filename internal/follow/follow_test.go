@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 func TestItRunsWhatIsSignedForIt(t *testing.T) {
@@ -96,8 +96,8 @@ func TestWhatItRefuses(t *testing.T) {
 			r.Instances = append(r.Instances, goahead.Instance{Name: "b", Commit: b.main, Files: r.Instances[0].Files})
 		}), "names b, and system.yaml"},
 		"it is made the builder": {map[string]string{"system.yaml": strings.Replace(sysV1, "on: a}]\n", "on: b}]\n", 1)}, signed(func(b *box, r *goahead.Record) {}), "makes b the builder"},
-		"a version that cuttle check refuses": {map[string]string{
-			"units/tank/nautilus.yaml": "name: tank\nsparkplug:\n  password-file: /etc/shadow\n"}, signed(func(b *box, r *goahead.Record) {}), "cuttle check refuses"},
+		"a version that reef check refuses": {map[string]string{
+			"units/tank/nautilus.yaml": "name: tank\nsparkplug:\n  password-file: /etc/shadow\n"}, signed(func(b *box, r *goahead.Record) {}), "reef check refuses"},
 		"a system.yaml that can't be read": {map[string]string{"system.yaml": "version: 99\ninstances: [{name: a}, {name: b}]\n"}, func(b *box) {
 			sum, err := b.repo.FilesSum(ctx, b.main)
 			if err != nil {
@@ -557,7 +557,7 @@ func TestStartWaitsForTheServerIfThatIsTheRule(t *testing.T) {
 	b.runs()
 	b.turn(f)
 	b.runs()
-	if n := f.News(); !strings.Contains(n.Waiting, "cuttle instance confirm") {
+	if n := f.News(); !strings.Contains(n.Waiting, "reef instance confirm") {
 		t.Errorf("news: %+v", n)
 	}
 	if err := OpenDir(b.state).Confirm(); err != nil {

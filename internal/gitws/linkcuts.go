@@ -8,13 +8,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
-// LinkCuts gives, by reader, the units that it can't be linked to at "to", by what Cuttle's own merges after
+// LinkCuts gives, by reader, the units that it can't be linked to at "to", by what Reef's own merges after
 // from say (builder.CutsLink). One counts as long as no later commit touched one of the two units: that one
 // said so again, or mended it. It is an error when the history in between isn't here.
 func (r *Repo) LinkCuts(ctx context.Context, from, to string) (map[string][]string, error) {
@@ -29,7 +29,7 @@ func (r *Repo) LinkCuts(ctx context.Context, from, to string) (map[string][]stri
 	cuts := map[string][]string{}
 	for _, rec := range bytes.Split(out, []byte{0}) {
 		f := strings.SplitN(string(rec), "\n", 4)
-		if len(f) != 4 || f[2] != "Cuttle <cuttle@localhost>" || !oidPattern.MatchString(f[1]) { // one parent
+		if len(f) != 4 || f[2] != "Reef <reef@localhost>" || !oidPattern.MatchString(f[1]) { // one parent
 			continue
 		}
 		id, pairs := cutsOf(f[3])
@@ -40,7 +40,7 @@ func (r *Repo) LinkCuts(ctx context.Context, from, to string) (map[string][]stri
 		if err != nil {
 			return nil, err
 		}
-		record := changedPath{path: ".cuttle/requests/" + id + ".md", change: api.Added}
+		record := changedPath{path: ".reef/requests/" + id + ".md", change: api.Added}
 		if !slices.ContainsFunc(cs, func(c changedPath) bool { return c.path == record.path && c.change == record.change }) {
 			continue
 		}
@@ -67,7 +67,7 @@ func cutsOf(msg string) (id string, pairs []store.LinkPair) {
 	if len(lines) < 4 || lines[0] == "" || lines[1] != "" {
 		return "", nil
 	}
-	id, ok := strings.CutPrefix(lines[2], "Cuttle-Request: ")
+	id, ok := strings.CutPrefix(lines[2], "Reef-Request: ")
 	if !ok || !store.ValidID(id) {
 		return "", nil
 	}
@@ -78,7 +78,7 @@ func cutsOf(msg string) (id string, pairs []store.LinkPair) {
 			return "", nil
 		}
 		switch k {
-		case "Cuttle-Approved-By":
+		case "Reef-Approved-By":
 			approved = true
 		case builder.CutsLink:
 			reader, owner, _ := strings.Cut(v, " ")

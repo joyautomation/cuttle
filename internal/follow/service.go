@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Service is what a following instance answers on the API: how its units are. Requests are

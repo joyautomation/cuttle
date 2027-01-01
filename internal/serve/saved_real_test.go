@@ -1,7 +1,7 @@
 package serve
 
 // What a unit's saved values go through when a change fails, with a real naut
-// (CUTTLE_TEST_NAUT) under the real NautHost, Supervisor and Reconciler. The only fake is
+// (REEF_TEST_NAUT) under the real NautHost, Supervisor and Reconciler. The only fake is
 // Health, which fails for the commits named sick, as for a unit whose program faults.
 
 import (
@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 type sickHost struct {
@@ -69,12 +69,12 @@ type savedRig struct {
 
 func newSavedRig(t *testing.T, trees map[string]string, sick ...string) *savedRig {
 	t.Helper()
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT to run against a real naut")
+		t.Skip("set REEF_TEST_NAUT to run against a real naut")
 	}
 	pool, _ := NewPool(18500, 18560)
 	sup := NewSupervisor(pool)
@@ -166,7 +166,7 @@ func TestAFailedApplyKeepsSavedValues(t *testing.T) {
 			}
 			t.Logf("apply: %+v", ua)
 			got := g.tags()
-			t.Logf("cuttle's copy: %s", g.saved())
+			t.Logf("reef's copy: %s", g.saved())
 			if got["LevelSP"] != 71.5 || got["Same"] != 13.5 {
 				t.Errorf("after the roll-back to c1 the unit holds LevelSP=%v Same=%v, the operator had set 71.5 and 13.5", got["LevelSP"], got["Same"])
 			}
@@ -210,7 +210,7 @@ func TestARollBackUndoesWhatTheFailedVersionTook(t *testing.T) {
 		t.Fatalf("the apply of c2 should fail and roll back: %+v", ua)
 	}
 	got := g.tags()
-	t.Logf("cuttle's copy: %s", g.saved())
+	t.Logf("reef's copy: %s", g.saved())
 	if !reflect.DeepEqual(got["Tbl"], []any{7.0, 8.0}) {
 		t.Errorf("after the roll-back Tbl is %v, was [7 8]", got["Tbl"])
 	}
@@ -219,9 +219,9 @@ func TestARollBackUndoesWhatTheFailedVersionTook(t *testing.T) {
 	}
 }
 
-// Main keeps the failed change, so every start of Cuttle starts the unit on it again and
+// Main keeps the failed change, so every start of Reef starts the unit on it again and
 // puts it back (StartPlan.Back). A value that the operator typed in again after the first
-// loss is lost again at each restart of Cuttle.
+// loss is lost again at each restart of Reef.
 func TestAStartOnAFailedCommitKeepsSavedValues(t *testing.T) {
 	const oldTags = "  - { name: LevelSP, role: setpoint, type: REAL, init: 60.0 }\n"
 	const newTags = "  - { name: LevelSP, role: setpoint, type: DINT, init: 62 }\n"
@@ -239,13 +239,13 @@ func TestAStartOnAFailedCommitKeepsSavedValues(t *testing.T) {
 	if got := g.tags(); got["LevelSP"] != 71.5 {
 		t.Fatalf("typed in again: %v", got)
 	}
-	g.h.StopAll()                                                                              // cuttle serve ends
+	g.h.StopAll()                                                                              // reef serve ends
 	ua := g.apply(contract.ApplyRequest{Commit: "c2", Back: map[string]string{"probe": "c1"}}) // and starts
 	if ua.OK || !ua.RolledBack || ua.Commit != "c1" {
 		t.Fatalf("the start on c2 should fail and go back to c1: %+v", ua)
 	}
 	if got := g.tags(); got["LevelSP"] != 71.5 {
-		t.Errorf("after a restart of Cuttle the unit holds LevelSP=%v, the operator had typed 71.5 in again", got["LevelSP"])
+		t.Errorf("after a restart of Reef the unit holds LevelSP=%v, the operator had typed 71.5 in again", got["LevelSP"])
 	}
 }
 

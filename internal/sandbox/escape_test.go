@@ -206,7 +206,7 @@ func TestBwrapDiesWithParent(t *testing.T) {
 	defer logf.Close()
 	self, _ := os.Executable()
 	parent := exec.Command(self, b.root, tree, pidFile)
-	parent.Env = append(os.Environ(), "CUTTLE_SBX_PARENT=1")
+	parent.Env = append(os.Environ(), "REEF_SBX_PARENT=1")
 	parent.Stdout, parent.Stderr = logf, logf
 	if err := parent.Start(); err != nil {
 		t.Fatal(err)

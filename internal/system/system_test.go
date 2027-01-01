@@ -51,7 +51,7 @@ func TestParseRefusals(t *testing.T) {
 	}
 }
 
-// A Cuttle that reads a newer version still reads the files from before it.
+// A Reef that reads a newer version still reads the files from before it.
 func TestReadsEachVersionUpToItsOwn(t *testing.T) {
 	s, err := Parse([]byte(good))
 	if err != nil {

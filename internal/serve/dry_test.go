@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 const loadedOK = "sim-only: started from the project's retain.json: 2 tags, 0 instances with retained members, 1 task with retained locals\n"

@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter/fake"
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/adapter/fake"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // liftElsewhere is a system.yaml whose builder is a, and lift on b.
@@ -56,7 +56,7 @@ func TestNothingIsAppliedUntilSystemYamlIsRead(t *testing.T) {
 		}
 	}
 
-	// A system.yaml from before that this Cuttle refuses doesn't hold the change back, which
+	// A system.yaml from before that this Reef refuses doesn't hold the change back, which
 	// may be what repairs it.
 	base, _ := svcSetup(t, editLift)
 	e := withOrderGate(base)
@@ -199,7 +199,7 @@ func TestAFailedTryIsNotSaidToBeUnconfirmed(t *testing.T) {
 
 // A push of main whose go-ahead landed, and that ends there, by a person's stop or a refusal:
 // the units of other instances can run the change, so nothing says that it isn't out. What
-// Cuttle does with it later is what it does with any merge that no unit here had.
+// Reef does with it later is what it does with any merge that no unit here had.
 func TestAnEndAfterTheGoAheadLandedSaysWhoCanRunIt(t *testing.T) {
 	parse := func(assign string) *system.System {
 		t.Helper()

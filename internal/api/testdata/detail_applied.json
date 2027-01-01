@@ -24,7 +24,7 @@
       "mime": "application/pdf",
       "size": 182044,
       "kind": "upload",
-      "url": "/_cuttle/files/r-20261209-0007/a1/f3a9c1d27e604b1d9a58c3e2b7d40f61"
+      "url": "/_reef/files/r-20261209-0007/a1/f3a9c1d27e604b1d9a58c3e2b7d40f61"
     },
     {
       "id": "a2",
@@ -32,7 +32,7 @@
       "mime": "image/png",
       "size": 40211,
       "kind": "crop",
-      "url": "/_cuttle/files/r-20261209-0007/a2/7be04c19d2a84f6e8b13c5a09e7f2d44"
+      "url": "/_reef/files/r-20261209-0007/a2/7be04c19d2a84f6e8b13c5a09e7f2d44"
     }
   ],
   "base": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
@@ -126,7 +126,7 @@
         },
         {
           "unit": "",
-          "step": "cuttle-check",
+          "step": "reef-check",
           "ok": true,
           "req_ids": [],
           "diagnostics": []
@@ -280,11 +280,11 @@
   "record": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
   "remote": {
     "phase": "waiting",
-    "branch": "cuttle/r-20261209-0004",
+    "branch": "reef/r-20261209-0004",
     "onto": "3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a",
     "staged": "7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5c4b",
     "url": "https://github.com/acme/plant/runs/42",
-    "detail": "cuttle-gate: queued",
+    "detail": "reef-gate: queued",
     "pushed_at": "2026-12-09T18:10:00Z",
     "checked_at": "2026-12-09T18:11:00Z",
     "main_pushed": true

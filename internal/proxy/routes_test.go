@@ -72,12 +72,12 @@ var (
 )
 
 func TestRouteTableIsThePinnedNauts(t *testing.T) {
-	src := os.Getenv("CUTTLE_TEST_NAUT_SRC")
+	src := os.Getenv("REEF_TEST_NAUT_SRC")
 	if src == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT_SRC is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT_SRC is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT_SRC to the Nautilus source at the pinned commit")
+		t.Skip("set REEF_TEST_NAUT_SRC to the Nautilus source at the pinned commit")
 	}
 	files, _ := filepath.Glob(filepath.Join(src, "server", "*.go"))
 	var writes, gets []string

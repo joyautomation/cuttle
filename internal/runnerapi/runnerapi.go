@@ -1,9 +1,9 @@
-// Package runnerapi is the wire contract between Cuttle and `cuttle runner`:
+// Package runnerapi is the wire contract between Reef and `reef runner`:
 // the routes, the bodies of take, heartbeat,
 // release and events, job.json, result.json, the answer enums, the error
 // codes, the reason-to-cut table, and every time and size limit.
 //
-// It imports nothing from cuttle (the standard library only), so both the
+// It imports nothing from reef (the standard library only), so both the
 // server (the builder and the front) and internal/runner may import it.
 // The fixtures in testdata/ are the contract between the two ends; a test
 // round-trips each one.
@@ -23,7 +23,7 @@ import (
 // `Authorization: Bearer <runner token>`. The Pattern* values are
 // net/http ServeMux patterns; the *Path functions build a client's URL path.
 const (
-	Prefix = "/_cuttle/runner/v1/"
+	Prefix = "/_reef/runner/v1/"
 
 	PatternTake      = "POST " + Prefix + "take"
 	PatternHeartbeat = "POST " + Prefix + "leases/{lease}/heartbeat"
@@ -64,9 +64,9 @@ const (
 
 // Identifier shapes.
 const (
-	// TokenPrefix starts every runner token: "cuttle_rt_" and 43 characters
+	// TokenPrefix starts every runner token: "reef_rt_" and 43 characters
 	// of base64url (32 random bytes, no padding).
-	TokenPrefix = "cuttle_rt_"
+	TokenPrefix = "reef_rt_"
 	// LeasePrefix starts every lease id: "l-" and 26 lowercase base32
 	// characters (128 random bits, no padding).
 	LeasePrefix = "l-"
@@ -82,21 +82,21 @@ const (
 
 	WaitDefault = 25              // take's wait_s when the body leaves it out
 	WaitMax     = 50              // take's largest wait_s
-	AnswerSlack = 5 * time.Second // Cuttle answers a take within wait_s plus this
+	AnswerSlack = 5 * time.Second // Reef answers a take within wait_s plus this
 
 	// SupersedeAfter: a take from another process of the same token
 	// supersedes a lease with no heartbeat for this long; inside it, the
 	// take is refused with token_in_use.
 	SupersedeAfter = 30 * time.Second
 
-	EventSkew = 5 * time.Minute // an event's at further than this from Cuttle's clock is replaced by the receive time
+	EventSkew = 5 * time.Minute // an event's at further than this from Reef's clock is replaced by the receive time
 
-	// TimedOutSlack: Cuttle flags a round timed out by its own clock when
+	// TimedOutSlack: Reef flags a round timed out by its own clock when
 	// the upload is accepted more than timeout plus this after the round's
 	// first context fetch.
 	TimedOutSlack = time.Minute
 
-	// UploadIdle: Cuttle ends the read of an upload that sends no byte for
+	// UploadIdle: Reef ends the read of an upload that sends no byte for
 	// this long, so the runner's next try isn't refused as a second one.
 	UploadIdle = 60 * time.Second
 
@@ -122,7 +122,7 @@ const (
 	UndoneTakesMax = 3
 )
 
-// MinLeaseMicro: Cuttle doesn't lease a request with less than this left
+// MinLeaseMicro: Reef doesn't lease a request with less than this left
 // of its cap ($0.50, as budget.MinRoundMicro, the runner's own floor).
 const MinLeaseMicro = 500_000
 
@@ -158,7 +158,7 @@ const (
 	PathMax      = 1024      // bytes
 	ComponentMax = 255       // bytes
 	UnsentMax    = 1000      // more refuses the upload
-	FreeSpaceMin = 2 << 30   // Cuttle answers 507 no_space below this
+	FreeSpaceMin = 2 << 30   // Reef answers 507 no_space below this
 	RefusedShown = 50        // the card lists this many refused paths, then a count
 )
 
@@ -213,12 +213,12 @@ func ScopeOf(s Scope, a Auth) Scope {
 // leases gets neither, and no picked-up request.
 const LeaseVersion = 2
 
-// CheckFile is the file beside context.md that `cuttle check` goes by in the agent's sandbox
+// CheckFile is the file beside context.md that `reef check` goes by in the agent's sandbox
 // (system.Given), and CheckEnv the variable that says where it is. Every round sets the
 // variable; the file is there only when the brief names the command.
 const (
 	CheckFile = "check.json"
-	CheckEnv  = "CUTTLE_CHECK"
+	CheckEnv  = "REEF_CHECK"
 )
 
 // Phase is what a runner is doing, in its heartbeat.
@@ -283,7 +283,7 @@ const (
 
 // Cut is what a round's record says ended it early, for a round a
 // runner held. The store has one more value, "restart", for a round with
-// no lease (saved before leases) that a Cuttle restart cut off; no
+// no lease (saved before leases) that a Reef restart cut off; no
 // lease ends with it, so it isn't in this table.
 type Cut string
 

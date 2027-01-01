@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 var (
@@ -103,7 +103,7 @@ func TestServiceCreate(t *testing.T) {
 	if r.Attachments[1].Mime != "text/plain" {
 		t.Errorf("mime %q", r.Attachments[1].Mime)
 	}
-	prefix := "/_cuttle/files/" + res.ID + "/a1/"
+	prefix := "/_reef/files/" + res.ID + "/a1/"
 	tok := strings.TrimPrefix(a.URL, prefix)
 	if !strings.HasPrefix(a.URL, prefix) || len(tok) != 32 {
 		t.Fatalf("url %q", a.URL)
@@ -119,7 +119,7 @@ func TestServiceCreate(t *testing.T) {
 	if !bytes.Equal(data, pngBytes) || got.Name != a.Name {
 		t.Errorf("served %d bytes as %q", len(data), got.Name)
 	}
-	other := strings.TrimPrefix(r.Attachments[1].URL, "/_cuttle/files/"+res.ID+"/a2/")
+	other := strings.TrimPrefix(r.Attachments[1].URL, "/_reef/files/"+res.ID+"/a2/")
 	for _, c := range []struct{ rid, aid, tok string }{
 		{res.ID, "a1", strings.Repeat("0", 32)},
 		{res.ID, "a1", other},  // another file's token
@@ -715,12 +715,12 @@ func TestCleanText(t *testing.T) {
 	if got := redact(`key: "sk-ant-api03-AAAAAAAAAAAA" x-api-key: abcdefghijklmnopq`); strings.Contains(got, "AAAA") || strings.Contains(got, "abcdefghijk") {
 		t.Errorf("redact %q", got)
 	}
-	for _, pre := range []string{"cuttle_rt_", "cuttle_svc_", "cuttle_pat_", "cuttle_inst_"} {
+	for _, pre := range []string{"reef_rt_", "reef_svc_", "reef_pat_", "reef_inst_"} {
 		if got := redact("the token is " + pre + "FAKEFAKEFAKE0123, kept"); got != "the token is "+pre+"[redacted], kept" {
 			t.Errorf("redact %s: %q", pre, got)
 		}
 	}
-	if got := redact("a cuttle_pat_ token"); got != "a cuttle_pat_ token" {
+	if got := redact("a reef_pat_ token"); got != "a reef_pat_ token" {
 		t.Errorf("the bare prefix: %q", got)
 	}
 

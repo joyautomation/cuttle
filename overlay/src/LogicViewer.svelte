@@ -56,7 +56,7 @@
 					// Signed out: the call is refused (a 401 has no CORS headers on a unit origin, so the browser
 					// only says it failed). Say what to do; the text stays.
 					signIn = isUnauth(e) || e instanceof TypeError;
-					shown = { kind: 'text', why: signIn ? 'Sign in to Cuttle to see the diagram.' : c.signal.aborted ? 'No diagram: the server did not answer in time.' : `No diagram: ${clean((e as Error).message)}.` };
+					shown = { kind: 'text', why: signIn ? 'Sign in to Reef to see the diagram.' : c.signal.aborted ? 'No diagram: the server did not answer in time.' : `No diagram: ${clean((e as Error).message)}.` };
 				}
 			} finally { clearTimeout(timer); if (mine === seq) busy = false; }
 			return true;
@@ -155,7 +155,7 @@
 	<div class="body">
 	{#if info && !isText(info.language)}
 		{#if busy}<p class="meta" role="status">Reading the diagram…</p>{/if}
-		{#if shown?.kind === 'text'}<p class="note" role="status">{shown.why}{#if signIn} <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>.{/if} The {langName(info.language)} source text is below, read-only. <button type="button" class="retry" onclick={() => load()}>Try again</button></p>{/if}
+		{#if shown?.kind === 'text'}<p class="note" role="status">{shown.why}{#if signIn} <a href={loginUrl(FRONT, { pathname: '/_reef/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>.{/if} The {langName(info.language)} source text is below, read-only. <button type="button" class="retry" onclick={() => load()}>Try again</button></p>{/if}
 		{#if shown?.kind === 'draw' && frameFail}<p class="note" role="status">No diagram: {clean(frameFail)}. The {langName(info.language)} source text is below, read-only.</p>{/if}
 		{#if shown?.kind === 'draw' && !frameFail}
 			<div class="fp"><FramePane live base={client.base} post={shown.post} title="Diagram of {clean(info.pou || info.task)}" onfail={(w) => (frameFail = w)} /></div>

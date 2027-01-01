@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 // may says which instances a push may bring to its version. The others stay where they are.

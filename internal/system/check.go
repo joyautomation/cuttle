@@ -16,11 +16,11 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
-// This file is `cuttle check`: the rules across a system repo that
+// This file is `reef check`: the rules across a system repo that
 // naut check, which sees one unit, cannot. The input is the agent's tree, so
 // every read goes through an os.Root on the export, refuses links, and is
 // capped; a file that does not parse the strict way is a finding, never a
@@ -69,30 +69,30 @@ func Errors(fs []Finding) int {
 
 // Finding IDs.
 const (
-	IDSchema      = "cuttle/system-schema"
-	IDLabels      = "cuttle/runner-labels"
-	IDUnitMissing = "cuttle/unit-missing"
-	IDManifest    = "cuttle/unit-manifest"
+	IDSchema      = "reef/system-schema"
+	IDLabels      = "reef/runner-labels"
+	IDUnitMissing = "reef/unit-missing"
+	IDManifest    = "reef/unit-manifest"
 	// IDUnassigned is a unit that the change adds and system.yaml gives to no instance.
-	IDUnassigned = "cuttle/unit-unassigned"
+	IDUnassigned = "reef/unit-unassigned"
 	// IDRetain is a value that is marked to be kept in a unit that keeps nothing.
-	IDRetain = "cuttle/retain-unkept"
+	IDRetain = "reef/retain-unkept"
 	// IDSetpoints is a warning: the change brings a setpoint that nothing keeps, so what somebody
 	// enters for it is gone at the next restart. No mark says that it was to be kept, so it can be
 	// meant. Those that were so before are counted in one note.
-	IDSetpoints   = "cuttle/setpoints-unkept"
-	IDSimPath     = "cuttle/sim-absolute-path"
-	IDSimDriver   = "cuttle/sim-driver"
-	IDRemote      = "cuttle/remote-unresolved"
-	IDRemoteMany  = "cuttle/remote-ambiguous"
-	IDRemoteOther = "cuttle/remote-unsupported"
+	IDSetpoints   = "reef/setpoints-unkept"
+	IDSimPath     = "reef/sim-absolute-path"
+	IDSimDriver   = "reef/sim-driver"
+	IDRemote      = "reef/remote-unresolved"
+	IDRemoteMany  = "reef/remote-ambiguous"
+	IDRemoteOther = "reef/remote-unsupported"
 	// IDImport is an import that can't be looked at: it names no group or no file
 	// inside the unit, or its file can't be read or used.
-	IDImport = "cuttle/import-manifest"
+	IDImport = "reef/import-manifest"
 	// IDUnownedInput is a warning: a tag declared role: input in a unit
 	// whose nautilus.yaml has only the memory driver. Nothing owns the tag,
 	// so naut check and naut test pass but naut run faults "undefined tag".
-	IDUnownedInput = "cuttle/unowned-input"
+	IDUnownedInput = "reef/unowned-input"
 )
 
 const (
@@ -170,7 +170,7 @@ func (c *checker) put(f Finding) {
 		if drawing {
 			f = Finding{Unit: f.Unit, ID: f.ID, Message: "more faults in drawings not shown"}
 		} else {
-			f = Finding{Warning: f.Warning, Unit: f.Unit, ID: "cuttle/truncated", Message: "more findings not shown"}
+			f = Finding{Warning: f.Warning, Unit: f.Unit, ID: "reef/truncated", Message: "more findings not shown"}
 		}
 	}
 	switch {
@@ -682,7 +682,7 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 		}
 		info.publisher(dir, file, m)
 	}
-	// What a unit publishes in the links' group comes to its readers as if Cuttle had sent it, and the
+	// What a unit publishes in the links' group comes to its readers as if Reef had sent it, and the
 	// node can be another unit's. So nothing may say that group itself, to whatever broker.
 	if scalar(get(get(m, "sparkplug"), "group-id")) == links.Group {
 		c.addLink(u, file, IDLinks, "its sparkplug: section has the group-id %s, which is the one that units read each other's tags in: other units could take its values for another unit's. Give it another group-id", links.Group)
@@ -865,9 +865,9 @@ func AssignedUnits(dir string) (map[string]bool, error) {
 }
 
 // server.addr is not here on purpose: NAUTILUS_ADDR overrides it in naut run
-// (cmd/naut/runcmd.go) and Cuttle's host and twins set it to 127.0.0.1:<port>
+// (cmd/naut/runcmd.go) and Reef's host and twins set it to 127.0.0.1:<port>
 // (serve/host.go, twin/twin.go), so a listener address in a manifest never
-// takes effect under Cuttle. redirect-url is a browser redirect, not a
+// takes effect under Reef. redirect-url is a browser redirect, not a
 // connection naut opens; target.* names a compile target, no host.
 //
 // outboundKeys name manifest keys whose values are hosts or URLs naut would

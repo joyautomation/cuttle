@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 // The hash from git's objects is that of the exported folder, and moves with every
-// byte, mode and name that is exported, and with nothing under .cuttle/.
+// byte, mode and name that is exported, and with nothing under .reef/.
 func TestFilesSumIsThatOfTheExport(t *testing.T) {
-	files := map[string]string{"system.yaml": "v1\n", "units/a/a.st": "a1\n", "units/a.b": "", "units/a/run*": "#!/bin/sh\n", ".cuttle/requests/x.md": "one\n"}
+	files := map[string]string{"system.yaml": "v1\n", "units/a/a.st": "a1\n", "units/a.b": "", "units/a/run*": "#!/bin/sh\n", ".reef/requests/x.md": "one\n"}
 	r, c1 := newRepo(t, files)
 	s1, err := r.FilesSum(ctx, c1)
 	if err != nil {
@@ -32,8 +32,8 @@ func TestFilesSumIsThatOfTheExport(t *testing.T) {
 	if got, _ := goahead.SumDir(dir); got == s1 {
 		t.Error("an export with another file has the same hash")
 	}
-	if s, err := r.FilesSum(ctx, seed(t, r, c1, map[string]string{".cuttle/requests/y.md": "two\n"}, nil)); err != nil || s != s1 {
-		t.Errorf("Cuttle's own record moved it: %s %v", s, err)
+	if s, err := r.FilesSum(ctx, seed(t, r, c1, map[string]string{".reef/requests/y.md": "two\n"}, nil)); err != nil || s != s1 {
+		t.Errorf("Reef's own record moved it: %s %v", s, err)
 	}
 	for name, change := range map[string]map[string]string{
 		"a byte": {"units/a/a.st": "a2\n"}, "a mode": {"units/a/a.st*": "a1\n"}, "a new file": {"units/a/b.st": ""},
@@ -56,10 +56,10 @@ func TestFilesSumRefuses(t *testing.T) {
 		want string
 	}{
 		"a symlink":              {map[string]entry{"units/l": link}, "is a symlink"},
-		"a symlink in .cuttle":   {map[string]entry{".cuttle/l": link}, "is a symlink"},
+		"a symlink in .reef":     {map[string]entry{".reef/l": link}, "is a symlink"},
 		"a submodule":            {map[string]entry{"sub": {mode: "160000", oid: c1}}, "is a submodule"},
 		"a refused name":         {map[string]entry{"units/a\\b": {mode: modeFile, oid: blob}}, "backslash"},
-		"a refused name, hidden": {map[string]entry{".cuttle/a\\b": {mode: modeFile, oid: blob}}, "backslash"},
+		"a refused name, hidden": {map[string]entry{".reef/a\\b": {mode: modeFile, oid: blob}}, "backslash"},
 		"a refused folder":       {map[string]entry{"a\u202eb/c": {mode: modeFile, oid: blob}}, "invisible"},
 	} {
 		_, err := r.FilesSum(ctx, seed(t, r, c1, nil, tc.raw))
@@ -123,7 +123,7 @@ func TestGoAheadIsDurable(t *testing.T) {
 	if err := r.SetGoRef(ctx, "given-up/7", g); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"objects/" + g[:2] + "/" + g[2:], "refs/cuttle/given-up", "refs/cuttle", "refs"} {
+	for _, p := range []string{"objects/" + g[:2] + "/" + g[2:], "refs/reef/given-up", "refs/reef", "refs"} {
 		if !slices.Contains(synced, filepath.Join(r.dir, p)) {
 			t.Errorf("%s wasn't synced: %v", p, synced)
 		}

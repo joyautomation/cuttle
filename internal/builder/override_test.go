@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 func ruleFailed(ids ...string) []store.GateStep {
@@ -20,7 +20,7 @@ func ruleFailed(ids ...string) []store.GateStep {
 	return []store.GateStep{s}
 }
 
-const testFailed = "cuttle/test-failed"
+const testFailed = "reef/test-failed"
 
 // overrideEnv is a plant with a change on it, and its revert in review. The gate says
 // gives to every check of a revert.
@@ -100,10 +100,10 @@ func TestARevertIsApprovedAlthoughChecksFailed(t *testing.T) {
 	e.one()
 	r := e.want(rv, store.Applied)
 	c := e.ws.commits[r.Merge]
-	if trailer(c, "Cuttle-Overrode") != "the tests of lift (2 errors)" || !strings.Contains(e.ws.file(r.Merge, ".cuttle/requests/"+rv+".md"), d.Override.Hash) {
+	if trailer(c, "Reef-Overrode") != "the tests of lift (2 errors)" || !strings.Contains(e.ws.file(r.Merge, ".reef/requests/"+rv+".md"), d.Override.Hash) {
 		t.Errorf("the commit: %v", c.trailers)
 	}
-	if trailer(e.ws.commits[e.get(target).Merge], "Cuttle-Overrode") != "" {
+	if trailer(e.ws.commits[e.get(target).Merge], "Reef-Overrode") != "" {
 		t.Error("an ordinary merge says that something was overridden")
 	}
 	if e.detail(s, rv).Override != nil {
@@ -118,7 +118,7 @@ func TestWhatCantBeOverridden(t *testing.T) {
 		gives []store.GateStep
 		say   string
 	}{
-		"an error of the build": {ruleFailed(testFailed, "cuttle/no-json"), "cuttle/no-json"},
+		"an error of the build": {ruleFailed(testFailed, "reef/no-json"), "reef/no-json"},
 		"another naut":          {other, "clean clone"},
 	} {
 		e, s, _, rv := overrideEnv(t, c.gives)
@@ -315,14 +315,14 @@ func TestTheMergeLooksAtTheResultAgain(t *testing.T) {
 	e.want(rv, store.Applied)
 }
 
-// With another naut than the one Cuttle started with, the offer is gone and an open card's
+// With another naut than the one Reef started with, the offer is gone and an open card's
 // hash is refused; after the restart both are back. Other approvals are not touched.
 func TestNoOverrideWhileNautHasMoved(t *testing.T) {
 	e, s, _, rv := overrideEnv(t, ruleFailed(testFailed))
 	open := approveBody(e.detail(s, rv))
 	for _, moved := range []string{api.NautRepointed, api.NautChanged} {
 		s.NautMoved, s.NautNow = nautSays(moved)
-		if d := e.detail(s, rv); d.Override == nil || d.Override.Hash != "" || !strings.Contains(d.Override.Blocked, "Restart cuttle serve") {
+		if d := e.detail(s, rv); d.Override == nil || d.Override.Hash != "" || !strings.Contains(d.Override.Blocked, "Restart reef serve") {
 			t.Errorf("%s: %+v", moved, d.Override)
 		}
 		if _, err := s.Approve(e.ctx, front, rv, open); code(err) != api.CodeWrongState {
@@ -335,7 +335,7 @@ func TestNoOverrideWhileNautHasMoved(t *testing.T) {
 		moved  string
 		looked bool
 		why    string
-	}{{api.NautChanged, true, "Restart cuttle serve"}, {"", false, "couldn't check whether the naut has moved"}} {
+	}{{api.NautChanged, true, "Restart reef serve"}, {"", false, "couldn't check whether the naut has moved"}} {
 		s.NautMoved, _ = nautSays("")
 		s.NautNow = func(context.Context) (string, bool) { return c.moved, c.looked }
 		_, err := s.Approve(e.ctx, front, rv, open)

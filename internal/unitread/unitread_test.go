@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/reef/internal/api"
 )
 
 // unit is a fake controller. Any method or path off the allowlist fails the

@@ -24,15 +24,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/adapter/fake"
-	"github.com/joyautomation/cuttle/internal/budget"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/treetar"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/adapter/fake"
+	"github.com/joyautomation/reef/internal/budget"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/treetar"
 )
 
-const testToken = "cuttle_rt_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+const testToken = "reef_rt_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 // funcAdapter is an agent written in Go, for tests.
 type funcAdapter struct {
@@ -65,7 +65,7 @@ type upload struct {
 	gz   bool
 }
 
-// fakeServer plays Cuttle's runner routes. Each hook may be nil.
+// fakeServer plays Reef's runner routes. Each hook may be nil.
 type fakeServer struct {
 	t  *testing.T
 	mu sync.Mutex
@@ -221,7 +221,7 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	mux.ServeHTTP(w, r)
 }
 
-// contextTar builds a round's context archive as Cuttle does.
+// contextTar builds a round's context archive as Reef does.
 func contextTar(t *testing.T, l runnerapi.Lease, brief string, files map[string]string) []byte {
 	t.Helper()
 	sum := sha256.Sum256([]byte(brief))
@@ -234,7 +234,7 @@ func contextTar(t *testing.T, l runnerapi.Lease, brief string, files map[string]
 	}
 	add("job.json", string(job))
 	add("brief.md", brief)
-	add("cuttle/context.md", "live values")
+	add("reef/context.md", "live values")
 	for p, d := range files {
 		add("tree/"+p, d)
 	}
@@ -710,16 +710,16 @@ func TestRoundBudget(t *testing.T) {
 	}
 }
 
-// Only Cuttle's own word that it doesn't take the token wants a person. The same
+// Only Reef's own word that it doesn't take the token wants a person. The same
 // from a proxy, or another refusal, ends the runner as before.
-func TestTokenThatCuttleRefusesStopsTheRunner(t *testing.T) {
+func TestTokenThatReefRefusesStopsTheRunner(t *testing.T) {
 	for _, c := range []struct {
 		what   string
 		answer func(w http.ResponseWriter)
 		stops  bool
 	}{
-		{"Cuttle", func(w http.ResponseWriter) { st, b := apiErr(runnerapi.CodeUnauthenticated, nil); writeJSON(w, st, b) }, true},
-		{"Cuttle, forbidden", func(w http.ResponseWriter) { st, b := apiErr(runnerapi.CodeForbidden, nil); writeJSON(w, st, b) }, false},
+		{"Reef", func(w http.ResponseWriter) { st, b := apiErr(runnerapi.CodeUnauthenticated, nil); writeJSON(w, st, b) }, true},
+		{"Reef, forbidden", func(w http.ResponseWriter) { st, b := apiErr(runnerapi.CodeForbidden, nil); writeJSON(w, st, b) }, false},
 		{"a proxy's page", func(w http.ResponseWriter) { w.WriteHeader(401); io.WriteString(w, "<html>sign in") }, false},
 		{"a proxy's JSON", func(w http.ResponseWriter) { writeJSON(w, 401, map[string]string{"error": "unauthenticated"}) }, false},
 		{"a proxy, nothing", func(w http.ResponseWriter) { w.WriteHeader(401) }, false},
@@ -747,7 +747,7 @@ func TestTokenThatCuttleRefusesStopsTheRunner(t *testing.T) {
 	}
 }
 
-// "internal" is Cuttle's own trouble, such as a token file that it can't read
+// "internal" is Reef's own trouble, such as a token file that it can't read
 // now: a good runner tries again until it is over.
 func TestInternalIsTriedAgain(t *testing.T) {
 	h := newHarness(t, writes(nil))
@@ -1253,7 +1253,7 @@ func TestStartedRoundResetsUnstarted(t *testing.T) {
 }
 
 // A heartbeat that says ended while the agent runs stops it, discards the
-// round and goes back to taking (a cut round after a Cuttle restart).
+// round and goes back to taking (a cut round after a Reef restart).
 func TestEndedWhileTheAgentRuns(t *testing.T) {
 	stopped := make(chan struct{})
 	a := &funcAdapter{run: func(ctx context.Context, job adapter.Job, ev chan<- adapter.Event) (adapter.Result, error) {
@@ -1647,7 +1647,7 @@ func TestShutdownInTheReleaseGapSendsOneRelease(t *testing.T) {
 	}
 }
 
-// API-key mode never sends why key-shaped (an older Cuttle would refuse
+// API-key mode never sends why key-shaped (an older Reef would refuse
 // the upload): such a file goes up as any other.
 func TestAPIKeyModeSendsNoKeyShaped(t *testing.T) {
 	h := newHarness(t, writes(map[string]string{"units/a/leak.txt": "x " + SetupTokenPrefix + "abc"}))
@@ -1669,7 +1669,7 @@ func TestAPIKeyModeSendsNoKeyShaped(t *testing.T) {
 	}
 }
 
-// job.json is read tolerantly: a field a newer Cuttle adds doesn't stop
+// job.json is read tolerantly: a field a newer Reef adds doesn't stop
 // the runner.
 func TestJobJSONTolerant(t *testing.T) {
 	in := t.TempDir()

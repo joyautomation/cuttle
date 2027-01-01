@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // sized is state padded to n bytes, as naut's indented save of many values is.
@@ -59,7 +59,7 @@ func TestTheCapOfTheSavedValues(t *testing.T) {
 
 	// An apply doesn't stop the unit: its next start would be on older values.
 	ua := s.apply("c3", "c1", nil)
-	if ua.OK || !ua.Untouched || ua.Commit != "c1" || !strings.Contains(ua.Error, "over 16 MiB") || !strings.Contains(ua.Error, "Restarting Cuttle applies the change") {
+	if ua.OK || !ua.Untouched || ua.Commit != "c1" || !strings.Contains(ua.Error, "over 16 MiB") || !strings.Contains(ua.Error, "Restarting Reef applies the change") {
 		t.Fatalf("apply over the cap: %+v", ua)
 	}
 	if want := "the copy written " + fi.ModTime().Format("2006-01-02 15:04 MST"); !strings.Contains(ua.Error, want) {
@@ -403,7 +403,7 @@ func TestAGoodStopAndANewStartBeginANewPeriod(t *testing.T) {
 	s.keptAre("a new one", `{"n":1}`, `{"n":2}`, `{"n":3}`)
 }
 
-// Whatever can't be written while the mark is closed to Cuttle, what an ended period
+// Whatever can't be written while the mark is closed to Reef, what an ended period
 // kept stays.
 func TestAGoodStopWithTheMarkNotWritableKeepsTheFiles(t *testing.T) {
 	s := twoOfOneTrouble(t)

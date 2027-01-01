@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 // boundText is a ManifestFile that reads these: "owner: tag type, tag type". P is a structure.
@@ -36,7 +36,7 @@ func boundText(reads ...string) string {
 			tags += "  - node: " + owner + "\n    metric: " + n + "\n    type: " + wire[typ] + "\n"
 		}
 	}
-	return "group: cuttle\ntypes:\n  - name: P\n    fields: [{ name: Run, type: Boolean }]\nnodes:\n" + nodes + "tags:\n" + tags
+	return "group: reef\ntypes:\n  - name: P\n    fields: [{ name: Run, type: Boolean }]\nnodes:\n" + nodes + "tags:\n" + tags
 }
 
 // plant is a system of fake units, by commit: what each has ("T INT, S P") and what it reads. A P has the field
@@ -118,7 +118,7 @@ func (h *NautHost) cutOf(t *testing.T, unit string) []string {
 	}
 	var out []string
 	for _, l := range strings.Split(string(b), "\n") {
-		if _, o, ok := strings.Cut(l, "edgenode: cuttle_cut_"); ok {
+		if _, o, ok := strings.Cut(l, "edgenode: reef_cut_"); ok {
 			out = append(out, o)
 		}
 	}
@@ -457,7 +457,7 @@ func TestFilesSum(t *testing.T) {
 	}
 }
 
-// The fields of a structure are asked once for each version of the owner's files, also by a Cuttle that
+// The fields of a structure are asked once for each version of the owner's files, also by a Reef that
 // starts later, and an answer that didn't come isn't one.
 func TestTheFieldsAreAskedOnce(t *testing.T) {
 	p := plant{"c1": {"own": {has: "S P"}, "rd": {reads: []string{"own: S P"}}}, "c2": {"own": {has: "S P"}, "rd": {reads: []string{"own: S P"}}, "new": {}}, "c3": {"own": {has: "S P, T INT"}, "rd": {reads: []string{"own: S P"}}}}
@@ -710,7 +710,7 @@ func (h *NautHost) rootOf(unit string) string {
 }
 
 // What a unit runs, by whether it has a links.yaml and the box a broker. The command line is the
-// same each time: a controller that an earlier Cuttle left is known by it.
+// same each time: a controller that an earlier Reef left is known by it.
 func TestTheManifestThatAUnitRuns(t *testing.T) {
 	const own = "name: u # mine\nretain: {}\n"
 	for _, c := range []struct {

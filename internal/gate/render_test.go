@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // rendered is a clean check with this "render" (JSON, "" leaves it out) and
@@ -125,7 +125,7 @@ func TestScreensRule(t *testing.T) {
 		{"unknown value", screen, `"partly"`, "", "", fail, `"partly"`},
 		{"empty value", screen, `""`, "", "", fail, "doesn't know"},
 		{"unknown value without a screen", none, `"partly"`, "", "", fail, `"partly"`},
-		{"field missing", screen, "", "", "", fail, "Nothing in the unit is wrong. The person who runs Cuttle has to update naut"},
+		{"field missing", screen, "", "", "", fail, "Nothing in the unit is wrong. The person who runs Reef has to update naut"},
 		{"field missing, null", screen, "null", "", "", fail, "update naut"},
 		{"field missing, no screen", none, "", "", "", fail, "update naut"},
 		{"no-hmi", none, `"no-hmi"`, "", "", pass, ""},
@@ -335,7 +335,7 @@ func (r *failingRunner) Start(ctx context.Context, sp sandbox.Spec) (sandbox.Han
 	return r.Runner.Start(ctx, sp)
 }
 
-// What cuttle serve says at its start about a naut that the gate can't use.
+// What reef serve says at its start about a naut that the gate can't use.
 func TestNautWarning(t *testing.T) {
 	for name, c := range map[string]struct {
 		render, exit string
@@ -343,7 +343,7 @@ func TestNautWarning(t *testing.T) {
 		say          []string
 	}{
 		"new":   {render: `"no-hmi"`},
-		"old":   {say: []string{"EVERY change fails the gate", "The running units are not affected", NeedsNaut, "restart cuttle serve"}},
+		"old":   {say: []string{"EVERY change fails the gate", "The running units are not affected", NeedsNaut, "restart reef serve"}},
 		"fails": {render: `"no-hmi"`, exit: "1", say: []string{"no answer (exit 1)", "changes may fail the gate", NeedsNaut}},
 		"fault": {render: `"no-hmi"`, fault: true, say: []string{"no process", "changes may fail the gate"}},
 	} {
@@ -370,7 +370,7 @@ func TestNautWarning(t *testing.T) {
 	}
 }
 
-// Nothing of a unit or of cuttle's own environment can turn the render off or
+// Nothing of a unit or of reef's own environment can turn the render off or
 // name a browser: the command line and the environment of the unit's check and
 // of the probe are the same two constants.
 func TestNothingOfTheUnitReachesTheCommandLine(t *testing.T) {
@@ -385,7 +385,7 @@ func TestNothingOfTheUnitReachesTheCommandLine(t *testing.T) {
 			return
 		}
 		n++
-		if strings.Join(sp.Argv, " ") != "/cuttle-bin/naut check --json ." {
+		if strings.Join(sp.Argv, " ") != "/reef-bin/naut check --json ." {
 			t.Errorf("argv %q", sp.Argv)
 		}
 		if len(sp.Env) != 2 || sp.Env["HOME"] != "/scratch" || sp.Env["TMPDIR"] != "/scratch" {

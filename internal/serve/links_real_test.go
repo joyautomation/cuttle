@@ -25,8 +25,8 @@ import (
 	"github.com/mochi-mqtt/server/v2/hooks/auth"
 	"github.com/mochi-mqtt/server/v2/listeners"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/links"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/links"
 )
 
 // testBroker is an MQTT broker of this process at addr, or on a free port for "".
@@ -128,9 +128,9 @@ func (asHz) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func realNaut(t *testing.T) string {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
-		t.Skip("CUTTLE_TEST_NAUT is not set")
+		t.Skip("REEF_TEST_NAUT is not set")
 	}
 	return naut
 }
@@ -290,12 +290,12 @@ func TestRealLinkCutOff(t *testing.T) {
 }
 
 // linkNaut is a naut that has what a link needs. Until there is one, these tests don't run:
-// CUTTLE_TEST_LINK_NAUT=1 runs them all the same, to see what the present one does.
+// REEF_TEST_LINK_NAUT=1 runs them all the same, to see what the present one does.
 func linkNaut(t *testing.T) string {
 	naut := realNaut(t)
 	out, _ := exec.Command(naut, "--version").Output()
 	f := strings.Fields(string(out))
-	if os.Getenv("CUTTLE_TEST_LINK_NAUT") == "" && (len(f) < 2 || !links.NautFits(naut, f[1])) {
+	if os.Getenv("REEF_TEST_LINK_NAUT") == "" && (len(f) < 2 || !links.NautFits(naut, f[1])) {
 		t.Skip("a link needs " + links.NautNeeded())
 	}
 	return naut
@@ -436,7 +436,7 @@ func TestRealLinkHungBrokerAtStart(t *testing.T) {
 	front, frozen := frontOf(t, at)
 	h.LinkBroker = "tcp://" + front
 	frozen.Store(true)
-	// The reader's first scan waits up to 2 s for the broker, by naut's own bound, and Cuttle gives a unit 30 s.
+	// The reader's first scan waits up to 2 s for the broker, by naut's own bound, and Reef gives a unit 30 s.
 	// Once it took 4.7 s, with 49 scans missed before the first that counted, and the cause isn't known.
 	if took := h.up(t, ctx, "own", "rd")["rd"]; took > 3500*time.Millisecond {
 		s, err := h.stateOf("rd")

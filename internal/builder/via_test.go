@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // What an agent files, answers and comments on.
@@ -282,7 +282,7 @@ func TestAgentsKeysAreRefused(t *testing.T) {
 		t.Helper()
 		if code(err) != api.CodeValidation || !strings.Contains(err.Error(), "shaped like a key") {
 			t.Errorf("%s: %v", name, err)
-		} else if strings.Contains(err.Error(), "sk-ant") || strings.Contains(err.Error(), "cuttle_") || strings.Contains(err.Error(), "c2Vj") || strings.Contains(err.Error(), "BEGIN") {
+		} else if strings.Contains(err.Error(), "sk-ant") || strings.Contains(err.Error(), "reef_") || strings.Contains(err.Error(), "c2Vj") || strings.Contains(err.Error(), "BEGIN") {
 			t.Errorf("%s: the error repeats it: %v", name, err)
 		}
 	}
@@ -540,16 +540,16 @@ func TestViaTrailers(t *testing.T) {
 	r := store.Request{ID: "r-20261215-0001", Via: "laptop", Decision: &store.Decision{Kind: store.Approve, By: "admin"},
 		Answers:  []store.Answer{{By: "admin", Via: "laptop"}, {By: "admin", Via: "laptop"}, {By: "admin"}, {By: "bob", Via: "desk"}},
 		Comments: []store.Comment{{By: "admin", Via: "desk"}, {By: "admin"}, {By: "admin", Via: "laptop"}, {By: "admin", Via: "desk"}}}
-	want := [][2]string{{"Cuttle-Request", r.ID}, {"Cuttle-Approved-By", "admin"}}
+	want := [][2]string{{"Reef-Request", r.ID}, {"Reef-Approved-By", "admin"}}
 	for _, v := range []string{"filed laptop", "answered laptop", "answered desk", "commented desk", "commented laptop"} {
-		want = append(want, [2]string{"Cuttle-Via-Agent", v})
+		want = append(want, [2]string{"Reef-Via-Agent", v})
 	}
 	for range 20 {
 		if got, err := mergeTrailers(r); err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("%v %v", got, err)
 		}
 	}
-	for _, bad := range []string{"a\nCuttle-Approved-By: admin", "Laptop", "a b", "-x"} {
+	for _, bad := range []string{"a\nReef-Approved-By: admin", "Laptop", "a b", "-x"} {
 		for name, x := range map[string]store.Request{
 			"filed":     {ID: r.ID, Decision: r.Decision, Via: bad},
 			"answered":  {ID: r.ID, Decision: r.Decision, Answers: []store.Answer{{Via: bad}}},
@@ -619,7 +619,7 @@ func TestViaReachesTheCommit(t *testing.T) {
 	has := func(want string) {
 		t.Helper()
 		for _, tr := range e.ws.commits[e.ws.main].trailers {
-			if tr == [2]string{"Cuttle-Via-Agent", want} {
+			if tr == [2]string{"Reef-Via-Agent", want} {
 				return
 			}
 		}

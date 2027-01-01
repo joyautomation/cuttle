@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // history is main as m0, m1, ... and what a start knows of it.
@@ -152,7 +152,7 @@ func TestAMainWithoutItsGoAheadIsNoPush(t *testing.T) {
 	}
 }
 
-// A revert that ended while Cuttle ran without a remote is on the plant, and no push
+// A revert that ended while Reef ran without a remote is on the plant, and no push
 // carried it. Whatever the remote says, a start with one doesn't bring the undone change
 // back: r-1 is it, r-2 undoes it, r-3 came after that, without a remote too.
 func TestStartKeepsARevertThatTheRemoteLacks(t *testing.T) {
@@ -916,7 +916,7 @@ func TestStartedNotesARevertThatArrived(t *testing.T) {
 	e.fr.down(nil)
 	e.fr.remoteMain = r.Merge // pushed by hand
 	e.restart(true)
-	if r = e.get(e.rv); !r.Remote.MainPushed || !strings.Contains(r.Remote.Detail, "found there when Cuttle started") || e.b.unpushed != nil {
+	if r = e.get(e.rv); !r.Remote.MainPushed || !strings.Contains(r.Remote.Detail, "found there when Reef started") || e.b.unpushed != nil {
 		t.Errorf("%+v, %+v", r.Remote, e.b.unpushed)
 	}
 }

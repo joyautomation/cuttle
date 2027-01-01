@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 const (

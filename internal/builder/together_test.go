@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func (e *orderEnv) together(x string, ids ...string) (string, error) {
@@ -77,7 +77,7 @@ func TestSeveralChangesGoOutTogether(t *testing.T) {
 	if e.onMain(liftMain) != was || e.onMain(tankFile) != "a" {
 		t.Error("main isn't as it was without them")
 	}
-	if !strings.Contains(e.ws.file(r.Merge, ".cuttle/requests/"+rv+".md"), `"revert_of": "`+z+" "+y+" "+x+`"`) {
+	if !strings.Contains(e.ws.file(r.Merge, ".reef/requests/"+rv+".md"), `"revert_of": "`+z+" "+y+" "+x+`"`) {
 		t.Error("the record doesn't name them")
 	}
 	for _, id := range []string{x, y, z} {

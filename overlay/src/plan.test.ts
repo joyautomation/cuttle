@@ -12,7 +12,7 @@ test('only a request that waits for it proposes a list', () => {
 	for (const n of ['detail_planned', 'detail_questions', 'detail_step', 'detail_review']) expect(proposed(fx(n))).toBeUndefined();
 });
 
-test('a list that Cuttle would refuse is not sent', () => {
+test('a list that Reef would refuse is not sent', () => {
 	expect(planProblem(['a'])).toBeUndefined();
 	expect(planProblem([])).toBe('No step is left.');
 	expect(planProblem(['a', ' \n'])).toBe('Step 2 has no text.');
@@ -40,8 +40,8 @@ test('the buttons say how many steps and what each may cost', () => {
 });
 
 test('what an approved plan does, and which step is open', () => {
-	expect(planSays(fx('detail_planned_open'))).toMatch(/^Cuttle files the next step by itself/);
-	expect(planSays(fx('detail_planned'))).toBe('The plan is stopped: Cuttle files nothing. Step 2 was rejected.');
+	expect(planSays(fx('detail_planned_open'))).toMatch(/^Reef files the next step by itself/);
+	expect(planSays(fx('detail_planned'))).toBe('The plan is stopped: Reef files nothing. Step 2 was rejected.');
 	const never = fx('detail_planned'); delete never.plan!.now; delete never.plan!.why;
 	expect(planSays(never)).toMatch(/^No step is filed until you say so/);
 	expect(['detail_planned_open', 'detail_planned_stopped', 'detail_planned', 'detail_planned_ended'].map((n) => openStep(fx(n)))).toEqual([2, 2, undefined, undefined]);
@@ -61,7 +61,7 @@ test('the requests that the steps are and were', () => {
 	expect(stepRequests(d)).toEqual(['r-20261209-0011', 'r-20261209-0012', 'r-1']);
 });
 
-test('what the person wrote and Cuttle does not have', () => {
+test('what the person wrote and Reef does not have', () => {
 	const d = { steps: ['a'], stepsWere: ['a'], reword: {} as Record<number, string> };
 	expect(stepsEdited(d)).toBe(false);
 	expect(stepsEdited({ ...d, steps: ['b'] })).toBe(true);

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // reverted is what the card of id gets about lift: "" for nothing.
@@ -115,7 +115,7 @@ func TestTheCardOfARevertHasTheListOfTheRightStart(t *testing.T) {
 		return &contract.Lost{N: 7, At: when, Lines: []contract.UndoneLine{{Kind: kind}}}
 	}
 	along := contract.LostList{N: 6, At: when, From: at(x), To: at(later)}
-	mine := contract.LostList{N: 7, At: when, To: at(later)} // an older Cuttle's, without From
+	mine := contract.LostList{N: 7, At: when, To: at(later)} // an older Reef's, without From
 	other := contract.LostList{N: 7, At: when.Add(time.Second), From: at(x), To: at(later)}
 	for _, c := range []struct {
 		what  string
@@ -241,7 +241,7 @@ func (g *countGit) After(ctx context.Context, c, old string) (bool, error) {
 }
 
 // A revert that lift took and tank didn't is applied again. Lift runs it then, so the second try
-// says nothing about lift's start: its line is the first one's. An older Cuttle saved the second,
+// says nothing about lift's start: its line is the first one's. An older Reef saved the second,
 // and the first was gone.
 func TestTheListOfARevertThatWasAppliedAgain(t *testing.T) {
 	for _, older := range []bool{false, true} {

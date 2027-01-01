@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // Limits bound what a zip may bring. The real one has about 300 files, 230 MiB
@@ -31,7 +31,7 @@ type Limits struct {
 var defaultLimits = Limits{ZipBytes: 300 << 20, Files: 1000, FileBytes: 400 << 20, TotalBytes: 600 << 20}
 
 // Installer puts the pinned browser in Root/<version>. It runs only when a
-// person asks for it: nothing else in Cuttle downloads a browser.
+// person asks for it: nothing else in Reef downloads a browser.
 type Installer struct {
 	Pin      Pin
 	Platform string
@@ -42,7 +42,7 @@ type Installer struct {
 }
 
 // ErrNoHash: the pin has no hash for this platform yet.
-var ErrNoHash = errors.New("this version of Cuttle can't install a browser: it doesn't have the checksum of the download yet. A later version will")
+var ErrNoHash = errors.New("this version of Reef can't install a browser: it doesn't have the checksum of the download yet. A later version will")
 
 // Install downloads the zip, or reads it from the file from, and unpacks it only
 // if its hash is the pin's. It returns the browser's folder. When it fails, it
@@ -91,10 +91,10 @@ func (in *Installer) Install(ctx context.Context, from string) (dir string, err 
 	}
 	defer os.RemoveAll(stage) // gone by then when all went well
 
-	// Another version of Cuttle's, and else as it was installed: the zip isn't
+	// Another version of Reef's, and else as it was installed: the zip isn't
 	// needed again. (Check looks at the launcher after the owners and modes.)
 	if errors.Is(have, sandbox.ErrLauncher) && checkFiles(dir, dl.SHA256) == nil {
-		in.logf("the browser is there, and gets this Cuttle's launcher")
+		in.logf("the browser is there, and gets this Reef's launcher")
 		if err := relaunch(stage, dir); err != nil {
 			return "", err
 		}
@@ -249,7 +249,7 @@ func (in *Installer) fetch(ctx context.Context, dl Download, from, tmp string, l
 		return nil, 0, fmt.Errorf("the zip is larger than %d bytes", limit)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != dl.SHA256 {
-		return nil, 0, fmt.Errorf("this is not the zip that Cuttle knows, and nothing was unpacked: its sha256 is %s and must be %s (the zip is at %s)", got, dl.SHA256, dl.URL)
+		return nil, 0, fmt.Errorf("this is not the zip that Reef knows, and nothing was unpacked: its sha256 is %s and must be %s (the zip is at %s)", got, dl.SHA256, dl.URL)
 	}
 	return f, size, nil
 }
@@ -289,7 +289,7 @@ func (in *Installer) get(ctx context.Context, url string) (io.ReadCloser, error)
 	return resp.Body, nil
 }
 
-// relaunch gives the browser in dir this Cuttle's launcher, and its list the hash
+// relaunch gives the browser in dir this Reef's launcher, and its list the hash
 // of it. Cut off in between, the two don't fit, and the next install starts anew.
 func relaunch(stage, dir string) error {
 	list, err := os.ReadFile(filepath.Join(dir, listFile))

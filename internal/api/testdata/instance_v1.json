@@ -1,5 +1,5 @@
 {
-  "schema": "cuttle.instance/v1",
+  "schema": "reef.instance/v1",
   "instance": "dev-1",
   "units": [
     {"unit": "lift-station", "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d", "tree": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",

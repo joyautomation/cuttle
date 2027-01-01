@@ -21,7 +21,7 @@
 48 32 259:0 / /boot rw,relatime shared:30 - ext4 /dev/vda16 rw
 50 48 253:15 / /boot/efi rw,relatime shared:47 - vfat /dev/vda15 rw,fmask=0077,dmask=0077,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro
 217 40 0:42 / /proc/sys/fs/binfmt_misc rw,nosuid,nodev,noexec,relatime shared:45 - binfmt_misc binfmt_misc rw
-53 32 0:44 / /Users/USER/cuttle-mac/share rw,relatime shared:128 - virtiofs lima-0000000000000000 rw
+53 32 0:44 / /Users/USER/reef-mac/share rw,relatime shared:128 - virtiofs lima-0000000000000000 rw
 95 32 253:16 / /mnt/lima-cidata ro,relatime shared:350 - iso9660 /dev/vdb ro,nojoliet,overriderockperm,check=s,map=n,blocksize=2048,uid=0,dmode=700,fmode=700,iocharset=utf8
 56 30 0:49 / /run/user/501 rw,nosuid,nodev,relatime shared:86 - tmpfs tmpfs rw,size=399900k,nr_inodes=99975,mode=700,uid=501,gid=1000,inode64
 94 30 0:50 / /run/user/1000 rw,nosuid,nodev,relatime shared:359 - tmpfs tmpfs rw,size=399900k,nr_inodes=99975,mode=700,uid=1000,gid=1001,inode64

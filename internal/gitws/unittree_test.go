@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 // A unit's tree moves only with its own files: a change to another unit
@@ -54,9 +54,9 @@ func mustTree(t *testing.T, r *Repo, commit, unit string) string {
 	return tr
 }
 
-// The merge carries each ref as a Cuttle-Ref trailer that git itself
-// reads back, next to Cuttle-Approved-By, and Merged still finds it.
-func TestMergeCarriesCuttleRef(t *testing.T) {
+// The merge carries each ref as a Reef-Ref trailer that git itself
+// reads back, next to Reef-Approved-By, and Merged still finds it.
+func TestMergeCarriesReefRef(t *testing.T) {
 	r, main := newRepo(t, map[string]string{"units/a/a.st": "a1\n"})
 	dir := export(t, r, main)
 	write(t, dir, "units/a/a.st", "a2\n")
@@ -65,12 +65,12 @@ func TestMergeCarriesCuttleRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, err := r.Merge(ctx, builder.MergeSpec{ID: id1, Onto: main, Commit: in.Commit, Tree: in.Tree, Record: []byte("rec\n"), Message: "a2",
-		Trailers: [][2]string{{"Cuttle-Request", id1}, {"Cuttle-Approved-By", "admin"},
-			{"Cuttle-Ref", "reef-gap:lift/req-7.2/trip-latency"}, {"Cuttle-Ref", "reef-gap:second"}}})
+		Trailers: [][2]string{{"Reef-Request", id1}, {"Reef-Approved-By", "admin"},
+			{"Reef-Ref", "reef-gap:lift/req-7.2/trip-latency"}, {"Reef-Ref", "reef-gap:second"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command("git", "--git-dir", r.dir, "log", "-1", "--format=%(trailers:key=Cuttle-Ref,valueonly,separator=%x2c)|%(trailers:key=Cuttle-Approved-By,valueonly)", m).Output()
+	out, err := exec.Command("git", "--git-dir", r.dir, "log", "-1", "--format=%(trailers:key=Reef-Ref,valueonly,separator=%x2c)|%(trailers:key=Reef-Approved-By,valueonly)", m).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

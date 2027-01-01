@@ -20,13 +20,13 @@ const (
 	placeBefore               // one had
 )
 
-// words are what the red flag of such a unit says beside the key. Cuttle sets the saved file aside
+// words are what the red flag of such a unit says beside the key. Reef sets the saved file aside
 // once a version without a place runs, and that of a unit that was deleted and made again with other
 // files at its start. It can still be there: that failed, or the unit is back as it was. Then it is loaded.
 func (p place) words() string {
 	switch p {
 	case placeBefore:
-		return ". This unit kept values before. If Cuttle set those aside while the unit had no place for them, it starts from its initial values. So it does if it was deleted since and is made again here with other files. If they are still in its saved file otherwise, it starts with those old ones. Either way, what it runs with now is not kept"
+		return ". This unit kept values before. If Reef set those aside while the unit had no place for them, it starts from its initial values. So it does if it was deleted since and is made again here with other files. If they are still in its saved file otherwise, it starts with those old ones. Either way, what it runs with now is not kept"
 	case placeUnknown:
 		return ". It can't be told whether this unit kept values before. If it did and they are still in its saved file, it starts with those old ones, else from its initial values. Either way, what it runs with now is not kept"
 	}
@@ -57,7 +57,7 @@ func (r *Repo) placesBefore(ctx context.Context, commit string, dirs []string) (
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		r.logf("cuttle: whether %d units kept values before can't be told: %v", len(dirs), err)
+		r.logf("reef: whether %d units kept values before can't be told: %v", len(dirs), err)
 	}
 	return out, nil
 }

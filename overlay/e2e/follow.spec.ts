@@ -11,9 +11,9 @@ const follows = { builder: 'plc-1', number: 42, made: '2026-12-09T18:10:00Z', co
 
 async function open(page: import('@playwright/test').Page, more: object) {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.route('**/_cuttle/api/instance', (r) => r.fulfill({ json: { instance: 'plc-2', runners: [], units: [], follows: { ...follows, ...more } } }));
-	await page.route('**/_cuttle/api/requests*', (r) => r.fulfill({ status: 409, json: { error: { code: 'wrong_state', message: NO } } }));
-	await page.goto(fake.front + '/_cuttle/');
+	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-2', runners: [], units: [], follows: { ...follows, ...more } } }));
+	await page.route('**/_reef/api/requests*', (r) => r.fulfill({ status: 409, json: { error: { code: 'wrong_state', message: NO } } }));
+	await page.goto(fake.front + '/_reef/');
 	await expect(page.getByText('go-ahead number 42')).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
@@ -26,7 +26,7 @@ test('all is well', async ({ page }) => {
 });
 
 test('what is wrong comes first', async ({ page }) => {
-	await open(page, { without_server: true, waiting: 'The state folder is from a copy: its files are copies of the ones that were saved. If no other copy of plc-2 runs, confirm it on this machine: cuttle instance confirm --state /home/plc/a/rather/long/path/to/the/state',
+	await open(page, { without_server: true, waiting: 'The state folder is from a copy: its files are copies of the ones that were saved. If no other copy of plc-2 runs, confirm it on this machine: reef instance confirm --state /home/plc/a/rather/long/path/to/the/state',
 		refused: 'the version ' + follows.commit + " can't be used here", trouble: "the git server doesn't answer" });
 	await expect(page.locator('.ahead')).toHaveCount(4);
 	await expect(page.locator('.ahead').first()).toContainText('No unit is started. The state folder is from a copy');
@@ -41,8 +41,8 @@ test('going back and letting go take two clicks each, and name what the page sho
 	const inst = (more: { held?: object; go_back?: object }) => ({ instance: 'plc-2', runners: [], units: [more.held ? { ...runs('tank'), commit: A, last_apply: lost } : runs('tank'), { ...runs('lift-station'), reads: ['tank'] }], follows: { ...follows, ...more } });
 	await open(page, {});
 	await expect(page.getByRole('group', { name: 'Go back' })).toHaveCount(0);
-	await page.route('**/_cuttle/api/instance', (r) => r.fulfill({ json: inst({ go_back: back }) }));
-	for (const op of ['go-back', 'let-go']) await page.route(`**/_cuttle/api/instance/${op}`, (r) => { sent.push(`${op} ${r.request().postData()}`); return r.fulfill({ json: inst(op === 'go-back' ? { held } : { go_back: back }) }); });
+	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: inst({ go_back: back }) }));
+	for (const op of ['go-back', 'let-go']) await page.route(`**/_reef/api/instance/${op}`, (r) => { sent.push(`${op} ${r.request().postData()}`); return r.fulfill({ json: inst(op === 'go-back' ? { held } : { go_back: back }) }); });
 	await page.reload();
 	await page.getByRole('button', { name: /^Go back: leave/ }).click();
 	await expect(page.getByText('It leaves: "Raise the limit of the tank to 92 percent".')).toBeVisible();

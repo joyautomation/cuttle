@@ -182,7 +182,7 @@ func TestAnUnseenScopeIsLoggedOnce(t *testing.T) {
 		want int // lines so far
 	}{{&Bwrap{Logf: logf}, scopeSoon / 2, 0}, {&Bwrap{}, 2 * scopeSoon, 0}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}, {&Bwrap{Logf: logf}, 2 * scopeSoon, 1}} {
 		synctest.Test(t, func(t *testing.T) {
-			h := &bwrapHandle{unit: "cuttle-gate-none", watchStop: make(chan struct{})}
+			h := &bwrapHandle{unit: "reef-gate-none", watchStop: make(chan struct{})}
 			time.AfterFunc(c.took, func() { close(h.watchStop) })
 			// This test's own process: it is in no scope of that name.
 			h.findScope("/proc/self", "/sys/fs/cgroup", func() { c.b.logUnseen(h) })
@@ -191,7 +191,7 @@ func TestAnUnseenScopeIsLoggedOnce(t *testing.T) {
 			}
 		})
 	}
-	if len(log) != 1 || !strings.Contains(log[0], "cuttle-gate-none.scope") {
+	if len(log) != 1 || !strings.Contains(log[0], "reef-gate-none.scope") {
 		t.Errorf("the log: %q", log)
 	}
 }

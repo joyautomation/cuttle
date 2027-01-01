@@ -3,7 +3,7 @@
 // The instance posts a small report with its token (Sender). The
 // builder checks its form, keeps the last one and shows it beside what it signed (Book).
 //
-// A report is an instance's word. Nothing in Cuttle takes it as proof: no request changes its
+// A report is an instance's word. Nothing in Reef takes it as proof: no request changes its
 // state by one, and the answer to it is a status code, on which the instance does nothing.
 // Reports have no free text: what an instance says can come from code that an agent wrote.
 package report
@@ -16,12 +16,12 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 const (
 	// Prefix is where the instance API is, on the listener that runners use.
-	Prefix = "/_cuttle/instance/v1/"
+	Prefix = "/_reef/instance/v1/"
 	// Path is the route that takes reports, and Pattern that for a net/http ServeMux.
 	Path    = Prefix + "report"
 	Pattern = "POST " + Path
@@ -49,13 +49,13 @@ type Report struct {
 	V        int    `json:"v"`
 	System   string `json:"system"`
 	Instance string `json:"instance"`
-	// Boot is new at each start of its cuttle serve, and Seq goes up with each report.
+	// Boot is new at each start of its reef serve, and Seq goes up with each report.
 	Boot string `json:"boot"`
 	Seq  uint64 `json:"seq"`
 	// Sent is the instance's own clock: nothing rests on it.
-	Sent   time.Time `json:"sent"`
-	Cuttle string    `json:"cuttle"`
-	Naut   string    `json:"naut,omitempty"`
+	Sent time.Time `json:"sent"`
+	Reef string    `json:"reef"`
+	Naut string    `json:"naut,omitempty"`
 	// Reads is the newest version of system.yaml that it can read. Absent: 1.
 	Reads int    `json:"reads,omitempty"`
 	Obeys Obeys  `json:"obeys"`
@@ -100,7 +100,7 @@ var (
 	systemRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 )
 
-// errNewer is a report in a form that this Cuttle doesn't know.
+// errNewer is a report in a form that this Reef doesn't know.
 var errNewer = errors.New("a newer form of report")
 
 // read decodes one report. Unknown fields are let through and dropped.
@@ -142,8 +142,8 @@ func (p Report) check() error {
 		return bad("boot")
 	case p.Seq < 1 || p.Seq > maxCount:
 		return bad("seq")
-	case !runnerapi.ValidVersion(p.Cuttle):
-		return bad("cuttle")
+	case !runnerapi.ValidVersion(p.Reef):
+		return bad("reef")
 	case p.Naut != "" && !runnerapi.ValidVersion(p.Naut):
 		return bad("naut")
 	case p.State != OK && p.State != Refused && p.State != Waiting && p.State != Trouble:

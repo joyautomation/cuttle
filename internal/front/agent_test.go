@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnertoken"
 )
 
 // agentEnv is svcSetup's front with the MCP route too, over a real
@@ -68,10 +68,10 @@ func TestEveryTokenAtEveryRoute(t *testing.T) {
 	e := agentSetup(t)
 	routes := map[string]struct{ method, path, body string }{
 		"mcp":     {"POST", AgentPath, `{}`},
-		"runner":  {"POST", "/_cuttle/runner/v1/take", `not json`}, // 400 for a runner
-		"service": {"GET", "/_cuttle/service/v1/instance", ""},
-		"api":     {"GET", "/_cuttle/api/instance", ""},
-		"login":   {"POST", "/_cuttle/login", `{}`},
+		"runner":  {"POST", "/_reef/runner/v1/take", `not json`}, // 400 for a runner
+		"service": {"GET", "/_reef/service/v1/instance", ""},
+		"api":     {"GET", "/_reef/api/instance", ""},
+		"login":   {"POST", "/_reef/login", `{}`},
 	}
 	who := map[string]struct {
 		bearer string
@@ -83,11 +83,11 @@ func TestEveryTokenAtEveryRoute(t *testing.T) {
 		"service":           {e.svcTok, nil, "service"},
 		"session":           {"", map[string]string{"Cookie": sessionCookie() + "=" + e.f.newSession(), ReqHeader: "1"}, "api"},
 		"nobody":            {"", nil, ""},
-		"CUTTLE_TOKEN":      {e.f.Token, nil, ""},
+		"REEF_TOKEN":        {e.f.Token, nil, ""},
 		"personal, changed": {e.patTok[:len(e.patTok)-1] + "!", nil, ""},
 		// The right body behind another kind's prefix.
-		"personal as runner": {"cuttle_rt_" + strings.TrimPrefix(e.patTok, runnertoken.PATPrefix), nil, ""},
-		"runner as personal": {runnertoken.PATPrefix + strings.TrimPrefix(e.rtTok, "cuttle_rt_"), nil, ""},
+		"personal as runner": {"reef_rt_" + strings.TrimPrefix(e.patTok, runnertoken.PATPrefix), nil, ""},
+		"runner as personal": {runnertoken.PATPrefix + strings.TrimPrefix(e.rtTok, "reef_rt_"), nil, ""},
 		"no scheme":          {"", map[string]string{"Authorization": e.patTok}, ""},
 		"basic":              {"", map[string]string{"Authorization": "Basic " + e.patTok}, ""},
 		"personal + session": {e.patTok, map[string]string{"Cookie": sessionCookie() + "=" + e.f.newSession(), ReqHeader: "1"}, "mcp"},

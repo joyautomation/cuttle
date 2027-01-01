@@ -3,14 +3,14 @@ package store
 import (
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 // Request is one request's working state, kept in <state>/requests/<id>.json
 // and not committed. At the decision, the parts named are
-// written to .cuttle/requests/<id>.md.
+// written to .reef/requests/<id>.md.
 //
 // Every string an agent wrote (questions, the final message, diagnostics
 // that quote files) is plain text. Whoever shows it escapes it.
@@ -51,7 +51,7 @@ type Request struct {
 	Again *Again `json:"again,omitempty"`
 	// Results counts the ends of its applies. A click on Try again names the one that it saw.
 	Results int `json:"results,omitempty"`
-	// Record is the commit on main that holds .cuttle/requests/<id>.md:
+	// Record is the commit on main that holds .reef/requests/<id>.md:
 	// the merge for an approval, a commit of its own for a rejection.
 	Record string `json:"record,omitempty"`
 	// RevertOf is set on a request filed by /revert, and nowhere else: whatever it says, the
@@ -63,7 +63,7 @@ type Request struct {
 	OfPlan *OfPlan `json:"of_plan,omitempty"`
 	// Refs are the outside records a service filed the request for, such
 	// as a reef gap. Only a service sets them, at create;
-	// the merge carries one Cuttle-Ref trailer for each.
+	// the merge carries one Reef-Ref trailer for each.
 	Refs []Ref `json:"refs"`
 	// Service is the name of the service token that filed the request,
 	// "" for a person's. It alone may read the request on the service API.
@@ -124,11 +124,11 @@ type Request struct {
 	Rollout *Rollout `json:"rollout,omitempty"`
 }
 
-// PlanNow is what Cuttle does with an approved plan.
+// PlanNow is what Reef does with an approved plan.
 type PlanNow string
 
 const (
-	PlanRuns    PlanNow = "runs"    // Cuttle files the next step by itself
+	PlanRuns    PlanNow = "runs"    // Reef files the next step by itself
 	PlanStopped PlanNow = "stopped" // it files nothing until the approver says so; Plan.Why says how it came to that
 	PlanDone    PlanNow = "done"    // every step was applied or skipped
 	PlanEnded   PlanNow = "ended"   // the approver ended it: what is left is never filed
@@ -136,9 +136,9 @@ const (
 
 // Plan is an approved list of steps. Approving it approved no change.
 type Plan struct {
-	// Now is "" for a plan of a Cuttle that filed no step by itself: it waits for a click, as a stopped one.
+	// Now is "" for a plan of a Reef that filed no step by itself: it waits for a click, as a stopped one.
 	Now   PlanNow    `json:"now,omitempty"`
-	Why   string     `json:"why,omitempty"` // of PlanStopped, in Cuttle's words
+	Why   string     `json:"why,omitempty"` // of PlanStopped, in Reef's words
 	By    string     `json:"by"`            // every step is filed in this person's name
 	At    time.Time  `json:"at"`
 	Round int        `json:"round"` // the round that proposed it
@@ -177,7 +177,7 @@ const (
 // the remote and are shown cleaned and capped.
 type RemoteGate struct {
 	Phase  RemotePhase `json:"phase"`
-	Branch string      `json:"branch"`           // cuttle/<id> on the remote
+	Branch string      `json:"branch"`           // reef/<id> on the remote
 	Onto   string      `json:"onto,omitempty"`   // main's commit the staged commit sits on
 	Staged string      `json:"staged,omitempty"` // the commit pushed, CI'd and landed: one SHA
 	URL    string      `json:"url,omitempty"`    // the check's page
@@ -198,7 +198,7 @@ type RemoteGate struct {
 	Trouble Trouble `json:"trouble,omitempty"`
 	// Theirs is the commit that the remote's main was at, with Trouble diverged.
 	Theirs string `json:"theirs,omitempty"`
-	// AtBranch is the commit that Cuttle's last push of Branch put there, "" when none got
+	// AtBranch is the commit that Reef's last push of Branch put there, "" when none got
 	// through. The commands on the card (GitFix) need it: without it no clone has the commit.
 	AtBranch string `json:"at_branch,omitempty"`
 	// WithoutCI: the staged commit waits for no check of the git server's, and nothing
@@ -208,13 +208,13 @@ type RemoteGate struct {
 	NoCI bool `json:"no_ci,omitempty"`
 }
 
-// Trouble is what keeps a revert from getting through the remote. It is Cuttle's own
+// Trouble is what keeps a revert from getting through the remote. It is Reef's own
 // word: the remote's text never decides it.
 type Trouble string
 
 const (
 	TroubleDown     Trouble = "down"     // it gives no answer
-	TroubleDiverged Trouble = "diverged" // its main holds commits that Cuttle doesn't have
+	TroubleDiverged Trouble = "diverged" // its main holds commits that Reef doesn't have
 	TroubleRefused  Trouble = "refused"  // it refuses the credential, or the push
 
 	// It answers, and its CI doesn't let the revert's commit through.
@@ -238,9 +238,9 @@ type Lease struct {
 	// (runnerapi.LeaseVersion, or 0), so a gate-fix round's job.json
 	// has the shape the round before it had.
 	Leases int `json:"leases,omitempty"`
-	// Cuttle is the version of cuttle that the take said its runner is. It decides only
-	// whether a brief names `cuttle check`, never what the gate does.
-	Cuttle string `json:"cuttle,omitempty"`
+	// Reef is the version of reef that the take said its runner is. It decides only
+	// whether a brief names `reef check`, never what the gate does.
+	Reef string `json:"reef,omitempty"`
 	// Scope is the token's at the take: personal or pool.
 	Scope     string    `json:"scope,omitempty"`
 	Process   string    `json:"process"` // the runner process that took it
@@ -269,7 +269,7 @@ type LastCut struct {
 }
 
 // Cut is why a round ended early: runnerapi's cuts (lease-lost, released,
-// revoked), plus restart for a round with no lease that a Cuttle restart
+// revoked), plus restart for a round with no lease that a Reef restart
 // cut off (saved before leases).
 type Cut string
 
@@ -281,7 +281,7 @@ const (
 )
 
 // Where is the server-verified place a request was made from.
-// Instance and Unit come from the server (CUTTLE_INSTANCE and the listener
+// Instance and Unit come from the server (REEF_INSTANCE and the listener
 // the request arrived on), never from the browser. Page, Element and File
 // came from the browser and are cleaned: control characters stripped,
 // length capped.
@@ -335,8 +335,8 @@ const (
 	RoundAnswers RoundKind = "answers" // after the person answered QUESTIONS.md
 	RoundGate    RoundKind = "gate"    // after a gate failure
 	RoundComment RoundKind = "comment" // after a comment from review
-	RoundRebase  RoundKind = "rebase"  // a rebase at approval: by cuttle if clean, else the agent resolves the conflict
-	RoundRevert  RoundKind = "revert"  // a revert request's only round, by cuttle: no agent runs
+	RoundRebase  RoundKind = "rebase"  // a rebase at approval: by reef if clean, else the agent resolves the conflict
+	RoundRevert  RoundKind = "revert"  // a revert request's only round, by reef: no agent runs
 	RoundRestart RoundKind = "restart" // the round a restart cut off, run again
 )
 
@@ -344,9 +344,9 @@ const (
 type Round struct {
 	N     int       `json:"n"` // from 1
 	Kind  RoundKind `json:"kind"`
-	Agent string    `json:"agent"` // runner says, or "cuttle" for a round no agent ran (rebase, revert)
+	Agent string    `json:"agent"` // runner says, or "reef" for a round no agent ran (rebase, revert)
 	Model string    `json:"model"` // runner says
-	// Runner is the name of the runner token that took the round (Cuttle's
+	// Runner is the name of the runner token that took the round (Reef's
 	// own record, from the token); "" for a round no runner ran.
 	Runner    string     `json:"runner,omitempty"`
 	StartedAt time.Time  `json:"started_at"`
@@ -365,7 +365,7 @@ type Round struct {
 	// Lease is the id of the lease the round ran under, so a retried
 	// upload finds its round after the lease ended. Never shown.
 	Lease string `json:"lease,omitempty"`
-	// TimedOutBy says who said the round timed out: "cuttle" (by its own
+	// TimedOutBy says who said the round timed out: "reef" (by its own
 	// clock) or "runner" (runner says); "" when it didn't.
 	TimedOutBy string `json:"timed_out_by,omitempty"`
 	// UploadSHA256 is the hex SHA-256 of the accepted upload's body as it
@@ -384,7 +384,7 @@ type Round struct {
 	QuestionsContained bool `json:"questions_contained,omitempty"`
 	// QuestionsBackground is what QUESTIONS.md says around its questions.
 	QuestionsBackground string `json:"questions_background,omitempty"`
-	// LeftOut are the files that Cuttle left out of the round because they hold nothing: the round only asks. They
+	// LeftOut are the files that Reef left out of the round because they hold nothing: the round only asks. They
 	// are the first few, and LeftOutMore says how many more there were.
 	LeftOut     []string `json:"left_out,omitempty"`
 	LeftOutMore int      `json:"left_out_more,omitempty"`
@@ -394,7 +394,7 @@ type Round struct {
 	PlanNote    string        `json:"plan_note,omitempty"`
 	PlanRefused string        `json:"plan_refused,omitempty"`
 	Final       *FinalMessage `json:"final,omitempty"`
-	// Moves is what Cuttle can tell of whether the change since the base can move anything
+	// Moves is what Reef can tell of whether the change since the base can move anything
 	// (MovesOutput, MovesUnsure). "": it touches nothing that controls, or it is a revert.
 	Moves  string     `json:"moves,omitempty"`
 	Commit string     `json:"commit"` // the ingested commit on req/<id>
@@ -438,7 +438,7 @@ const (
 	DrawingTaken   = "taken"   // the next round was for them, and is shown
 	DrawingDropped = "dropped" // the round for them isn't shown, and is off the record: this one is
 	DrawingUnsent  = "unsent"  // no round was for them: Left says why
-	// DrawingNoRunner is what an older Cuttle wrote for DrawingUnsent, without Left.
+	// DrawingNoRunner is what an older Reef wrote for DrawingUnsent, without Left.
 	DrawingNoRunner = "no-runner"
 )
 
@@ -460,7 +460,7 @@ const (
 	DrawingUnseen   = "unseen"    // less was looked at, so nobody can tell
 	DrawingShort    = "short"     // it ran out of time or budget
 	DrawingNoResult = "no-result" // its runner got no tree out of it
-	DrawingCuttle   = "cuttle"    // Cuttle itself failed: its files, its tree or its checks
+	DrawingReef     = "reef"      // Reef itself failed: its files, its tree or its checks
 	DrawingDeleted  = "deleted"   // it deleted a file that draws
 	DrawingCut      = "cut"       // its lease or a restart ended it
 	DrawingNothing  = "nothing"   // it changed nothing
@@ -488,7 +488,7 @@ type DrawingWarning struct {
 
 // FinalMessage is the agent's last message in the fixed shape
 // It is the agent's word, shown as such; the card's flags are computed by
-// Cuttle from the diff.
+// Reef from the diff.
 type FinalMessage struct {
 	Summary      string   `json:"summary"`
 	Assumptions  []string `json:"assumptions"`
@@ -538,11 +538,11 @@ const (
 type GateStepName string
 
 const (
-	StepCheck       GateStepName = "check"        // naut check
-	StepTest        GateStepName = "test"         // naut test
-	StepHMIBuild    GateStepName = "hmi-build"    // naut hmi build
-	StepScreens     GateStepName = "screens"      // the screens, opened in a browser
-	StepCuttleCheck GateStepName = "cuttle-check" // the system rules; Unit is ""
+	StepCheck     GateStepName = "check"      // naut check
+	StepTest      GateStepName = "test"       // naut test
+	StepHMIBuild  GateStepName = "hmi-build"  // naut hmi build
+	StepScreens   GateStepName = "screens"    // the screens, opened in a browser
+	StepReefCheck GateStepName = "reef-check" // the system rules; Unit is ""
 )
 
 // GateStep is one step's result: {unit, step, ok, diagnostics[]}.
@@ -614,7 +614,7 @@ type Comment struct {
 	Text  string    `json:"text"`
 }
 
-// FlagKind names a card flag. Flags are computed by Cuttle from the
+// FlagKind names a card flag. Flags are computed by Reef from the
 // diff and the run; the few a runner reports carry Source "runner".
 type FlagKind string
 
@@ -638,13 +638,13 @@ const (
 	FlagScreensUnseen  FlagKind = "screens-unseen"  // the checks after the rebase say something of the screens that the reviewer wasn't told: look again
 	FlagCIFailed       FlagKind = "ci-failed"       // the remote's CI failed, or never answered
 	FlagRemoteRefused  FlagKind = "remote-refused"  // the remote refused the push or the credential
-	FlagRemoteDiverged FlagKind = "remote-diverged" // the remote's main holds commits Cuttle's doesn't
+	FlagRemoteDiverged FlagKind = "remote-diverged" // the remote's main holds commits Reef's doesn't
 	FlagRemoteStopped  FlagKind = "remote-stopped"  // no CI there: a person ended the wait, or its main couldn't be read for too long
 	FlagUnchecked      FlagKind = "no-server-check" // staged while the git server had CI, and went on without it
 	FlagKeepsValues    FlagKind = "keeps-values"    // a unit keeps more over a restart from here on, and which tags. Info, no warning
 	FlagLinksCut       FlagKind = "links-cut"       // a revert breaks a link between units: the approval accepts it
 	FlagLinksBroken    FlagKind = "links-broken"    // a link between units was broken before this revert, and still is
-	FlagLinksOff       FlagKind = "links-off"       // the change brings or changes a link, and as Cuttle runs no link gives a value
+	FlagLinksOff       FlagKind = "links-off"       // the change brings or changes a link, and as Reef runs no link gives a value
 	FlagRunnerFailed   FlagKind = "runner-failed"   // the latest round ended without a tree; the card shows the last gated commit
 )
 
@@ -663,7 +663,7 @@ type Flag struct {
 	Severity Severity `json:"severity"`
 	Detail   string   `json:"detail"`
 	Paths    []string `json:"paths,omitempty"`
-	// Source is who says so: "" for Cuttle, SourceRunner for a runner's
+	// Source is who says so: "" for Reef, SourceRunner for a runner's
 	// report (timed out, over budget), shown as "runner says".
 	Source string `json:"source,omitempty"`
 }
@@ -690,7 +690,7 @@ type Decision struct {
 	Tree   string       `json:"tree,omitempty"`
 	Reason string       `json:"reason,omitempty"` // a rejection's reason
 	// Withdrawn is set on a rejection that ended a request on its way to main: where it
-	// was, and who had approved it. The text is Cuttle's: "while round 2 was being checked".
+	// was, and who had approved it. The text is Reef's: "while round 2 was being checked".
 	Withdrawn string `json:"withdrawn,omitempty"`
 	// Overrode is set on the approval of a revert whose checks failed: what the person
 	// saw and took upon themselves.

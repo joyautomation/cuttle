@@ -8,8 +8,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // Declared implements builder.Workspace. It looks for outputs in every YAML file of a unit but

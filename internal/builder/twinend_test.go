@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 var twinGone = contract.TwinNote{Text: "gone", Naut: "panic"}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 func TestLabels(t *testing.T) {
@@ -70,7 +70,7 @@ func TestLabels(t *testing.T) {
 		t.Error("a label on no token")
 	}
 
-	// Cleared, the file holds no trace of labels: a cuttle from before
+	// Cleared, the file holds no trace of labels: a reef from before
 	// them, which refuses the whole file for an unknown key, reads it.
 	if err := SetLabels(state, "box", nil); err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestLabels(t *testing.T) {
 
 	// A hand-edited bad label fails the whole file closed; the in-memory
 	// token stays.
-	if _, err := reg.AddMemory("dev", "cuttle_rt_x", runnerapi.AuthAPIKey, t0); err != nil {
+	if _, err := reg.AddMemory("dev", "reef_rt_x", runnerapi.AuthAPIKey, t0); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(p)

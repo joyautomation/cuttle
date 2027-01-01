@@ -3,19 +3,19 @@ import { login, safeNext, unitHref } from './login';
 
 describe('safeNext', () => {
 	it('keeps rooted same-origin paths', () => {
-		expect(safeNext('?next=/_cuttle/%23/requests/r1')).toBe('/_cuttle/#/requests/r1');
+		expect(safeNext('?next=/_reef/%23/requests/r1')).toBe('/_reef/#/requests/r1');
 	});
 	it('refuses anything that could leave the site', () => {
 		for (const n of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:1', '/a\nb', ''])
-			expect(safeNext('?next=' + encodeURIComponent(n))).toBe('/_cuttle/');
-		expect(safeNext('')).toBe('/_cuttle/');
+			expect(safeNext('?next=' + encodeURIComponent(n))).toBe('/_reef/');
+		expect(safeNext('')).toBe('/_reef/');
 	});
 });
 
 describe('unitHref', () => {
 	const units = [{ unit: 'lift', url: 'http://127.0.0.1:18101' }, { unit: 'down', url: '' }, { unit: 'odd', url: 'javascript:alert(1)' }];
 	const q = (unit: string, path?: string) => unitHref('?' + new URLSearchParams(path === undefined ? { unit } : { unit, path }), units);
-	it('goes back to the page on the unit, at the address Cuttle gives', () => {
+	it('goes back to the page on the unit, at the address Reef gives', () => {
 		expect(q('lift', '/pumps?a=1#x')).toBe('http://127.0.0.1:18101/pumps?a=1#x');
 		expect(q('lift')).toBe('http://127.0.0.1:18101/');
 	});
@@ -33,21 +33,21 @@ describe('login', () => {
 		const f = vi.fn(async () => new Response(null, { status: 204 }));
 		expect(await login('s3cret', f as never)).toEqual({ ok: true });
 		const [u, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-		expect(u).toBe('/_cuttle/login');
+		expect(u).toBe('/_reef/login');
 		expect(init.credentials).toBe('same-origin');
 		expect(init.body).toBe('{"token":"s3cret"}');
-		expect((init.headers as Record<string, string>)['X-Cuttle-Req']).toBe('1');
+		expect((init.headers as Record<string, string>)['X-Reef-Req']).toBe('1');
 	});
 	it('says so for a refused token, a rate limit and a network failure, without echoing the token', async () => {
 		const r = (s: number) => login('tok', (async () => new Response(null, { status: s })) as never);
 		expect(await r(401)).toEqual({ ok: false, message: 'That token was not accepted.' });
 		expect(await r(429)).toEqual({ ok: false, message: 'Too many tries. Wait 5 s.', retryAfter: 5 });
 		const net = await login('tok', (async () => { throw new TypeError('x'); }) as never);
-		expect(net).toEqual({ ok: false, message: 'Cannot reach Cuttle' });
+		expect(net).toEqual({ ok: false, message: 'Cannot reach Reef' });
 	});
 	it('a 403 is not "wrong token": it says the origin is wrong, or shows the server message', async () => {
 		const blocked = await login('tok', (async () => new Response(null, { status: 403 })) as never);
-		expect(blocked).toEqual({ ok: false, message: 'Login blocked: open Cuttle from its own address.' });
+		expect(blocked).toEqual({ ok: false, message: 'Login blocked: open Reef from its own address.' });
 		const withMsg = await login('tok', (async () => new Response('{"error":{"message":"wrong origin\\u202e"}}', { status: 403 })) as never);
 		expect(withMsg).toEqual({ ok: false, message: 'wrong origin' });
 	});

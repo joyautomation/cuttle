@@ -13,7 +13,7 @@ func TestRefValid(t *testing.T) {
 		}
 	}
 	bad := []string{"", strings.Repeat("a", MaxRefID+1), "..", "a/../b", "a..b", "A", "gap 1", "gap\n1", "gap-1\n", "\ngap-1", "gap-1\r",
-		"gap\r1", "gap:1", "gap\x00", "gap\t1", "é", "gap#1", "gap x", "Cuttle-Approved-By: x", "a\\b", "~a"}
+		"gap\r1", "gap:1", "gap\x00", "gap\t1", "é", "gap#1", "gap x", "Reef-Approved-By: x", "a\\b", "~a"}
 	for _, id := range bad {
 		if err := (Ref{Kind: RefReefGap, ID: id}).Valid(); err == nil {
 			t.Errorf("%q: accepted", id)

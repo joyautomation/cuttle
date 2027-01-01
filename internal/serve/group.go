@@ -30,7 +30,7 @@ func (g *procGroup) start(cmd *exec.Cmd) error {
 func (g *procGroup) signal(sig syscall.Signal) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.pid <= 1 { // 0 would be Cuttle's own group, and 1 every process there is
+	if g.pid <= 1 { // 0 would be Reef's own group, and 1 every process there is
 		return os.ErrProcessDone
 	}
 	return syscall.Kill(-g.pid, sig)

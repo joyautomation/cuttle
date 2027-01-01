@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/session"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/session"
 )
 
 // workerScript answers page loads and files as naut's own worker does.
@@ -206,11 +206,11 @@ func TestPrologue(t *testing.T) {
 
 // In Chrome, with the worker live: a person from the front opens a unit's
 // page, refreshes it and opens it again, and a page on another port of the
-// same host still gets nothing. CUTTLE_TEST_BROWSER=1 fails instead of skipping.
+// same host still gets nothing. REEF_TEST_BROWSER=1 fails instead of skipping.
 func TestRefreshWithAWorkerInBrowser(t *testing.T) {
 	need := func(format string, a ...any) {
 		t.Helper()
-		if os.Getenv("CUTTLE_TEST_BROWSER") == "1" {
+		if os.Getenv("REEF_TEST_BROWSER") == "1" {
 			t.Fatalf(format, a...)
 		}
 		t.Skipf(format, a...)

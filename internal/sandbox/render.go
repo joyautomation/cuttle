@@ -34,7 +34,7 @@ import (
 //     of its own again, see renderOOMScore.
 
 // BrowserDir is where Render has the browser.
-const BrowserDir = "/opt/cuttle/browser"
+const BrowserDir = "/opt/reef/browser"
 
 // BrowserLauncher is the file in the browser's folder that naut starts, and
 // BrowserLauncherText all it holds. The flag starts the GPU process inside
@@ -68,8 +68,8 @@ exec ` + BrowserDir + `/chrome-headless-shell --gpu-sandbox-start-early "$@"
 `
 )
 
-// ErrLauncher: the launcher holds another text than this Cuttle's.
-var ErrLauncher = errors.New("the browser's " + BrowserLauncher + " isn't this Cuttle's: another version of Cuttle installed it, most likely")
+// ErrLauncher: the launcher holds another text than this Reef's.
+var ErrLauncher = errors.New("the browser's " + BrowserLauncher + " isn't this Reef's: another version of Reef installed it, most likely")
 
 // renderOOMScore is the oom_score_adj the helper sets, the most a process can
 // ask for. naut, the browser, its network service and its zygotes keep it.
@@ -113,7 +113,7 @@ func CheckBrowser(path string) error {
 // dir is the open folder that gets mounted, path where it is.
 //
 // It doesn't stop another process of this same user: that one can change any
-// file after the check, or before it. It could as well change Cuttle's own
+// file after the check, or before it. It could as well change Reef's own
 // files, or read what it keeps. Nothing in a sandbox is such a process: none has
 // the folder writable.
 func checkBrowserDir(dir *os.File, path string) error {
@@ -219,7 +219,7 @@ type AnotherUserError struct{ Path string }
 func (e *AnotherUserError) Error() string { return e.Path + " belongs to another user" }
 
 // OthersCanWriteError is for paths that others may change. A group counts, also
-// when it holds nobody else today. Cuttle says what to run and doesn't run it.
+// when it holds nobody else today. Reef says what to run and doesn't run it.
 type OthersCanWriteError struct{ Paths []string }
 
 func (e *OthersCanWriteError) Error() string {

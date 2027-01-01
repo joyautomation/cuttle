@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/reef/internal/api"
 )
 
 // "Let go" from the machine itself, for when nobody can reach this instance's page: a person's command leaves a file in the
@@ -115,9 +115,9 @@ func (f *Follower) heedLetGo(ctx context.Context) {
 		}
 	}
 	if err != nil {
-		f.Logf("cuttle serve: %s is not heeded: %v", f.Dir.file(letGoFile), err)
+		f.Logf("reef serve: %s is not heeded: %v", f.Dir.file(letGoFile), err)
 	}
 	if err := os.Remove(f.Dir.file(letGoFile)); err != nil {
-		f.Logf("cuttle serve: %v", err)
+		f.Logf("reef serve: %v", err)
 	}
 }

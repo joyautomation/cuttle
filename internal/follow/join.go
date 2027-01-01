@@ -14,13 +14,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/goahead"
 	"golang.org/x/sys/unix"
 )
 
 const (
-	kindJoin     = "cuttle instance, join file"
-	kindIdentity = "cuttle instance, joined"
+	kindJoin     = "reef instance, join file"
+	kindIdentity = "reef instance, joined"
 	format       = 1
 	maxSmall     = 256 << 10 // the join file and the identity
 )
@@ -37,7 +37,7 @@ func (l Last) state() goahead.State {
 	return goahead.State{Term: l.Term, Number: l.Number, Hash: l.Hash, Terms: map[uint64]string{l.Term: l.Key}}
 }
 
-// Join is what `cuttle instance add` writes on the builder and a person carries to the new
+// Join is what `reef instance add` writes on the builder and a person carries to the new
 // instance. Nothing in it is secret. Whoever can change it on the way chooses the keys.
 type Join struct {
 	System   string
@@ -124,7 +124,7 @@ func readFile(path, kind string) (joinFile, []byte, error) {
 		return f, nil, errors.New("it is not a " + kind)
 	}
 	if f.V != format {
-		return f, nil, fmt.Errorf("its format is version %d, and this Cuttle knows version %d", f.V, format)
+		return f, nil, fmt.Errorf("its format is version %d, and this Reef knows version %d", f.V, format)
 	}
 	if f.Instance == "" || len(f.Builders) == 0 {
 		return f, nil, errors.New("it isn't whole")

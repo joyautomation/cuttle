@@ -28,7 +28,7 @@ export interface GateResult {
 }
 /** What the agent says happens in one case; without how, it didn't say. */
 export interface MoveAnswer { case: string; how?: string; answer?: string }
-/** What the agent says about what moves. Cuttle knows only whether a case has an answer. */
+/** What the agent says about what moves. Reef knows only whether a case has an answer. */
 export interface Moves { lines: MoveAnswer[]; /** nobody can tell whether something moves */ unknown?: boolean; /** why the agent says that nothing does */ nothing?: string; /** it says that nothing does, and not why */ no_reason?: boolean; other?: string[] }
 export interface Final {
 	summary: string; assumptions: string[]; overrides: string[]; units_changed: string[];
@@ -42,12 +42,12 @@ export interface Round {
 	/** the steps that the round proposes instead of a change, what stands above them, and why a list that came wasn't taken */
 	plan?: string[]; plan_note?: string; plan_refused?: string;
 	questions: string[]; questions_background?: string; questions_contained?: boolean; left_out?: string[]; left_out_more?: number; final?: Final; moves?: string; commit: string; tree: string; gate: GateResult[];
-	/** the runner token's name (Cuttle's); agent and model are runner says */
+	/** the runner token's name (Reef's); agent and model are runner says */
 	runner?: string;
 	/** why a runner lost this round: lease-lost, released, revoked, restart */
 	cut?: string;
-	/** who said it timed out: cuttle (its own clock) or runner */
-	timed_out_by?: 'cuttle' | 'runner';
+	/** who said it timed out: reef (its own clock) or runner */
+	timed_out_by?: 'reef' | 'runner';
 	upload_sha256?: string;
 	/** the round ended without a tree: why (plain text) */
 	runner_failed?: string;
@@ -60,7 +60,7 @@ export interface Round {
 }
 /** old: main has it too, so the request didn't bring it */
 export interface DrawingWarning { unit: string; step: string; id: string; file?: string; message: string; old?: boolean }
-/** source "runner": the runner says so, Cuttle can't check it */
+/** source "runner": the runner says so, Reef can't check it */
 export interface Flag { kind: string; severity: string; detail: string; paths?: string[]; source?: string }
 /** A request's lease as the card sees it: never its ids. */
 export interface LeaseView {
@@ -86,7 +86,7 @@ export interface LogicDiagramResponse {
 	source_sha256?: string; source_bytes?: number; diagram: DiagramSide;
 }
 export interface Diff { screens: FileDiff[]; logic: FileDiff[]; tests: FileDiff[]; config: FileDiff[]; system: FileDiff[] }
-/** text is Cuttle's words; naut is what naut said, which quotes the change */
+/** text is Reef's words; naut is what naut said, which quotes the change */
 export interface TwinNote { text: string; naut?: string }
 export interface Twin { unit: string; url: string; notes?: TwinNote[] }
 /** what putting an approved revert on the plant before its push takes upon the person: it goes back unchanged, so at stays the
@@ -96,7 +96,7 @@ export interface Twin { unit: string; url: string; notes?: TwinNote[] }
 export interface ApplyOffer { round: number; commit: string; tree: string; at: string; why?: string; along: string[]; starts?: string[]; named?: string[]; blocked?: string; dropped?: string }
 export interface AgainOffer { result: number; units: { unit: string; commit?: string; has?: boolean }[]; ticked?: boolean }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
-	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Cuttle's words */
+	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Reef's words */
 	withdrawn?: string;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
 	overrode?: { hash: string; failed: FailedStep[] };
@@ -110,7 +110,7 @@ export interface UnitApply {
 	unit: string; action: string; ok: boolean; error: string; commit: string; rolled_back: boolean; at: string;
 	/** with rolled_back: the unit was never stopped */
 	untouched?: boolean;
-	/** Cuttle started and didn't start the unit on this commit */
+	/** Reef started and didn't start the unit on this commit */
 	not_tried?: boolean;
 	/** it was started, and no copy of its saved values could be made before */
 	no_copy?: boolean;
@@ -168,18 +168,18 @@ export interface Apply { commit: string; ok: boolean; units: UnitApply[];
 	unassigned?: string[];
 	/** why no unit was tried at all; units is then what an earlier result said */
 	error?: string;
-	/** Cuttle ended in the middle of the apply, and this is what its next start did */
+	/** Reef ended in the middle of the apply, and this is what its next start did */
 	at_start?: boolean }
 
 /** An approved list of steps. A step's request is saved before it is made: PlanView.states says whether it is there. */
 export interface Plan {
-	/** what Cuttle does with it; absent for one that waits for its first click. why: of a stopped one */
+	/** what Reef does with it; absent for one that waits for its first click. why: of a stopped one */
 	now?: 'runs' | 'stopped' | 'done' | 'ended'; why?: string;
 	by: string; at: string; round: number; steps: { text: string; request?: string; earlier?: string[]; skipped?: boolean }[];
 }
 /** A change of an approved plan. All but stop need one that isn't running. */
 export type Steer = { do: 'stop' | 'end' } | { do: 'skip'; step: number; last: string } | { do: 'reword'; step: number; last: string; text: string };
-/** What the change sets in one unit, read by Cuttle from its manifest; unread: what the list lacks. */
+/** What the change sets in one unit, read by Reef from its manifest; unread: what the list lacks. */
 export interface StandsOn { unit: string; new?: boolean; values?: StandsValue[]; more?: number; unread?: string[] }
 /** Where a value came from: words are the agent's, in quotes. keys: none for all. from: none when it gave no source. */
 export interface StandsSource { keys?: string[]; from?: 'person' | 'assumed'; /** a person's own with what stands around them, else the agent's: escaped as inside quotes */ words?: string; before?: string; after?: string; /** the agent's question, when the words are one word and the whole answer */ asked?: string; place?: 'request' | 'answer' | 'comment'; /** the request with the plan that they stand on */ plan?: string; why?: 'not-found' | 'short' | 'proposal' | 'no-why' }
@@ -249,7 +249,7 @@ export interface Detail {
 	/** on a change that can be reverted, and on a revert in review or one that failed for an overlap */
 	undo?: Undo;
 	stands_on?: StandsOn[]; /** units that weren't read */ stands_more?: number;
-	/** lines of the agent on where values came from that fit none of the list, in quotes, and whether there were more than Cuttle keeps */ sources_other?: string[]; sources_cut?: boolean;
+	/** lines of the agent on where values came from that fit none of the list, in quotes, and whether there were more than Reef keeps */ sources_other?: string[]; sources_cut?: boolean;
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */
@@ -258,7 +258,7 @@ export interface Detail {
 	conflict?: string;
 	/** rounds cut off after the agent may have started; the request fails at 3 */
 	interrupted?: number;
-	/** main commit holding .cuttle/requests/<id>.md (equals merge on approval) */
+	/** main commit holding .reef/requests/<id>.md (equals merge on approval) */
 	record?: string;
 	lease?: LeaseView;
 	last_cut?: LastCut;
@@ -305,14 +305,14 @@ export interface RemoteGate {
 	not_known?: boolean;
 	/** why a revert waits for the remote; detail has the words */
 	trouble?: 'down' | 'diverged' | 'refused' | 'ci-red' | 'ci-none' | 'ci-running' | string;
-	/** the commit that Cuttle put on branch there; absent when none got through */
+	/** the commit that Reef put on branch there; absent when none got through */
 	at_branch?: string;
 	/** the git server has no CI */
 	no_ci?: boolean;
 	/** this wait is for no check, and the activity says so where that was new */
 	without_ci?: boolean;
 }
-/** text is Cuttle's, one line, for the person reading. */
+/** text is Reef's, one line, for the person reading. */
 export interface Waiting {
 	why: 'labels_file' | 'labels' | 'your_runner' | 'blocked' | 'runner' | string; text: string;
 	needs?: string[]; missing?: string[]; owner?: string;
@@ -397,7 +397,7 @@ export interface NotCopied { why: 'too_big' | 'failed' | 'damaged'; copy?: strin
 export interface RunnerBudget {
 	day: string; cap_usd: number; spent_usd: number; remaining_usd: number; resets_at: string; exhausted: boolean; error?: string;
 }
-/** A runner Cuttle has heard from. All but name, auth and blocked is runner says. */
+/** A runner Reef has heard from. All but name, auth and blocked is runner says. */
 export interface RunnerStatus {
 	name: string; auth: string; agent: string; model: string; version: string; seen_at: string; polling: boolean;
 	blocked?: string; lease?: { request: string; round: number }; budget?: RunnerBudget;
@@ -409,9 +409,9 @@ export interface RunnerStatus {
 export interface InstanceEvent { instance: string; units: UnitStatus[]; runners: RunnerStatus[]; stub?: boolean;
 	/** from a start with a remote that isn't known to have a revert which the plant runs, until a push carries it */
 	unpushed_revert?: UnpushedRevert;
-	/** units that couldn't run the commit Cuttle started on, or that it wasn't tried on, until the next apply */
+	/** units that couldn't run the commit Reef started on, or that it wasn't tried on, until the next apply */
 	start_failed?: StartFailed[];
-	/** naut isn't the one Cuttle started with */
+	/** naut isn't the one Reef started with */
 	naut_moved?: 'repointed' | 'changed';
 	/** the reverts that a person put on the plant, or sends there now, before their push is through; one on main first */
 	ahead?: AheadRevert[];
@@ -420,13 +420,13 @@ export interface InstanceEvent { instance: string; units: UnitStatus[]; runners:
 	/** the instances that follow this builder, as they report themselves; the front's own page only */
 	instances?: ReportedInstance[];
 }
-/** What another instance says it runs, beside what was signed for it. heard: now, once (not since `at`, or since Cuttle started) or never.
+/** What another instance says it runs, beside what was signed for it. heard: now, once (not since `at`, or since Reef started) or never.
  * twice: two programs report as it. back: it obeys an older go-ahead than before. clock_off: minutes that its clock is ahead.
  * newer: its last report can't be read here. unread: what was signed for it can't be read, so nothing is compared. out: the system doesn't name it any more. number: the go-ahead that it obeys; newest: the newest one. */
 export interface ReportedInstance {
 	name: string; heard: 'now' | 'once' | 'never' | string; at?: string; newer?: boolean; unread?: boolean; out?: boolean; number?: number; newest: number;
 	twice?: boolean; back?: boolean; clock_off?: number; held?: { by: string; at: string; left: string }; hold_unread?: boolean;
-	state?: 'ok' | 'refused' | 'waiting' | 'trouble' | string; cuttle?: string; naut?: string; units: ReportedUnit[];
+	state?: 'ok' | 'refused' | 'waiting' | 'trouble' | string; reef?: string; naut?: string; units: ReportedUnit[];
 }
 export interface ReportedUnit { unit: string; state: 'runs' | 'unhealthy' | 'other' | 'refused' | 'down' | 'extra' | 'alone' | 'alone-unhealthy' | string; commit?: string; on?: string;
 	/** the builder doesn't have commit */

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // A unit's tree is read once per (commit, unit), "" with no commit, and

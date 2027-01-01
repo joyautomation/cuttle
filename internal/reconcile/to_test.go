@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // toHost is a linkHost whose units read others at each commit.

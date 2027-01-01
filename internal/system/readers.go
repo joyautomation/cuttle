@@ -3,7 +3,7 @@ package system
 import (
 	"slices"
 
-	"github.com/joyautomation/cuttle/internal/links"
+	"github.com/joyautomation/reef/internal/links"
 )
 
 // Readers are the units of the repo at dir that read tags of unit over a link, or import from its
@@ -24,7 +24,7 @@ func Readers(dir, unit string) (readers []string, sure bool, err error) {
 	sure = true
 	for _, f := range c.findings {
 		// An opcua-client import is one of IDRemoteOther.
-		if !f.Warning && (f.ID == IDManifest || f.ID == "cuttle/truncated" || f.ID == IDImport || f.ID == IDLinks || f.ID == IDRemoteOther) {
+		if !f.Warning && (f.ID == IDManifest || f.ID == "reef/truncated" || f.ID == IDImport || f.ID == IDLinks || f.ID == IDRemoteOther) {
 			sure = false
 		}
 	}

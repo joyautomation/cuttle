@@ -96,7 +96,7 @@ func endsSoon(t *testing.T, pid string) {
 	t.Error("the child is still there")
 }
 
-// A signal to Cuttle's process group, as Ctrl-C sends it, isn't the sandbox's.
+// A signal to Reef's process group, as Ctrl-C sends it, isn't the sandbox's.
 func TestTheSandboxHasItsOwnGroup(t *testing.T) {
 	bwrap, child := orphans(t, "exec sleep 300")
 	root, err := filepath.EvalSymlinks(t.TempDir())

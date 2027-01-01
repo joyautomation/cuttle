@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 func (w *world) offer(id string) *api.RolloutOffer {
@@ -54,7 +54,7 @@ func (w *world) refusedClick(id, do string) {
 	}
 }
 
-// wayOn wants something that brings each open rollout further: Cuttle itself, a revert that is approved or can be, or a click.
+// wayOn wants something that brings each open rollout further: Reef itself, a revert that is approved or can be, or a click.
 func (w *world) wayOn() {
 	w.t.Helper()
 	if !w.b.leads() {
@@ -160,7 +160,7 @@ func TestTryAgainAfterARefusal(t *testing.T) {
 		w.isStopped(h, "b", rollout.Refused)
 		w.refusedClick(h, api.RolloutWithout)
 		merge := w.get(h).Merge
-		if above { // a record of Cuttle's
+		if above { // a record of Reef's
 			_, err := w.ws.Record(w.ctx, MergeSpec{ID: "r-0", Onto: w.main(), Record: []byte("no"), Message: "Rejected"})
 			w.ok(err)
 		}
@@ -441,7 +441,7 @@ func TestARevertTriedAgainGoesBack(t *testing.T) {
 	}
 }
 
-// Cuttle ends at each write of a click. The next start has the stop as it was or the new try, and nobody gets anything
+// Reef ends at each write of a click. The next start has the stop as it was or the new try, and nobody gets anything
 // by the start.
 func TestAKillDuringAClick(t *testing.T) {
 	for die := 1; die <= 2; die++ {

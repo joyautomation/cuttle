@@ -15,7 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/reef/internal/budget"
 	"io"
 	"log"
 	"math"
@@ -240,7 +240,7 @@ type Session struct {
 
 // Open starts a Session.
 func (p *Proxy) Open(opt Options) (*Session, error) {
-	dir, err := os.MkdirTemp("", "cuttle-mp-")
+	dir, err := os.MkdirTemp("", "reef-mp-")
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +324,7 @@ func (s *Session) note(line string) {
 		s.refusedMore++
 	}
 	s.mu.Unlock()
-	s.p.logf("cuttle: model proxy: refused %s", line)
+	s.p.logf("reef: model proxy: refused %s", line)
 }
 
 // upstreamFailed counts a failed upstream call, and notes once that the
@@ -341,7 +341,7 @@ func (s *Session) upstreamFailed() {
 	line := s.capLine
 	s.mu.Unlock()
 	if trip {
-		s.p.logf("cuttle: model proxy: refused %s", line)
+		s.p.logf("reef: model proxy: refused %s", line)
 	}
 }
 
@@ -515,7 +515,7 @@ func microUSD(usd float64) int64 {
 func apiError(w http.ResponseWriter, status int, typ, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]string{"type": typ, "message": "cuttle model proxy: " + msg}})
+	json.NewEncoder(w).Encode(map[string]any{"type": "error", "error": map[string]string{"type": typ, "message": "reef model proxy: " + msg}})
 }
 
 // ServeHTTP implements http.Handler.
@@ -565,7 +565,7 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	price, ok := PriceOf(req.model)
 	if !ok {
-		s.refuse(w, r, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf("model %q has no price in cuttle, so it isn't allowed", clip(req.model, clipLen)))
+		s.refuse(w, r, http.StatusBadRequest, "invalid_request_error", fmt.Sprintf("model %q has no price in reef, so it isn't allowed", clip(req.model, clipLen)))
 		return
 	}
 	metered := r.URL.Path == "/v1/messages"
@@ -680,7 +680,7 @@ func (s *Session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.upstreamFailed()
 		}
 		if r.Context().Err() == nil {
-			s.p.logf("cuttle: model proxy: upstream: %v", err)
+			s.p.logf("reef: model proxy: upstream: %v", err)
 		}
 		apiError(w, http.StatusBadGateway, "api_error", "the upstream is not reachable")
 		return

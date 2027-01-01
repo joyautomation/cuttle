@@ -98,7 +98,7 @@ func TestLimaCaptures(t *testing.T) {
 		t.Errorf("made as the page says: %v", err)
 	}
 	refused(t, "the Mac's home", checkLima(t, limaStock, "apple"), `--guest=lima: "/Users/USER" (virtiofs) is mounted here`)
-	refused(t, "one folder", checkLima(t, limaOneFolder, "apple"), `--guest=lima: "/Users/USER/cuttle-mac/share" (virtiofs) is mounted here`)
+	refused(t, "one folder", checkLima(t, limaOneFolder, "apple"), `--guest=lima: "/Users/USER/reef-mac/share" (virtiofs) is mounted here`)
 	refused(t, "on QEMU", checkLima(t, limaQEMU, "qemu"), `systemd-detect-virt says "qemu" here, not "apple"`)
 	// Only its mark tells that one: its mounts are those of a good guest.
 	if err := checkLima(t, limaQEMU, "apple"); err != nil {

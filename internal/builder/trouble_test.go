@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 var errDown = errors.New("dial tcp: i/o timeout")
@@ -513,7 +513,7 @@ func TestARevertAsksTheRemoteBriefly(t *testing.T) {
 	}
 }
 
-// Cuttle started again without the remote: a revert that was on its way there merges.
+// Reef started again without the remote: a revert that was on its way there merges.
 func TestARevertWithoutTheRemoteItWaitedFor(t *testing.T) {
 	for steps := range 3 {
 		e, fr, _, rv := approvedRevert(t)
@@ -626,7 +626,7 @@ func TestARevertThatStopsWaitingLeavesNothing(t *testing.T) {
 	}
 }
 
-// A merged revert whose push waits ends when Cuttle runs without the remote. It waits for
+// A merged revert whose push waits ends when Reef runs without the remote. It waits for
 // nothing then, and doesn't say so.
 func TestAMergedRevertThatEndsHasNoTrouble(t *testing.T) {
 	e, fr, ck, rv := approvedRevert(t)

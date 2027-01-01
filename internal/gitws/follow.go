@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // What an instance needs that follows another one's go-aheads. Its repo is filled by git
@@ -20,10 +20,10 @@ import (
 
 const (
 	// Incoming is where a fetch puts the server's go-ahead, before anything of it is checked.
-	Incoming = "refs/cuttle/follow/incoming"
+	Incoming = "refs/reef/follow/incoming"
 	// obeyed is the version that this instance obeys, with all of its history here. A fetch leaves out what it leads
 	// to. It isn't the commit of the go-ahead: that leads to whatever the server has put beside it.
-	obeyed = "refs/cuttle/follow/obeyed"
+	obeyed = "refs/reef/follow/obeyed"
 )
 
 // IncomingObjects is where a fetch into the bare repo gitDir puts its objects: apart from the repo's own, which

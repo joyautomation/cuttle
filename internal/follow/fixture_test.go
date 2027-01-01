@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/gitws"
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/remote"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/remote"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 var ctx = context.Background()
@@ -209,7 +209,7 @@ func (b *box) put(rec, sig []byte, parents ...string) string {
 }
 
 func (b *box) serve(commit string) {
-	b.git(b.server, "fetch", "-q", b.src, "+"+commit+":refs/cuttle/go")
+	b.git(b.server, "fetch", "-q", b.src, "+"+commit+":refs/reef/go")
 }
 
 type died struct{ at string }

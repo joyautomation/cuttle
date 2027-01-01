@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/reef/internal/gitws"
 )
 
 // A follower's side of the server, with enough files that git keeps a pack and not single

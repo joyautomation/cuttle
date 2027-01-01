@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/reef/internal/api"
 )
 
 const (
@@ -119,7 +119,7 @@ func (s *Sender) Run(ctx context.Context) {
 			s.news, s.said = api.Reports{TakenAt: &now}, ""
 			s.mu.Unlock()
 			if again {
-				s.Logf("cuttle serve: the builder takes this instance's reports again")
+				s.Logf("reef serve: the builder takes this instance's reports again")
 			}
 		default:
 			wait = refusedWait
@@ -141,7 +141,7 @@ func (s *Sender) trouble(why string) {
 	}
 	s.mu.Unlock()
 	if log {
-		s.Logf("cuttle serve: this instance's report didn't reach the builder, and the units run on: %s", why)
+		s.Logf("reef serve: this instance's report didn't reach the builder, and the units run on: %s", why)
 	}
 }
 
@@ -172,13 +172,13 @@ func (s *Sender) send(ctx context.Context, token string, p Report) (status int, 
 func words(status int) string {
 	switch status {
 	case http.StatusUnauthorized:
-		return "the builder doesn't know the token: it was revoked, or is another builder's. Make a new one there with cuttle instance-token add and put it into the file. A restart isn't needed"
+		return "the builder doesn't know the token: it was revoked, or is another builder's. Make a new one there with reef instance-token add and put it into the file. A restart isn't needed"
 	case http.StatusForbidden:
 		return "the builder refuses the token for this instance: it was made for another one, or the system doesn't name this one"
 	case http.StatusNotFound, http.StatusMisdirectedRequest, http.StatusMethodNotAllowed:
-		return "no builder that takes reports answers at that address: give the one that runners use, cuttle serve's --runner-origin. The builder needs a --signing-key, and a Cuttle that is not older than this one"
+		return "no builder that takes reports answers at that address: give the one that runners use, reef serve's --runner-origin. The builder needs a --signing-key, and a Reef that is not older than this one"
 	case http.StatusUnprocessableEntity:
-		return "the builder is an older Cuttle and can't read this one's reports: update it"
+		return "the builder is an older Reef and can't read this one's reports: update it"
 	case http.StatusConflict:
 		return "the builder has had a later report"
 	}

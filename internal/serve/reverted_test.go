@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // since is what the card of a revert of c3 would get: "name was>now", or why not.
@@ -45,7 +45,7 @@ func (s *savedHost) wantsSince(what, want string) {
 	}
 }
 
-// keeps puts b where Cuttle copies what the unit saves.
+// keeps puts b where Reef copies what the unit saves.
 func (s *savedHost) keeps(b string) {
 	s.t.Helper()
 	if err := os.WriteFile(s.h.retainPath("u"), []byte(b), 0o600); err != nil {
@@ -148,8 +148,8 @@ func TestWhatARevertedChangeLost(t *testing.T) {
 	is("without its copy", contract.LostList{N: n})
 }
 
-// The list as the Cuttle before wrote it: without what each name is, and without the version before.
-func TestAListOfAnOlderCuttle(t *testing.T) {
+// The list as the Reef before wrote it: without what each name is, and without the version before.
+func TestAListOfAnOlderReef(t *testing.T) {
 	s := newSavedHost(t)
 	s.runsA()
 	for _, c := range []struct{ line, want string }{

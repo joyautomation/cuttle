@@ -4,9 +4,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // linksOff is the flag of a change that brings or changes a links.yaml while no link gives a value

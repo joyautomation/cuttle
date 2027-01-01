@@ -68,7 +68,7 @@ describe('startFeed', () => {
 	});
 	it('opens the stream with credentials and applies request.state frames', async () => {
 		const f = setup();
-		expect(f.es().url).toBe('http://front/_cuttle/api/stream');
+		expect(f.es().url).toBe('http://front/_reef/api/stream');
 		expect(f.es().opts).toEqual({ withCredentials: true });
 		f.lists[0].resolve(); await f.flush();
 		f.es().fire('request.state', { data: '{"id":"a","state":"gating","round":2}' });
@@ -265,7 +265,7 @@ describe('a change on other instances', () => {
 describe('an instance that passes its requests on', () => {
 	const l = JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/list_builder.json`, 'utf8')) as ListResponse;
 	it('links to the card on the builder, by http(s) only, and names the host', () => {
-		expect([farCard(l.builder, l.requests[0].id), farHost(l.builder)]).toEqual(['https://cuttle.example/_cuttle/#/requests/r-20261231-0004', 'cuttle.example']);
+		expect([farCard(l.builder, l.requests[0].id), farHost(l.builder)]).toEqual(['https://reef.example/_reef/#/requests/r-20261231-0004', 'reef.example']);
 		for (const b of [undefined, {}, { front: 'javascript:alert(1)' }, { front: 'x' }]) expect([farCard(b, 'r-1'), farHost(b)]).toEqual([undefined, '']);
 	});
 	it('says which runner a request waits for', () => {

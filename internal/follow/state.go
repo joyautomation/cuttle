@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 const (
@@ -155,7 +155,7 @@ func (d *Dir) load(id identity) (state, error) {
 		return state{}, errors.New("it is damaged")
 	}
 	if s.V != format {
-		return state{}, fmt.Errorf("its format is version %d, and this Cuttle knows version %d", s.V, format)
+		return state{}, fmt.Errorf("its format is version %d, and this Reef knows version %d", s.V, format)
 	}
 	if s.Joined != id.hash {
 		return state{}, errors.New("it doesn't belong to the keys here")
@@ -202,7 +202,7 @@ func (d *Dir) save(s *state) error {
 	var r [8]byte
 	rand.Read(r[:])
 	name := markerPrefix + hex.EncodeToString(r[:])
-	if err := writeNew(d.file(name), []byte("This file is how cuttle serve tells that its state was put back from a copy. Leave it here.\n")); err != nil {
+	if err := writeNew(d.file(name), []byte("This file is how reef serve tells that its state was put back from a copy. Leave it here.\n")); err != nil {
 		return err
 	}
 	d.step("marker written")

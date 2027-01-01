@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // PutBacker keeps and follows such choices (serve.NautHost).
@@ -52,7 +52,7 @@ var ErrPutChanged = errors.New("a value to be put back has changed")
 
 const (
 	whyPutChanged = "a value that you ticked, or what is saved instead, has changed since. Nothing was approved. Look at the values again, then approve"
-	whyPutUnknown = "Cuttle can't say right now whether the unit can start with what you ticked. Nothing was approved. The card says why. Approving without a tick works"
+	whyPutUnknown = "Reef can't say right now whether the unit can start with what you ticked. Nothing was approved. The card says why. Approving without a tick works"
 	whySetAside   = "what a unit had saved was set aside since the card was worked out, as the version that it runs doesn't use it. Nothing was approved. Look at the card again, then approve"
 	whyNotKept    = "the values that you ticked could not be kept, so nothing was approved. Approving without a tick works"
 )
@@ -157,7 +157,7 @@ func (b *Builder) choosePutBack(ctx context.Context, id string, at time.Time, a 
 	if head, err := b.WS.Head(ctx); err != nil {
 		missing = whyPutUnknown
 	} else if _, _, holds := b.savedOf(ctx, r, head); !holds {
-		missing = whyPutUnknown // Cuttle looks again, and no new initial value has a tick until then
+		missing = whyPutUnknown // Reef looks again, and no new initial value has a tick until then
 	}
 	found := slices.Concat(slices.Collect(maps.Values(ticks))...)
 	for _, t := range a.PutBack {

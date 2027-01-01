@@ -2,9 +2,9 @@
 // builder, the gate and the sandbox can be exercised with no tokens spent.
 //
 // The script runs through a sandbox.Runner with the agent profile, in the
-// tree (bound at /work), with the context dir at /cuttle. It gets the brief
-// on stdin, and the environment CUTTLE_MODEL, CUTTLE_BUDGET_USD and
-// CUTTLE_CONTEXT (the context dir: use it rather than /cuttle, so a script
+// tree (bound at /work), with the context dir at /reef. It gets the brief
+// on stdin, and the environment REEF_MODEL, REEF_BUDGET_USD and
+// REEF_CONTEXT (the context dir: use it rather than /reef, so a script
 // also runs under the unsafe runner, which maps only env values and argv).
 // Lines it prints:
 //
@@ -25,17 +25,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/budget"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/budget"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // Paths inside the sandbox.
 const (
 	TreeDir    = "/work"
-	ContextDir = "/cuttle"
-	ScriptPath = "/cuttle-fake/script"
+	ContextDir = "/reef"
+	ScriptPath = "/reef-fake/script"
 )
 
 // Fake runs Script as the agent.
@@ -84,8 +84,8 @@ func (f *Fake) Run(ctx context.Context, job adapter.Job, events chan<- adapter.E
 	h, err := f.Runner.Start(ctx, sandbox.Spec{
 		Profile: sandbox.Agent,
 		Argv:    []string{ScriptPath},
-		Env: map[string]string{"CUTTLE_MODEL": job.Model, "CUTTLE_BUDGET_USD": strconv.FormatFloat(budget, 'f', 2, 64),
-			"CUTTLE_CONTEXT": ContextDir, runnerapi.CheckEnv: ContextDir + "/" + runnerapi.CheckFile, "HOME": "/tmp"},
+		Env: map[string]string{"REEF_MODEL": job.Model, "REEF_BUDGET_USD": strconv.FormatFloat(budget, 'f', 2, 64),
+			"REEF_CONTEXT": ContextDir, runnerapi.CheckEnv: ContextDir + "/" + runnerapi.CheckFile, "HOME": "/tmp"},
 		ReadOnly:  ro,
 		ReadWrite: []sandbox.Bind{{Src: job.Dir, Dst: TreeDir}},
 		Dir:       TreeDir,

@@ -3,7 +3,7 @@ package twin
 import (
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/testns"
+	"github.com/joyautomation/reef/internal/testns"
 )
 
 // The twin tests start and stop processes.

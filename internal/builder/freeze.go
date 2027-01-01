@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // Fleet is what a change that goes from one instance to the next needs to know of them.
@@ -227,7 +227,7 @@ func (b *Builder) runsOn(instance, commit, signed string) (map[string]string, er
 	if signed == "" {
 		return runs, nil
 	}
-	// This Cuttle read it when it signed it. If it can't now, its own repo or an older cuttle is what is wrong, and
+	// This Reef read it when it signed it. If it can't now, its own repo or an older reef is what is wrong, and
 	// nobody could say which units the instance loses: that is no reason to let the change go.
 	sys, err := b.System(signed)
 	if err != nil {

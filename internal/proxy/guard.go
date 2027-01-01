@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/reef/internal/authz"
 )
 
 // Guard is who may do what on a unit's own port. Its
@@ -32,7 +32,7 @@ type Guard struct {
 	All bool
 	// Origins is a fresh snapshot of every listener's origin.
 	Origins func() authz.Origins
-	// SignedIn says who the call's Cuttle session is (front.SignedIn). Nil:
+	// SignedIn says who the call's Reef session is (front.SignedIn). Nil:
 	// nobody is ever signed in.
 	SignedIn func(*http.Request) (user string, ok bool)
 	// Logf gets one line for each write that needed a sign-in.
@@ -49,7 +49,7 @@ type ctxKey int
 
 const (
 	ctxOwnPage  ctxKey = iota // the call is a write from the listener's own page
-	ctxSignedIn               // the call came with a Cuttle session
+	ctxSignedIn               // the call came with a Reef session
 )
 
 func (g Guard) signedIn(r *http.Request) (string, bool) {
@@ -86,7 +86,7 @@ func (g Guard) wrap(front string, h http.Handler) http.Handler {
 			if logged {
 				g.logRefused(lim, user, r.Method, name, "refused 403 wrong_host")
 			}
-			msg := "Cuttle serves this unit by its address only, not by a name"
+			msg := "Reef serves this unit by its address only, not by a name"
 			if g.Own != "" {
 				msg += ": open " + g.Own + "/"
 			}
@@ -328,7 +328,7 @@ func (g Guard) logf(format string, a ...any) {
 // refuse answers a refused call: what to do about it, and where.
 func (g Guard) refuse(w http.ResponseWriter, r *http.Request, front string, a authz.Action, e *authz.Error) {
 	w.Header().Set("Cache-Control", "no-store")
-	login := front + "/_cuttle/login"
+	login := front + "/_reef/login"
 	if g.Kind == authz.Unit {
 		login += "?unit=" + url.QueryEscape(g.ID)
 	}
@@ -342,13 +342,13 @@ func (g Guard) refuse(w http.ResponseWriter, r *http.Request, front string, a au
 	var msg string
 	switch {
 	case e.Code == authz.CodeUnauthenticated && a == authz.PortChange:
-		msg = "Sign in to Cuttle to change this unit's program or configuration: " + login
+		msg = "Sign in to Reef to change this unit's program or configuration: " + login
 	case e.Code == authz.CodeUnauthenticated:
-		msg = "Sign in to Cuttle to use this unit: " + login
+		msg = "Sign in to Reef to use this unit: " + login
 	case g.Kind == authz.Twin && a == authz.PortChange:
 		msg = "This is a twin: it runs the change under review, so its program and configuration can't be changed here. Comment on the request instead."
 	default:
-		msg = "Cuttle takes this only from the unit's own page"
+		msg = "Reef takes this only from the unit's own page"
 		if g.Own != "" {
 			msg += ": open " + g.Own + "/"
 		}

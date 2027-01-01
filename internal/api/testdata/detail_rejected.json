@@ -16,14 +16,14 @@
   "branch": "req/r-20261209-0009",
   "rounds": [
     {
-      "n": 1, "kind": "revert", "agent": "cuttle", "model": "",
+      "n": 1, "kind": "revert", "agent": "reef", "model": "",
       "started_at": "2026-12-09T19:00:01Z", "ended_at": "2026-12-09T19:00:02Z",
       "cost_usd": 0, "turns": 0, "minutes": 0, "exit_code": 0, "timed_out": false, "questions": [],
       "commit": "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", "tree": "1234567890abcdef1234567890abcdef12345678",
       "gate": [
         {"unit": "lift-station", "step": "check", "ok": true, "req_ids": [], "diagnostics": []},
         {"unit": "lift-station", "step": "test", "ok": false, "req_ids": [], "finished": true, "diagnostics": [
-          {"severity": "error", "id": "cuttle/test-failed", "message": "tests/trip_test.yaml: the pump trips on high level: failed"}]}
+          {"severity": "error", "id": "reef/test-failed", "message": "tests/trip_test.yaml: the pump trips on high level: failed"}]}
       ]
     }
   ],

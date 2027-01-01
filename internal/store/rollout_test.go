@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 const (

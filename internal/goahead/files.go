@@ -26,7 +26,7 @@ type Files struct {
 // NewFiles is for n files.
 func NewFiles(n int) *Files {
 	f := &Files{h: sha256.New(), left: n}
-	f.h.Write([]byte("cuttle files v1\n"))
+	f.h.Write([]byte("reef files v1\n"))
 	f.size(n)
 	return f
 }

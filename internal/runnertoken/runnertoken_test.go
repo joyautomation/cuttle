@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 var t0 = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
@@ -109,7 +109,7 @@ func TestRegistryFailsClosed(t *testing.T) {
 	reg := OpenRegistry(state)
 	var logged []string
 	reg.Logf = func(f string, a ...any) { logged = append(logged, f) }
-	dev, _ := reg.AddMemory("dev", "cuttle_rt_"+strings.Repeat("d", 43), runnerapi.AuthAPIKey, t0)
+	dev, _ := reg.AddMemory("dev", "reef_rt_"+strings.Repeat("d", 43), runnerapi.AuthAPIKey, t0)
 	p := filepath.Join(state, FileName)
 
 	os.Chmod(p, 0o644)
@@ -117,7 +117,7 @@ func TestRegistryFailsClosed(t *testing.T) {
 		t.Errorf("mode 0644: %v", err)
 	}
 	// The in-memory dev token is kept apart, and survives a bad file.
-	if got, err := reg.Lookup("cuttle_rt_" + strings.Repeat("d", 43)); err != nil || got.ID != dev.ID || !reg.Live(dev.ID) {
+	if got, err := reg.Lookup("reef_rt_" + strings.Repeat("d", 43)); err != nil || got.ID != dev.ID || !reg.Live(dev.ID) {
 		t.Errorf("dev token: %v", err)
 	}
 	os.Chmod(p, 0o600)
@@ -159,7 +159,7 @@ func TestRegistryFailsClosed(t *testing.T) {
 // A missing file is no tokens, not an error.
 func TestRegistryNoFile(t *testing.T) {
 	reg := OpenRegistry(t.TempDir())
-	if _, err := reg.Lookup("cuttle_rt_x"); !errors.Is(err, ErrUnknown) {
+	if _, err := reg.Lookup("reef_rt_x"); !errors.Is(err, ErrUnknown) {
 		t.Errorf("%v", err)
 	}
 }
@@ -281,7 +281,7 @@ func TestServiceFileRefusesRunnerShapedEntry(t *testing.T) {
 // TestScopeAndOwner: a pool token on a
 // subscription is refused at add, with no file left, and a runners.json
 // holding one fails closed; a token from before scopes reads as its mode
-// had it; the owner must be a user Cuttle knows.
+// had it; the owner must be a user Reef knows.
 func TestScopeAndOwner(t *testing.T) {
 	state := t.TempDir()
 	out := filepath.Join(t.TempDir(), "sub-pool")
@@ -397,7 +397,7 @@ func TestTheRightToRequests(t *testing.T) {
 	}
 	p := filepath.Join(state, InstanceFileName)
 	if raw, _ := os.ReadFile(p); strings.Contains(string(raw), "requests") {
-		t.Errorf("an older cuttle refuses this file: %s", raw)
+		t.Errorf("an older reef refuses this file: %s", raw)
 	}
 	if _, err := AddInstance(state, "plc-3", true, filepath.Join(dir, "b"), t0); err != nil {
 		t.Fatal(err)

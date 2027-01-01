@@ -3,7 +3,7 @@ package fake
 import (
 	"context"
 	"errors"
-	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/reef/internal/budget"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,8 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 func script(t *testing.T, body string) string {
@@ -62,7 +62,7 @@ func TestEditsTheTreeAndReports(t *testing.T) {
 read brief
 echo "@turn"
 echo "@tool Edit units/a/x.st"
-cat "$CUTTLE_CONTEXT/context.md"; echo
+cat "$REEF_CONTEXT/context.md"; echo
 mkdir -p units/a && echo "brief=$brief" > units/a/x.st
 echo "@cost 0.12"
 echo "## Summary"

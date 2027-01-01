@@ -9,11 +9,11 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Pages of list_requests.
@@ -231,7 +231,7 @@ func askedIn(m *room, texts []string) []question {
 // Who wrote a text no person did.
 const (
 	byAgent  = "the round's agent"
-	byCuttle = "cuttle"
+	byReef   = "reef"
 	byRunner = "the runner"
 	byRemote = "the remote's CI"
 	byServer = "the git server" // one without CI
@@ -269,10 +269,10 @@ type stepView struct {
 	Text     *words `json:"text,omitempty"`
 }
 
-// planIs says what Cuttle does with an approved plan.
+// planIs says what Reef does with an approved plan.
 var planIs = map[store.PlanNow]string{
 	"":                "It waits for its approver to file the first step.",
-	store.PlanRuns:    "Cuttle files the next step by itself when the one before it is applied, or merged where no instance runs its units.",
+	store.PlanRuns:    "Reef files the next step by itself when the one before it is applied, or merged where no instance runs its units.",
 	store.PlanStopped: "It is stopped: nothing is filed until its approver says how it goes on.",
 	store.PlanDone:    "Every step was applied, merged or left out.",
 	store.PlanEnded:   "Its approver ended it: nothing that is left is filed.",
@@ -288,7 +288,7 @@ func viewPlan(rm *room, d api.Detail) *planView {
 		v.ApprovedBy, v.Note = name(p.By), "A person approved this list. Each step is a request of its own, and only a person changes the plan, on the card."
 		v.Now = planIs[p.Now]
 		if len(d.PlanView.Reworded) > 0 {
-			v.Note += " A person changed the words of the steps that say reworded: the agent's summary and assumptions are from before that, and Cuttle doesn't know which of them still hold."
+			v.Note += " A person changed the words of the steps that say reworded: the agent's summary and assumptions are from before that, and Reef doesn't know which of them still hold."
 		}
 		for i, s := range p.Steps {
 			x := stepView{Number: i + 1, Skipped: s.Skipped, Reworded: slices.Contains(d.PlanView.Reworded, i+1), Text: rm.quote(p.By, s.Text, 2000)}
@@ -309,7 +309,7 @@ func viewPlan(rm *room, d api.Detail) *planView {
 
 // startsFresh is what the card says of such a unit, without its values.
 const startsFresh = "If this is approved, these units start from their initial values: what they run with now is saved nowhere, or what is saved is from a deleted unit of the same name. " +
-	"A revert can put back old values, but only those that a person ticks. The values are on the review card on Cuttle's front page, for a person alone."
+	"A revert can put back old values, but only those that a person ticks. The values are on the review card on Reef's front page, for a person alone."
 
 // filedOn tells an agent what filed_on means.
 const filedOn = "filed_on names another instance, at whose page the request was filed. That instance's token shows that it came from there. Who wrote it, and what it says, is only that instance's word."
@@ -334,7 +334,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 		if limit < 1 || limit > maxListed {
 			return listView{}, &api.Error{Code: api.CodeValidation, Message: fmt.Sprintf("limit must be 1 to %d", maxListed)}
 		}
-		l, err := s.cuttle.List(ctx, c, api.ListQuery{Cursor: in.Cursor, Limit: limit})
+		l, err := s.reef.List(ctx, c, api.ListQuery{Cursor: in.Cursor, Limit: limit})
 		if err != nil {
 			return listView{}, err
 		}
@@ -354,13 +354,13 @@ func (s *Server) addRequests(m *mcp.Server) {
 	})
 	add(s, m, &mcp.Tool{
 		Name: "get_request",
-		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, the plan of a request that became a list of steps, Cuttle's flags, the check results, the changed files, the decision and the comments. " +
-			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. " + filedOn + " " + planFiledOn + " Cuttle's flags are its own findings; the summary is what the agent that made the change says of it. " +
+		Description: "One request as its review card shows it: what was asked, the agent's questions and summary, the plan of a request that became a list of steps, Reef's flags, the check results, the changed files, the decision and the comments. " +
+			"Read a file's change with get_diff. via_agent names the token of a person's agent that filed, answered or commented for them. " + filedOn + " " + planFiledOn + " Reef's flags are its own findings; the summary is what the agent that made the change says of it. " +
 			"The questions wait for an answer only in the state questions. In any other they stand beside the change: the agent asked them in the round questions_asked_in_round, and they are not waiting for an answer. A comment answers them, not answer_questions, and one may have done so already: see comments. " +
-			"truncated means something was cut or left out: the whole card is on Cuttle's front page.",
+			"truncated means something was cut or left out: the whole card is on Reef's front page.",
 		Annotations: readOnly("Read a request"),
 	}, authz.Get, func(ctx context.Context, c api.Caller, in requestArgs) (requestView, error) {
-		d, err := s.cuttle.Get(ctx, c, in.ID)
+		d, err := s.reef.Get(ctx, c, in.ID)
 		if err != nil {
 			return requestView{}, err
 		}
@@ -373,7 +373,7 @@ func (s *Server) addRequests(m *mcp.Server) {
 			"round and commit say which change it is: if they differ between parts, start again. A string shaped like a key or token is hidden.",
 		Annotations: readOnly("Read a file's change"),
 	}, authz.Get, func(ctx context.Context, c api.Caller, in diffArgs) (diffView, error) {
-		d, err := s.cuttle.Get(ctx, c, in.ID)
+		d, err := s.reef.Get(ctx, c, in.ID)
 		if err != nil {
 			return diffView{}, err
 		}
@@ -461,7 +461,7 @@ func viewRequest(d api.Detail) requestView {
 			if has(contract.LostUntold) {
 				v.OldUnsure = append(v.OldUnsure, name(u.Unit))
 			}
-			if u.NotBack || has(contract.LostNotBack) { // the line alone: a result of an older Cuttle
+			if u.NotBack || has(contract.LostNotBack) { // the line alone: a result of an older Reef
 				v.NotBack = append(v.NotBack, name(u.Unit))
 			}
 		}
@@ -484,13 +484,13 @@ func viewRequest(d api.Detail) requestView {
 	v.Text = rm.fit(rm.quote(d.By, d.Text, 6000))
 	v.PickupText = rm.fit(rm.quote(d.PickedBy, d.PickupText, 3000))
 	if d.Waiting != nil {
-		// Cuttle's sentence, but it can quote the labels file on main.
-		v.Waiting = rm.fit(rm.quote(byCuttle, d.Waiting.Text, 300))
+		// Reef's sentence, but it can quote the labels file on main.
+		v.Waiting = rm.fit(rm.quote(byReef, d.Waiting.Text, 300))
 	}
-	v.FailedReason = rm.fit(rm.quote(byCuttle, d.FailedReason, 1000))
+	v.FailedReason = rm.fit(rm.quote(byReef, d.FailedReason, 1000))
 	if x := d.Decision; x != nil {
 		w := rm.quote(x.By, x.Reason, 1000)
-		if k := keep(rm, []decision{{Kind: x.Kind, By: name(x.By), At: x.At, Round: x.Round, Reason: w, Withdrawn: rm.quote(byCuttle, x.Withdrawn, 300)}}); len(k) > 0 {
+		if k := keep(rm, []decision{{Kind: x.Kind, By: name(x.By), At: x.At, Round: x.Round, Reason: w, Withdrawn: rm.quote(byReef, x.Withdrawn, 300)}}); len(k) > 0 {
 			v.Decision = &k[0]
 		}
 	}
@@ -512,7 +512,7 @@ func viewRequest(d api.Detail) requestView {
 	v.Plan = viewPlan(rm, d)
 	var flags []flagView
 	for _, f := range d.Flags {
-		by := byCuttle
+		by := byReef
 		if f.Source == store.SourceRunner {
 			by = byRunner
 		}
@@ -526,7 +526,7 @@ func viewRequest(d api.Detail) requestView {
 			v.Overrides = quotes(byAgent, f.Overrides, 500)
 		}
 		if m := d.Moves; m != nil {
-			x := &movesView{NotSaid: []string{}, Note: "Cuttle checks only that each case has an answer, not whether an answer is right."}
+			x := &movesView{NotSaid: []string{}, Note: "Reef checks only that each case has an answer, not whether an answer is right."}
 			said := []string{}
 			for _, a := range m.Lines {
 				if a.How == "" {
@@ -543,11 +543,11 @@ func viewRequest(d api.Detail) requestView {
 				x.Nothing = rm.fit(rm.quote(byAgent, m.Nothing, 500))
 			}
 			if m.Unknown {
-				x.Note = "Cuttle can't tell whether something moves here."
+				x.Note = "Reef can't tell whether something moves here."
 				if m.Nothing == "" && !m.NoReason {
-					x.Note = "The agent didn't say whether something moves, and Cuttle can't tell."
+					x.Note = "The agent didn't say whether something moves, and Reef can't tell."
 					if len(m.Other) > 0 {
-						x.Note = "Nothing that the agent wrote there is a line that Cuttle can read, and Cuttle can't tell whether something moves."
+						x.Note = "Nothing that the agent wrote there is a line that Reef can read, and Reef can't tell whether something moves."
 					}
 				}
 			}
@@ -570,8 +570,8 @@ func viewRequest(d api.Detail) requestView {
 				by, most := "naut", 500
 				if g.Step == store.StepScreens {
 					most = maxScreens
-					if strings.HasPrefix(e.ID, "cuttle/") {
-						by = byCuttle
+					if strings.HasPrefix(e.ID, "reef/") {
+						by = byReef
 					}
 				}
 				x.Diagnostics = append(x.Diagnostics, diagnostic{Severity: e.Severity, File: name(e.File), Line: e.Line, Message: rm.quote(by, e.Message, most)})

@@ -66,8 +66,8 @@ func TestWhatCanBeOverriddenIsThis(t *testing.T) {
 			"alarms/contact", "cameras/error", "channels/undeclared", "checkout/error",
 			"mimics/error", "plant/error", "scenes/error", "substitutes/error",
 		},
-		StepTest:        {"cuttle/test-failed"},
-		StepCuttleCheck: {"cuttle/remote-ambiguous", "cuttle/remote-unresolved", "cuttle/remote-unsupported"},
+		StepTest:      {"reef/test-failed"},
+		StepReefCheck: {"reef/remote-ambiguous", "reef/remote-unresolved", "reef/remote-unsupported"},
 	}
 	got := map[GateStepName][]string{}
 	for step, ids := range overridable {
@@ -124,12 +124,12 @@ func TestTheCopyOfNautsIDsIsThePins(t *testing.T) {
 			t.Errorf("%s: %v", c.what, err)
 		}
 	}
-	src := os.Getenv("CUTTLE_TEST_NAUT_SRC")
+	src := os.Getenv("REEF_TEST_NAUT_SRC")
 	if src == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT_SRC is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT_SRC is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT_SRC to the Nautilus source at the pinned commit")
+		t.Skip("set REEF_TEST_NAUT_SRC to the Nautilus source at the pinned commit")
 	}
 	if err := sameIDs(src); err != nil {
 		t.Error(err)
@@ -176,16 +176,16 @@ func TestCanOverride(t *testing.T) {
 	add(StepCheck, false, "tags/invalid", "project/global-instance-gap", "alarms/invalid", "scenes/invalid",
 		"driver/binding-case", "tags/read-undeclared", "tags/output-untyped",
 		"st/compile", "st/library-error", "st/external-write", "st/library-write", "logix/pragma", "manifest/load", "IO001")
-	add(StepCheck, false, "cuttle/no-json", "cuttle/nothing-checked", "cuttle/not-clean", "cuttle/timeout", "cuttle/output-too-large",
-		"cuttle/screens", "cuttle/unchecked", "cuttle/bad-unit-name", "cuttle/unit-not-a-directory")
-	add(StepTest, true, "cuttle/test-failed")
-	add(StepTest, false, "cuttle/tests-removed", "cuttle/no-tests", "cuttle/nothing-tested", "cuttle/suite-empty", "cuttle/no-json", "cuttle/not-clean",
-		"cuttle/timeout", "cuttle/output-too-large")
-	add(StepCuttleCheck, true, "cuttle/remote-unresolved", "cuttle/remote-ambiguous", "cuttle/remote-unsupported")
-	add(StepCuttleCheck, false, "cuttle/import-manifest", "cuttle/system-schema", "cuttle/runner-labels", "cuttle/unit-missing",
-		"cuttle/unit-manifest", "cuttle/sim-absolute-path", "cuttle/sim-driver", "cuttle/check-panic", "cuttle/truncated")
-	add(StepHMIBuild, false, "naut/hmi-build", "cuttle/not-clean", "cuttle/test-failed", rule)
-	add(StepScreens, false, "hmi/render-error", "cuttle/test-failed", rule)
+	add(StepCheck, false, "reef/no-json", "reef/nothing-checked", "reef/not-clean", "reef/timeout", "reef/output-too-large",
+		"reef/screens", "reef/unchecked", "reef/bad-unit-name", "reef/unit-not-a-directory")
+	add(StepTest, true, "reef/test-failed")
+	add(StepTest, false, "reef/tests-removed", "reef/no-tests", "reef/nothing-tested", "reef/suite-empty", "reef/no-json", "reef/not-clean",
+		"reef/timeout", "reef/output-too-large")
+	add(StepReefCheck, true, "reef/remote-unresolved", "reef/remote-ambiguous", "reef/remote-unsupported")
+	add(StepReefCheck, false, "reef/import-manifest", "reef/system-schema", "reef/runner-labels", "reef/unit-missing",
+		"reef/unit-manifest", "reef/sim-absolute-path", "reef/sim-driver", "reef/check-panic", "reef/truncated")
+	add(StepHMIBuild, false, "naut/hmi-build", "reef/not-clean", "reef/test-failed", rule)
+	add(StepScreens, false, "hmi/render-error", "reef/test-failed", rule)
 	for _, x := range cases {
 		if got := x.step.OnlyRules(); got != x.want {
 			t.Errorf("%s: only rules: %v", x.what, got)
@@ -212,7 +212,7 @@ func TestOverrideSaysWhatFailedAndWhyNot(t *testing.T) {
 	bad := func(step GateStepName, unit, id string, finished bool) GateStep {
 		return GateStep{Unit: unit, Step: step, Finished: finished, Naut: NautPin, Diagnostics: []Diagnostic{{Severity: SevError, ID: id}}}
 	}
-	other := bad(StepTest, "lift", "cuttle/test-failed", true)
+	other := bad(StepTest, "lift", "reef/test-failed", true)
 	other.Naut = ""
 	for _, c := range []struct {
 		what string
@@ -221,12 +221,12 @@ func TestOverrideSaysWhatFailedAndWhyNot(t *testing.T) {
 	}{
 		{"a rule", nil, ""},
 		{"with one that passed", []GateStep{{Step: StepTest, OK: true}}, ""},
-		{"with tests and the system", []GateStep{bad(StepTest, "lift", "cuttle/test-failed", true), bad(StepCuttleCheck, "", "cuttle/remote-unresolved", true)}, ""},
+		{"with tests and the system", []GateStep{bad(StepTest, "lift", "reef/test-failed", true), bad(StepReefCheck, "", "reef/remote-unresolved", true)}, ""},
 		{"with a failed build", []GateStep{bad(StepHMIBuild, "lift", "naut/hmi-build", false)}, "the build of the screens of lift failed"},
 		{"with a compile error", []GateStep{bad(StepCheck, "rig", "st/compile", true)}, "naut check of rig failed with an error that nobody can take upon themselves (st/compile)"},
 		{"with a rule that the older version didn't know", []GateStep{{Unit: "rig", Step: StepCheck, Finished: true, Naut: NautPin, ReqIDs: []string{},
 			Diagnostics: []Diagnostic{{Severity: SevError, ID: "retain/no-store", File: "units/rig/nautilus.yaml"}}}}, "(retain/no-store in units/rig/nautilus.yaml). File a change"},
-		{"with tests that broke off", []GateStep{bad(StepTest, "lift", "cuttle/test-failed", false)}, "the tests of lift gave no whole result"},
+		{"with tests that broke off", []GateStep{bad(StepTest, "lift", "reef/test-failed", false)}, "the tests of lift gave no whole result"},
 		{"with another naut", []GateStep{other}, "Build naut from Nautilus " + NautPin[:12] + " in a clean clone"},
 	} {
 		r := failed(c.more...)
@@ -333,9 +333,9 @@ func TestApproveAlthoughChecksFailed(t *testing.T) {
 // A step that wasn't run is one that didn't pass: nothing lands with it, and nobody can take
 // it upon themselves, whatever else passed.
 func TestAStepThatWasNotRunNeverHolds(t *testing.T) {
-	for _, step := range []GateStepName{StepCheck, StepTest, StepHMIBuild, StepScreens, StepCuttleCheck} {
+	for _, step := range []GateStepName{StepCheck, StepTest, StepHMIBuild, StepScreens, StepReefCheck} {
 		for _, finished := range []bool{false, true} {
-			s := GateStep{Unit: "lift", Step: step, Naut: NautPin, Finished: finished, Diagnostics: []Diagnostic{{Severity: SevInfo, ID: "cuttle/skipped", Message: "NOT run"}}}
+			s := GateStep{Unit: "lift", Step: step, Naut: NautPin, Finished: finished, Diagnostics: []Diagnostic{{Severity: SevInfo, ID: "reef/skipped", Message: "NOT run"}}}
 			for _, revertOf := range []string{"", "r-20261209-0001"} {
 				r := &Request{State: Review, Rounds: []Round{{N: 1, Commit: "c", Tree: "t", Gate: []GateStep{{Unit: "lift", Step: StepCheck, OK: true}, s}}}}
 				if revertOf != "" {

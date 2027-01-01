@@ -15,15 +15,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gitws"
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 // With a signing key every push of main takes a go-ahead along: one signed record on
 // goRef that says what each instance may run. Both land in one atomic push, with a lease
-// on the go-ahead that this Cuttle knows to be there. So a builder that was replaced lands
+// on the go-ahead that this Reef knows to be there. So a builder that was replaced lands
 // neither.
 //
 // Three things are not what they seem (tried with git 2.43):
@@ -34,7 +34,7 @@ import (
 //   - A lease forces the ref. Whether a record follows the last one is for whoever reads it.
 
 const (
-	goRef   = "refs/cuttle/go"
+	goRef   = "refs/reef/go"
 	mainRef = "refs/heads/main"
 
 	lookTime   = 30 * time.Second
@@ -155,7 +155,7 @@ func steppedDown(ctx context.Context, store GoStore, saved map[string]string) er
 		return ctx.Err()
 	}
 	if err != nil || x.Builder == "" {
-		return stop("another builder has taken over, and its go-ahead saved here can't be read: this Cuttle puts nothing on the git server any more")
+		return stop("another builder has taken over, and its go-ahead saved here can't be read: this Reef puts nothing on the git server any more")
 	}
 	return stop(replaced, x.Builder, x.Term)
 }
@@ -181,7 +181,7 @@ func (u *unsigned) mayPush(ctx context.Context, commit string) (signedBefore boo
 		return true, err
 	}
 	if len(instances) > 1 || severalBefore(ctx, u.store) {
-		return true, stop("Start it with the key again (--signing-key): this Cuttle signed before, and with several instances, or one that is taken out, main goes to the git server only with a go-ahead")
+		return true, stop("Start it with the key again (--signing-key): this Reef signed before, and with several instances, or one that is taken out, main goes to the git server only with a go-ahead")
 	}
 	return true, nil
 }
@@ -194,7 +194,7 @@ func (r *Remote) StartWithoutKey(ctx context.Context, head string) (warn string,
 	case errors.As(err, &ref):
 		return noChange + ref.Why, nil
 	case before: // what can't be read at head is for the start of the units to say
-		return "this Cuttle signed go-aheads before and has no --signing-key now: other instances don't get its changes, and another builder isn't noticed", nil
+		return "this Reef signed go-aheads before and has no --signing-key now: other instances don't get its changes, and another builder isn't noticed", nil
 	case err != nil:
 		return "", err
 	}
@@ -212,7 +212,7 @@ type notTakenError struct{ why string }
 
 func (e *notTakenError) Error() string { return "the git server doesn't take go-aheads: " + e.why }
 
-// stop is a refusal that is Cuttle's own.
+// stop is a refusal that is Reef's own.
 func stop(format string, a ...any) error {
 	return &builder.RefusedError{Here: true, Why: fmt.Sprintf(format, a...)}
 }
@@ -263,7 +263,7 @@ func (k known) mixed() bool {
 	return slices.ContainsFunc(k.rec.Instances, func(i goahead.Instance) bool { return i.Commit != k.rec.Instances[0].Commit })
 }
 
-// mine opens a go-ahead that this Cuttle saved.
+// mine opens a go-ahead that this Reef saved.
 func (s *signing) mine(ctx context.Context, oid string) (known, error) {
 	rec, sig, err := s.store.ReadGoAhead(ctx, oid)
 	if err != nil {
@@ -281,13 +281,13 @@ func (s *signing) mine(ctx context.Context, oid string) (known, error) {
 
 func givenUp(number uint64) string { return "given-up/" + strconv.FormatUint(number, 10) }
 
-const replacedOverOld = "%s was made the builder (term %d) over an old go-ahead: its number is %d, and this Cuttle's last one is number %d. This Cuttle puts nothing on the git server. Look at every instance's own page first: which builder each one obeys can differ"
+const replacedOverOld = "%s was made the builder (term %d) over an old go-ahead: its number is %d, and this Reef's last one is number %d. This Reef puts nothing on the git server. Look at every instance's own page first: which builder each one obeys can differ"
 
-const replaced = "%s is the builder now (term %d): this Cuttle puts nothing on the git server any more"
+const replaced = "%s is the builder now (term %d): this Reef puts nothing on the git server any more"
 
 // settle gives the go-ahead that the server has, which the next one follows; the zero
 // value when there is none on the server and none was ever there. When the server's isn't
-// one that this Cuttle made, or is gone, it says so as a refusal, or puts it back.
+// one that this Reef made, or is gone, it says so as a refusal, or puts it back.
 func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, error) {
 	s := r.sign
 	saved, err := s.store.GoRefs(ctx)
@@ -331,7 +331,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 	if err != nil {
 		return known{}, err
 	}
-	const theirs = "the git server's go-ahead isn't this Cuttle's last one and isn't a newer builder's"
+	const theirs = "the git server's go-ahead isn't this Reef's last one and isn't a newer builder's"
 	x, err := s.keys.Open(rec, sig)
 	if err != nil {
 		return known{}, r.tell(stop(theirs+": %v", err), "It was put there by somebody else, or damaged. %s", r.putBack(last))
@@ -340,7 +340,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 		if x.Number <= last.rec.Number {
 			return known{}, r.tell(stop(theirs+": it is an older one, number %d", x.Number), "The git server was restored from a copy, or somebody put it there. %s", r.putBack(last))
 		}
-		return known{}, r.tell(stop("the git server has the go-ahead number %d with this Cuttle's own key, and this Cuttle didn't make it", x.Number),
+		return known{}, r.tell(stop("the git server has the go-ahead number %d with this Reef's own key, and this Reef didn't make it", x.Number),
 			"Either this machine or its system repo was restored from a copy: then take the git server's over, with: git --git-dir %s fetch %s +%s:%s . "+
 				"Or somebody else signs with a copy of the key: then take their access to the git server away first, and make new keys for every instance",
 			r.cfg.GitDir, r.cfg.URL, goRef, goRef)
@@ -349,7 +349,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 		return known{}, r.tell(stop(theirs+": it is of %s, term %d", x.Builder, x.Term), "%s", r.putBack(last))
 	}
 	if x.Number <= last.rec.Number {
-		// Not a step-down: whoever obeys this Cuttle's last one refuses that. No command is named here, since those
+		// Not a step-down: whoever obeys this Reef's last one refuses that. No command is named here, since those
 		// that obeyed the new term would refuse the old one for good if it were put back.
 		return known{}, stop(replacedOverOld, x.Builder, x.Term, x.Number, last.rec.Number)
 	}
@@ -367,7 +367,7 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (known, err
 // putBack is what a person does to have the last go-ahead on the server again.
 func (r *Remote) putBack(last known) string {
 	if last.oid == "" {
-		return "This Cuttle has never put one there: find out who did"
+		return "This Reef has never put one there: find out who did"
 	}
 	return fmt.Sprintf("If no other builder has taken over since, put the last one back: git --git-dir %s push --force %s %s:%s", r.cfg.GitDir, r.cfg.URL, goRef, goRef)
 }
@@ -566,7 +566,7 @@ func (r *Remote) stillOurs(ctx context.Context, k known, several bool) error {
 		k, err = r.settle(ctx, srv, several)
 	}
 	if ref := (*builder.RefusedError)(nil); errors.As(err, &ref) && !ref.Here { // the server's words, not settle's verdict
-		return fmt.Errorf("main is on the git server, and whether this Cuttle is still the builder isn't known: %s", ref.Why)
+		return fmt.Errorf("main is on the git server, and whether this Reef is still the builder isn't known: %s", ref.Why)
 	}
 	if err != nil {
 		return err
@@ -708,14 +708,14 @@ func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit str
 }
 
 func (r *Remote) firstByHand() error {
-	return r.tell(stop("the git server has no go-ahead yet, and its main isn't Cuttle's: with several instances, or a --builder-key, main doesn't go there alone. Push Cuttle's main there by hand once"),
+	return r.tell(stop("the git server has no go-ahead yet, and its main isn't Reef's: with several instances, or a --builder-key, main doesn't go there alone. Push Reef's main there by hand once"),
 		"Nothing is forced by it: git --git-dir %s push %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
 }
 
-// tookOver is asked when the server's main has moved away from Cuttle's. It refuses when
+// tookOver is asked when the server's main has moved away from Reef's. It refuses when
 // the go-ahead there says more than that somebody changed main by hand: another builder
 // took over, or this machine was restored from a copy and the server is ahead of it. nil:
-// the go-ahead is this Cuttle's last one and names another main, or there is none to say anything.
+// the go-ahead is this Reef's last one and names another main, or there is none to say anything.
 func (r *Remote) tookOver(ctx context.Context, head string) error {
 	s := r.sign
 	s.mu.Lock()
@@ -738,15 +738,15 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 	}
 	for _, i := range last.rec.Instances {
 		if i.Commit == srv.main {
-			return r.tell(stop("the git server's main is newer than the one here, and this Cuttle signed it: it isn't a change by hand"),
-				"This machine or its system repo was restored from a copy. Stop cuttle serve and take that main over: git --git-dir %s fetch %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
+			return r.tell(stop("the git server's main is newer than the one here, and this Reef signed it: it isn't a change by hand"),
+				"This machine or its system repo was restored from a copy. Stop reef serve and take that main over: git --git-dir %s fetch %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
 		}
 	}
 	return nil
 }
 
 // ready looks, before a change lands on main (now at head), whether the push after it can
-// work: the server's go-ahead is the last one of this Cuttle. One that is missing for a
+// work: the server's go-ahead is the last one of this Reef. One that is missing for a
 // main that both have is put there.
 //
 // It runs at every start and before each change, so it takes nothing further that has begun: a go-ahead
@@ -837,7 +837,7 @@ func (r *Remote) Announced(ctx context.Context, commit string) (bool, error) {
 }
 
 // unseen is a look that failed with err after the server had answered. why is for the card,
-// unless the time was up or Cuttle's own refusal says it.
+// unless the time was up or Reef's own refusal says it.
 func unseen(ctx context.Context, err error, why string) error {
 	var ref *builder.RefusedError
 	switch {
@@ -857,9 +857,9 @@ func unread(ctx context.Context, err error) error {
 	switch {
 	case ctx.Err() != nil: // no answer in time
 	case errors.As(err, &ref):
-		look.Why = "the git server didn't let Cuttle read the repository, or it isn't there"
+		look.Why = "the git server didn't let Reef read the repository, or it isn't there"
 	case !errors.As(err, &ge) || ge.over:
-		look.Why = "Cuttle can't read what the git server answered"
+		look.Why = "Reef can't read what the git server answered"
 	case ge.code < 0:
 		look.Why = here
 	case strings.Contains(ge.text, "returned error:"):
@@ -869,7 +869,7 @@ func unread(ctx context.Context, err error) error {
 }
 
 const (
-	here      = "something failed on this machine, and Cuttle's log says what"
+	here      = "something failed on this machine, and Reef's log says what"
 	unsaved   = "the go-aheads saved on this machine can't be read"
 	unfetched = "the git server's main has commits that aren't here, and they couldn't be fetched"
 )
@@ -937,7 +937,7 @@ func (r *Remote) mainReached(ctx context.Context, commit, main string) (bool, er
 }
 
 // goReached reports whether a go-ahead that has an instance run commit, or a version after it,
-// has landed. at is the server's: it can be one that this Cuttle doesn't know to have landed.
+// has landed. at is the server's: it can be one that this Reef doesn't know to have landed.
 func (r *Remote) goReached(ctx context.Context, commit, at string) (bool, error) {
 	s := r.sign
 	saved, err := s.store.GoRefs(ctx)
@@ -968,7 +968,7 @@ func (r *Remote) goReached(ctx context.Context, commit, at string) (bool, error)
 	// Somebody else's, which says what it follows.
 	_, rec, sig, err := r.fetchGoAhead(ctx)
 	if err != nil {
-		return false, unseen(ctx, err, "the git server's go-ahead isn't this Cuttle's last one, and it couldn't be fetched")
+		return false, unseen(ctx, err, "the git server's go-ahead isn't this Reef's last one, and it couldn't be fetched")
 	}
 	x, err := s.keys.Open(rec, sig)
 	if err != nil {
@@ -984,7 +984,7 @@ func (r *Remote) goReached(ctx context.Context, commit, at string) (bool, error)
 		}
 		return in, err
 	}
-	const other = "the git server's go-ahead isn't this Cuttle's, and doesn't say whether one of its own was there before"
+	const other = "the git server's go-ahead isn't this Reef's, and doesn't say whether one of its own was there before"
 	return false, unseen(ctx, errors.New(other), other)
 }
 
@@ -1086,8 +1086,8 @@ func (r *Remote) atomic(ctx context.Context, oid string) error {
 	return refusal(ge)
 }
 
-// StartSigning looks at the server when Cuttle starts, main being at head. warn is for a
-// person. An error means that Cuttle must not start: a system of several instances whose
+// StartSigning looks at the server when Reef starts, main being at head. warn is for a
+// person. An error means that Reef must not start: a system of several instances whose
 // server has never taken a go-ahead and doesn't take this one.
 func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, err error) {
 	s := r.sign
@@ -1245,7 +1245,7 @@ func (r *Remote) runPush(ctx context.Context, a ...string) (string, error) {
 	end()
 	if <-tooMuch && err != nil {
 		// The server may have taken the push by then. Nothing that it said is passed on, as no answer may be read in it.
-		return "", &gitErr{text: fmt.Sprintf("Cuttle ended this push: git may write %d MB in all for what a git server sends, and this server sent more", pushMost>>20), code: -1, own: true}
+		return "", &gitErr{text: fmt.Sprintf("Reef ended this push: git may write %d MB in all for what a git server sends, and this server sent more", pushMost>>20), code: -1, own: true}
 	}
 	return out, err
 }
@@ -1322,7 +1322,7 @@ func realPath(p string) string {
 var ErrNoGoAhead = errors.New("remote: no go-ahead yet")
 
 // Landed gives the go-ahead that the git server took last, as it is saved here. It asks no
-// server, and waits for no push. ErrNoGoAhead when there is none, and an error when this Cuttle signs nothing.
+// server, and waits for no push. ErrNoGoAhead when there is none, and an error when this Reef signs nothing.
 func (r *Remote) Landed(ctx context.Context) (goahead.Record, error) {
 	s := r.sign
 	if s == nil {

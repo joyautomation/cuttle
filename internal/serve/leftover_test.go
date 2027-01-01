@@ -237,7 +237,7 @@ func TestLockRunRefusesWhenItCannotEndTheHolder(t *testing.T) {
 		f.Close()
 		t.Fatal("the lock was given out while someone holds it")
 	}
-	says(t, err.Error(), "NOT started", l.Path, fmt.Sprintf("\n  pid %d, in %s\n", os.Getpid(), dir), fmt.Sprintf(`"kill %d"`, os.Getpid()), "then restart cuttle serve")
+	says(t, err.Error(), "NOT started", l.Path, fmt.Sprintf("\n  pid %d, in %s\n", os.Getpid(), dir), fmt.Sprintf(`"kill %d"`, os.Getpid()), "then restart reef serve")
 }
 
 // Processes that look like a leftover and aren't: one with the same command
@@ -429,7 +429,7 @@ func TestTooManyHoldersAreLeftAlone(t *testing.T) {
 				t.Fatalf("%d holders: %v", n, err)
 			}
 			if !ended {
-				says(t, err.Error(), "NOT started", "stopped none of them", "then restart cuttle serve")
+				says(t, err.Error(), "NOT started", "stopped none of them", "then restart reef serve")
 			}
 			time.Sleep(100 * time.Millisecond)
 			for _, c := range all {
@@ -509,7 +509,7 @@ func TestEndLeftoversOfUnassignedUnits(t *testing.T) {
 	}
 	pid := s.Process.Pid
 	says(t, lg.String(), "WARNING: unit older: the unit is NOT started", fmt.Sprintf("\n  pid %d, in %s\n", pid, dir),
-		fmt.Sprintf(`run "kill %d"`, pid), fmt.Sprintf(`"ps -p %d" lists no process`, pid), "then restart cuttle serve")
+		fmt.Sprintf(`run "kill %d"`, pid), fmt.Sprintf(`"ps -p %d" lists no process`, pid), "then restart reef serve")
 	// The same again is not logged twice.
 	h.EndLeftovers(ctx)
 	if n := strings.Count(lg.String(), "WARNING"); n != 1 {
@@ -564,12 +564,12 @@ func TestEndLeftoversSaysWhenItCannotLook(t *testing.T) {
 	os.WriteFile(filepath.Join(h.StateDir, "units"), nil, 0o600)
 	h.EndLeftovers(ctx)
 	dir := filepath.Join(h.StateDir, "units")
-	says(t, lg.String(), "WARNING: looking for controllers", "may be running unseen", "What to do: ", dir, "then restart cuttle serve")
+	says(t, lg.String(), "WARNING: looking for controllers", "may be running unseen", "What to do: ", dir, "then restart reef serve")
 	err := h.clear(ctx, "u")
 	if err == nil {
 		t.Fatal("cleared without a lock file")
 	}
-	says(t, err.Error(), "NOT started", h.lock("u").Path, "may be running unseen", "What to do: ", "then restart cuttle serve")
+	says(t, err.Error(), "NOT started", h.lock("u").Path, "may be running unseen", "What to do: ", "then restart reef serve")
 }
 
 // Init, this process and the ones above it are never signalled.
@@ -630,7 +630,7 @@ func lastRun(t *testing.T, h *NautHost, unit, record string) (udir string) {
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(filepath.Join(udir, "retain.json"), []byte(`{"gen":"while cuttle was down"}`), 0o600)
+	os.WriteFile(filepath.Join(udir, "retain.json"), []byte(`{"gen":"while reef was down"}`), 0o600)
 	os.WriteFile(h.retainPath(unit), []byte(`{"gen":"last copy"}`), 0o600)
 	if record != "" {
 		os.WriteFile(h.recordPath(unit), []byte(record), 0o600)
@@ -667,7 +667,7 @@ func TestRetainedStateOfARunThatIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(filepath.Join(h.roots["u"], "retain.json"))
-	if string(got) != `{"gen":"while cuttle was down"}` {
+	if string(got) != `{"gen":"while reef was down"}` {
 		t.Fatalf("the new run starts from %s", got)
 	}
 	var rec runRecord
@@ -762,7 +762,7 @@ func TestUnitDoesNotStartBesideAnotherController(t *testing.T) {
 	if err == nil {
 		t.Fatal("Start beside a controller without our lock")
 	}
-	says(t, err.Error(), fmt.Sprintf("\n  pid %d, in %s\n", c.Process.Pid, udir), "then restart cuttle serve")
+	says(t, err.Error(), fmt.Sprintf("\n  pid %d, in %s\n", c.Process.Pid, udir), "then restart reef serve")
 	says(t, lg.String(), "WARNING: unit u: "+err.Error())
 	if len(h.Sup.Statuses()) != 0 || !survived(c.Process.Pid) {
 		t.Fatal("a unit was started, or the stranger was stopped")
@@ -854,7 +854,7 @@ func TestAControllerThatWasThereAMomentAgo(t *testing.T) {
 	if err == nil {
 		t.Fatal("Start right after a controller without our lock was seen")
 	}
-	says(t, err.Error(), "NOT started", "a moment ago", "What to do: restart cuttle serve")
+	says(t, err.Error(), "NOT started", "a moment ago", "What to do: restart reef serve")
 	if strings.Contains(err.Error(), "pid") || len(h.Sup.Statuses()) != 0 {
 		t.Fatalf("a process is named, or the unit was started: %v", err)
 	}

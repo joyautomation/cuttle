@@ -1,4 +1,4 @@
-# A release of Cuttle, from a pushed tag v*: the files are built once, run on
+# A release of Reef, from a pushed tag v*: the files are built once, run on
 # both architectures, and published by the last job. Run by hand (Actions >
 # release > Run workflow), and on a PR that changes it or what goes into a
 # release, it is a dry run: it builds and checks everything and publishes
@@ -52,8 +52,8 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
-      # A cuttle without the overlay, which the check of the next job must refuse.
-      - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/bare/cuttle" ./cmd/cuttle
+      # A reef without the overlay, which the check of the next job must refuse.
+      - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/bare/reef" ./cmd/reef
       # build:diagram must run after build, which empties dist/.
       - working-directory: overlay
         run: npm ci --ignore-scripts && npm run build && npm run build:diagram
@@ -73,7 +73,7 @@ jobs:
           name: check
           path: |
             ${{ runner.temp }}/dist.sums
-            ${{ runner.temp }}/bare/cuttle
+            ${{ runner.temp }}/bare/reef
           if-no-files-found: error
   # What will be published, unpacked and run on the machine it is for.
   run:
@@ -101,7 +101,7 @@ jobs:
         with:
           name: check
           path: ${{ runner.temp }}/check
-      # What `cuttle serve` needs to start.
+      # What `reef serve` needs to start.
       - run: bash .github/apt-install.sh bubblewrap
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The sandbox's limits need the user's systemd, which a job's shell
@@ -112,16 +112,16 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >>"$GITHUB_ENV"
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >>"$GITHUB_ENV"
       - run: bash .github/release-check.sh "$RUNNER_TEMP/release" ${{ matrix.arch }} "$RUNNER_TEMP/check/dist.sums" "$TAG"
-      # The control: the same check, on a cuttle built without the overlay, fails.
+      # The control: the same check, on a reef built without the overlay, fails.
       - if: matrix.arch == 'amd64'
         run: |
           mkdir "$RUNNER_TEMP/broken" "$RUNNER_TEMP/unpacked"
-          tar -C "$RUNNER_TEMP/unpacked" -xzf "$RUNNER_TEMP"/release/cuttle_*_linux_amd64.tar.gz
-          install -m 755 "$RUNNER_TEMP/check/bare/cuttle" "$RUNNER_TEMP/unpacked/cuttle"
-          (cd "$RUNNER_TEMP/unpacked" && tar -czf "$RUNNER_TEMP/broken/cuttle_bare_linux_amd64.tar.gz" cuttle cuttle-mcp LICENSE NOTICE THIRD_PARTY_LICENSES)
+          tar -C "$RUNNER_TEMP/unpacked" -xzf "$RUNNER_TEMP"/release/reef_*_linux_amd64.tar.gz
+          install -m 755 "$RUNNER_TEMP/check/bare/reef" "$RUNNER_TEMP/unpacked/reef"
+          (cd "$RUNNER_TEMP/unpacked" && tar -czf "$RUNNER_TEMP/broken/reef_bare_linux_amd64.tar.gz" reef reef-mcp LICENSE NOTICE THIRD_PARTY_LICENSES)
           (cd "$RUNNER_TEMP/broken" && sha256sum *.tar.gz >SHA256SUMS)
           if bash .github/release-check.sh "$RUNNER_TEMP/broken" amd64 "$RUNNER_TEMP/check/dist.sums" "" >"$RUNNER_TEMP/control.log" 2>&1; then
-            cat "$RUNNER_TEMP/control.log"; echo "a cuttle without the overlay passed the check" >&2; exit 1
+            cat "$RUNNER_TEMP/control.log"; echo "a reef without the overlay passed the check" >&2; exit 1
           fi
           cat "$RUNNER_TEMP/control.log"
           grep -F "the overlay or the viewer isn't in the binary" "$RUNNER_TEMP/control.log"
@@ -145,7 +145,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           name=$TAG
-          [ -n "$name" ] || name=$(ls "$RUNNER_TEMP/release" | sed -n 's/^cuttle_\(.*\)_linux_amd64\.tar\.gz$/\1/p')
+          [ -n "$name" ] || name=$(ls "$RUNNER_TEMP/release" | sed -n 's/^reef_\(.*\)_linux_amd64\.tar\.gz$/\1/p')
           bash .github/release-publish.sh "$RUNNER_TEMP/release" "$name" --dry-run
   # The only job that can write. It runs no npm and no Go: it takes the files
   # that were built and run above.

@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // The record of an approval keeps its bytes. Land builds it again for a commit that was
-// staged before an update of Cuttle, and lands only the same one.
+// staged before an update of Reef, and lands only the same one.
 func TestAnApprovalsRecordKeepsItsBytes(t *testing.T) {
 	at := time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)
 	r := store.Request{ID: "r-20261209-0001", Title: "Raise the trip", Text: "Raise the trip.\nTwo lines.", By: "ana", CreatedAt: at,
@@ -74,13 +74,13 @@ func (e *withdrawEnv) ended(id, said string) {
 	}
 	head, _ := e.ws.Head(e.ctx)
 	c := e.ws.commits[head]
-	if p := diffPaths(e.ws.commits[before].files, c.files); e.get(id).Record != head || c.parent != before || !slices.Equal(p, []string{".cuttle/requests/" + id + ".md"}) {
+	if p := diffPaths(e.ws.commits[before].files, c.files); e.get(id).Record != head || c.parent != before || !slices.Equal(p, []string{".reef/requests/" + id + ".md"}) {
 		e.t.Errorf("the record's commit changes %v", p)
 	}
-	if !strings.HasPrefix(c.message, "Withdrawn: ") || trailer(c, "Cuttle-Rejected-By") != front.User || trailer(c, "Cuttle-Approved-By") != "" {
+	if !strings.HasPrefix(c.message, "Withdrawn: ") || trailer(c, "Reef-Rejected-By") != front.User || trailer(c, "Reef-Approved-By") != "" {
 		e.t.Errorf("the record's commit: %q %v", c.message, c.trailers)
 	}
-	if rec := c.files[".cuttle/requests/"+id+".md"]; !strings.Contains(rec, "\n## Withdrawn\n\nBy "+front.User+", "+said+".\n") {
+	if rec := c.files[".reef/requests/"+id+".md"]; !strings.Contains(rec, "\n## Withdrawn\n\nBy "+front.User+", "+said+".\n") {
 		e.t.Errorf("the record: %s", rec)
 	}
 	if _, merged, _ := e.ws.Merged(e.ctx, id); merged || e.ws.merges != merges {
@@ -405,7 +405,7 @@ func TestWithdrawRefuses(t *testing.T) {
 	ws.mergedErr = nil
 	// A crash came between the merge and the save.
 	head, _ := e.ws.Head(e.ctx)
-	e.ws.main = e.ws.put(head, e.ws.commits[head].files, "x", [][2]string{{"Cuttle-Request", x}, {"Cuttle-Approved-By", "admin"}})
+	e.ws.main = e.ws.put(head, e.ws.commits[head].files, "x", [][2]string{{"Reef-Request", x}, {"Reef-Approved-By", "admin"}})
 	refuse("merged already", x, api.StopMerge, 1)
 	e.ws.main = head
 	e.ok(e.click(x, api.StopMerge, 1))

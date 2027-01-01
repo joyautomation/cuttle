@@ -15,9 +15,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // fakeNaut stands in for naut diagram model. It runs in the unit's dir (the
@@ -385,7 +385,7 @@ func TestKeyShapedStringsAreNotShown(t *testing.T) {
 	for name, model := range map[string]string{
 		"rung comment":  `{"rungs":[{"comment":"` + keyLine + `"}]}`,
 		"var init":      `{"vars":[{"name":"k","init":"x ` + keyLine + ` y"}]}`,
-		"runner token":  `{"comments":[{"text":"cuttle_rt_0123456789abcdefABCD"}]}`,
+		"runner token":  `{"comments":[{"text":"reef_rt_0123456789abcdefABCD"}]}`,
 		"bearer tab":    `{"comments":[{"text":"Bearer\tabcdefghijklmnopqrstuvwxyz"}]}`,
 		"pem":           `{"comments":[{"text":"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----"}]}`,
 		"object key":    `{"` + keyLine + `":1}`,

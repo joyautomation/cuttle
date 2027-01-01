@@ -22,11 +22,11 @@ jobs:
           persist-credentials: false
       # Windows PowerShell 5.1, which every Windows 11 has.
       - shell: powershell
-        run: .\hyperv\cuttle-hyperv.test.ps1
+        run: .\hyperv\reef-hyperv.test.ps1
       # Without -Install, -Verify or -Remove it says how to run it, and does nothing.
       - shell: powershell
         run: |
-          .\hyperv\cuttle-hyperv.ps1
+          .\hyperv\reef-hyperv.ps1
           if ($LASTEXITCODE -ne 2) { exit 1 }
           exit 0
       - shell: pwsh
@@ -34,7 +34,7 @@ jobs:
           Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force -Scope CurrentUser
           # PSReviewUnusedParameter doesn't see a parameter that a function reads.
           # It talks to a person (Write-Host), and asks once, before it deletes, not at each step (ShouldProcess).
-          $r = Invoke-ScriptAnalyzer -Path hyperv/cuttle-hyperv.ps1 -ExcludeRule PSAvoidUsingWriteHost, PSUseShouldProcessForStateChangingFunctions, PSUseSingularNouns, PSAvoidUsingPositionalParameters, PSReviewUnusedParameter
+          $r = Invoke-ScriptAnalyzer -Path hyperv/reef-hyperv.ps1 -ExcludeRule PSAvoidUsingWriteHost, PSUseShouldProcessForStateChangingFunctions, PSUseSingularNouns, PSAvoidUsingPositionalParameters, PSReviewUnusedParameter
           $r | Format-Table -AutoSize -Wrap
           if ($r) { exit 1 }
   autoinstall:

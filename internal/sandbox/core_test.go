@@ -39,7 +39,7 @@ ProcMaps:
 Traceback:
  Traceback (most recent call last):
    File "/usr/share/apport/apport", line 1307, in <module>
- FileNotFoundError: [Errno 2] No such file or directory: '/opt/cuttle/bin/probe'
+ FileNotFoundError: [Errno 2] No such file or directory: '/opt/reef/bin/probe'
 `
 
 const coreDumpKey = "CoreDump: base64\n H4sICAAAAAAC/0NvcmVEdW1wAA==\n"
@@ -65,7 +65,7 @@ func TestApportOwnReport(t *testing.T) {
 		{"Traceback only inside a value", crash, ownName(uid), strings.Replace(apportSelfReport, "Traceback:\n", "Title:\n Traceback:\n", 1), 0o640, false},
 		{"another uid in the name", crash, ownName(uid + 1), apportSelfReport, 0o640, false},
 		{"in another crash dir", systemdCores, ownName(uid), apportSelfReport, 0o640, false},
-		{"a report on our dummy", crash, fmt.Sprintf("_.cuttle_cuttle-sandbox-init.%d.crash", uid), apportSelfReport, 0o640, false},
+		{"a report on our dummy", crash, fmt.Sprintf("_.reef_reef-sandbox-init.%d.crash", uid), apportSelfReport, 0o640, false},
 		{"unreadable", crash, ownName(uid), apportSelfReport, 0, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -125,9 +125,9 @@ func TestCoreCheckNewFile(t *testing.T) {
 	}{
 		{"apport's own report", filepath.Join(crash, ownName(uid)), apportSelfReport, true},
 		{"apport's own report, with a core", filepath.Join(crash, ownName(uid)), apportSelfReport + coreDumpKey, false},
-		{"a report on our dummy", filepath.Join(crash, fmt.Sprintf("_.cuttle_cuttle-sandbox-init.%d.crash", uid)), apportSelfReport, false},
-		{"apport's core store", filepath.Join(apportCores, "core._.cuttle_cuttle-sandbox-init.1001.x.1.2"), "core", false},
-		{"systemd-coredump's store", filepath.Join(systemdCores, "core.cuttle-sandbox-.1001.x.1.2.zst"), "core", false},
+		{"a report on our dummy", filepath.Join(crash, fmt.Sprintf("_.reef_reef-sandbox-init.%d.crash", uid)), apportSelfReport, false},
+		{"apport's core store", filepath.Join(apportCores, "core._.reef_reef-sandbox-init.1001.x.1.2"), "core", false},
+		{"systemd-coredump's store", filepath.Join(systemdCores, "core.reef-sandbox-.1001.x.1.2.zst"), "core", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b.coreCheckHookForTests = func() {

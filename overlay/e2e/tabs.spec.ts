@@ -16,7 +16,7 @@ const see = (page: Page, v: 'visible' | 'hidden') => page.evaluate((v) => {
 
 test('eight tabs: the one in front still loads and approves, and a tab shown again reads its card anew, on a phone', async ({ context }) => {
 	test.setTimeout(60_000);
-	const card = fake.front + '/_cuttle/#/requests/r-20261209-0007';
+	const card = fake.front + '/_reef/#/requests/r-20261209-0007';
 	const tabs: Page[] = [];
 	for (let n = 0; n < 8; n++) {
 		if (tabs.length) await see(tabs.at(-1)!, 'hidden');
@@ -36,7 +36,7 @@ test('eight tabs: the one in front still loads and approves, and a tab shown aga
 	await expect(first.locator('article.card .meta').first()).toContainText('review');
 	await see(last, 'hidden');
 	// The instance's answer (the ahead notice, the units' health) is read again too.
-	const instance = first.waitForRequest('**/_cuttle/api/instance', { timeout: 5000 });
+	const instance = first.waitForRequest('**/_reef/api/instance', { timeout: 5000 });
 	await see(first, 'visible');
 	await instance;
 	await expect(first.locator('article.card .meta').first()).toContainText('approved', { timeout: 5000 });
@@ -46,20 +46,20 @@ test('eight tabs: the one in front still loads and approves, and a tab shown aga
 
 test('a card shown again takes no action until it is read, and keeps half-typed text', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await page.getByPlaceholder('Comment: another round').fill('half a sentence');
 	await see(page, 'hidden');
 	let answer = () => {};
 	const answered = new Promise<void>((r) => (answer = r));
-	await page.route('**/_cuttle/api/requests/r-20261209-0007', async (route) => { await answered; await route.continue(); });
+	await page.route('**/_reef/api/requests/r-20261209-0007', async (route) => { await answered; await route.continue(); });
 	await see(page, 'visible');
 	await expect(approve).toBeDisabled();
 	await expect(page.getByRole('button', { name: 'Comment' })).toBeDisabled();
 	await expect(page.getByText('Not read again since this tab was shown.')).toBeVisible();
 	await expect(page.getByPlaceholder('Comment: another round')).toBeEditable();
-	await expect(page.getByText('Cannot reach Cuttle')).toHaveCount(0);
+	await expect(page.getByText('Cannot reach Reef')).toHaveCount(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	answer();
 	await expect(approve).toBeEnabled();
@@ -67,14 +67,14 @@ test('a card shown again takes no action until it is read, and keeps half-typed 
 	await expect(page.getByPlaceholder('Comment: another round')).toHaveValue('half a sentence');
 });
 
-const one = '**/_cuttle/api/requests/r-20261209-0007';
+const one = '**/_reef/api/requests/r-20261209-0007';
 
 // A stream that never opens: nothing but the reads that showing the page starts can change the card.
-const noStream = (page: Page) => page.route('**/_cuttle/api/stream', () => {});
+const noStream = (page: Page) => page.route('**/_reef/api/stream', () => {});
 
 test('a read that began before the page was shown again does not free the card', async ({ page }) => {
 	await noStream(page);
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	let answer = () => {};
@@ -97,14 +97,14 @@ test('a read that began before the page was shown again does not free the card',
 
 test('a read that fails after the page is shown again is asked again', async ({ page }) => {
 	await noStream(page);
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await see(page, 'hidden');
 	let reads = 0;
 	await page.route(one, (route) => (reads++ === 0 ? route.abort() : route.continue()));
 	await see(page, 'visible');
-	await expect(page.getByRole('alert')).toHaveText('Cannot reach Cuttle');
+	await expect(page.getByRole('alert')).toHaveText('Cannot reach Reef');
 	await expect(approve).toBeDisabled();
 	await expect(approve).toBeEnabled({ timeout: 8000 });
 	await expect(page.getByRole('alert')).toHaveCount(0);
@@ -113,7 +113,7 @@ test('a read that fails after the page is shown again is asked again', async ({ 
 test('a request the list does not hold is read again too', async ({ page }) => {
 	await noStream(page);
 	fake.state.listed = (id: string) => id !== 'r-20261209-0007';
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await see(page, 'hidden');
@@ -128,7 +128,7 @@ test('a request the list does not hold is read again too', async ({ page }) => {
 
 test('a read the server refuses is not asked again and again', async ({ page }) => {
 	await noStream(page);
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
 	await see(page, 'hidden');
 	let reads = 0;
@@ -142,7 +142,7 @@ test('a read the server refuses is not asked again and again', async ({ page }) 
 
 test('a unit page with the list and the logic open holds one stream', async ({ page }) => {
 	let streams = 0;
-	page.on('request', (r) => { if (r.url().endsWith('/_cuttle/api/stream')) streams++; });
+	page.on('request', (r) => { if (r.url().endsWith('/_reef/api/stream')) streams++; });
 	await page.goto(fake.unit + '/');
 	await page.getByRole('button', { name: 'Requests' }).click();
 	await expect(page.getByRole('region', { name: 'Requests' })).toContainText('Pump trip draft');
@@ -153,21 +153,21 @@ test('a unit page with the list and the logic open holds one stream', async ({ p
 
 test('signed out while hidden: showing the tab leads to the sign-in, on a phone', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
 	await see(page, 'hidden');
-	await page.route('**/_cuttle/api/**', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthenticated","message":"no session"}}' }));
+	await page.route('**/_reef/api/**', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":{"code":"unauthenticated","message":"no session"}}' }));
 	await see(page, 'visible');
 	// Each read that is refused starts the same navigation again, which aborts the one before: poll the address.
-	await expect(page).toHaveURL(/\/_cuttle\/login\?next=.*r-20261209-0007/, { timeout: 5000 });
+	await expect(page).toHaveURL(/\/_reef\/login\?next=.*r-20261209-0007/, { timeout: 5000 });
 });
 
 test('a stream refused while the API answers does not hold the card', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await see(page, 'hidden');
-	await page.route('**/_cuttle/api/stream', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"busy","message":"too many streams"}}' }));
+	await page.route('**/_reef/api/stream', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"busy","message":"too many streams"}}' }));
 	await see(page, 'visible');
 	await expect(approve).toBeEnabled({ timeout: 3000 });
 	await approve.click();
@@ -177,15 +177,15 @@ test('a stream refused while the API answers does not hold the card', async ({ p
 test('when the stream is back, the card and the instance are read once more', async ({ page }) => {
 	// Not in the list: for a listed request a changed row would read the card anyway.
 	fake.state.listed = (id: string) => id !== 'r-20261209-0007';
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const meta = page.locator('article.card .meta').first();
 	await expect(meta).toContainText('review');
 	await see(page, 'hidden');
 	let open = () => {};
 	const opened = new Promise<void>((r) => (open = r));
-	await page.route('**/_cuttle/api/stream', async (route) => { await opened; await route.continue(); });
+	await page.route('**/_reef/api/stream', async (route) => { await opened; await route.continue(); });
 	let instances = 0;
-	page.on('request', (r) => { if (r.url().endsWith('/_cuttle/api/instance')) instances++; });
+	page.on('request', (r) => { if (r.url().endsWith('/_reef/api/instance')) instances++; });
 	await see(page, 'visible');
 	await expect.poll(() => instances).toBe(1);
 	await page.waitForTimeout(800);
@@ -200,11 +200,11 @@ test('when the stream is back, the card and the instance are read once more', as
 
 test('an instance read that fails after the page is shown again is asked again', async ({ page }) => {
 	await noStream(page);
-	await page.goto(fake.front + '/_cuttle/');
+	await page.goto(fake.front + '/_reef/');
 	await expect(page.getByRole('navigation')).toContainText('Pump trip draft');
 	await see(page, 'hidden');
 	let reads = 0;
-	await page.route('**/_cuttle/api/instance', (route) => (reads++ === 0 ? route.abort() : route.continue()));
+	await page.route('**/_reef/api/instance', (route) => (reads++ === 0 ? route.abort() : route.continue()));
 	await see(page, 'visible');
 	await expect.poll(() => reads, { timeout: 6000 }).toBe(2);
 	await page.waitForTimeout(3500);
@@ -214,7 +214,7 @@ test('an instance read that fails after the page is shown again is asked again',
 test('the line that says the card is not read again moves no button, and is on the screen, on a phone', async ({ page }) => {
 	await noStream(page); // the fake's stream adds lines to the card by itself
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await approve.scrollIntoViewIfNeeded();
@@ -254,8 +254,8 @@ test('every button that changes something is held after a show, and comes back',
 	await noStream(page);
 	for (const [id, step, names] of actions) {
 		await test.step(`${id} ${step ?? ''}`, async () => {
-			await page.unroute(`**/_cuttle/api/requests/${id}`);
-			await page.goto(`${fake.front}/_cuttle/?${id}${step ? 'b' : ''}#/requests/${id}`);
+			await page.unroute(`**/_reef/api/requests/${id}`);
+			await page.goto(`${fake.front}/_reef/?${id}${step ? 'b' : ''}#/requests/${id}`);
 			const card = page.locator('article.card');
 			await expect(card.locator('h2')).toBeVisible();
 			// What needs text to be offered gets some.
@@ -266,7 +266,7 @@ test('every button that changes something is held after a show, and comes back',
 			await see(page, 'hidden');
 			let answer = () => {};
 			const answered = new Promise<void>((r) => (answer = r));
-			await page.route(`**/_cuttle/api/requests/${id}`, async (route) => { await answered; await route.continue(); });
+			await page.route(`**/_reef/api/requests/${id}`, async (route) => { await answered; await route.continue(); });
 			await see(page, 'visible');
 			for (const b of buttons) await expect(b).toBeDisabled();
 			answer();
@@ -281,7 +281,7 @@ const useUp = (page: Page) => page.evaluate(async () => {
 	for (let n = 0; n < 5; n++) {
 		const ac = new AbortController();
 		held.push(ac);
-		await fetch('/_cuttle/api/stream', { signal: ac.signal, credentials: 'include' }); // answers, and stays open
+		await fetch('/_reef/api/stream', { signal: ac.signal, credentials: 'include' }); // answers, and stays open
 	}
 	(window as unknown as { free: () => void }).free = () => held.pop()?.abort();
 });
@@ -290,7 +290,7 @@ const free = (page: Page) => page.evaluate(() => (window as unknown as { free: (
 test('an Approve that gets no answer is given up and never sent, and the card reads the request before offering it again, on a phone', async ({ page }) => {
 	await page.clock.install();
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await page.getByPlaceholder('Comment: another round').fill('half a sentence');
@@ -300,7 +300,7 @@ test('an Approve that gets no answer is given up and never sent, and the card re
 	await page.clock.runFor(14_000);
 	await expect(page.getByRole('alert')).toHaveCount(0);
 	await page.clock.runFor(2_000);
-	await expect(page.getByRole('alert')).toContainText('No answer from Cuttle: this may or may not have reached it.');
+	await expect(page.getByRole('alert')).toContainText('No answer from Reef: this may or may not have reached it.');
 	await expect(page.getByRole('alert')).toContainText('not read again yet');
 	// On the screen wherever the card is read from, and what is under it can be scrolled clear.
 	const said = page.getByRole('alert');
@@ -318,7 +318,7 @@ test('an Approve that gets no answer is given up and never sent, and the card re
 	await page.waitForTimeout(1000); // the freed connection has carried what was waiting
 	expect(fake.state.decisions).toEqual([]);
 	await expect(page.getByPlaceholder('Comment: another round')).toHaveValue('half a sentence');
-	await expect(page.getByRole('alert')).toContainText('No answer from Cuttle');
+	await expect(page.getByRole('alert')).toContainText('No answer from Reef');
 	await expect(page.getByRole('alert')).not.toContainText('not read again yet');
 	// A tap on the line reaches nothing under it: Approve is brought under its middle first.
 	const at = (await page.getByRole('alert').boundingBox())!, under = (await approve.boundingBox())!;
@@ -339,7 +339,7 @@ test('no answer to an action on a card that was left is said in the list and on 
 	await page.clock.install();
 	await page.setViewportSize({ width: 390, height: 844 });
 	const card = '#/requests/r-20261209-0007';
-	await page.goto(fake.front + '/_cuttle/' + card);
+	await page.goto(fake.front + '/_reef/' + card);
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await useUp(page);
@@ -365,7 +365,7 @@ test('no answer to an action on a card that was left is said in the list and on 
 test('a double tap on Dismiss sends nothing, and the buttons come back, on a phone', async ({ page }) => {
 	await page.clock.install();
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await useUp(page);
@@ -391,7 +391,7 @@ test('a double tap on Dismiss sends nothing, and the buttons come back, on a pho
 
 test('back on a card before its waiting call is given up, the line comes and the card reads the request again', async ({ page }) => {
 	await page.clock.install();
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	await page.route('**/approve', () => {}); // never answered
@@ -407,7 +407,7 @@ test('back on a card before its waiting call is given up, the line comes and the
 
 test('an action answered after its card was left leaves no note', async ({ page }) => {
 	await page.clock.install();
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
 	await expect(approve).toBeEnabled();
 	let answer = () => {};
@@ -427,7 +427,7 @@ test('a list read that is refused after no answer frees the new-request form', a
 	await page.goto(fake.unit + '/');
 	await page.getByRole('button', { name: 'Request', exact: false }).last().click();
 	await page.getByRole('textbox', { name: 'Request text' }).fill('make it faster');
-	await page.route('**/_cuttle/api/requests', (route) => {
+	await page.route('**/_reef/api/requests', (route) => {
 		if (route.request().method() === 'POST') return; // never answered
 		if (route.request().method() !== 'GET') return route.continue();
 		return route.fulfill({ status: 401, contentType: 'application/json', headers: { 'access-control-allow-origin': fake.unit, 'access-control-allow-credentials': 'true' }, body: '{"error":{"code":"unauthenticated","message":"no session"}}' });
@@ -442,7 +442,7 @@ test('a list read that is refused after no answer frees the new-request form', a
 test('a revert that gets no answer says where a filed one is', async ({ page }) => {
 	Object.assign(fake.details['r-20261209-0007'], { state: 'applied', merge: 'm'.repeat(40) });
 	await page.clock.install();
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const revert = page.getByRole('button', { name: 'Revert this change' });
 	await expect(revert).toBeEnabled();
 	await useUp(page);
@@ -468,7 +468,7 @@ test('a new request that gets no answer keeps its text, and Send comes back only
 		for (let n = 0; n < 6; n++) {
 			const ac = new AbortController();
 			held.push(ac);
-			await fetch(front + '/_cuttle/api/stream', { signal: ac.signal, credentials: 'include' });
+			await fetch(front + '/_reef/api/stream', { signal: ac.signal, credentials: 'include' });
 		}
 		(window as unknown as { free: () => void }).free = () => held.pop()?.abort();
 	}, fake.front);
@@ -499,7 +499,7 @@ test('Send is not offered while the list cannot be read', async ({ page }) => {
 	await page.getByRole('button', { name: 'Request', exact: false }).last().click();
 	await page.getByRole('textbox', { name: 'Request text' }).fill('make it faster');
 	let reads = 0;
-	await page.route('**/_cuttle/api/requests', (route) => {
+	await page.route('**/_reef/api/requests', (route) => {
 		if (route.request().method() === 'POST') return; // never answered
 		if (route.request().method() !== 'GET') return route.continue();
 		return reads++ === 0 ? route.abort() : route.continue();

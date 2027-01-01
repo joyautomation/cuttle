@@ -13,9 +13,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/system"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/system"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // ranges are a version's ranges by tag, in capitals: naut's names are the same in any case. nil is

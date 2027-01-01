@@ -25,17 +25,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter/fake"
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/budget"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/contextb"
-	"github.com/joyautomation/cuttle/internal/front"
-	"github.com/joyautomation/cuttle/internal/gitws"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/adapter/fake"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/budget"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/contextb"
+	"github.com/joyautomation/reef/internal/front"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const loginToken = "e2e-login-0123456789abcdef"
@@ -60,7 +60,7 @@ func newBrowser(t *testing.T, svc api.Service, user string, runner http.Handler)
 	origin = srv.URL
 	jar, _ := cookiejar.New(nil)
 	b := &browser{t: t, origin: origin, hc: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
-	if st, body := b.do("POST", "/_cuttle/login", "application/json", strings.NewReader(`{"token":"`+loginToken+`"}`)); st != http.StatusNoContent {
+	if st, body := b.do("POST", "/_reef/login", "application/json", strings.NewReader(`{"token":"`+loginToken+`"}`)); st != http.StatusNoContent {
 		t.Fatalf("login as %s: %d %s", user, st, body)
 	}
 	return b
@@ -69,7 +69,7 @@ func newBrowser(t *testing.T, svc api.Service, user string, runner http.Handler)
 func (b *browser) do(method, path, ctype string, body io.Reader) (int, []byte) {
 	b.t.Helper()
 	req, _ := http.NewRequest(method, b.origin+path, body)
-	req.Header.Set("X-Cuttle-Req", "1")
+	req.Header.Set("X-Reef-Req", "1")
 	req.Header.Set("Origin", b.origin)
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	if ctype != "" {
@@ -88,7 +88,7 @@ func (b *browser) do(method, path, ctype string, body io.Reader) (int, []byte) {
 func (b *browser) post(id, op string, body any) (int, []byte) {
 	b.t.Helper()
 	j, _ := json.Marshal(body)
-	return b.do("POST", "/_cuttle/api/requests/"+id+"/"+op, "application/json", bytes.NewReader(j))
+	return b.do("POST", "/_reef/api/requests/"+id+"/"+op, "application/json", bytes.NewReader(j))
 }
 
 // bobsWhere is where bob's requests point, a canary in each free part.
@@ -114,7 +114,7 @@ func (b *browser) fileAt(text, name, content, where string) string {
 		w.Write([]byte(content))
 	}
 	mw.Close()
-	st, out := b.do("POST", "/_cuttle/api/requests", mw.FormDataContentType(), &body)
+	st, out := b.do("POST", "/_reef/api/requests", mw.FormDataContentType(), &body)
 	var c api.CreateResponse
 	if st != http.StatusCreated || json.Unmarshal(out, &c) != nil {
 		b.t.Fatalf("create: %d %s", st, out)
@@ -124,7 +124,7 @@ func (b *browser) fileAt(text, name, content, where string) string {
 
 func (b *browser) detail(id string) api.Detail {
 	b.t.Helper()
-	st, out := b.do("GET", "/_cuttle/api/requests/"+id, "", nil)
+	st, out := b.do("GET", "/_reef/api/requests/"+id, "", nil)
 	var d api.Detail
 	if st != http.StatusOK || json.Unmarshal(out, &d) != nil {
 		b.t.Fatalf("detail: %d %s", st, out)
@@ -162,8 +162,8 @@ func (k token) take(ctx context.Context, t *testing.T, base string) *runnerapi.L
 	return &l
 }
 
-// started waits until Cuttle serves runner calls: Run answers each with a 500
-// "cuttle is starting" until it has read the saved leases. It asks with a lease
+// started waits until Reef serves runner calls: Run answers each with a 500
+// "reef is starting" until it has read the saved leases. It asks with a lease
 // that nobody holds, which changes nothing, and takes no other answer for a
 // start that is still under way.
 func started(ctx context.Context, t *testing.T, base string, k token) {
@@ -177,8 +177,8 @@ func started(ctx context.Context, t *testing.T, base string, k token) {
 			t.Fatalf("a lease that nobody holds: %d", code)
 		case strings.Contains(err.Error(), runnerapi.CodeLeaseLost):
 			return
-		case !strings.Contains(err.Error(), "cuttle is starting") || time.Now().After(end):
-			t.Fatalf("waiting for Cuttle to start: %v", err)
+		case !strings.Contains(err.Error(), "reef is starting") || time.Now().After(end):
+			t.Fatalf("waiting for Reef to start: %v", err)
 		}
 	}
 }

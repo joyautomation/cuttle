@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // What the card says before the approval of how a change will go from one instance to the next. It is as live as
@@ -142,7 +142,7 @@ func endedBy(all []store.Request, r store.Request) *store.Request {
 }
 
 // byHand are the commits on main after h's last try that no instance has and that go out with a revert of h, newest
-// first. What they change makes them that, and not what they say of themselves: only Cuttle's own records don't count.
+// first. What they change makes them that, and not what they say of themselves: only Reef's own records don't count.
 func (b *Builder) byHand(ctx context.Context, h *store.Request, head string) ([]api.HandCommit, error) {
 	key := [2]string{h.Rollout.Try().Commit, head}
 	b.mu.Lock()

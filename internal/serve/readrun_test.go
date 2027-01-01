@@ -163,7 +163,7 @@ func TestReadRunWhenTheFileIsSwapped(t *testing.T) {
 	})
 }
 
-// Cuttle's own files are read without following a link and without waiting too, but one with a second name is
+// Reef's own files are read without following a link and without waiting too, but one with a second name is
 // taken: bringBack makes the saved file that way.
 func TestReadCapped(t *testing.T) {
 	for name, swap := range swaps {
@@ -276,7 +276,7 @@ func TestAManifestThatChangesAtTheStart(t *testing.T) {
 				continue
 			}
 			// The folder is in the way of the one that would put the manifest back.
-			if err := errors.Join(os.MkdirAll(filepath.Join(p+".cuttle-new", "x"), 0o700), os.WriteFile(p, changed, 0o600)); err != nil {
+			if err := errors.Join(os.MkdirAll(filepath.Join(p+".reef-new", "x"), 0o700), os.WriteFile(p, changed, 0o600)); err != nil {
 				t.Error(err)
 			}
 		}

@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/budget"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/treetar"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/budget"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/treetar"
 )
 
 // testRunner plays a runner in-process for the builder's tests: it calls
@@ -173,7 +173,7 @@ func (tr *testRunner) run(ctx context.Context, lease string, n int) error {
 			tr.b.Events(ctx, tr.c, lease, n, []runnerapi.Event{{At: e.At, Kind: e.Kind, Text: e.Text}})
 		}
 	}()
-	res, aerr := tr.adapter.Run(ctx, adapter.Job{Dir: tree, Context: filepath.Join(work, "cuttle"), Brief: string(brief),
+	res, aerr := tr.adapter.Run(ctx, adapter.Job{Dir: tree, Context: filepath.Join(work, "reef"), Brief: string(brief),
 		Model: tr.model, BudgetUSD: budgetUSD, Timeout: tr.b.Timeout}, events)
 	close(events)
 	<-drained
@@ -199,7 +199,7 @@ func (tr *testRunner) run(ctx context.Context, lease string, n int) error {
 	return err
 }
 
-// untar unpacks a context.tar (Cuttle's own, so trusted here).
+// untar unpacks a context.tar (Reef's own, so trusted here).
 func untar(r io.Reader, dst string) error {
 	t := tar.NewReader(r)
 	for {

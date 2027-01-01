@@ -77,7 +77,7 @@ func TestAScreenNeedsACanvas(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || !strings.HasPrefix(got[0], "error cuttle/screen-canvas a.mimic.json: ") ||
+			if len(got) != 1 || !strings.HasPrefix(got[0], "error reef/screen-canvas a.mimic.json: ") ||
 				!strings.Contains(got[0], tc.says) || !strings.Contains(got[0], lines+tc.size) {
 				t.Fatalf("got %q", got)
 			}
@@ -85,7 +85,7 @@ func TestAScreenNeedsACanvas(t *testing.T) {
 	}
 	// An app of the unit's own can give <Mimic> a size, so there it only warns.
 	got := drawnUnit(t, map[string]string{"a.mimic.json": `{}`, "hmi/src/routes/+page.svelte": ""})
-	if len(got) != 1 || !strings.HasPrefix(got[0], "warning cuttle/screen-canvas ") || !strings.Contains(got[0], "unless the app gives") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "warning reef/screen-canvas ") || !strings.Contains(got[0], "unless the app gives") {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -110,7 +110,7 @@ func TestAPortIsAFractionOfItsBox(t *testing.T) {
 	}{
 		{"fractions", map[string]string{"Meter.component.json": side(1, 0.5), "a.mimic.json": meter(fm, toFM)}, nil},
 		{"pixels", map[string]string{"Meter.component.json": side(80, 24), "a.mimic.json": meter(fm, toFM)},
-			[]string{`error cuttle/screen-port Meter.component.json: port "right" of Meter has x 80 and y 24, `,
+			[]string{`error reef/screen-port Meter.component.json: port "right" of Meter has x 80 and y 24, `,
 				`write "x": 1 (80 of a width of 80) and "y": 0.5 (24 of a height of 48)`}},
 		{"one of the two", map[string]string{"Meter.component.json": side(1, 24), "a.mimic.json": meter(fm, toFM)},
 			[]string{`has y 24, `, `write "y": 0.5 (24 of a height of 48)`}},
@@ -121,21 +121,21 @@ func TestAPortIsAFractionOfItsBox(t *testing.T) {
 		{"past the box's size", map[string]string{"Meter.component.json": side(200, 0), "a.mimic.json": meter(fm, toFM)},
 			[]string{`error `, `divide each pixel position`}},
 		{"a stub", map[string]string{"Meter.component.json": side(1.25, 0.5), "a.mimic.json": meter(fm, toFM)},
-			[]string{`warning cuttle/screen-port Meter.component.json: port "right" of Meter has x 1.25, outside`}},
+			[]string{`warning reef/screen-port Meter.component.json: port "right" of Meter has x 1.25, outside`}},
 		{"as far as can be meant", map[string]string{"Meter.component.json": side(2, -1), "a.mimic.json": meter(fm, toFM)}, []string{`warning `}},
 		{"farther right", map[string]string{"Meter.component.json": side(2.01, 0), "a.mimic.json": meter(fm, toFM)}, []string{`error `}},
 		{"farther up", map[string]string{"Meter.component.json": side(0, -1.01), "a.mimic.json": meter(fm, toFM)}, []string{`error `}},
 		{"no pipe on it", map[string]string{"Meter.component.json": side(80, 24), "a.mimic.json": meter(fm, ``)}, []string{`warning `}},
-		{"no screen uses it", map[string]string{"Meter.component.json": side(80, 24)}, []string{`warning cuttle/screen-port Meter.component.json`}},
+		{"no screen uses it", map[string]string{"Meter.component.json": side(80, 24)}, []string{`warning reef/screen-port Meter.component.json`}},
 		{"a pipe's other end", map[string]string{"Meter.component.json": side(80, 24), "a.mimic.json": meter(fm, `{"to":{"equip":"FT","port":"right"}}`)}, []string{`error `}},
 		{"a part of the drawing", map[string]string{"Meter.component.json": `{"ports":[{"name":"right","x":80,"y":0,"part":"body"}]}`,
 			"a.mimic.json": meter(fm, toFM)}, []string{`warning `}},
 		{"the symbol's own ports", map[string]string{"Meter.component.json": side(1, 0.5),
 			"a.mimic.json": meter(`{"id":"FT","component":"Meter","width":80,"height":48,"ports":[{"name":"right","x":80,"y":24}]}`, toFM)},
-			[]string{`error cuttle/screen-port a.mimic.json: port "right" of Meter "FT" has x 80`, `write "x": 1`}},
+			[]string{`error reef/screen-port a.mimic.json: port "right" of Meter "FT" has x 80`, `write "x": 1`}},
 		{"its own ports win", map[string]string{"Meter.component.json": side(80, 24),
 			"a.mimic.json": meter(`{"id":"FT","component":"Meter","ports":[{"name":"right","x":1,"y":0.5}]}`, toFM)},
-			[]string{`warning cuttle/screen-port Meter.component.json`}},
+			[]string{`warning reef/screen-port Meter.component.json`}},
 		{"the kit's own", map[string]string{"Pump.component.json": side(80, 24),
 			"a.mimic.json": meter(`{"id":"FT","component":"Pump","x":100,"y":100}`, toFM)}, nil},
 		{"the kit's own PeristalticPump", map[string]string{"PeristalticPump.component.json": side(80, 24),
@@ -175,10 +175,10 @@ func TestAPortIsAFractionOfItsBox(t *testing.T) {
 			"a.mimic.json": meter(fm, toFM)}, nil},
 		{"an empty list of its own", map[string]string{"Meter.component.json": side(80, 24),
 			"a.mimic.json": meter(`{"id":"FT","component":"Meter","width":80,"height":48,"ports":[]}`, toFM)},
-			[]string{`warning cuttle/screen-port Meter.component.json`}},
+			[]string{`warning reef/screen-port Meter.component.json`}},
 		{"its own port named by the copy", map[string]string{"a.mimic.json": `{"canvas":{"width":800,"height":600},"units":[{"each":[2],"equipment":` +
 			`[{"id":"FT{n}","component":"Meter","width":80,"height":48,"ports":[{"name":"p{n}","x":80,"y":24}]}],"pipes":[{"from":{"equip":"FT{n}","port":"p{n}"}}]}]}`},
-			[]string{`error cuttle/screen-port a.mimic.json: port "p2" of Meter "FT2"`, `write "x": 1`}},
+			[]string{`error reef/screen-port a.mimic.json: port "p2" of Meter "FT2"`, `write "x": 1`}},
 		{"a component named by the copy", map[string]string{"Meter.component.json": side(80, 24), "a.mimic.json": `{"canvas":{"width":800,"height":600},"units":[{"each":["Meter"],"equipment":` +
 			`[{"id":"FT","component":"{n}","width":80,"height":48}],"pipes":[{"from":{"equip":"FT","port":"right"}}]}]}`}, []string{`error `, `write "x": 1`}},
 		{"one name once filled", map[string]string{"a.mimic.json": `{"canvas":{"width":800,"height":600},"units":[{"each":[1],"equipment":` +
@@ -407,7 +407,7 @@ func TestDrawingFaultsAreCountedApart(t *testing.T) {
 		for _, f := range c.findings {
 			ids[f.ID]++
 		}
-		if ids["cuttle/truncated"] != 1 || ids[IDManifest] != maxFindings || ids[IDScreenCanvas]+ids[IDScreenPort] != maxFindings+1 {
+		if ids["reef/truncated"] != 1 || ids[IDManifest] != maxFindings || ids[IDScreenCanvas]+ids[IDScreenPort] != maxFindings+1 {
 			t.Errorf("drawing first %v: %v", drawingFirst, ids)
 		}
 	}

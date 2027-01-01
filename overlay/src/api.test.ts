@@ -8,7 +8,7 @@ describe('client', () => {
 		const f = vi.fn(async () => ok({}));
 		await makeClient('http://front', f as never).approve('r1', { round: 2, commit: 'c', tree: 't' });
 		const [u, init] = f.mock.calls[0] as unknown as [string, RequestInit];
-		expect(u).toBe('http://front/_cuttle/api/requests/r1/approve');
+		expect(u).toBe('http://front/_reef/api/requests/r1/approve');
 		expect(init.credentials).toBe('include');
 		expect(init.body).toBe('{"round":2,"commit":"c","tree":"t"}');
 	});
@@ -21,7 +21,7 @@ describe('client', () => {
 		const f = vi.fn(async () => ok({}));
 		const c = makeClient('http://front', f as never);
 		await c.pickup('r/1', 'mine'); await c.stop('r1', 'push'); await c.withdraw('r1', 'merge', 2, 'no'); await c.drop('r1');
-		const calls = (f.mock.calls as unknown as [string, RequestInit][]).map(([u, i]) => [u.replace('http://front/_cuttle/api/requests/', ''), i.method, i.body]);
+		const calls = (f.mock.calls as unknown as [string, RequestInit][]).map(([u, i]) => [u.replace('http://front/_reef/api/requests/', ''), i.method, i.body]);
 		expect(calls).toEqual([['r%2F1/pickup', 'POST', '{"text":"mine"}'], ['r1/stop', 'POST', '{"phase":"push"}'], ['r1/stop', 'POST', '{"phase":"merge","round":2,"reason":"no"}'], ['r1/drop', 'POST', undefined]]);
 	});
 	it('puts the crop in its own part', async () => {
@@ -49,20 +49,20 @@ describe('no answer', () => {
 });
 
 describe('client headers', () => {
-	it('adds X-Cuttle-Req to every call and keeps Content-Type', async () => {
+	it('adds X-Reef-Req to every call and keeps Content-Type', async () => {
 		const f = vi.fn(async () => ok({}));
 		const c = makeClient('http://front', f as never);
 		await c.list();
 		await c.comment('r1', 'x');
 		const h = (i: number) => (f.mock.calls[i] as unknown as [string, RequestInit])[1].headers as Record<string, string>;
-		expect(h(0)['X-Cuttle-Req']).toBe('1');
-		expect(h(1)).toEqual({ 'Content-Type': 'application/json', 'X-Cuttle-Req': '1' });
+		expect(h(0)['X-Reef-Req']).toBe('1');
+		expect(h(1)).toEqual({ 'Content-Type': 'application/json', 'X-Reef-Req': '1' });
 	});
 });
 
 describe('originOf', () => {
 	it('uses the module url, not the page', () => {
-		expect(originOf('http://127.0.0.1:8080/_cuttle/overlay.js', 'http://127.0.0.1:18100')).toBe('http://127.0.0.1:8080');
+		expect(originOf('http://127.0.0.1:8080/_reef/overlay.js', 'http://127.0.0.1:18100')).toBe('http://127.0.0.1:8080');
 		expect(originOf('file:///x/overlay.js', 'http://page')).toBe('http://page');
 	});
 });
@@ -76,6 +76,6 @@ describe('signed out', () => {
 		expect(isUnauth(e)).toBe(true);
 	});
 	it('builds an encoded login url back to the current place', () => {
-		expect(loginUrl('http://front', { pathname: '/_cuttle/', search: '', hash: '#/requests/r 1' })).toBe('http://front/_cuttle/login?next=%2F_cuttle%2F%23%2Frequests%2Fr%201');
+		expect(loginUrl('http://front', { pathname: '/_reef/', search: '', hash: '#/requests/r 1' })).toBe('http://front/_reef/login?next=%2F_reef%2F%23%2Frequests%2Fr%201');
 	});
 });

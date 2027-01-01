@@ -21,13 +21,13 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // What a change stands on: the values that a unit's manifest declares, with the tag and alarm files that
-// the manifest names. Cuttle reads them itself, so that a value that nobody speaks of is on the card too. naut
+// the manifest names. Reef reads them itself, so that a value that nobody speaks of is on the card too. naut
 // has no command that lists them. What this reader can't resolve, the list names.
 
 const (
@@ -223,7 +223,7 @@ func (b *Builder) standsOn(ctx context.Context, base, commit string, files []api
 }
 
 // standsFirst picks the units of a card that has too many: first those that have a value to list, by their changed
-// files, and any that Cuttle didn't look at for that. So no number of other files keeps a value off the card.
+// files, and any that Reef didn't look at for that. So no number of other files keeps a value off the card.
 func (b *Builder) standsFirst(ctx context.Context, commit string, units []string, changed map[string]map[string]api.Change) (map[string]bool, error) {
 	var first, rest []string
 	looks := 0
@@ -400,7 +400,7 @@ func standsOf(was, is unitValues, changed map[string]api.Change, most int) stand
 		}
 		say("The unit has alarm defaults: %s. An alarm or rule that doesn't say one of these for itself gets it, also where the list doesn't show it.", strings.Join(l, ", "))
 	}
-	// The sentences above are Cuttle's own few. One for each bad name comes after them, and not without end.
+	// The sentences above are Reef's own few. One for each bad name comes after them, and not without end.
 	if n := max(0, maxStandsNotes-len(s.Unread)); len(notes) > n {
 		notes, is.more = notes[:n], is.more+len(notes)-n
 	}
@@ -465,7 +465,7 @@ func cutList(names []string) string {
 }
 
 // Whatever comes out of the change has quotes on the card, but for a plain word or number: else it could read
-// as one more value, or as Cuttle's own words.
+// as one more value, or as Reef's own words.
 
 // inQuotes is a name for a sentence.
 func inQuotes(s string) string { return inQuotesTo(s, maxStandsName) }
@@ -846,7 +846,7 @@ func whyUnread(err error) string {
 	case errors.Is(err, fs.ErrNotExist):
 		return "isn't there"
 	case errors.Is(err, ErrBadName):
-		return "has a name that Cuttle takes for no file"
+		return "has a name that Reef takes for no file"
 	case errors.Is(err, ErrNotFile):
 		return "is no plain file, or too large"
 	case errors.Is(err, errHoldsKey):

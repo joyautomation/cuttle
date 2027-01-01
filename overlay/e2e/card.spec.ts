@@ -8,7 +8,7 @@ test.beforeAll(async () => { fake = await start(18081, 18101); });
 test.afterAll(() => fake.close());
 
 test('the review card on the front: what was asked, summary, flags, diff by kind, gate by requirement, approve sends what was seen', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const card = page.locator('article.card');
 	await expect(card.getByRole('heading', { name: 'Trip P-2 on high discharge pressure' })).toBeVisible();
 	// the summary comes before the flags, which come before the diff, which comes before the checks and Approve
@@ -37,7 +37,7 @@ test('the review card on the front: what was asked, summary, flags, diff by kind
 });
 
 test('screens nobody looked at: a notice at Approve, and no tick on that check', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-blind');
+	await page.goto(fake.front + '/_reef/#/requests/r-blind');
 	const notes = page.getByLabel('Decide').getByLabel('About the screens');
 	await expect(notes).toHaveCount(2);
 	await expect(notes.nth(0)).toContainText("booster The unit's own screens were NOT checked: the gate has no browser");
@@ -50,14 +50,14 @@ test('screens nobody looked at: a notice at Approve, and no tick on that check',
 	await expect(checks.locator('.ok', { hasText: 'lift-station check' })).toHaveCount(1); // a tick
 	await expect(checks.locator('.ok', { hasText: 'booster' })).toHaveCount(0); // booster has no tick: nobody looked at its screens
 	// a request whose screens were looked at has none of it
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
 	await expect(page.getByLabel('About the screens')).toHaveCount(0);
 });
 
 test('screens that were opened: a line of its own, no word that they are right, and a page\'s words stay text', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-screens');
+	await page.goto(fake.front + '/_reef/#/requests/r-screens');
 	const checks = page.getByLabel('Checks');
 	await expect(checks).toContainText('booster screens: opened in a browser');
 	await expect(checks).toContainText('info: booster: All screens were opened in a browser without 3D, and naut saw no error. This does not show that a screen is right.');
@@ -78,14 +78,14 @@ test('screens that were opened: a line of its own, no word that they are right, 
 });
 
 test('a no-change request cannot be approved, and says why', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-nochange');
+	await page.goto(fake.front + '/_reef/#/requests/r-nochange');
 	await expect(page.getByRole('button', { name: 'Approve' })).toBeDisabled();
 	await expect(page.getByRole('status').filter({ hasText: 'changes nothing' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Reject' })).toBeEnabled();
 });
 
 test('a unit page never shows the card or Approve', async ({ page }) => {
-	await page.goto(fake.unit + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.unit + '/_reef/#/requests/r-20261209-0007');
 	await expect(page.getByRole('button', { name: 'Request', exact: true })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0);
 	await expect(page.locator('article.card')).toHaveCount(0);
@@ -94,7 +94,7 @@ test('a unit page never shows the card or Approve', async ({ page }) => {
 test('hostile agent text stays text: no img, script or extra links, controls stripped', async ({ page }) => {
 	const dialogs: string[] = [];
 	page.on('dialog', (d) => { dialogs.push(d.message()); void d.dismiss(); });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-hostile');
+	await page.goto(fake.front + '/_reef/#/requests/r-hostile');
 	const card = page.locator('article.card');
 	await expect(card).toContainText('![i](http://evil/a.png)');
 	await expect(card).toContainText('<img src=x onerror=alert(1)>');
@@ -102,7 +102,7 @@ test('hostile agent text stays text: no img, script or extra links, controls str
 	await expect(card.locator('img, script, iframe, object, embed')).toHaveCount(0);
 		const hrefs = await card.locator('a').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).getAttribute('href')));
 	// the only links: 2 twins and 2 attachment downloads (cookieless path)
-	expect(hrefs.every((h) => h!.startsWith('http://127.0.0.1:181') || h!.startsWith('/_cuttle/files/'))).toBe(true);
+	expect(hrefs.every((h) => h!.startsWith('http://127.0.0.1:181') || h!.startsWith('/_reef/files/'))).toBe(true);
 	expect(hrefs).toHaveLength(4);
 	expect(await card.evaluate((e) => e.textContent!.includes('\u202e'))).toBe(false);
 	expect(await card.evaluate((e) => e.textContent!.includes('units/agnp.exe'))).toBe(true);
@@ -110,7 +110,7 @@ test('hostile agent text stays text: no img, script or extra links, controls str
 });
 
 test('a stale approve: one POST, a notice about the new round, and Approve guarded until it settles', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-stale');
+	await page.goto(fake.front + '/_reef/#/requests/r-stale');
 	const approve = page.getByRole('button', { name: 'Approve' });
 	await expect(approve).toBeEnabled();
 	await approve.click();
@@ -126,13 +126,13 @@ test('a real questions file at phone width: three titles, three boxes, the rest 
 	const split = JSON.parse(readFileSync(new URL('../../internal/builder/testdata/questions-headings.json', import.meta.url), 'utf8'));
 	const round = fake.state.details['r-qreal'].rounds[0];
 	Object.assign(round, { questions: split.questions, questions_background: split.background, left_out: ['units/tank/programs/a-trial-with-a-long-name.st'] });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-qreal');
+	await page.goto(fake.front + '/_reef/#/requests/r-qreal');
 	const asked = page.locator('section[aria-label="Questions"]');
 	await expect(asked.locator('textarea')).toHaveCount(3);
 	for (const title of ['Q1. Should the low-tank alarm', 'Q2. What level', 'Q3. (Minor) How']) await expect(asked.locator('label b', { hasText: title })).toBeVisible();
 	await expect(asked).toContainText('What I found');
 	await expect(asked).toContainText('Stopping here until Q1 and Q2 are answered.');
-	await expect(asked).toContainText('Cuttle left it out:');
+	await expect(asked).toContainText('Reef left it out:');
 	await expect(asked.locator('.notice', { hasText: 'a-trial-with' })).toHaveCount(0);
 	await expect(asked.locator('.said', { hasText: 'a-trial-with' })).toHaveText('units/tank/programs/a-trial-with-a-long-name.st');
 	if (process.env.SHOTS) await asked.screenshot({ path: `${process.env.SHOTS}/left-out-390.png` });
@@ -147,7 +147,7 @@ test('a real questions file at phone width: three titles, three boxes, the rest 
 });
 
 test('typed answers survive a reload with the same questions', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-q');
+	await page.goto(fake.front + '/_reef/#/requests/r-q');
 	const boxes = page.locator('section[aria-label="Questions"] textarea');
 	await expect(boxes).toHaveCount(2);
 	await boxes.nth(0).fill('Yes, latch it');
@@ -158,18 +158,18 @@ test('typed answers survive a reload with the same questions', async ({ page }) 
 });
 
 test('the front page names a unit that was started without a copy of its saved values', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/');
+	await page.goto(fake.front + '/_reef/');
 	await expect(page.getByRole('status').filter({ hasText: 'no copy of its saved values' })).toHaveText(/^overview: It was started although/);
 });
 
 test('an open page says when naut has moved, on the front page and on a card, and stops saying it', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/');
+	await page.goto(fake.front + '/_reef/');
 	const said = page.getByRole('status').filter({ hasText: 'restarts the units too' });
 	await expect(page.getByRole('link', { name: /Plant screens|lift-station/ }).first()).toBeVisible();
 	await expect(said).toHaveCount(0);
 	fake.state.moveNaut('repointed');
 	await expect(said).toHaveText(/go on with the old one/);
-	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	await page.goto(fake.front + '/_reef/#/requests/r-applyfail');
 	await expect(page.getByRole('status', { name: 'naut' })).toHaveText(/go on with the old one/);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(page.getByRole('status', { name: 'naut' })).toBeVisible();
@@ -179,7 +179,7 @@ test('an open page says when naut has moved, on the front page and on a card, an
 
 test('an open front page says when the saved values of a unit are not copied, and stops saying it', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/');
+	await page.goto(fake.front + '/_reef/');
 	const said = page.getByRole('status').filter({ hasText: 'lift-station: Its saved values' });
 	await expect(page.getByRole('link', { name: /Plant screens|lift-station/ }).first()).toBeVisible();
 	await expect(said).toHaveCount(0);
@@ -194,14 +194,14 @@ test('an open front page says when the saved values of a unit are not copied, an
 	fake.state.saved(undefined, [{ file: 'exports/c2-1/units/lift-station/retain.json', size: 16900000, at: '2026-10-05T12:00:05Z', started: true, copy: '2026-10-05T12:00:00Z' }]);
 	await expect(kept).toHaveText(/next start was on the copy written .*exports\/c2-1\/units\/lift-station\/retain\.json in the state folder \(16\.9 MB\)\. It stays until somebody deletes it\. Delete the folder exports\/c2-1 once/);
 	fake.state.saved(undefined, [{ file: 'exports/c2-2/units/lift-station/retain.json', size: 900, at: '2026-10-05T12:01:05Z', started: true, replaceable: true }]);
-	await expect(kept).toHaveText(/on its initial values.*\(1 kB\)\. If this happens again, Cuttle may put the newer file in its place/);
+	await expect(kept).toHaveText(/on its initial values.*\(1 kB\)\. If this happens again, Reef may put the newer file in its place/);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 	fake.state.saved(undefined);
 	await expect(kept).toHaveCount(0);
 });
 
 test('an apply failure shows the per-unit outcome and offers a revert that files a request', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	await page.goto(fake.front + '/_reef/#/requests/r-applyfail');
 	const res = page.locator('section[aria-label="Result"]');
 	await expect(res).toContainText('Applying failed');
 	await expect(res).toContainText('lift-station');
@@ -218,7 +218,7 @@ test('an apply failure shows the per-unit outcome and offers a revert that files
 });
 
 test('an open card of a failed change follows what the units run, though nothing happens to the request', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	await page.goto(fake.front + '/_reef/#/requests/r-applyfail');
 	const res = page.locator('section[aria-label="Result"]');
 	await expect(res).toContainText('booster is down now.');
 	const d = fake.details['r-applyfail'];
@@ -231,7 +231,7 @@ test('and reads it again by itself, when nothing is heard at all', async ({ page
 	const d = fake.details['r-applyfail'];
 	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { unit: u.unit } : u));
 	await page.clock.install();
-	await page.goto(fake.front + '/_cuttle/#/requests/r-applyfail');
+	await page.goto(fake.front + '/_reef/#/requests/r-applyfail');
 	const res = page.locator('section[aria-label="Result"]');
 	await expect(res).toContainText('booster is down now.');
 	d.apply_runs = d.apply_runs.map((u: { unit: string }) => (u.unit === 'booster' ? { ...u, commit: '1234567890abcdef', has: false } : u));
@@ -241,7 +241,7 @@ test('and reads it again by itself, when nothing is heard at all', async ({ page
 
 test('what an agent did is marked, with its person and its token', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-applied');
+	await page.goto(fake.front + '/_reef/#/requests/r-applied');
 	const card = page.locator('article.card');
 	await expect(card.getByLabel('Filed by')).toHaveText('Filed by admin, via agent (laptop)');
 	const talk = card.getByLabel('Conversation');
@@ -252,18 +252,18 @@ test('what an agent did is marked, with its person and its token', async ({ page
 	await expect(row('r-applied')).toContainText('· via agent');
 	await expect(row('r-queued')).not.toContainText('via agent');
 	// the longest name a token may have, with no place to break: the marks don't widen the page
-	await page.goto(fake.front + '/_cuttle/#/requests/r-longvia');
+	await page.goto(fake.front + '/_reef/#/requests/r-longvia');
 	await expect(card.getByLabel('Filed by')).toContainText('w'.repeat(63));
 	for (const l of ['Filed by', 'Conversation']) expect(await card.getByLabel(l).evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
 	// and one filed by hand says nothing of an agent
-	await page.goto(fake.front + '/_cuttle/#/requests/r-queued');
+	await page.goto(fake.front + '/_reef/#/requests/r-queued');
 	await expect(card.getByRole('heading', { name: 'Add a run-hours counter' })).toBeVisible();
 	await expect(card).not.toContainText('via agent');
 });
 
 test('a request from another instance says what is known of where it came from', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-from');
+	await page.goto(fake.front + '/_reef/#/requests/r-from');
 	const card = page.locator('article.card'), by = card.getByLabel('Filed by');
 	await expect(by).toHaveText("Filed on plc-2, at the page /pumps of well-1. Its token shows that it came from plc-2. That admin wrote it is only plc-2's word. Where it was filed limits nothing: the change can touch any unit.");
 	expect(await by.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
@@ -285,7 +285,7 @@ test('the whole text that was asked is on the card, and a fold says how much it 
 	expect([...fake.state.longText]).toHaveLength(20000);
 
 	// filed via an agent: it starts open, every character of it, as text
-	await page.goto(fake.front + '/_cuttle/#/requests/r-longagent');
+	await page.goto(fake.front + '/_reef/#/requests/r-longagent');
 	await expect(asked).toContainText('THE END');
 	expect(await whole()).toBe(fake.state.longText);
 	await expect(asked.getByRole('heading')).toHaveCount(1); // its "## " line is no heading
@@ -298,7 +298,7 @@ test('the whole text that was asked is on the card, and a fold says how much it 
 	await expect(asked).not.toContainText('THE END');
 
 	// by hand: folded, and the fold says how much is hidden. The reader's choice outlives a reload.
-	await page.goto(fake.front + '/_cuttle/#/requests/r-longhand');
+	await page.goto(fake.front + '/_reef/#/requests/r-longhand');
 	const show = asked.getByRole('button', { name: /^Show all: 19,400 of 20,000 characters are hidden$/ });
 	await expect(show).toBeVisible();
 	await expect(asked).not.toContainText('THE END');
@@ -312,7 +312,7 @@ test('the whole text that was asked is on the card, and a fold says how much it 
 	await expect(asked).toContainText('THE END');
 
 	// a short one is whole, with its line breaks and no button; so is what a picker asked instead
-	await page.goto(fake.front + '/_cuttle/#/requests/r-picked');
+	await page.goto(fake.front + '/_reef/#/requests/r-picked');
 	await expect(asked.locator('p')).toHaveText('Shorten the ramp\nto 2 s', { useInnerText: true });
 	await expect(asked.getByRole('button')).toHaveCount(0);
 	await expect(card.getByLabel('What bob asked, picking it up')).toContainText('to 3 s, not 2');
@@ -328,7 +328,7 @@ test('no text without a break puts words off a phone\'s screen', async ({ page }
 		.map((e) => `${e.tagName}.${e.className} ${e.textContent?.trim().slice(0, 20)}`));
 	const open = async (id: string, has: string) => {
 		await page.goto('about:blank');
-		await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+		await page.goto(fake.front + '/_reef/#/requests/' + id);
 		await expect(card).toContainText(has);
 	};
 	const inList = page.locator('nav a[href="#/requests/r-wide"]');
@@ -351,7 +351,7 @@ test('no text without a break puts words off a phone\'s screen', async ({ page }
 		await expect(inList).toBeAttached();
 		expect.soft(await wide(), 'another card').toBeLessThanOrEqual(390);
 		await page.goto('about:blank');
-		await page.goto(fake.front + '/_cuttle/');
+		await page.goto(fake.front + '/_reef/');
 		await expect(inList).toBeVisible();
 		expect.soft(await wide(), 'the list').toBeLessThanOrEqual(390);
 		// every other field, and the lines that scroll in their own box
@@ -380,7 +380,7 @@ test('no text without a break puts words off a phone\'s screen', async ({ page }
 
 test('what moves: each case with where its answer is from, a missing one in amber, and no word that it is right', async ({ page }) => {
 	const at = async (id: string) => {
-		await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+		await page.goto(fake.front + '/_reef/#/requests/' + id);
 		await expect(page.locator('article.card').getByRole('heading', { name: 'Trip P-2' })).toBeVisible();
 		return page.getByLabel('What moves', { exact: true });
 	};
@@ -393,10 +393,10 @@ test('what moves: each case with where its answer is from, a missing one in ambe
 		await expect(s).toContainText('asked, the agent says');
 		await expect(s.locator('.flag')).toHaveCount(1);
 		await expect(s.locator('.flag.amber')).toHaveText('When more is needed than one machine can give: not said');
-		await expect(s).toContainText('Cuttle checks only that each line is there, not whether an answer is right.');
+		await expect(s).toContainText('Reef checks only that each line is there, not whether an answer is right.');
 		expect(await s.innerText()).not.toMatch(/✓|safe|\d of \d|complete/i);
 		await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();
-		// It stands with the agent's words, before what Cuttle found.
+		// It stands with the agent's words, before what Reef found.
 		const order = await page.locator('article.card section').evaluateAll((x) => x.map((e) => e.getAttribute('aria-label')));
 		expect(order.indexOf('What moves')).toBe(order.indexOf('What the agent says') + 1);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(size.width);
@@ -406,14 +406,14 @@ test('what moves: each case with where its answer is from, a missing one in ambe
 		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-none-${size.width}.png` });
 		s = await at('r-moves-nothing');
 		await expect(s).toContainText('Only the text of a comment in the program changed.');
-		await expect(s).toContainText("Cuttle can't tell whether something moves here.");
+		await expect(s).toContainText("Reef can't tell whether something moves here.");
 		await expect(s.locator('.flag')).toHaveCount(0);
 		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-nothing-${size.width}.png` });
 		s = await at('r-moves-mute');
-		await expect(s.locator('.flag.amber')).toHaveText("The agent didn't say whether something moves here, and Cuttle can't tell.");
+		await expect(s.locator('.flag.amber')).toHaveText("The agent didn't say whether something moves here, and Reef can't tell.");
 		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-mute-${size.width}.png` });
 		s = await at('r-moves-bare');
-		await expect(s.locator('.flag.amber')).toHaveText("The agent says that nothing moves, and gave no reason. Cuttle can't tell whether something moves here.");
+		await expect(s.locator('.flag.amber')).toHaveText("The agent says that nothing moves, and gave no reason. Reef can't tell whether something moves here.");
 		if (process.env.SHOTS) await s.screenshot({ path: `${process.env.SHOTS}/moves-bare-${size.width}.png` });
 	}
 	// a change that touches nothing that controls has none of it
@@ -422,25 +422,25 @@ test('what moves: each case with where its answer is from, a missing one in ambe
 });
 
 test('an applied request can be reverted; a review request cannot', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-applied');
+	await page.goto(fake.front + '/_reef/#/requests/r-applied');
 	await expect(page.locator('section[aria-label="Result"]')).toContainText('Applied to every unit');
 	await expect(page.getByRole('button', { name: 'Revert this change' })).toBeVisible();
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Revert this change' })).toHaveCount(0);
 });
 
 test('a queued request says why and shows the rebase conflict as text', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-queued');
+	await page.goto(fake.front + '/_reef/#/requests/r-queued');
 	await expect(page.locator('section[aria-label="Queued"]')).toContainText('rebased');
 	await expect(page.locator('section[aria-label="Queued"] pre')).toContainText('Merge conflict in units/lift-station/programs/main.st');
 });
 
 test('attachments are download links; the activity log merges fetched and live events', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const link = page.locator('section[aria-label="Attachments"] a').first();
 	await expect(link).toHaveAttribute('download', '');
-	await expect(link).toHaveAttribute('href', /^\/_cuttle\/files\//);
+	await expect(link).toHaveAttribute('href', /^\/_reef\/files\//);
 	await expect(page.locator('section[aria-label="Attachments"] img')).toHaveCount(0);
 	const log = page.locator('section[aria-label="Activity"]');
 	await expect(log).toContainText('Reading the interlocks.');
@@ -450,7 +450,7 @@ test('attachments are download links; the activity log merges fetched and live e
 
 test('on a phone the front shows the list or the card, with a way back, and links the plant screens', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 800 });
-	await page.goto(fake.front + '/_cuttle/');
+	await page.goto(fake.front + '/_reef/');
 	const list = page.getByRole('navigation', { name: 'Requests' });
 	await expect(list).toBeVisible();
 	await expect(page.locator('article.card')).toHaveCount(0);
@@ -471,7 +471,7 @@ test('on a phone the front shows the list or the card, with a way back, and link
 
 test('unsent text survives going back to the list and in again, and is dropped once sent', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 800 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-q');
+	await page.goto(fake.front + '/_reef/#/requests/r-q');
 	const boxes = page.locator('section[aria-label="Questions"] textarea');
 	await expect(boxes).toHaveCount(2);
 	await boxes.nth(1).fill('Second answer');
@@ -481,7 +481,7 @@ test('unsent text survives going back to the list and in again, and is dropped o
 	await expect(boxes).toHaveCount(2);
 	await expect(boxes.nth(1)).toHaveValue('Second answer');
 	// another request's card does not get it, and it is still there on return
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	await expect(page.locator('article.card')).toBeVisible();
 	await page.goBack();
 	await expect(boxes.nth(1)).toHaveValue('Second answer');
@@ -489,7 +489,7 @@ test('unsent text survives going back to the list and in again, and is dropped o
 
 test('a comment typed, back, in again: still there; sent: gone', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 800 });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-20261209-0007');
+	await page.goto(fake.front + '/_reef/#/requests/r-20261209-0007');
 	const box = page.getByPlaceholder('Comment: another round');
 	await box.fill('Please latch it');
 	await page.getByRole('link', { name: 'All requests' }).first().click();
@@ -504,7 +504,7 @@ test('a comment typed, back, in again: still there; sent: gone', async ({ page }
 
 test('a request that does not exist says so and leaves a way back', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 800 });
-	await page.goto(fake.front + '/_cuttle/#/requests/nope');
+	await page.goto(fake.front + '/_reef/#/requests/nope');
 	await expect(page.getByRole('link', { name: 'All requests' }).first()).toBeVisible();
 	await expect(page.locator('article.card')).toHaveCount(0);
 	await page.getByRole('link', { name: 'All requests' }).first().click();
@@ -512,7 +512,7 @@ test('a request that does not exist says so and leaves a way back', async ({ pag
 });
 
 test('one tap answers every question with "Use your proposal"', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-q');
+	await page.goto(fake.front + '/_reef/#/requests/r-q');
 	const qs = page.locator('section[aria-label="Questions"]');
 	await expect(qs.locator('textarea')).toHaveCount(2);
 	await qs.locator('textarea').nth(0).fill('Yes, latch it');
@@ -536,7 +536,7 @@ const motion = (page: import('@playwright/test').Page) => page.evaluate(() => {
 for (const reduce of [false, true]) {
 	test(`motion (${reduce ? 'reduced' : 'normal'}): card, panel, flash and chevron ${reduce ? 'do not move' : 'animate; a panel the card opened itself does not'}`, async ({ page }) => {
 		await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
-		await page.goto(fake.front + '/_cuttle/#/requests/r-stale');
+		await page.goto(fake.front + '/_reef/#/requests/r-stale');
 		await expect(page.locator('article.card')).toBeVisible();
 		const first = await motion(page);
 		await page.locator('details > summary').first().click();
@@ -554,7 +554,7 @@ for (const reduce of [false, true]) {
 }
 
 test('saved values that the new version did not take over: each with its old value, a long one folded', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-lost');
+	await page.goto(fake.front + '/_reef/#/requests/r-lost');
 	const note = page.getByLabel("Saved values that lift-station didn't take over");
 	await expect(note).toContainText('3 saved values were not taken over by lift-station.');
 	await expect(note).toContainText('LevelSP: was 71.5, started at 62. Its type changed.');
@@ -570,18 +570,18 @@ test('saved values that the new version did not take over: each with its old val
 });
 
 test('a revert says which values the change had lost, old and present, above Approve', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	await page.goto(fake.front + '/_reef/#/requests/r-revlost');
 	const note = page.getByLabel('Lost by the reverted change: lift-station');
 	await expect(note).toContainText("The change that this reverts lost 5 saved values of lift-station. They stay as they are now unless you tick them.");
 	await expect(note).toContainText("OldName: nothing saved now, was 8.5. This revert doesn't take the old value.");
 	await expect(note.getByRole('checkbox')).toHaveCount(2);
 	await expect(note).toContainText('LevelSP: 62 saved now, was 71.5.');
 	await expect(note).toContainText('OldName: nothing saved now, was 8.5.');
-	await expect(note).toContainText("It may have lost others. Cuttle can't say which.");
+	await expect(note).toContainText("It may have lost others. Reef can't say which.");
 	await expect(note.locator('pre').first()).toBeHidden();
 	await note.getByText('The whole value').click();
 	await expect(note.locator('pre').first()).toBeVisible();
-	await expect(note).toContainText("Mode: was 3. Cuttle can't tell what is saved now");
+	await expect(note).toContainText("Mode: was 3. Reef can't tell what is saved now");
 	await expect(note.getByText('The beginning of the value')).toBeVisible();
 	await expect(page.getByLabel('Saved values of lift-station')).toContainText('fit this change');
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
@@ -593,7 +593,7 @@ test('a revert says which values the change had lost, old and present, above App
 	}
 	await page.route('**/requests/r-revlost/lost', (r) => r.abort());
 	await page.reload();
-	await expect(page.getByLabel('Lost by the reverted change', { exact: true })).toContainText("Cuttle couldn't look up which saved values the change that this reverts lost.");
+	await expect(page.getByLabel('Lost by the reverted change', { exact: true })).toContainText("Reef couldn't look up which saved values the change that this reverts lost.");
 	await expect(approve).toBeEnabled();
 });
 
@@ -601,7 +601,7 @@ test('a ticked old value goes with the approval, and one that changed is unticke
 	const before = structuredClone(fake.state.revertedAnswer), sent = () => fake.state.decisions.filter((x: { id: string; action: string }) => x.id === 'r-revlost' && x.action === 'approve').map((x: { body: string }) => JSON.parse(x.body).put_back);
 	const level = page.getByRole('checkbox', { name: 'Put the old value of LevelSP back' }), recipe = page.getByRole('checkbox', { name: 'Put the old value of Recipe back' });
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	await page.goto(fake.front + '/_reef/#/requests/r-revlost');
 	await expect(level).not.toBeChecked();
 	for (const width of [390, 1280]) {
 		await page.setViewportSize({ width, height: 900 });
@@ -611,8 +611,8 @@ test('a ticked old value goes with the approval, and one that changed is unticke
 	await page.getByText('Put 71.5 back').click();
 	await recipe.check();
 	// The ticks outlast a way back to the list, like anything typed.
-	await page.goto(fake.front + '/_cuttle/#/');
-	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	await page.goto(fake.front + '/_reef/#/');
+	await page.goto(fake.front + '/_reef/#/requests/r-revlost');
 	await expect(level).toBeChecked();
 	const v = fake.state.revertedAnswer.reverted['lift-station'].values.find((x: { name: string }) => x.name === 'LevelSP');
 	Object.assign(v, { now: '63', tick: 't-63' });
@@ -631,7 +631,7 @@ test('a ticked old value goes with the approval, and one that changed is unticke
 });
 
 test('what approving would lose stands above Approve, and never holds it up', async ({ page }) => {
-	await page.goto(fake.front + '/_cuttle/#/requests/r-losing');
+	await page.goto(fake.front + '/_reef/#/requests/r-losing');
 	const lift = page.getByLabel('Saved values of lift-station');
 	await expect(lift).toContainText('Approving this loses 3 saved values of lift-station.');
 	await expect(lift).toContainText('LevelSP: 71.5 now, would start at 62. Its type changes.');
@@ -641,7 +641,7 @@ test('what approving would lose stands above Approve, and never holds it up', as
 	await lift.getByText("What isn't checked").click();
 	await expect(lift.getByText('Substitutes, shelved')).toBeVisible();
 	await expect(page.getByLabel('Saved values of overview')).toContainText('The saved values of overview fit this change');
-	await expect(page.getByLabel('Saved values of pump-house')).toContainText("Cuttle couldn't check what this does to the saved values of pump-house: this change was made on another version of the unit than the one that runs now, or main has a change to it that isn't running. Cuttle can check once the unit runs what main has and this change was made on that.");
+	await expect(page.getByLabel('Saved values of pump-house')).toContainText("Reef couldn't check what this does to the saved values of pump-house: this change was made on another version of the unit than the one that runs now, or main has a change to it that isn't running. Reef can check once the unit runs what main has and this change was made on that.");
 	await expect(page.getByLabel('Saved values of spare')).toContainText("the saved values of spare: it isn't running. What it has saved is loaded when it starts.");
 	await expect(page.getByLabel('Saved values of tank-farm')).toContainText("the saved values of tank-farm: approving this also applies another change to it, which main has and the unit doesn't run. That can be one that failed and was put back.");
 	const approve = page.getByRole('button', { name: 'Approve', exact: true });
@@ -651,16 +651,16 @@ test('what approving would lose stands above Approve, and never holds it up', as
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 		expect((await lift.boundingBox())!.y).toBeLessThan((await approve.boundingBox())!.y);
 	}
-	await page.goto(fake.front + '/_cuttle/#/requests/r-unchecked');
-	await expect(page.getByLabel('Saved values', { exact: true })).toContainText("Cuttle hasn't checked yet what this does to the saved values.");
+	await page.goto(fake.front + '/_reef/#/requests/r-unchecked');
+	await expect(page.getByLabel('Saved values', { exact: true })).toContainText("Reef hasn't checked yet what this does to the saved values.");
 	await expect(approve).toBeEnabled();
 });
 
-// Cuttle's own pages are dark to the window's edges: no browser margin, no white page behind.
+// Reef's own pages are dark to the window's edges: no browser margin, no white page behind.
 test('the front\'s own pages have no white edge around them', async ({ page }) => {
 	for (const scheme of ['light', 'dark'] as const) {
 		await page.emulateMedia({ colorScheme: scheme });
-		for (const path of ['/_cuttle/', '/_cuttle/login', '/_cuttle/#/requests/r-20261209-0007']) {
+		for (const path of ['/_reef/', '/_reef/login', '/_reef/#/requests/r-20261209-0007']) {
 			await page.goto(fake.front + path);
 			const main = page.locator('body > main');
 			await expect(main).toBeVisible();
@@ -676,7 +676,7 @@ test('a ticked new initial value goes with the approval of a change', async ({ p
 	const sent = () => fake.state.decisions.filter((x: { id: string; action: string }) => x.id === 'r-stays' && x.action === 'approve').map((x: { body: string }) => JSON.parse(x.body).put_back);
 	const box = page.getByRole('checkbox', { name: 'Start MinSpeedHz with its new initial value' }), approve = page.getByRole('button', { name: 'Approve', exact: true });
 	const note = page.getByRole('note', { name: 'Saved values that lift-station keeps' });
-	await page.goto(fake.front + '/_cuttle/#/requests/r-stays');
+	await page.goto(fake.front + '/_reef/#/requests/r-stays');
 	await expect(box).not.toBeChecked();
 	for (const width of [390, 1280]) {
 		await page.setViewportSize({ width, height: 900 });
@@ -704,7 +704,7 @@ test('a place in both lists of a revert says once why it is unticked', async ({ 
 	const was = structuredClone(fake.details['r-revlost']), before = structuredClone(fake.state.revertedAnswer);
 	Object.assign(fake.details['r-revlost'].saved[0], { stays: [{ kind: 'stays', names: ['LevelSP'] }] });
 	fake.state.revertedAnswer.units = { 'lift-station': { values: [{ kind: 'stays', what: 'tag', name: 'LevelSP', was: '62', started: '50', tick: 't-50' }] } };
-	await page.goto(fake.front + '/_cuttle/#/requests/r-revlost');
+	await page.goto(fake.front + '/_reef/#/requests/r-revlost');
 	await page.getByRole('checkbox', { name: 'Start LevelSP with its new initial value' }).check();
 	Object.assign(fake.state.revertedAnswer.units['lift-station'].values[0], { was: '63', tick: 't-51' });
 	Object.assign(fake.state.revertedAnswer.reverted['lift-station'].values.find((x: { name: string }) => x.name === 'LevelSP'), { now: '63', tick: 't-63' });
@@ -718,7 +718,7 @@ test('a place in both lists of a revert says once why it is unticked', async ({ 
 test('new initial values without effect are said before the approval and after it', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const at = async (id: string) => {
-		await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+		await page.goto(fake.front + '/_reef/#/requests/' + id);
 		return page.getByRole('note', { name: 'Saved values that lift-station keeps' });
 	};
 	const box = await at('r-stays');
@@ -728,7 +728,7 @@ test('new initial values without effect are said before the approval and after i
 	await expect(box).toContainText("StartDelay doesn't take its new initial value.");
 	const unsure = await at('r-unsure');
 	await expect(unsure).toContainText("LevelHigh starts at 61.5. The initial value is 55.");
-	await expect(unsure).toContainText("Cuttle couldn't find out whether this initial value is new.");
+	await expect(unsure).toContainText("Reef couldn't find out whether this initial value is new.");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 	const res = await at('r-stayed');
 	await expect(res).toHaveCount(1); // not what was said before it as well
@@ -744,7 +744,7 @@ test('a unit that the change adds: nothing ran before', async ({ page }) => {
 	for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
 		await page.setViewportSize(size);
 		for (const id of ['r-newunit', 'r-newfailed']) {
-			await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+			await page.goto(fake.front + '/_reef/#/requests/' + id);
 			await expect(page.getByLabel('Checks', { exact: true })).toContainText('"tank" is new. The same agent wrote the logic and the tests');
 			if (id === 'r-newunit') await expect(page.getByLabel('Twins', { exact: true })).toContainText('"tank" is new: no unit of that name runs to compare its twin with. Judge it by itself.');
 			else await expect(page.getByLabel('Result', { exact: true })).toContainText('"tank" is new, so there is no version to go back to.');
@@ -753,7 +753,7 @@ test('a unit that the change adds: nothing ran before', async ({ page }) => {
 		}
 	}
 	// A revert that brings the unit back: it ran before.
-	await page.goto(fake.front + '/_cuttle/#/requests/r-newback');
+	await page.goto(fake.front + '/_reef/#/requests/r-newback');
 	await expect(page.getByLabel('Checks', { exact: true })).toBeVisible();
 	await expect(page.getByLabel('Twins', { exact: true })).toBeVisible();
 	await expect(page.locator('body')).not.toContainText('is new');
@@ -763,7 +763,7 @@ test('a round for the drawing: why there was one, and why it is not shown', asyn
 	for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
 		await page.setViewportSize(size);
 		for (const [id, text] of [['r-drawn', 'Round 3 was for that. It also changed units/lift-station/programs/interlocks.st and 2 more.'], ['r-undrawn', 'Its checks failed. This is the change from before that round.']]) {
-			await page.goto(fake.front + '/_cuttle/#/requests/' + id);
+			await page.goto(fake.front + '/_reef/#/requests/' + id);
 			const s = page.getByLabel('Round for the drawing', { exact: true });
 			await expect(s).toContainText(text);
 			await expect(page.getByRole('button', { name: 'Approve' })).toBeEnabled();

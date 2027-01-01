@@ -8,16 +8,16 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
-// The agent may run `cuttle check`, Cuttle's own rules, before it hands in. The program is the
-// runner's, so the brief names the command only where that is the same cuttle as this one.
+// The agent may run `reef check`, Reef's own rules, before it hands in. The program is the
+// runner's, so the brief names the command only where that is the same reef as this one.
 // The runner says itself which it is: that decides what the brief offers and nothing else. The
 // gate runs all its checks on what comes back, whatever the agent ran.
 
-// offersCheck says whether the brief of a round on lease l names `cuttle check`. Why not is
+// offersCheck says whether the brief of a round on lease l names `reef check`. Why not is
 // logged once for each runner and version.
 func (b *Builder) offersCheck(l *store.Lease) bool {
 	if l == nil || b.Version == "" {
@@ -26,13 +26,13 @@ func (b *Builder) offersCheck(l *store.Lease) bool {
 	about, why := "", ""
 	switch {
 	case !exactVersion(b.Version):
-		why = fmt.Sprintf("this Cuttle was built without a version of its own (%s), so nobody can tell whether a runner has the same one", b.Version)
-	case l.Cuttle == "": // every take says one, so this lease is from before leases kept it
+		why = fmt.Sprintf("this Reef was built without a version of its own (%s), so nobody can tell whether a runner has the same one", b.Version)
+	case l.Reef == "": // every take says one, so this lease is from before leases kept it
 		about = l.Runner
-		why = fmt.Sprintf("runner %s took its round before this Cuttle knew of versions", l.Runner)
-	case l.Cuttle != b.Version:
-		about = l.Runner + " " + l.Cuttle
-		why = fmt.Sprintf("runner %s has cuttle %s and this is %s; update the one that is older", l.Runner, l.Cuttle, b.Version)
+		why = fmt.Sprintf("runner %s took its round before this Reef knew of versions", l.Runner)
+	case l.Reef != b.Version:
+		about = l.Runner + " " + l.Reef
+		why = fmt.Sprintf("runner %s has reef %s and this is %s; update the one that is older", l.Runner, l.Reef, b.Version)
 	default:
 		return true
 	}
@@ -49,13 +49,13 @@ func (b *Builder) offersCheck(l *store.Lease) bool {
 	return false
 }
 
-// exactVersion says whether two cuttles that both say v are the same code: not for a build
+// exactVersion says whether two reefs that both say v are the same code: not for a build
 // from changed files, or from no commit that is known.
 func exactVersion(v string) bool {
 	return v != "" && v != "dev" && !strings.Contains(v, "dirty")
 }
 
-// giveCheck writes the file that `cuttle check` goes by to p, and says whether the brief names
+// giveCheck writes the file that `reef check` goes by to p, and says whether the brief names
 // the command. The round doesn't need it: without the file it goes on, and the command isn't named.
 func (b *Builder) giveCheck(ctx context.Context, r store.Request, parent, export, p string) bool {
 	if !b.offersCheck(r.Lease) {
@@ -72,7 +72,7 @@ func (b *Builder) giveCheck(ctx context.Context, r store.Request, parent, export
 	return false
 }
 
-// writeGiven writes what `cuttle check` has to know of base, the commit that the gate compares
+// writeGiven writes what `reef check` has to know of base, the commit that the gate compares
 // with, to the file at p. export is the export of parent.
 func (b *Builder) writeGiven(ctx context.Context, base, parent, export, p string) error {
 	began, err := system.FilesIn(export) // of parent: what an earlier round made was there before this one

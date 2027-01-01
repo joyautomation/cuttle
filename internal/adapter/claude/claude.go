@@ -35,22 +35,22 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/budget"
-	"github.com/joyautomation/cuttle/internal/modelproxy"
-	"github.com/joyautomation/cuttle/internal/relay"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/budget"
+	"github.com/joyautomation/reef/internal/modelproxy"
+	"github.com/joyautomation/reef/internal/relay"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // Paths and ports inside the sandbox.
 const (
 	TreeDir     = "/work"
-	ContextDir  = "/cuttle"
+	ContextDir  = "/reef"
 	DefaultCLI  = sandbox.ToolsDir + "/claude"
 	DefaultPort = 18443
 	// DummyKey is the only key the sandbox holds.
-	DummyKey = "sk-ant-cuttle-dummy-key-the-proxy-replaces"
+	DummyKey = "sk-ant-reef-dummy-key-the-proxy-replaces"
 	// APIHost is the model API's name; in subscription mode the sandbox's
 	// /etc/hosts maps it to the relay's forward.
 	APIHost = "api.anthropic.com"
@@ -69,11 +69,11 @@ const (
 var SubscriptionVersions = []string{"2.1.346"}
 
 // Tools is the CLI's tool set; AllowedTools are the permissions. Bash runs
-// only naut check, naut test, `cuttle check` and `cuttle links` as they stand there, without an argument, and
-// `cuttle remove`, which itself refuses all but a file that the round made and a whole unit.
+// only naut check, naut test, `reef check` and `reef links` as they stand there, without an argument, and
+// `reef remove`, which itself refuses all but a file that the round made and a whole unit.
 var (
 	Tools        = []string{"Bash", "Read", "Edit", "Write", "Glob", "Grep"}
-	AllowedTools = []string{"Bash(naut check:*)", "Bash(naut test:*)", "Bash(cuttle check)", "Bash(cuttle links)", "Bash(cuttle remove:*)", "Read", "Edit", "Write", "Glob", "Grep"}
+	AllowedTools = []string{"Bash(naut check:*)", "Bash(naut test:*)", "Bash(reef check)", "Bash(reef links)", "Bash(reef remove:*)", "Read", "Edit", "Write", "Glob", "Grep"}
 )
 
 // Claude runs the claude CLI as the agent.
@@ -371,7 +371,7 @@ func (c *Claude) Run(ctx context.Context, job adapter.Job, events chan<- adapter
 	if sess != nil {
 		sess.Close()
 		for _, line := range sess.Refused() {
-			send(adapter.Event{At: now(), Kind: adapter.EventText, Text: "cuttle: the model proxy refused " + line})
+			send(adapter.Event{At: now(), Kind: adapter.EventText, Text: "reef: the model proxy refused " + line})
 			res.Notes = append(res.Notes, Redact("the model proxy refused "+line))
 		}
 		// The proxy's meter is the authority; the CLI's own figure can

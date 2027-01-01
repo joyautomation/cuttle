@@ -1,4 +1,4 @@
-// Package api holds the /_cuttle/api types and the Service the
+// Package api holds the /_reef/api types and the Service the
 // HTTP layer calls. The overlay mirrors it in TypeScript from the
 // fixtures in testdata/. The HTTP layer (package front) owns
 // routing, multipart, cookies, CORS and SSE framing. Every route calls
@@ -13,11 +13,11 @@ import (
 	"io"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Caller is who made a call, as authz.Check and the session decided.
@@ -38,7 +38,7 @@ type Caller struct {
 
 // WhereInput is the "where" part of POST /requests, as the browser sends
 // it. The server rebuilds store.Where from it: Instance from
-// CUTTLE_INSTANCE, Unit from Caller.Unit (both ignored here), and the text
+// REEF_INSTANCE, Unit from Caller.Unit (both ignored here), and the text
 // fields cleaned (control characters stripped, length capped).
 type WhereInput struct {
 	Instance string `json:"instance,omitempty"` // ignored
@@ -243,13 +243,13 @@ type Detail struct {
 	// Undo is what reverting takes out and leaves, for a person: on a change that can be
 	// reverted, and on a revert in review or one that failed for an overlap. Empty for an agent.
 	Undo *Undo `json:"undo,omitempty"`
-	// StandsOn is what the change sets, by unit, read by Cuttle from the units' manifests. A unit
+	// StandsOn is what the change sets, by unit, read by Reef from the units' manifests. A unit
 	// is in it when a value is new, changed or gone, or when something couldn't be read. Units
 	// that the change adds come last. StandsMore is how many units more it touches, which weren't read.
 	StandsOn   []StandsOn `json:"stands_on,omitempty"`
 	StandsMore int        `json:"stands_more,omitempty"`
 	// SourcesOther are lines of the agent on where values came from that fit no value of the list, in quotes.
-	// SourcesCut: its message was longer than Cuttle keeps, so a value without a source can have had one.
+	// SourcesCut: its message was longer than Reef keeps, so a value without a source can have had one.
 	SourcesOther []string `json:"sources_other,omitempty"`
 	SourcesCut   bool     `json:"sources_cut,omitempty"`
 	// GitFix is what somebody who may change main at the git server types in their clone of
@@ -291,7 +291,7 @@ type StandsValue struct {
 type StandsSource struct {
 	// Keys are those that it is for, none for all of them, or for all that no other one names.
 	Keys []string `json:"keys,omitempty"`
-	// From is FromPerson when a person wrote Words, by Cuttle's own look, FromAssumed else, and "" when the
+	// From is FromPerson when a person wrote Words, by Reef's own look, FromAssumed else, and "" when the
 	// agent gave no source.
 	From string `json:"from,omitempty"`
 	// Words are the person's own for FromPerson, with Before and After as they stand around them, and else the agent's:
@@ -317,7 +317,7 @@ const (
 	InAnswer  = "answer"
 	InComment = "comment"
 
-	AssumedNotFound = "not-found" // the agent says that a person wrote Words, and Cuttle didn't find them
+	AssumedNotFound = "not-found" // the agent says that a person wrote Words, and Reef didn't find them
 	AssumedShort    = "short"     // Words are one word that a person wrote somewhere, and no whole answer or comment
 	AssumedProposal = "proposal"  // a person took what the agent proposed, by an answer
 	AssumedNoWhy    = "no-why"
@@ -347,7 +347,7 @@ type ApplyOffer struct {
 	Starts  []string `json:"starts,omitempty"`
 	Named   []string `json:"named,omitempty"`
 	Blocked string   `json:"blocked,omitempty"`
-	// Dropped is why Cuttle didn't follow the last ApplyNowBody on this approval after all.
+	// Dropped is why Reef didn't follow the last ApplyNowBody on this approval after all.
 	Dropped string `json:"dropped,omitempty"`
 }
 
@@ -463,13 +463,13 @@ const (
 	WaitRunner     = "runner"      // no runner that could take it is connected
 	WaitChecks     = "checks"      // an approval, a revert or a request in its checks: the checks of a request are running, which are one at a time
 	WaitRevert     = "revert"      // an approval, a revert or a request in its checks: a revert goes first
-	WaitLocal      = "local"       // a revert on its way to the plant: a step failed on Cuttle's own machine
+	WaitLocal      = "local"       // a revert on its way to the plant: a step failed on Reef's own machine
 	WaitHeld       = "held"        // a revert that a person sent onto the plant: another request is merged, and its push isn't through
 	WaitRound      = "round"       // an approval or a revert: a runner is at work on another request
 	WaitRollout    = "rollout"     // an approval or a revert: Request is on its way from one instance to the next, or stopped there
 )
 
-// Waiting is what a queued request, an approved one or one in its checks waits for. Text is Cuttle's, one line,
+// Waiting is what a queued request, an approved one or one in its checks waits for. Text is Reef's, one line,
 // for the person reading: "waiting for your runner" is "waiting for bob's
 // runner" to anyone but bob.
 type Waiting struct {
@@ -700,7 +700,7 @@ type RolloutPlan struct {
 	// BringsBack: what this revert takes out is a revert, or holds one. So a version comes back that somebody took out,
 	// and it goes to nobody quickly.
 	BringsBack bool `json:"brings_back,omitempty"`
-	// ByHand are the commits on main after Ends that aren't Cuttle's, newest first. No instance has them, and they go
+	// ByHand are the commits on main after Ends that aren't Reef's, newest first. No instance has them, and they go
 	// out with the revert. ByHandMore is how many more there are, ByHandUnits the units whose files they
 	// change, and ByHandShared: also files that every unit reads.
 	ByHand       []HandCommit `json:"by_hand,omitempty"`
@@ -746,7 +746,7 @@ type RejectBody struct {
 }
 
 // PlanBody is POST /requests/{id}/plan: the whole list as the card showed it, after the person's
-// edits. What is sent is what is stored, and later filed. A step that Cuttle would have to
+// edits. What is sent is what is stored, and later filed. A step that Reef would have to
 // change is refused, not changed. It approves no change, and files the first step.
 type PlanBody struct {
 	Round int      `json:"round"` // the round that proposed the list; stale_round if it isn't the latest
@@ -756,7 +756,7 @@ type PlanBody struct {
 // PlanStepBody is POST /requests/{id}/plan-step: the step to file, from 1, and the request that the
 // card showed for it, "" for none. A step that is filed and still open answers with
 // its request and Already, so a click that comes twice files once. From then on the plan runs:
-// Cuttle files the steps after it by itself. For an open step, that is all it does.
+// Reef files the steps after it by itself. For an open step, that is all it does.
 type PlanStepBody struct {
 	Step int    `json:"step"`
 	Last string `json:"last"`
@@ -764,7 +764,7 @@ type PlanStepBody struct {
 
 // What PlanSteerBody.Do can be.
 const (
-	PlanStop   = "stop"   // Cuttle files no further step; one that is filed goes on
+	PlanStop   = "stop"   // Reef files no further step; one that is filed goes on
 	PlanSkip   = "skip"   // leaves Step out
 	PlanReword = "reword" // Text is what Step is from now on
 	PlanEnd    = "end"    // nothing that is left is ever filed
@@ -805,7 +805,7 @@ type PlanView struct {
 	// ended without the step on main.
 	Next  int  `json:"next,omitempty"`
 	Again bool `json:"again,omitempty"`
-	// Why says in Cuttle's words what the plan waits for, or that all of it is done.
+	// Why says in Reef's words what the plan waits for, or that all of it is done.
 	Why string `json:"why,omitempty"`
 }
 
@@ -861,18 +861,18 @@ type InstanceStatus struct {
 	Units    []UnitStatus `json:"units"`
 	// Stub is true while the builder is a development stand-in.
 	Stub bool `json:"stub,omitempty"`
-	// Runners are the runners Cuttle has heard from since it started, for "waiting for a runner". Everything in one but name, auth
+	// Runners are the runners Reef has heard from since it started, for "waiting for a runner". Everything in one but name, auth
 	// and blocked is runner says.
 	Runners []RunnerStatus `json:"runners"`
 	// UnpushedRevert is there from a start with a remote that isn't known to have a revert
 	// which the plant runs, until a push carries it.
 	UnpushedRevert *UnpushedRevert `json:"unpushed_revert,omitempty"`
-	// StartFailed are the units that couldn't run, or weren't tried on, the commit Cuttle started on, until the next apply.
+	// StartFailed are the units that couldn't run, or weren't tried on, the commit Reef started on, until the next apply.
 	StartFailed []StartFailed `json:"start_failed,omitempty"`
 	// Ahead are the reverts that a person put on the plant before the git server has them,
 	// or that are on their way there, until their push is through: one on main first.
 	Ahead []AheadRevert `json:"ahead,omitempty"`
-	// NautMoved is there once the naut differs from the one Cuttle started with:
+	// NautMoved is there once the naut differs from the one Reef started with:
 	// NautRepointed or NautChanged. Until a restart, failed checks can't be approved.
 	NautMoved string `json:"naut_moved,omitempty"`
 	// Follows is there on an instance that runs what another one, the builder, has signed.
@@ -886,7 +886,7 @@ type InstanceStatus struct {
 // The values of ReportedInstance.Heard.
 const (
 	HeardNow   = "now"   // within the last minute
-	HeardOnce  = "once"  // not since At, or since Cuttle started when there is no At
+	HeardOnce  = "once"  // not since At, or since Reef started when there is no At
 	HeardNever = "never" // no report was ever taken
 )
 
@@ -897,7 +897,7 @@ type ReportedInstance struct {
 	Heard string `json:"heard"`
 	// At is when the last report was taken, by the builder's clock.
 	At *time.Time `json:"at,omitempty"`
-	// Newer: its last report was in a form that this Cuttle can't read. The rest is from
+	// Newer: its last report was in a form that this Reef can't read. The rest is from
 	// the one before.
 	Newer bool `json:"newer,omitempty"`
 	// Twice: two programs reported as this instance in the last minutes.
@@ -917,7 +917,7 @@ type ReportedInstance struct {
 	Number uint64 `json:"number,omitempty"` // of the go-ahead that it obeys; 0: none
 	Newest uint64 `json:"newest"`           // of the go-ahead that the git server took last
 	State  string `json:"state,omitempty"`  // report.OK and the like
-	Cuttle string `json:"cuttle,omitempty"`
+	Reef   string `json:"reef,omitempty"`
 	Naut   string `json:"naut,omitempty"`
 	// Units are those that it should run and those that it says it does.
 	Units []ReportedUnit `json:"units"`
@@ -967,7 +967,7 @@ type ReportedChange struct {
 	Held string `json:"held,omitempty"`
 	// Twice: two programs report as On, so this may be of another machine.
 	Twice bool `json:"twice,omitempty"`
-	// Newer: On's last report was in a form that this Cuttle can't read. There is no State then.
+	// Newer: On's last report was in a form that this Reef can't read. There is no State then.
 	Newer bool `json:"newer,omitempty"`
 }
 
@@ -991,7 +991,7 @@ type Follows struct {
 	Commit  string `json:"commit,omitempty"`  // the version that it names for this instance
 	// NotNamed: the go-ahead doesn't name this instance any more, so its units are stopped.
 	NotNamed bool `json:"not_named,omitempty"`
-	// HeardAt is when the git server last answered with a go-ahead, since Cuttle started.
+	// HeardAt is when the git server last answered with a go-ahead, since Reef started.
 	HeardAt *time.Time `json:"heard_at,omitempty"`
 	// WithoutServer: the units were started on the saved version, and the server hasn't been
 	// heard since.
@@ -1050,7 +1050,7 @@ type HeldHere struct {
 
 // Reports is how a following instance's reports to the builder go.
 type Reports struct {
-	TakenAt *time.Time `json:"taken_at,omitempty"` // the last one that the builder took, since Cuttle started
+	TakenAt *time.Time `json:"taken_at,omitempty"` // the last one that the builder took, since Reef started
 	Trouble string     `json:"trouble,omitempty"`  // why the last try failed
 }
 
@@ -1058,7 +1058,7 @@ type Reports struct {
 const (
 	// NautRepointed: --naut leads elsewhere; units and checks still use the old file.
 	NautRepointed = "repointed"
-	// NautChanged: the file that the checks at Cuttle's start looked at is gone, changed or can't
+	// NautChanged: the file that the checks at Reef's start looked at is gone, changed or can't
 	// be run: a unit may run one that they didn't look at, or not start.
 	NautChanged = "changed"
 )
@@ -1100,7 +1100,7 @@ type UnpushedRevert struct {
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 }
 
-// StartFailed is a unit that doesn't run the commit Cuttle started on.
+// StartFailed is a unit that doesn't run the commit Reef started on.
 type StartFailed struct {
 	Unit    string `json:"unit"`
 	Commit  string `json:"commit"`  // what it runs instead, "" when it is down
@@ -1119,12 +1119,12 @@ type RunnerStatus struct {
 	Model   string `json:"model"`
 	Version string `json:"version"`
 	// Kernel is its guest's, when it runs in one made for it. The runner says
-	// so itself; Cuttle can't check it.
+	// so itself; Reef can't check it.
 	Kernel string    `json:"kernel,omitempty"`
 	SeenAt time.Time `json:"seen_at"` // its last take or heartbeat
 	// Polling: it called take in the last 60 s.
 	Polling bool `json:"polling"`
-	// Blocked is Cuttle's reason for not leasing to it: a version
+	// Blocked is Reef's reason for not leasing to it: a version
 	// mismatch, or its day's budget used up.
 	Blocked string `json:"blocked,omitempty"`
 	// TwoPrograms: in the last 10 minutes another process took with this
@@ -1141,7 +1141,7 @@ type RunnerLease struct {
 	Round   int    `json:"round"`
 }
 
-// Intake is what the service API (/_cuttle/service/v1/)
+// Intake is what the service API (/_reef/service/v1/)
 // calls, after authz.Check with the service listener. It holds no
 // decision: a service may file a request and read its own requests and the
 // instance, never approve, reject, comment, answer or revert. A request
@@ -1153,7 +1153,7 @@ type Intake interface {
 	Request(ctx context.Context, c Caller, id string) (RequestStatus, error)
 	// Lifecycle is GET /requests/{id}/events: lifecycle events only.
 	Lifecycle(ctx context.Context, c Caller, id string) (LifecycleResponse, error)
-	// InstanceV1 is GET /instance: cuttle.instance/v1, with only c's own
+	// InstanceV1 is GET /instance: reef.instance/v1, with only c's own
 	// requests.
 	InstanceV1(ctx context.Context, c Caller) (InstanceV1, error)
 }
@@ -1183,7 +1183,7 @@ type FiledRequest struct {
 	Waiting string `json:"waiting,omitempty"`
 }
 
-// FiledList is GET /_cuttle/instance/v1/requests.
+// FiledList is GET /_reef/instance/v1/requests.
 type FiledList struct {
 	Requests []FiledRequest `json:"requests"`
 	// Front is the origin of the builder's own page, which has the cards; "" when only the
@@ -1191,7 +1191,7 @@ type FiledList struct {
 	Front string `json:"front,omitempty"`
 }
 
-// FiledResponse is the answer to POST /_cuttle/instance/v1/requests.
+// FiledResponse is the answer to POST /_reef/instance/v1/requests.
 type FiledResponse struct {
 	ID string `json:"id"`
 	// Already: nothing was filed. ID is the same request, filed a moment ago.
@@ -1221,7 +1221,7 @@ type ApplyView struct {
 	// is false.
 	Elsewhere []contract.Elsewhere `json:"elsewhere,omitempty"`
 	// Unassigned are units of the change that no instance runs. They don't make OK false: State
-	// "applied" says that Cuttle has finished with the change, not that a unit of it changed.
+	// "applied" says that Reef has finished with the change, not that a unit of it changed.
 	Unassigned []string `json:"unassigned,omitempty"`
 }
 
@@ -1251,7 +1251,7 @@ const (
 )
 
 // LifecycleEvent is one step of a request's life, as a service sees it:
-// Cuttle's own facts, never agent text or a person's words (beyond the
+// Reef's own facts, never agent text or a person's words (beyond the
 // approver's name).
 type LifecycleEvent struct {
 	Kind      string             `json:"kind"`
@@ -1277,9 +1277,9 @@ type LifecycleResponse struct {
 }
 
 // SchemaInstanceV1 names the instance document reef reads.
-const SchemaInstanceV1 = "cuttle.instance/v1"
+const SchemaInstanceV1 = "reef.instance/v1"
 
-// InstanceV1 is cuttle.instance/v1: `cuttle status --json`, and the
+// InstanceV1 is reef.instance/v1: `reef status --json`, and the
 // service API's GET /instance.
 type InstanceV1 struct {
 	Schema   string      `json:"schema"`
@@ -1299,7 +1299,7 @@ const (
 	HealthStopped   = "stopped"     // not running
 )
 
-// UnitV1 is one unit of cuttle.instance/v1.
+// UnitV1 is one unit of reef.instance/v1.
 type UnitV1 struct {
 	Unit        string     `json:"unit"`
 	Commit      string     `json:"commit"`
@@ -1309,7 +1309,7 @@ type UnitV1 struct {
 	Health      string     `json:"health"`
 }
 
-// RequestV1 is one request of cuttle.instance/v1.
+// RequestV1 is one request of reef.instance/v1.
 type RequestV1 struct {
 	ID          string      `json:"id"`
 	State       store.State `json:"state"`
@@ -1521,9 +1521,9 @@ type RevertedUnit struct {
 	More   int             `json:"more,omitempty"` // values that Values leaves out
 	Some   bool            `json:"some,omitempty"` // it lost more, or may have, and nobody can say what
 	// Why: as in LostUnit; "unread" when what the unit has saved now can't be read; "gone" when it
-	// lost some and the list isn't kept any more; "trouble" when Cuttle couldn't look.
+	// lost some and the list isn't kept any more; "trouble" when Reef couldn't look.
 	Why string `json:"why,omitempty"`
-	// PutWhy is why values that could have a Tick have none: "checking" while Cuttle has yet to
+	// PutWhy is why values that could have a Tick have none: "checking" while Reef has yet to
 	// see whether the revert takes them, "unchecked" when it couldn't.
 	PutWhy string `json:"put_why,omitempty"`
 	// Fresh: the unit has nothing saved now, and the revert starts it from its initial values, but for
@@ -1543,7 +1543,7 @@ const (
 // saved under the name.
 type RevertedValue struct {
 	Kind string `json:"kind"`
-	What string `json:"what"` // "tag", "variable" or "member"; "" in a list of an older Cuttle
+	What string `json:"what"` // "tag", "variable" or "member"; "" in a list of an older Reef
 	Name string `json:"name"`
 	Was  string `json:"was,omitempty"`
 	Now  string `json:"now,omitempty"`
@@ -1586,7 +1586,7 @@ type LostValue struct {
 	Tick string `json:"tick,omitempty"`
 }
 
-// UnitsV1 is the units of cuttle.instance/v1, from GET /instance's.
+// UnitsV1 is the units of reef.instance/v1, from GET /instance's.
 // apply_result and health pass only as "ok".
 func UnitsV1(units []UnitStatus) []UnitV1 {
 	out := make([]UnitV1, 0, len(units))
@@ -1617,12 +1617,12 @@ func UnitsV1(units []UnitStatus) []UnitV1 {
 	return out
 }
 
-// Moves is what the agent says about what moves, against the fixed list of cases. Cuttle says
+// Moves is what the agent says about what moves, against the fixed list of cases. Reef says
 // only whether a case is answered, never whether an answer is right.
 type Moves struct {
 	// Lines are all the cases, in order; one without How has no answer. Empty when Unknown.
 	Lines []store.MoveAnswer `json:"lines"`
-	// Unknown: Cuttle can't tell whether something moves here, and the agent answered no case.
+	// Unknown: Reef can't tell whether something moves here, and the agent answered no case.
 	Unknown bool `json:"unknown,omitempty"`
 	// Nothing is why the agent says that nothing moves; "" when it doesn't say that.
 	Nothing string `json:"nothing,omitempty"`

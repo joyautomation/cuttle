@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter/fake"
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/adapter/fake"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // cutWS stops the builder in its next Ingest, as a shutdown would: it
@@ -303,7 +303,7 @@ func TestRestartedRevertIsAgainstMainNow(t *testing.T) {
 	// A restart cut the revert round off.
 	if _, err := e.st.Transition(rv.ID, store.Working, store.From(store.Queued, func(x *store.Request) error {
 		x.Base, x.Branch = old, "req/"+x.ID
-		x.Rounds = append(x.Rounds, store.Round{N: 1, Kind: store.RoundRevert, Agent: CuttleAgent, StartedAt: time.Now()})
+		x.Rounds = append(x.Rounds, store.Round{N: 1, Kind: store.RoundRevert, Agent: ReefAgent, StartedAt: time.Now()})
 		return nil
 	})); err != nil {
 		t.Fatal(err)
@@ -349,7 +349,7 @@ func TestRevertGetsNoGateFix(t *testing.T) {
 	c := e.ws.put(head, files, "round", nil)
 	if _, err := e.st.Transition(rv.ID, store.Working, store.From(store.Queued, func(x *store.Request) error {
 		x.Base, x.Branch = head, "req/"+x.ID
-		x.Rounds = append(x.Rounds, store.Round{N: 1, Kind: store.RoundFirst, Agent: CuttleAgent, StartedAt: time.Now()})
+		x.Rounds = append(x.Rounds, store.Round{N: 1, Kind: store.RoundFirst, Agent: ReefAgent, StartedAt: time.Now()})
 		return nil
 	})); err != nil {
 		t.Fatal(err)
@@ -411,7 +411,7 @@ func TestCutOffRoundKeepsItsCost(t *testing.T) {
 		t.Fatalf("spent %v round %+v interrupted %d", spent(r), r.Latest(), r.Interrupted)
 	}
 	// The restart round's budget is what's left under the cap.
-	e.run.adapter.(*fake.Fake).Script = writeScript(t, `echo "budget=$CUTTLE_BUDGET_USD"; echo "## Summary"`)
+	e.run.adapter.(*fake.Fake).Script = writeScript(t, `echo "budget=$REEF_BUDGET_USD"; echo "## Summary"`)
 	e.step()
 	r = e.get(id)
 	if l := r.Latest(); l.Kind != store.RoundRestart || l.Final == nil || !strings.Contains(l.Final.Summary+fmt.Sprint(l.Final), "budget=0.60") {

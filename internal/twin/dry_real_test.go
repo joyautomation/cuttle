@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 const (
@@ -40,12 +40,12 @@ END_PROGRAM
 // realDry checks a change against a unit that runs with the real naut on dryManifest.
 func realDry(t *testing.T, saved, manifest, program string) (serve.DryAnswer, time.Duration) {
 	t.Helper()
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		if os.Getenv("CI") != "" {
-			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+			t.Fatal("in CI this test must run, not skip: REEF_TEST_NAUT is not set")
 		}
-		t.Skip("set CUTTLE_TEST_NAUT to run against a real naut")
+		t.Skip("set REEF_TEST_NAUT to run against a real naut")
 	}
 	naut, _ = filepath.EvalSymlinks(naut)
 	write := func(manifest, program string) string {
@@ -105,7 +105,7 @@ func TestRealCheckOfSavedValues(t *testing.T) {
 	}
 }
 
-// Nearly as much as Cuttle carries from one run to the next (4 MiB). naut's own save of it is about
+// Nearly as much as Reef carries from one run to the next (4 MiB). naut's own save of it is about
 // three times as long: it gives each element of an array a line.
 func TestRealCheckOfManySavedValues(t *testing.T) {
 	var vals, tags []string

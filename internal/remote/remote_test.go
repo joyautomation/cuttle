@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 var ctx = context.Background()
@@ -86,7 +86,7 @@ func newFixture(t *testing.T, mod func(*Config)) *fixture {
 		t.Fatal(err)
 	}
 	cfg := Config{URL: "file://" + f.remote, TokenFile: f.token, APIBase: "http://127.0.0.1:1", Repo: "acme/plant",
-		Checks: []string{"cuttle-gate"}, GitDir: f.sys, Scratch: filepath.Join(dir, "scratch"), Exe: "/bin/true"}
+		Checks: []string{"reef-gate"}, GitDir: f.sys, Scratch: filepath.Join(dir, "scratch"), Exe: "/bin/true"}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -160,7 +160,7 @@ func TestPushBranchMainAndDelete(t *testing.T) {
 	if err := f.r.PushBranch(ctx, id1, c1); err != nil {
 		t.Fatal(err)
 	}
-	if got := git(t, f.remote, "rev-parse", "refs/heads/cuttle/"+id1); got != c1 {
+	if got := git(t, f.remote, "rev-parse", "refs/heads/reef/"+id1); got != c1 {
 		t.Fatalf("branch at %s", got)
 	}
 	if _, err := exec.Command("git", "-C", f.remote, "rev-parse", "--verify", "-q", "refs/heads/main").Output(); err == nil {
@@ -194,13 +194,13 @@ func TestPushBranchMainAndDelete(t *testing.T) {
 	// Never forced, never another ref.
 	for _, a := range f.calls {
 		j := strings.Join(a, " ")
-		if strings.Contains(j, "--force") || strings.Contains(j, " +") && !strings.Contains(j, ":refs/heads/cuttle/") {
+		if strings.Contains(j, "--force") || strings.Contains(j, " +") && !strings.Contains(j, ":refs/heads/reef/") {
 			t.Errorf("a forced push: %s", j)
 		}
 	}
 }
 
-// A branch of Cuttle's own that a failed delete left behind is replaced by
+// A branch of Reef's own that a failed delete left behind is replaced by
 // the re-stage; main still isn't forced.
 func TestPushBranchReplacesItsOwnStaleBranch(t *testing.T) {
 	f := newFixture(t, nil)
@@ -212,7 +212,7 @@ func TestPushBranchReplacesItsOwnStaleBranch(t *testing.T) {
 	if err := f.r.PushBranch(ctx, id1, c2); err != nil {
 		t.Fatalf("a sibling commit on its own branch: %v", err)
 	}
-	if got := git(t, f.remote, "rev-parse", "refs/heads/cuttle/"+id1); got != c2 {
+	if got := git(t, f.remote, "rev-parse", "refs/heads/reef/"+id1); got != c2 {
 		t.Fatalf("branch at %s", got)
 	}
 	if err := f.r.PushMain(ctx, c1); err != nil {
@@ -232,7 +232,7 @@ func TestDivergedAndNonFastForwardAreRefusals(t *testing.T) {
 	// Someone commits on the remote by hand.
 	foreign := f.commit(t, c1, "h", "by hand")
 	git(t, f.sys, "push", "-q", f.remote, foreign+":refs/heads/main")
-	// Cuttle's own line goes another way.
+	// Reef's own line goes another way.
 	c2 := f.commit(t, c1, "b", "two")
 	err := f.r.CheckMain(ctx, c2)
 	var ref *builder.RefusedError
@@ -248,7 +248,7 @@ func TestDivergedAndNonFastForwardAreRefusals(t *testing.T) {
 	if got := git(t, f.remote, "rev-parse", "refs/heads/main"); got != foreign {
 		t.Fatal("a refused push moved the remote's main")
 	}
-	// A remote holding objects Cuttle has never seen is diverged too.
+	// A remote holding objects Reef has never seen is diverged too.
 	other := newFixture(t, nil)
 	x := other.commit(t, "", "z", "alien")
 	git(t, other.sys, "push", "-q", f.remote, "-f", x+":refs/heads/main")
@@ -301,7 +301,7 @@ func TestTokenIsNeverInArgvEnvOrErrors(t *testing.T) {
 	// The environment names the file and the host, and the script that
 	// askpass runs holds paths only.
 	env := strings.Join(f.envs[0], "\n")
-	if !strings.Contains(env, "CUTTLE_ASKPASS_FILE="+f.token) || !strings.Contains(env, "GIT_ASKPASS=") || !strings.Contains(env, "HOME="+filepath.Join(f.r.cfg.Scratch, "home")+"\n") {
+	if !strings.Contains(env, "REEF_ASKPASS_FILE="+f.token) || !strings.Contains(env, "GIT_ASKPASS=") || !strings.Contains(env, "HOME="+filepath.Join(f.r.cfg.Scratch, "home")+"\n") {
 		t.Errorf("env %s", env)
 	}
 	b, _ := os.ReadFile(f.r.ask)
@@ -338,7 +338,7 @@ func TestRefusalSorting(t *testing.T) {
 		"fatal: Authentication failed for 'https://github.com/acme/plant.git/'",
 		" ! [remote rejected] sha -> main (protected branch hook declined)",
 		"! [rejected] sha -> main (non-fast-forward)",
-		"remote: error: cannot lock ref 'refs/heads/cuttle/r-1': 'refs/heads/cuttle' exists; cannot create 'refs/heads/cuttle/r-1'\n!\tsha:refs/heads/cuttle/r-1\t[remote rejected] (failed to update ref)",
+		"remote: error: cannot lock ref 'refs/heads/reef/r-1': 'refs/heads/reef' exists; cannot create 'refs/heads/reef/r-1'\n!\tsha:refs/heads/reef/r-1\t[remote rejected] (failed to update ref)",
 		"fatal: repository 'https://github.com/x/y/' not found\nThe requested URL returned error: 404",
 	} {
 		if _, ok := refusal(&gitErr{text: s}).(*builder.RefusedError); !ok {
@@ -351,7 +351,7 @@ func TestRefusalSorting(t *testing.T) {
 		"fatal: the remote end hung up unexpectedly",
 		// What git says when a push that was given up lands between the next one's read and its write.
 		"remote: error: cannot lock ref 'refs/heads/main': is at 16c2cd32 but expected b3014003\nerror: failed to push some refs\n!\tsha:refs/heads/main\t[remote rejected] (failed to update ref)",
-		"remote: error: cannot lock ref 'refs/heads/cuttle/r-1': reference already exists\n!\tsha:refs/heads/cuttle/r-1\t[remote rejected] (failed to update ref)",
+		"remote: error: cannot lock ref 'refs/heads/reef/r-1': reference already exists\n!\tsha:refs/heads/reef/r-1\t[remote rejected] (failed to update ref)",
 	} {
 		if _, ok := refusal(&gitErr{text: s}).(*builder.RefusedError); ok {
 			t.Errorf("a refusal, but retryable: %q", s)
@@ -451,7 +451,7 @@ func TestNewNeedsTheCIAPIOffGitHub(t *testing.T) {
 func TestAskpass(t *testing.T) {
 	f := newFixture(t, nil)
 	env := func(k string) string {
-		return map[string]string{"CUTTLE_ASKPASS_FILE": f.token, "CUTTLE_ASKPASS_HOST": "github.com"}[k]
+		return map[string]string{"REEF_ASKPASS_FILE": f.token, "REEF_ASKPASS_HOST": "github.com"}[k]
 	}
 	ask := func(prompt string, env func(string) string) (string, error) {
 		var b bytes.Buffer
@@ -483,7 +483,7 @@ func TestAskpass(t *testing.T) {
 		}
 	}
 	if _, err := ask("Password for 'https://github.com': ", func(string) string { return "" }); err == nil {
-		t.Error("answered outside cuttle")
+		t.Error("answered outside reef")
 	}
 }
 
@@ -532,7 +532,7 @@ func ciFixture(t *testing.T, checks ...string) (*Remote, *ghFake) {
 }
 
 func TestCI(t *testing.T) {
-	r, g := ciFixture(t, "cuttle-gate", "lint")
+	r, g := ciFixture(t, "reef-gate", "lint")
 	other := "ffffffffffffffffffffffffffffffffffffffff"
 	for _, c := range []struct {
 		name  string
@@ -541,18 +541,18 @@ func TestCI(t *testing.T) {
 		seen  bool
 	}{
 		{"nothing yet", nil, builder.CIPending, false},
-		{"one of two", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha)}, builder.CIPending, false},
-		{"queued", []map[string]any{run(1, "cuttle-gate", "queued", "", sha), run(2, "lint", "queued", "", sha)}, builder.CIPending, true},
-		{"running then done", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha), run(2, "lint", "in_progress", "", sha)}, builder.CIPending, true},
-		{"both pass", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha), run(2, "lint", "completed", "success", sha)}, builder.CIPass, true},
-		{"a failure beats a pending", []map[string]any{run(1, "cuttle-gate", "completed", "failure", sha), run(2, "lint", "queued", "", sha)}, builder.CIFail, true},
-		{"cancelled is a fail", []map[string]any{run(1, "cuttle-gate", "completed", "cancelled", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
-		{"skipped is not a pass", []map[string]any{run(1, "cuttle-gate", "completed", "skipped", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
-		{"neutral is not a pass", []map[string]any{run(1, "cuttle-gate", "completed", "neutral", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
-		{"another commit's pass is nothing", []map[string]any{run(1, "cuttle-gate", "completed", "success", other), run(2, "lint", "completed", "success", other)}, builder.CIPending, false},
+		{"one of two", []map[string]any{run(1, "reef-gate", "completed", "success", sha)}, builder.CIPending, false},
+		{"queued", []map[string]any{run(1, "reef-gate", "queued", "", sha), run(2, "lint", "queued", "", sha)}, builder.CIPending, true},
+		{"running then done", []map[string]any{run(1, "reef-gate", "completed", "success", sha), run(2, "lint", "in_progress", "", sha)}, builder.CIPending, true},
+		{"both pass", []map[string]any{run(1, "reef-gate", "completed", "success", sha), run(2, "lint", "completed", "success", sha)}, builder.CIPass, true},
+		{"a failure beats a pending", []map[string]any{run(1, "reef-gate", "completed", "failure", sha), run(2, "lint", "queued", "", sha)}, builder.CIFail, true},
+		{"cancelled is a fail", []map[string]any{run(1, "reef-gate", "completed", "cancelled", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+		{"skipped is not a pass", []map[string]any{run(1, "reef-gate", "completed", "skipped", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+		{"neutral is not a pass", []map[string]any{run(1, "reef-gate", "completed", "neutral", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+		{"another commit's pass is nothing", []map[string]any{run(1, "reef-gate", "completed", "success", other), run(2, "lint", "completed", "success", other)}, builder.CIPending, false},
 		{"an unrelated check passing is nothing", []map[string]any{run(1, "other", "completed", "success", sha)}, builder.CIPending, false},
-		{"the latest run of a check counts", []map[string]any{run(1, "cuttle-gate", "completed", "failure", sha), run(3, "cuttle-gate", "completed", "success", sha), run(2, "lint", "completed", "success", sha)}, builder.CIPass, true},
-		{"a rerun that fails after a pass", []map[string]any{run(1, "cuttle-gate", "completed", "success", sha), run(3, "cuttle-gate", "completed", "failure", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
+		{"the latest run of a check counts", []map[string]any{run(1, "reef-gate", "completed", "failure", sha), run(3, "reef-gate", "completed", "success", sha), run(2, "lint", "completed", "success", sha)}, builder.CIPass, true},
+		{"a rerun that fails after a pass", []map[string]any{run(1, "reef-gate", "completed", "success", sha), run(3, "reef-gate", "completed", "failure", sha), run(2, "lint", "completed", "success", sha)}, builder.CIFail, true},
 	} {
 		g.mu.Lock()
 		g.runs, g.status = c.runs, 0
@@ -577,7 +577,7 @@ func TestCI(t *testing.T) {
 }
 
 func TestCIErrors(t *testing.T) {
-	r, g := ciFixture(t, "cuttle-gate")
+	r, g := ciFixture(t, "reef-gate")
 	for status, refused := range map[int]bool{401: true, 404: true, 403: true, 500: false, 502: false, 429: false, 302: false} {
 		g.mu.Lock()
 		g.status, g.hdr = status, nil
@@ -614,7 +614,7 @@ func TestCINeverFollowsARedirectWithTheToken(t *testing.T) {
 	evil := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
 		auth = r.Header.Get("Authorization")
-		json.NewEncoder(w).Encode(map[string]any{"check_runs": []any{run(1, "cuttle-gate", "completed", "success", sha)}})
+		json.NewEncoder(w).Encode(map[string]any{"check_runs": []any{run(1, "reef-gate", "completed", "success", sha)}})
 	}))
 	defer evil.Close()
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -634,7 +634,7 @@ func TestCINeverFollowsARedirectWithTheToken(t *testing.T) {
 func encodeB64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 
 // serve starts the plant on a commit the remote holds: the head when
-// the remote has it, the remote's own main when Cuttle's is ahead, the head
+// the remote has it, the remote's own main when Reef's is ahead, the head
 // for an empty remote, and nothing at all for a diverged one.
 func TestHeldHead(t *testing.T) {
 	f := newFixture(t, nil)
@@ -685,13 +685,13 @@ func TestMainHolds(t *testing.T) {
 	foreign := f.commit(t, c1, "h", "by hand")
 	git(t, f.sys, "push", "-q", "--force", f.remote, foreign+":refs/heads/main")
 	is("beside its main", c2, false)
-	// One that Cuttle's repo doesn't have, though it is built on c2.
+	// One that Reef's repo doesn't have, though it is built on c2.
 	clone := filepath.Join(t.TempDir(), "clone")
 	git(t, f.sys, "push", "-q", "--force", f.remote, c2+":refs/heads/main")
 	git(t, f.sys, "clone", "-q", "-b", "main", f.remote, clone)
 	git(t, clone, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-q", "--allow-empty", "-m", "elsewhere")
 	git(t, clone, "push", "-q", "origin", "HEAD:refs/heads/main")
-	is("a main that Cuttle doesn't have", c2, false)
+	is("a main that Reef doesn't have", c2, false)
 	if err := os.RemoveAll(strings.TrimPrefix(f.remote, "file://")); err != nil {
 		t.Fatal(err)
 	}
@@ -740,7 +740,7 @@ func (f *fixture) clone(t *testing.T) string {
 	return filepath.Join(dir, "c")
 }
 
-// Main was changed by hand: added to, or replaced so that a fresh clone lacks Cuttle's
+// Main was changed by hand: added to, or replaced so that a fresh clone lacks Reef's
 // commits. The commands put it back, keep what was there, and refuse when it moved again.
 func TestTheCommandsForAMainChangedByHand(t *testing.T) {
 	for _, replaced := range []bool{false, true} {
@@ -789,7 +789,7 @@ func TestTheCommandsForAMainChangedByHand(t *testing.T) {
 	}
 }
 
-// Cuttle's branch is gone from the server: the commands stop at their first step, and
+// Reef's branch is gone from the server: the commands stop at their first step, and
 // nothing there changes.
 func TestTheCommandsWithoutTheBranchChangeNothing(t *testing.T) {
 	f := newFixture(t, nil)
@@ -803,7 +803,7 @@ func TestTheCommandsWithoutTheBranchChangeNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := f.clone(t)
-	git(t, f.remote, "update-ref", "-d", "refs/heads/cuttle/"+id1)
+	git(t, f.remote, "update-ref", "-d", "refs/heads/reef/"+id1)
 	refs := git(t, f.remote, "for-each-ref")
 	r := store.Request{ID: id1, State: store.Approved, Remote: &store.RemoteGate{Phase: store.RemoteWaiting, Trouble: store.TroubleDiverged, Theirs: theirs, Staged: staged, AtBranch: staged}}
 	if err := typed(t, dir, builder.GitFix(r, ours)); err == nil || !strings.Contains(err.Error(), "couldn't find remote ref") {
@@ -814,7 +814,7 @@ func TestTheCommandsWithoutTheBranchChangeNothing(t *testing.T) {
 	}
 }
 
-// Main is protected: Cuttle's push of it is refused, its branch gets there, and somebody who
+// Main is protected: Reef's push of it is refused, its branch gets there, and somebody who
 // may lets that very commit in.
 func TestTheCommandsForAProtectedMain(t *testing.T) {
 	f := newFixture(t, nil)
@@ -845,7 +845,7 @@ func TestTheCommandsForAProtectedMain(t *testing.T) {
 		t.Errorf("the remote's main has it: %v %v", held, err)
 	}
 	if err := f.r.PushMain(ctx, rv); err != nil {
-		t.Errorf("Cuttle's own push after it: %v", err)
+		t.Errorf("Reef's own push after it: %v", err)
 	}
 }
 
@@ -878,22 +878,22 @@ func TestTheCommandsStopAtTheFirstThatFails(t *testing.T) {
 	}
 }
 
-// KeepBranch never replaces somebody's commit. The revert's own upload replaces Cuttle's.
+// KeepBranch never replaces somebody's commit. The revert's own upload replaces Reef's.
 func TestKeepBranch(t *testing.T) {
 	f := newFixture(t, nil)
 	one := f.commit(t, "", "a", "one")
 	two, hand := f.commit(t, one, "b", "two"), f.commit(t, one, "h", "by hand")
-	at := func() string { return git(t, f.remote, "rev-parse", "refs/heads/cuttle/"+id1) }
+	at := func() string { return git(t, f.remote, "rev-parse", "refs/heads/reef/"+id1) }
 	for _, c := range []string{one, one, two} {
 		if err := f.r.KeepBranch(ctx, id1, c); err != nil || at() != c {
 			t.Fatalf("%v, at %s", err, at())
 		}
 	}
-	git(t, f.remote, "update-ref", "-d", "refs/heads/cuttle/"+id1)
+	git(t, f.remote, "update-ref", "-d", "refs/heads/reef/"+id1)
 	if err := f.r.KeepBranch(ctx, id1, two); err != nil || at() != two {
 		t.Fatalf("after it was deleted: %v, at %s", err, at())
 	}
-	git(t, f.sys, "push", "-q", "-f", f.remote, hand+":refs/heads/cuttle/"+id1)
+	git(t, f.sys, "push", "-q", "-f", f.remote, hand+":refs/heads/reef/"+id1)
 	var ref *builder.RefusedError
 	if err := f.r.KeepBranch(ctx, id1, two); !errors.As(err, &ref) || at() != hand {
 		t.Errorf("%v, at %s", err, at())

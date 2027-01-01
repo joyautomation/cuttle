@@ -19,7 +19,7 @@ import (
 // it holds up nothing else.
 //
 // What counts is what naut keeps once there is a place (TestWhatARealNautKeepsOverAStopAndAPowerCut
-// in cmd/cuttle tries each with the real one): a tag with retain: true in the manifest or in a
+// in cmd/reef tries each with the real one): a tag with retain: true in the manifest or in a
 // tag file, a library's VAR_GLOBAL RETAIN, and the VAR RETAIN of a task's program. RETAIN in a
 // function block is kept too, from naut 0.25.0 on, in every instance. It isn't named here: naut check warns
 // of it itself (retain/unkept). The retained members
@@ -28,7 +28,7 @@ import (
 // RetainLines are what a manifest needs so that its unit's values are kept.
 const RetainLines = "retain: {}"
 
-// keptFile is the only file of saved values that Cuttle takes from one run to the next.
+// keptFile is the only file of saved values that Reef takes from one run to the next.
 const keptFile = "retain.json"
 
 const (
@@ -89,7 +89,7 @@ func noPlace(m *yaml.Node) string {
 	if f == nil || f.ShortTag() == "!!null" || scalar(f) == "" || path.Clean(scalar(f)) == keptFile {
 		return ""
 	}
-	return "in place of its retain:, since Cuttle takes only " + keptFile + " from one run to the next, not the file that is named there"
+	return "in place of its retain:, since Reef takes only " + keptFile + " from one run to the next, not the file that is named there"
 }
 
 // marks notes a tag that is marked to be kept. naut refuses the mark on an input or an output.
@@ -442,7 +442,7 @@ func (c *checker) oldSetpoints(names []string, units map[string]*unitInfo, befor
 }
 
 // withNames is a finding's text with names at its end, as many as it has room for, and how many more there are. Each is in
-// quotes: whoever writes the unit gives a name, and it must not read as Cuttle's own words. many: there are more than names.
+// quotes: whoever writes the unit gives a name, and it must not read as Reef's own words. many: there are more than names.
 func withNames(text string, names []string, many bool) string {
 	out := text
 	for i, n := range names {

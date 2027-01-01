@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/adapter/claude"
-	"github.com/joyautomation/cuttle/internal/guest"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/adapter/claude"
+	"github.com/joyautomation/reef/internal/guest"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // These tests read the script and never run it: that is for a machine that can
@@ -26,7 +26,7 @@ func script(t *testing.T, name string) (text, exe string) {
 		t.Fatal(err)
 	}
 	exe = filepath.Join(dir, name)
-	if err := os.WriteFile(exe, []byte("a cuttle"), 0o755); err != nil {
+	if err := os.WriteFile(exe, []byte("a reef"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	text, err = Script(exe)
@@ -50,13 +50,13 @@ func value(t *testing.T, text, name string) string {
 	return string(out)
 }
 
-func TestScriptNamesTheCuttleThatPrintsIt(t *testing.T) {
-	for _, name := range []string{"cuttle", "my cuttle", "it's $(echo x) `echo y` \"z\" \\ *", "@CUTTLE_SUM@", "küttel"} {
+func TestScriptNamesTheReefThatPrintsIt(t *testing.T) {
+	for _, name := range []string{"reef", "my reef", "it's $(echo x) `echo y` \"z\" \\ *", "@REEF_SUM@", "küttel"} {
 		text, exe := script(t, name)
-		if got := value(t, text, "cuttle_from"); got != exe {
+		if got := value(t, text, "reef_from"); got != exe {
 			t.Errorf("sh reads the path as %q, want %q", got, exe)
 		}
-		if got, want := value(t, text, "cuttle_sum"), fmt.Sprintf("%x", sha256.Sum256([]byte("a cuttle"))); got != want {
+		if got, want := value(t, text, "reef_sum"), fmt.Sprintf("%x", sha256.Sum256([]byte("a reef"))); got != want {
 			t.Errorf("%s: the sum is %q, want %q", name, got, want)
 		}
 		if out, err := exec.Command("/bin/sh", "-n", "-c", text).CombinedOutput(); err != nil {
@@ -66,13 +66,13 @@ func TestScriptNamesTheCuttleThatPrintsIt(t *testing.T) {
 }
 
 func TestScriptFollowsALink(t *testing.T) {
-	_, exe := script(t, "cuttle")
+	_, exe := script(t, "reef")
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(exe, link); err != nil {
 		t.Fatal(err)
 	}
 	text, err := Script(link)
-	if err != nil || value(t, text, "cuttle_from") != exe {
+	if err != nil || value(t, text, "reef_from") != exe {
 		t.Errorf("%v, want the file behind the link", err)
 	}
 }
@@ -101,7 +101,7 @@ func TestScriptRefusesAPathOrFile(t *testing.T) {
 }
 
 func TestScriptIsWhole(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	if m := regexp.MustCompile(`@[A-Z][A-Z0-9_]+@`).FindString(text); m != "" {
 		t.Errorf("%s has no value", m)
 	}
@@ -109,26 +109,26 @@ func TestScriptIsWhole(t *testing.T) {
 		t.Error("main isn't the last line of the script, and of the sandbox's setup in it, and nowhere else")
 	}
 	// The sandbox's setup arrives as it is: what sh puts in the file.
-	const end = "CUTTLE_SANDBOX_SETUP"
+	const end = "REEF_SANDBOX_SETUP"
 	if n := len(regexp.MustCompile(`(?m)^`+end+`$`).FindAllString(text, -1)); n != 1 {
 		t.Fatalf("%d lines end the sandbox's setup", n)
 	}
 	_, rest, _ := strings.Cut(text, "<<'"+end+"'\n")
 	body, _, _ := strings.Cut(rest, "\n"+end+"\n")
 	if body+"\n" != sandbox.UbuntuSetup {
-		t.Error("the sandbox's setup in the script isn't `cuttle sandbox-setup`")
+		t.Error("the sandbox's setup in the script isn't `reef sandbox-setup`")
 	}
 }
 
 // Every refusal comes before the first change.
 func TestScriptRefusesBeforeItChanges(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	i := strings.LastIndex(text, "\nmain() {\n")
 	// And those for Hyper-V alone, each in its place.
 	at := i
 	for _, l := range []string{"  check_programs\n  [ \"$kind\" != hyperv ] || check_hyperv\n", "  check_fresh\n", "\" | put \"$mark\"\n",
-		"    block_modules\n", "    name_cuttle\n", "    keep_out\n", "  install_packages\n",
-		"  make_account\n  [ \"$kind\" != hyperv ] || install_firewall\n", "  loginctl enable-linger cuttle\n", "  install_programs\n", "  install_runner\n"} {
+		"    block_modules\n", "    name_reef\n", "    keep_out\n", "  install_packages\n",
+		"  make_account\n  [ \"$kind\" != hyperv ] || install_firewall\n", "  loginctl enable-linger reef\n", "  install_programs\n", "  install_runner\n"} {
 		n := strings.Index(text[at:], l)
 		if n < 0 || strings.Count(text[i:], l) != 1 {
 			t.Fatalf("%q isn't in its place in main", l)
@@ -144,7 +144,7 @@ func TestScriptRefusesBeforeItChanges(t *testing.T) {
 			steps = append(steps, f[0])
 		}
 	}
-	want := "check_args check_machine check_programs check_fresh check_cuttle root_dir install_packages make_account " +
+	want := "check_args check_machine check_programs check_fresh check_reef root_dir install_packages make_account " +
 		"root_dir root_dir root_dir root_dir install_programs install_sandbox install_runner finish"
 	if got := strings.Join(steps, " "); got != want {
 		t.Errorf("the steps are\n%s\nwant\n%s", got, want)
@@ -174,7 +174,7 @@ func read(t *testing.T, p string) string {
 	return string(b)
 }
 
-// The pins are those that the rest of Cuttle was tested with.
+// The pins are those that the rest of Reef was tested with.
 func TestPins(t *testing.T) {
 	if v := claude.SubscriptionVersions; v[len(v)-1] != claudeVersion {
 		t.Errorf("claude %s, and the runner takes %v", claudeVersion, v)
@@ -195,7 +195,7 @@ func TestPins(t *testing.T) {
 			t.Errorf("NAUTILUS_PIN doesn't say %q", s)
 		}
 	}
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	seen := map[string]bool{}
 	for name, want := range map[string]string{
 		"claude_version": claudeVersion, "claude_sum_amd64": claudeSumAMD64, "claude_sum_arm64": claudeSumARM64,
@@ -215,7 +215,7 @@ func TestPins(t *testing.T) {
 
 // Each kind that the script makes is one that --guest knows by the same mark.
 func TestKinds(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	m := regexp.MustCompile(`(?m)^  ([a-z]+)\) virt=([a-z]+) ;;$`).FindAllStringSubmatch(text, -1)
 	if len(m) != len(guest.Kinds) {
 		t.Fatalf("%q", m)
@@ -248,22 +248,22 @@ func between(t *testing.T, text, from, end string) string {
 // before the account's jump it answers whoever connects to it. Without the chain
 // input it still does so where the kernel answers for it.
 func TestFirewallsRules(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	body := between(t, text, `  put "$rules" <<RULES`, "RULES")
-	got, err := exec.Command("/bin/sh", "-c", "uid=1001 admin_uid=1000 cuttle_ip=192.0.2.7 port=8443 host=192.0.2.1\ncat <<RULES\n"+body+"RULES\n").CombinedOutput()
+	got, err := exec.Command("/bin/sh", "-c", "uid=1001 admin_uid=1000 reef_ip=192.0.2.7 port=8443 host=192.0.2.1\ncat <<RULES\n"+body+"RULES\n").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, got)
 	}
-	const want = `# What the runner's account may reach. Accounts by number: 1001 cuttle, 1000 this guest's login.
+	const want = `# What the runner's account may reach. Accounts by number: 1001 reef, 1000 this guest's login.
 # Its own chain comes first, and knows only addresses. "Established" there would let the account answer one that came in,
 # or send on a flow by UDP that a system account opened, from the port that this one just left.
 # The last rule of output has no number, so it refuses what no other rule knows.
 # Some answers have no number either: the kernel's own, for a listener whose queue is full. So nothing comes in from outside
 # but ssh from the PC that this guest runs on, 192.0.2.1. The first rule of input is for the runner, which can't read
 # these rules: only that rule gives its try this answer.
-table inet cuttle_egress
-delete table inet cuttle_egress
-table inet cuttle_egress {
+table inet reef_egress
+delete table inet reef_egress
+table inet reef_egress {
   chain output {
     type filter hook output priority filter; policy accept;
     meta skuid 1001 jump runner
@@ -283,8 +283,8 @@ table inet cuttle_egress {
   chain input {
     type filter hook input priority filter; policy drop;
     # The runner sees this rule and no other. So whoever changes these rules later, in any chain, must take another address
-    # here and in the runner, or it takes the rules of an older guest for the new ones. 127.0.0.2 was the one before.
-    ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
+    # here and in the runner, or it takes the rules of an older guest for the new ones. 127.0.0.3 was the one before.
+    ip saddr 127.0.0.4 ip daddr 127.0.0.53 tcp dport 53 reject with icmp type prot-unreachable
     iifname "lo" accept
     ct state established,related accept
     ip saddr 192.0.2.1 tcp dport 22 accept
@@ -301,6 +301,7 @@ table inet cuttle_egress {
 	sums := map[string]string{
 		"127.0.0.2": "77927f4afec199625e7f86aa305746d90df4537b60272ac272cc2f5a7f451ccd",
 		"127.0.0.3": "c5231f6b6c8f242e93f5eb625212052b3f6adc7e3b0608e0c74ba772a41404cc",
+		"127.0.0.4": "6259705b7f8f1fda8748102beae84c4befdb7eba9285dbfe91558cec1845dba1",
 	}
 	rules := regexp.MustCompile(`(?m)^[ \t]*(#.*)?\n`).ReplaceAllString(string(got), "")
 	from := regexp.MustCompile(`(?m)^    ip saddr (\S+) ip daddr 127\.0\.0\.53 tcp dport 53 reject `).FindStringSubmatch(rules)
@@ -312,7 +313,7 @@ table inet cuttle_egress {
 	} else if sums[from[1]] != sum {
 		t.Errorf("other rules (%s) under the address %s, which stands for %q: they need a new address", sum, from[1], sums[from[1]])
 	}
-	unit := between(t, text, "  put /etc/systemd/system/cuttle-egress.service <<UNIT", "UNIT")
+	unit := between(t, text, "  put /etc/systemd/system/reef-egress.service <<UNIT", "UNIT")
 	// The script's own put, over the file that an older script left.
 	file := filepath.Join(t.TempDir(), "unit")
 	if err := os.WriteFile(file, []byte("[Unit]\nBefore=network-pre.target\n"), 0o644); err != nil {
@@ -335,10 +336,10 @@ table inet cuttle_egress {
 		t.Errorf("%d restarts of the guest's DNS service, or one that systemd may refuse", n)
 	}
 	// This, and not the line above, is what keeps the account down without its rules.
-	if d := between(t, text, "  put \"/etc/systemd/system/user@$uid.service.d/cuttle-egress.conf\" <<'UNIT'", "UNIT"); d != "[Unit]\nRequires=cuttle-egress.service\nAfter=cuttle-egress.service\n" {
+	if d := between(t, text, "  put \"/etc/systemd/system/user@$uid.service.d/reef-egress.conf\" <<'UNIT'", "UNIT"); d != "[Unit]\nRequires=reef-egress.service\nAfter=reef-egress.service\n" {
 		t.Errorf("the account's unit has %q", d)
 	}
-	for _, l := range []string{"ExecStart=/usr/sbin/nft -f /etc/cuttle/egress.nft\nExecStart=/bin/sh /etc/cuttle/egress-check.sh\n", "RemainAfterExit=yes\n", "Type=oneshot\n"} {
+	for _, l := range []string{"ExecStart=/usr/sbin/nft -f /etc/reef/egress.nft\nExecStart=/bin/sh /etc/reef/egress-check.sh\n", "RemainAfterExit=yes\n", "Type=oneshot\n"} {
 		if !strings.Contains(unit, l) {
 			t.Errorf("the firewall's unit has no %q", l)
 		}
@@ -350,20 +351,20 @@ table inet cuttle_egress {
 	// Restarting it would end the account's programs. Only when the rules don't load that is
 	// wanted, and then the unit must be stopped, or it counts as met at the next start.
 	failed := between(t, text, "firewall_failed() {", "}")
-	if !regexp.MustCompile(`(?m)^  systemctl stop "user@\$uid\.service" cuttle-egress\.service \|\| true$`).MatchString(failed) {
+	if !regexp.MustCompile(`(?m)^  systemctl stop "user@\$uid\.service" reef-egress\.service \|\| true$`).MatchString(failed) {
 		t.Error("with rules that don't load the firewall's unit goes on")
 	}
-	if regexp.MustCompile(`(?m)^[^#\n]*(restart|stop)[^\n]* cuttle-egress`).MatchString(strings.Replace(text, failed, "", 1)) {
+	if regexp.MustCompile(`(?m)^[^#\n]*(restart|stop)[^\n]* reef-egress`).MatchString(strings.Replace(text, failed, "", 1)) {
 		t.Error("the script restarts or stops the firewall's unit")
 	}
 }
 
 // The check of the rules, with a stand-in for nft that prints a chain.
 func TestFirewallsCheck(t *testing.T) {
-	text, _ := script(t, "cuttle")
-	check := between(t, text, "  put /etc/cuttle/egress-check.sh <<'CHECK'", "CHECK")
+	text, _ := script(t, "reef")
+	check := between(t, text, "  put /etc/reef/egress-check.sh <<'CHECK'", "CHECK")
 	const (
-		nft  = "/usr/sbin/nft list chain inet cuttle_egress $c"
+		nft  = "/usr/sbin/nft list chain inet reef_egress $c"
 		good = "counter packets 0 bytes 0 reject with icmpx admin-prohibited"
 	)
 	if strings.Count(check, nft) != 1 {
@@ -372,13 +373,13 @@ func TestFirewallsCheck(t *testing.T) {
 	const drop = "counter packets 0 bytes 0 drop"
 	hook := func(c string) string { return "type filter hook " + c + " priority filter; policy accept;" }
 	type chain struct{ hook, first, middle, last string }
-	const known, cuttles = "ct state established,related accept", "ip daddr 192.0.2.7 tcp dport 8443 accept"
+	const known, reefs = "ct state established,related accept", "ip daddr 192.0.2.7 tcp dport 8443 accept"
 	run := func(c string, change func(*chain)) error {
 		all := map[string]*chain{
 			"output": {hook("output"), "meta skuid 1001 jump runner", known, good},
-			"runner": {"", "ip daddr 127.0.0.53 udp dport 53 accept", cuttles, good},
+			"runner": {"", "ip daddr 127.0.0.53 udp dport 53 accept", reefs, good},
 			"input": {"type filter hook input priority filter; policy drop;",
-				"ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", known, drop},
+				"ip saddr 127.0.0.4 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", known, drop},
 		}
 		change(all[c])
 		dir := t.TempDir()
@@ -386,7 +387,7 @@ func TestFirewallsCheck(t *testing.T) {
 			if *c == (chain{}) {
 				continue // the kernel has no such chain
 			}
-			s := "table inet cuttle_egress {\n\tchain " + name + " {\n"
+			s := "table inet reef_egress {\n\tchain " + name + " {\n"
 			for _, l := range []string{c.hook, c.first, c.middle, c.last} {
 				if l != "" {
 					s += "\t\t" + l + "\n"
@@ -436,8 +437,8 @@ func TestFirewallsCheck(t *testing.T) {
 		"output": {"ct state established,related accept", "accept", "meta skuid 1001 accept", "meta skuid 1001 jump runner2", "meta skuid != 1001 jump runner"},
 		"runner": {"ct state established,related accept", "ct state established,related ct direction original accept", "ct direction original accept", "accept",
 			"udp dport 53 accept", "ip daddr 127.0.0.53 accept"},
-		"input": {"accept", "ip saddr 127.0.0.2 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", "iifname \"lo\" accept", "ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 accept",
-			"ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp port-unreachable"},
+		"input": {"accept", "ip saddr 127.0.0.3 ip daddr 127.0.0.53 tcp dport 53 reject with icmp prot-unreachable", "iifname \"lo\" accept", "ip saddr 127.0.0.4 ip daddr 127.0.0.53 tcp dport 53 accept",
+			"ip saddr 127.0.0.4 ip daddr 127.0.0.53 tcp dport 53 reject with icmp port-unreachable"},
 	} {
 		for _, l := range bad {
 			if run(c, func(c *chain) { c.first = l }) == nil {
@@ -447,7 +448,7 @@ func TestFirewallsCheck(t *testing.T) {
 	}
 	for _, l := range []string{known, "ct state established,related ct direction original accept", "udp dport 53 ct state established accept",
 		"@nh,128,32 0xc6336402 ct state established accept",
-		cuttles + "\n\t\tct direction original accept"} {
+		reefs + "\n\t\tct direction original accept"} {
 		if run("runner", func(c *chain) { c.middle = l }) == nil {
 			t.Errorf("%q in the middle of runner passes", l)
 		}
@@ -463,7 +464,7 @@ func TestFirewallsCheck(t *testing.T) {
 
 // The PC's address, and who else is signed in. These functions of the script only read.
 func TestThePCsAddress(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	line := regexp.MustCompile(`(?m)^ways_out\(\) .*$`).FindString(text)
 	logins := "other_logins() {\n" + between(t, text, "other_logins() {", "}") + "}\n"
 	for _, c := range [][3]string{
@@ -522,12 +523,12 @@ echo "ok $host"`
 
 // ssh refuses the account and nobody else, with stand-ins for sshd and systemctl.
 func TestNoSSHForTheAccount(t *testing.T) {
-	text, _ := script(t, "cuttle")
-	if strings.Count(text, "\n  refuse_ssh\n") != 1 || !strings.Contains(text, "\n    systemctl start cuttle-egress.service || firewall_failed\n  fi\n  refuse_ssh\n}\n") {
+	text, _ := script(t, "reef")
+	if strings.Count(text, "\n  refuse_ssh\n") != 1 || !strings.Contains(text, "\n    systemctl start reef-egress.service || firewall_failed\n  fi\n  refuse_ssh\n}\n") {
 		t.Error("it isn't written with the firewall, before a program of the account can run")
 	}
 	f := "put() {\n" + between(t, text, "put() {", "}") + "}\nrefuse_ssh() {\n" + between(t, text, "refuse_ssh() {", "}") + "}\n"
-	const reads = "denyusers news\ndenyusers cuttle\n"
+	const reads = "denyusers news\ndenyusers reef\n"
 	for _, c := range []struct {
 		name, sshd, settings string // sshd's exit code, or "" without sshd; and what it reads
 		runs                 bool
@@ -538,7 +539,7 @@ func TestNoSSHForTheAccount(t *testing.T) {
 		{"it doesn't run", "0", reads, false, "-t -T", ""},
 		{"settings that it doesn't take", "1", reads, true, "-t", "sshd doesn't take its settings"},
 		{"it doesn't read the file", "0", "denyusers news\n", true, "-t -T", "sshd doesn't read "},
-		{"it reads another account", "0", "denyusers cuttle2\nallowusers cuttle\n", true, "-t -T", "sshd doesn't read "},
+		{"it reads another account", "0", "denyusers reef2\nallowusers reef\n", true, "-t -T", "sshd doesn't read "},
 	} {
 		dir := t.TempDir()
 		if c.sshd != "" {
@@ -559,7 +560,7 @@ func TestNoSSHForTheAccount(t *testing.T) {
 		if got := strings.Join(strings.Fields(string(calls)), " "); got != c.calls {
 			t.Errorf("%s: it did %q, want %q", c.name, got, c.calls)
 		}
-		if got, err := os.ReadFile(filepath.Join(dir, "etc/ssh/sshd_config.d/20-cuttle-guest.conf")); err != nil || string(got) != "DenyUsers cuttle\n" {
+		if got, err := os.ReadFile(filepath.Join(dir, "etc/ssh/sshd_config.d/20-reef-guest.conf")); err != nil || string(got) != "DenyUsers reef\n" {
 			t.Errorf("%s: the file is %q, %v", c.name, got, err)
 		}
 	}
@@ -567,7 +568,7 @@ func TestNoSSHForTheAccount(t *testing.T) {
 
 // The modules that the kernel would load for the account, by the families that the runner tries.
 func TestBlockedModules(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	m := regexp.MustCompile(`(?m)^  modules="([a-z0-9_ ]+)"$`).FindStringSubmatch(text)
 	if m == nil || !strings.Contains(text, "\n  for m in $modules; do echo \"install $m /bin/false\"; done | put $conf\n") {
 		t.Fatal("no list of modules")
@@ -582,14 +583,14 @@ func TestBlockedModules(t *testing.T) {
 
 // The lists of cron and at, whose jobs start without the firewall's unit.
 func TestNoJobsOfCronAndAt(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	dir := t.TempDir()
 	in := func(s string) string { return strings.ReplaceAll(s, "/etc/", dir+"/") }
 	put := "put() {\n" + between(t, text, "put() {", "}") + "}\n"
 	deny := "for f in /etc/cron.deny /etc/at.deny; do\n" + between(t, text, "  for f in /etc/cron.deny /etc/at.deny; do", "  done") + "done\n"
 	allow := "for f in /etc/cron.allow /etc/at.allow; do\n" + between(t, text, "  for f in /etc/cron.allow /etc/at.allow; do", "  done") + "done\n"
 	sh := func(s string) ([]byte, error) { return exec.Command("/bin/sh", "-euc", in(s)).CombinedOutput() }
-	for _, c := range [][2]string{{"ABSENT", "cuttle\n"}, {"", "cuttle\n"}, {"news\ncuttle2", "news\ncuttle2\ncuttle\n"}, {"cuttle\nnews\n", "news\ncuttle\n"}} {
+	for _, c := range [][2]string{{"ABSENT", "reef\n"}, {"", "reef\n"}, {"news\nreef2", "news\nreef2\nreef\n"}, {"reef\nnews\n", "news\nreef\n"}} {
 		for _, f := range []string{"cron.deny", "at.deny"} {
 			p := filepath.Join(dir, f)
 			os.Remove(p)
@@ -616,11 +617,11 @@ func TestNoJobsOfCronAndAt(t *testing.T) {
 	}
 	for _, f := range []string{"cron.allow", "at.allow"} {
 		p := filepath.Join(dir, f)
-		for s, ok := range map[string]bool{"": true, "ann\ncuttle2\n": true, "ann\ncuttle\n": false, " cuttle ": false} {
+		for s, ok := range map[string]bool{"": true, "ann\nreef2\n": true, "ann\nreef\n": false, " reef ": false} {
 			if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := sh(refuse + allow); (err == nil) != ok || !ok && !strings.Contains(string(out), f+" lets the account cuttle") {
+			if out, err := sh(refuse + allow); (err == nil) != ok || !ok && !strings.Contains(string(out), f+" lets the account reef") {
 				t.Errorf("%s with %q: %v %s", f, s, err, out)
 			}
 		}
@@ -634,7 +635,7 @@ func TestNoJobsOfCronAndAt(t *testing.T) {
 
 // What goes into the rules and into /etc/hosts. These functions of the script only read.
 func TestAddresses(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	var fs string
 	for _, f := range []string{"is_ipv4() (", "check_network() {"} {
 		end := map[bool]string{true: ")", false: "}"}[strings.HasSuffix(f, "(")]
@@ -642,12 +643,12 @@ func TestAddresses(t *testing.T) {
 	}
 	ask := func(server, ip, resolver string) (string, bool) {
 		out, err := exec.Command("/bin/sh", "-euc", "refuse() { echo \"$*\"; exit 1; }\n"+fs+
-			"server=$1 cuttle_ip=$2 resolver=$3\ncheck_network\necho \"$name $port\"", "sh", server, ip, resolver).CombinedOutput()
+			"server=$1 reef_ip=$2 resolver=$3\ncheck_network\necho \"$name $port\"", "sh", server, ip, resolver).CombinedOutput()
 		return strings.TrimSpace(string(out)), err == nil
 	}
 	for _, c := range [][4]string{
-		{"https://cuttle.test:8443", "192.0.2.7", "192.0.2.1", "cuttle.test 8443"},
-		{"https://cuttle", "10.0.0.255", "1.1.1.1", "cuttle 443"},
+		{"https://reef.test:8443", "192.0.2.7", "192.0.2.1", "reef.test 8443"},
+		{"https://reef", "10.0.0.255", "1.1.1.1", "reef 443"},
 		{"https://192.0.2.7:1", "192.0.2.7", "223.255.255.255", "192.0.2.7 1"},
 		{"https://a-1.b:65535", "100.64.0.0", "8.8.8.8", "a-1.b 65535"},
 	} {
@@ -657,15 +658,15 @@ func TestAddresses(t *testing.T) {
 	}
 	for _, ip := range []string{"", "1", "1.2.3", "1.2.3.4.5", "1.2.3.4.", ".1.2.3.4", "1..2.3", "1.2.3.256", "1.2.3.0004", "01.2.3.4", "1.2.3.999999999999999999999",
 		"0.0.0.0", "127.0.0.1", "224.0.0.1", "255.255.255.255", "1.2.3.4/0", "1.2.3.4 accept", "1.2.3.4\n", "1.2.3.4;", "::1", "a.b.c.d", "*", "-1.2.3.4"} {
-		if got, ok := ask("https://cuttle.test:8443", ip, "192.0.2.1"); ok || !strings.Contains(got, "Cuttle's address must be") {
-			t.Errorf("%q as Cuttle's address: %v %q", ip, ok, got)
+		if got, ok := ask("https://reef.test:8443", ip, "192.0.2.1"); ok || !strings.Contains(got, "Reef's address must be") {
+			t.Errorf("%q as Reef's address: %v %q", ip, ok, got)
 		}
-		if got, ok := ask("https://cuttle.test:8443", "192.0.2.7", ip); ok || !strings.Contains(got, "The DNS server must be") {
+		if got, ok := ask("https://reef.test:8443", "192.0.2.7", ip); ok || !strings.Contains(got, "The DNS server must be") {
 			t.Errorf("%q as the DNS server: %v %q", ip, ok, got)
 		}
 	}
-	for _, s := range []string{"https://", "https://:8443", "https://cuttle.test:", "https://cuttle.test:0", "https://cuttle.test:08", "https://cuttle.test:65536",
-		"https://cuttle.test:999999", "https://cuttle.test:x", "https://cuttle.test:1:2", "https://-a:1", "https://.a:1", "https://a.:1", "https://a..b:1",
+	for _, s := range []string{"https://", "https://:8443", "https://reef.test:", "https://reef.test:0", "https://reef.test:08", "https://reef.test:65536",
+		"https://reef.test:999999", "https://reef.test:x", "https://reef.test:1:2", "https://-a:1", "https://.a:1", "https://a.:1", "https://a..b:1",
 		"https://localhost:8443", "https://LocalHost:8443", "https://192.0.2.8:8443", "https://192.0.2:8443"} {
 		if got, ok := ask(s, "192.0.2.7", "192.0.2.1"); ok {
 			t.Errorf("%q passes: %q", s, got)
@@ -675,14 +676,14 @@ func TestAddresses(t *testing.T) {
 
 // A person on Windows gets a line for ssh, and one on a Mac the one for Lima.
 func TestLinesForTheKeys(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	body := between(t, text, "finish() {", "}")
 	i := strings.Index(body, "  take=")
 	j := strings.Index(body, "  cat <<TEXT\n")
 	if i < 0 || j < i {
 		t.Fatal("no lines for the keys")
 	}
-	const as = `sudo -H -u cuttle sh -c 'umask 077; mkdir -p ~/.config/cuttle; cat > ~/.config/cuttle/<name>'`
+	const as = `sudo -H -u reef sh -c 'umask 077; mkdir -p ~/.config/reef; cat > ~/.config/reef/<name>'`
 	for kind, want := range map[string]string{
 		"hyperv": `ssh ann@<guest> "` + as + `" < <file>`,
 		"lima":   `limactl shell <guest> ` + as + ` < <file>`,
@@ -696,7 +697,7 @@ func TestLinesForTheKeys(t *testing.T) {
 
 // What resolvectl prints, when the guest asks our DNS server alone and when not.
 func TestOtherResolvers(t *testing.T) {
-	text, _ := script(t, "cuttle")
+	text, _ := script(t, "reef")
 	f := "other_resolvers() {\n" + between(t, text, "other_resolvers() {", "}") + "}\n"
 	for in, want := range map[string]string{
 		"Global: 192.0.2.1\nLink 2 (eth0):\n":                     "",

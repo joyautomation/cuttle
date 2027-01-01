@@ -31,9 +31,9 @@ func Probe(ctx context.Context, broker string) string {
 	defer c.Close()
 	end, _ := ctx.Deadline()
 	c.SetDeadline(end)
-	// A broker throws out the older of two sessions with one id. naut's are "cuttle-<unit>" and
-	// "nautilus-host-cuttle-<unit>", and no unit's name has a _ in it.
-	id := fmt.Sprintf("cuttle_look_%d", time.Now().UnixNano()%1e9)
+	// A broker throws out the older of two sessions with one id. naut's are "reef-<unit>" and
+	// "nautilus-host-reef-<unit>", and no unit's name has a _ in it.
+	id := fmt.Sprintf("reef_look_%d", time.Now().UnixNano()%1e9)
 	body := append([]byte{0, 4, 'M', 'Q', 'T', 'T', 4, 2, 0, 10, 0, byte(len(id))}, id...)
 	if _, err = c.Write(append([]byte{0x10, byte(len(body))}, body...)); err == nil {
 		ack := make([]byte, 4)

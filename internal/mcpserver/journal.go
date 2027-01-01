@@ -7,14 +7,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/unitread"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/unitread"
 )
 
 // Paging a unit's alarm journal. The controller answers the newest events of
 // a range, whole milliseconds at both ends, and many events share one: when it
 // starts, every alarm that stands is journaled in the same one. So "go on from
-// the oldest you got" would repeat events, or the same page for ever. Cuttle
+// the oldest you got" would repeat events, or the same page for ever. Reef
 // reads the millisecond a page ends in whole and puts it in an order of its
 // own, since not every journal of the controller's has one, and the cursor
 // says how far into it the page came.

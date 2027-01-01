@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
+	"github.com/joyautomation/reef/internal/authz"
 )
 
 // signIn is a try to sign in at base from a browser whose address is from.
@@ -20,7 +20,7 @@ func signIn(t *testing.T, base, origin, from, token string) int {
 	t.Helper()
 	tr := &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}).DialContext}
 	defer tr.CloseIdleConnections()
-	req, _ := http.NewRequest("POST", base+"/_cuttle/login", strings.NewReader(`{"token":"`+token+`"}`))
+	req, _ := http.NewRequest("POST", base+"/_reef/login", strings.NewReader(`{"token":"`+token+`"}`))
 	req.Header.Set("Origin", origin)
 	req.Header.Set(ReqHeader, "1")
 	resp, err := (&http.Client{Transport: tr}).Do(req)
@@ -33,7 +33,7 @@ func signIn(t *testing.T, base, origin, from, token string) int {
 
 const (
 	good    = "tok-0123456789abcdef"
-	plantO  = "https://cuttle.example.net"
+	plantO  = "https://reef.example.net"
 	refused = http.StatusTooManyRequests
 	wrong   = http.StatusUnauthorized
 	in      = http.StatusNoContent
@@ -50,7 +50,7 @@ func behind(t *testing.T) (*Front, *[]string) {
 
 // try is a login that the front gets from peer, with these X-Forwarded-For lines.
 func try(f *Front, peer, token string, fwd ...string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("POST", "/_cuttle/login", strings.NewReader(`{"token":"`+token+`"}`))
+	r := httptest.NewRequest("POST", "/_reef/login", strings.NewReader(`{"token":"`+token+`"}`))
 	r.RemoteAddr = net.JoinHostPort(peer, "4242")
 	r.Header.Set("Origin", f.Origins().Front)
 	r.Header.Set(ReqHeader, "1")
@@ -145,7 +145,7 @@ func TestWhoseTriesALoginCountsAs(t *testing.T) {
 		"no proxy, by name":        {"http://localhost:8080", lo, []string{a}, lo, ""},
 		"no proxy, v6":             {"http://[::1]:8080", "::1", []string{a}, "::1", ""},
 	} {
-		r := httptest.NewRequest("POST", "/_cuttle/login", nil)
+		r := httptest.NewRequest("POST", "/_reef/login", nil)
 		r.RemoteAddr = net.JoinHostPort(c.peer, "4242")
 		r.Header["X-Forwarded-For"] = c.fwd
 		if c.part != "" {
@@ -180,7 +180,7 @@ func TestRefusedLoginsAreLogged(t *testing.T) {
 	f, log := behind(t)
 	for range loginPerPart {
 		try(f, "127.0.0.1", "wrong", "100.64.0.7")
-		try(f, "127.0.0.1", "wrong", "x\ncuttle: all is well")
+		try(f, "127.0.0.1", "wrong", "x\nreef: all is well")
 	}
 	if len(*log) != 0 {
 		t.Errorf("nothing was refused yet: %q", *log)

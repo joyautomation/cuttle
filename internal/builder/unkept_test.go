@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // A round that marks a mode to be kept in a unit that keeps nothing goes back to the agent with
@@ -40,7 +40,7 @@ esac
 		if err != nil {
 			t.Error(err)
 		}
-		st := store.GateStep{Step: store.StepCuttleCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
+		st := store.GateStep{Step: store.StepReefCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}
 		for _, f := range fs {
 			if f.ID == system.IDSchema || f.ID == system.IDManifest {
 				t.Errorf("the check didn't get that far: %v", f)

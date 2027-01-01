@@ -38,7 +38,7 @@ export function heldLost(f: Follows, units: UnitStatus[] = []) {
 export function holdOf(f: Follows, units: UnitStatus[] = []): HoldView | undefined {
 	if (f.hold_unread) return {
 		what: 'let-go', commit: '', red: true,
-		now: [`THIS MACHINE DOESN'T FOLLOW APPROVED VERSIONS. Cuttle can't read whether a person holds its units on an older version (${clean(f.hold_unread)}). Each unit runs what it ran last, and nothing new is applied until somebody lets go.`],
+		now: [`THIS MACHINE DOESN'T FOLLOW APPROVED VERSIONS. Reef can't read whether a person holds its units on an older version (${clean(f.hold_unread)}). Each unit runs what it ran last, and nothing new is applied until somebody lets go.`],
 		button: 'Let go', sure: ['Every unit here is then brought to the newest approved version. If somebody had gone back from it, that ends.'], yes: 'Let go and follow',
 	};
 	const h = f.held;

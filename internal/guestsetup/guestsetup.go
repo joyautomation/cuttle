@@ -1,5 +1,5 @@
 // Package guestsetup prints the script that makes a fresh Ubuntu guest ready
-// for `cuttle runner`. It runs nothing: a person reads the script and runs it.
+// for `reef runner`. It runs nothing: a person reads the script and runs it.
 package guestsetup
 
 import (
@@ -14,13 +14,13 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 //go:embed setup.sh
 var template string
 
-// What the script installs beside cuttle. The sums are those that the makers
+// What the script installs beside reef. The sums are those that the makers
 // publish: Anthropic in the release's manifest.json, Go on go.dev/dl.
 // Tests hold them to the README, to the versions that the runner takes and to
 // overlay/diagram/NAUTILUS_PIN.
@@ -37,9 +37,9 @@ const (
 	nautCommit = "8f104cc144cb9f2133b2232af9846a66db30df14"
 )
 
-// Script is the setup that installs the program at exe, which is the cuttle
+// Script is the setup that installs the program at exe, which is the reef
 // that prints it. The script names that file and its sum, so it needs no
-// download of cuttle and installs no other.
+// download of reef and installs no other.
 func Script(exe string) (string, error) {
 	exe, err := filepath.EvalSymlinks(exe)
 	if err != nil {
@@ -50,14 +50,14 @@ func Script(exe string) (string, error) {
 	}
 	// A person reads the script in a terminal, which such a character could fool.
 	if strings.ContainsFunc(exe, func(r rune) bool { return !unicode.IsPrint(r) || r == unicode.ReplacementChar }) {
-		return "", fmt.Errorf("the path %q has a character that can't be shown: move cuttle to another folder", exe)
+		return "", fmt.Errorf("the path %q has a character that can't be shown: move reef to another folder", exe)
 	}
 	sum, err := sumOf(exe)
 	if err != nil {
 		return "", err
 	}
 	s := strings.NewReplacer(
-		"@CUTTLE_FROM@", quote(exe), "@CUTTLE_SUM@", sum,
+		"@REEF_FROM@", quote(exe), "@REEF_SUM@", sum,
 		"@CLAUDE_VERSION@", claudeVersion, "@CLAUDE_SUM_AMD64@", claudeSumAMD64, "@CLAUDE_SUM_ARM64@", claudeSumARM64,
 		"@GO_VERSION@", goVersion, "@GO_SUM_AMD64@", goSumAMD64, "@GO_SUM_ARM64@", goSumARM64,
 		"@NAUT_REPO@", nautRepo, "@NAUT_COMMIT@", nautCommit,

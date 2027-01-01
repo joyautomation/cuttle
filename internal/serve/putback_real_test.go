@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
-// The real naut's file tells a person's entry from Cuttle's put-in: naut saves a value that was put in
+// The real naut's file tells a person's entry from Reef's put-in: naut saves a value that was put in
 // without a note of its own, and notes an entry, also one of the very same value.
 func TestARealNautNotesWhatAPersonEntered(t *testing.T) {
 	dir := probeTree(t, "", "")
@@ -43,7 +43,7 @@ func TestARealNautNotesWhatAPersonEntered(t *testing.T) {
 		json.Unmarshal(s.flat["tags"]["Counter"], &n)
 		return n
 	}
-	// savedAnew waits until Cuttle has what naut saved well after now.
+	// savedAnew waits until Reef has what naut saved well after now.
 	savedAnew := func() {
 		t.Helper()
 		from := counter()

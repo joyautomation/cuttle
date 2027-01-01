@@ -23,13 +23,13 @@
 	}));
 	const money = (n: number) => `$${n.toFixed(2)}`;
 	// The review card lives on the front origin only; a row always links there.
-	const href = (id: string) => `${client.base}/_cuttle/#/requests/${encodeURIComponent(id)}`;
+	const href = (id: string) => `${client.base}/_reef/#/requests/${encodeURIComponent(id)}`;
 </script>
 
 <section class="panel" aria-label="Requests">
 	<header><b>Requests</b><button type="button" class="x" aria-label="Close" onclick={onclose}><Icon name="x-mark" /></button></header>
-	{#if signedOut}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a></p>{/if}
-	{#if down && !signedOut}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
+	{#if signedOut}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_reef/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a></p>{/if}
+	{#if down && !signedOut}<p class="err" role="alert">Cannot reach Reef</p>{/if}
 	{#if trouble}<p class="err" role="alert">{trouble}{rows.length ? '. This is how it was before' : ''}</p>{/if}
 	{#if builder}<p class="meta">Filed on this instance. {farHost(builder) ? `They are read and approved on the builder, ${farHost(builder)}` : 'They are read and approved on the builder'}</p>{/if}
 	<ul>

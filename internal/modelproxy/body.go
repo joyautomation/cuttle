@@ -322,7 +322,7 @@ func checkBetas(values []string) (string, error) {
 				}
 			}
 			if !allowedBetas[b] {
-				return "", fmt.Errorf("the beta %q isn't on cuttle's list", clip(b, clipLen))
+				return "", fmt.Errorf("the beta %q isn't on reef's list", clip(b, clipLen))
 			}
 			out = append(out, b)
 		}

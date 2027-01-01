@@ -29,9 +29,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/yamlfile"
 
 	"gopkg.in/yaml.v3"
 )
@@ -46,7 +46,7 @@ const (
 	// maxLog is where a log is begun anew; what it held stays as <unit>.log.1.
 	maxLog = 10 << 20
 	// cutLine is the first line of a log that was cut: the load's lines aren't in it any more.
-	cutLine = "cuttle: this log was cut here; the newest part of what came before is in the file .log.1 beside it, if there was room"
+	cutLine = "reef: this log was cut here; the newest part of what came before is in the file .log.1 beside it, if there was room"
 )
 
 // LostValue is one saved value that a version didn't take over.
@@ -88,7 +88,7 @@ func (h *NautHost) lostPath(unit string, n int) string {
 }
 
 // logPath is what the unit's controller writes to stderr. It is a file and never a pipe: a
-// controller lives on when Cuttle is killed, and would end at its next line.
+// controller lives on when Reef is killed, and would end at its next line.
 func (h *NautHost) logPath(unit string) string {
 	return filepath.Join(h.StateDir, "units", unit+".log")
 }
@@ -96,7 +96,7 @@ func (h *NautHost) logPath(unit string) string {
 // newLog begins the unit's log anew and keeps the one before as <unit>.log.1.
 func (h *NautHost) newLog(unit string) {
 	if err := os.Rename(h.logPath(unit), h.logPath(unit)+".1"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		log.Printf("cuttle: %s: its log: %v", unit, err)
+		log.Printf("reef: %s: its log: %v", unit, err)
 	}
 }
 
@@ -104,12 +104,12 @@ func (h *NautHost) newLog(unit string) {
 func openLog(path string) *os.File {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
-		log.Printf("cuttle: a controller runs without a log: %v", err)
+		log.Printf("reef: a controller runs without a log: %v", err)
 		return nil
 	}
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		f.Close()
-		log.Printf("cuttle: a controller runs without a log: %s is not a regular file", path)
+		log.Printf("reef: a controller runs without a log: %s is not a regular file", path)
 		return nil
 	}
 	return f
@@ -126,7 +126,7 @@ func (h *NautHost) TrimLogs() {
 		}
 		h.mu.Unlock()
 		if err := trimLog(h.logPath(unit), most); err != nil {
-			log.Printf("cuttle: %s: cutting its log: %v", unit, err)
+			log.Printf("reef: %s: cutting its log: %v", unit, err)
 		}
 	}
 }
@@ -159,12 +159,12 @@ func trimLog(path string, most int64) error {
 }
 
 // Lost implements reconcile.Keeper. What can't be found out is said, and the unit runs on. It is
-// contract.ErrCutOff only when Cuttle ends before the answer is there.
+// contract.ErrCutOff only when Reef ends before the answer is there.
 func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Kept) (out, stays *contract.Lost, err error) {
 	notCompared := &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostNotCompared}}}
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("cuttle: %s: what it didn't take over of its saved values: %v", unit, r)
+			log.Printf("reef: %s: what it didn't take over of its saved values: %v", unit, r)
 			out, stays, err = notCompared, nil, nil
 		}
 	}()
@@ -235,7 +235,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	}
 	none := h.savesNothing(unit)
 	from := c.from
-	// With k.Own, Cuttle ended before the result of its first start.
+	// With k.Own, Reef ended before the result of its first start.
 	remade := k.Remade || k.Own && !none && c.values() && note.Remade
 	if remade {
 		copied = nil // it was given none of it
@@ -312,7 +312,7 @@ func (h *NautHost) Lost(ctx context.Context, unit, commit string, k reconcile.Ke
 	} else if none {
 		f.Lost, f.Values = allGone(before, noStore)
 	} else if unparsed {
-		// naut may read what Cuttle can't.
+		// naut may read what Reef can't.
 		f.Lost = notCompared
 		if said.unread != "" && (!known || lastErr == said.unread) {
 			f.Lost = &contract.Lost{Lines: []contract.UndoneLine{{Kind: contract.LostAll}}}
@@ -340,7 +340,7 @@ func (h *NautHost) writeLost(unit string, c savedCopy, f lostFile) {
 		err = writeSynced(h.lostPath(unit, c.n), b)
 	}
 	if err != nil {
-		log.Printf("cuttle: %s: the old values that it didn't take over could not be kept apart: %v. They are in the copy %s", unit, err, c.name)
+		log.Printf("reef: %s: the old values that it didn't take over could not be kept apart: %v. They are in the copy %s", unit, err, c.name)
 	}
 	h.pruneLost(unit)
 }
@@ -381,12 +381,12 @@ func (h *NautHost) saidByBack(ctx context.Context, unit string, c savedCopy) boo
 }
 
 // untold is the copy with the values that were set aside before unit's last start, cs being its copies,
-// when no result says so: Cuttle ended before the one of the version that had them set aside. Nil
+// when no result says so: Reef ended before the one of the version that had them set aside. Nil
 // else, and when the start had saved values, but for those of a version that never got a result.
 func (h *NautHost) untold(ctx context.Context, unit string, cs []savedCopy) *savedCopy {
 	last := cs[len(cs)-1]
 	for last.size > 0 {
-		// The one before can have started on nothing, and Cuttle ended before its result: its own values say
+		// The one before can have started on nothing, and Reef ended before its result: its own values say
 		// nothing of those from before.
 		cs = cs[:len(cs)-1]
 		if len(cs) == 0 || cs[len(cs)-1].to != last.from || cs[len(cs)-1].kind != kindStart {
@@ -477,7 +477,7 @@ func allGone(before savedState, noStore string) (*contract.Lost, []LostValue) {
 	return l, vs
 }
 
-// savesNothing: the version that runs doesn't load what Cuttle keeps, nor save there. False when
+// savesNothing: the version that runs doesn't load what Reef keeps, nor save there. False when
 // its manifest can't be read.
 func (h *NautHost) savesNothing(unit string) bool {
 	return h.runSaves(unit) == savesNot
@@ -491,7 +491,7 @@ func (h *NautHost) runSaves(unit string) savesAnswer {
 	return h.places[unit]
 }
 
-// Whether a version of a unit loads its saved values from the file that Cuttle takes from one run to
+// Whether a version of a unit loads its saved values from the file that Reef takes from one run to
 // the next, and saves them there.
 type savesAnswer int
 
@@ -528,7 +528,7 @@ func saves(dir string) savesAnswer {
 }
 
 // savedBefore is whether the version that ran before saved; from is its commit, as the copy's
-// name has it. The repo says it: the lists of earlier starts are pruned, and an older Cuttle
+// name has it. The repo says it: the lists of earlier starts are pruned, and an older Reef
 // made none.
 func (h *NautHost) savedBefore(ctx context.Context, unit, from string) savesAnswer {
 	if from == label("") {
@@ -536,7 +536,7 @@ func (h *NautHost) savedBefore(ctx context.Context, unit, from string) savesAnsw
 	}
 	dir, err := h.export(ctx, from)
 	if err != nil {
-		log.Printf("cuttle: %s: whether the version before saved its values: %v", unit, err)
+		log.Printf("reef: %s: whether the version before saved its values: %v", unit, err)
 		return savesUnknown
 	}
 	defer os.RemoveAll(dir)

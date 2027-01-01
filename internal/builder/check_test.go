@@ -12,22 +12,22 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
-// The test runner says that its cuttle is "test".
-func TestTheBriefOffersCuttleCheckToTheSameVersion(t *testing.T) {
+// The test runner says that its reef is "test".
+func TestTheBriefOffersReefCheckToTheSameVersion(t *testing.T) {
 	const look = `case "$BRIEF" in *"- ` + "\\`" + CheckCommand + "\\`" + `"*) echo named;; *) echo "not named";; esac
-if [ -e "$CUTTLE_CONTEXT/check.json" ]; then echo "file $(cat "$CUTTLE_CONTEXT/check.json")"; else echo "no file"; fi
+if [ -e "$REEF_CONTEXT/check.json" ]; then echo "file $(cat "$REEF_CONTEXT/check.json")"; else echo "no file"; fi
 `
 	for _, c := range []struct {
 		ours, log string
 		offered   bool
 	}{
 		{"test", "", true},
-		{"test2", "runner r has cuttle test and this is test2", false},
+		{"test2", "runner r has reef test and this is test2", false},
 		{"dev", "without a version of its own (dev)", false},
 		{"v1+dirty", "without a version of its own (v1+dirty)", false},
 		{"", "", false},
@@ -40,8 +40,8 @@ if [ -e "$CUTTLE_CONTEXT/check.json" ]; then echo "file $(cat "$CUTTLE_CONTEXT/c
 			for _, x := range []string{"one", "two"} {
 				id := e.create(x, "lift")
 				e.step()
-				if r := e.want(id, store.Review); r.Lease != nil && r.Lease.Cuttle != "test" {
-					t.Errorf("the lease says %q", r.Lease.Cuttle)
+				if r := e.want(id, store.Review); r.Lease != nil && r.Lease.Reef != "test" {
+					t.Errorf("the lease says %q", r.Lease.Reef)
 				}
 			}
 			var said []string
@@ -49,7 +49,7 @@ if [ -e "$CUTTLE_CONTEXT/check.json" ]; then echo "file $(cat "$CUTTLE_CONTEXT/c
 				said = append(said, ev.Text)
 			}
 			all := strings.Join(said, "\n")
-			if strings.Count(all, "not named") == 0 != c.offered || strings.Contains(all, "no file") == c.offered || strings.Contains(all, `file {"cuttle":"test"`) != c.offered {
+			if strings.Count(all, "not named") == 0 != c.offered || strings.Contains(all, "no file") == c.offered || strings.Contains(all, `file {"reef":"test"`) != c.offered {
 				t.Errorf("the agent said:\n%s", all)
 			}
 			why := 0
@@ -69,13 +69,13 @@ if [ -e "$CUTTLE_CONTEXT/check.json" ]; then echo "file $(cat "$CUTTLE_CONTEXT/c
 }
 
 // A serve that was updated while a runner held its lease compares again.
-func TestAnUpdatedCuttleComparesAgain(t *testing.T) {
+func TestAnUpdatedReefComparesAgain(t *testing.T) {
 	e := setup(t, editLift)
 	e.b.Version = "test"
 	id := e.create("x", "lift")
 	e.upload()
 	l := e.get(id).Lease
-	if l == nil || l.Cuttle != "test" || !e.b.offersCheck(l) {
+	if l == nil || l.Reef != "test" || !e.b.offersCheck(l) {
 		t.Fatalf("%+v", l)
 	}
 	e.b.Version = "newer"
@@ -88,7 +88,7 @@ func TestAnUpdatedCuttleComparesAgain(t *testing.T) {
 }
 
 // The file says what stood in the request's base, not in the tree that the round starts from.
-func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
+func TestWhatReefCheckIsGivenIsTheBase(t *testing.T) {
 	const old = "name: lift\ntags:\n  - { name: Old, role: state, init: 1, retain: true }\n"
 	e := setup(t, editLift)
 	e.b.Version = "test"
@@ -130,7 +130,7 @@ func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
 	if !reflect.DeepEqual(g.Stays, []string{"units/fresh/.gitignore"}) {
 		t.Errorf("what stays: %v", g.Stays)
 	}
-	if g.Cuttle != "test" || strings.Contains(strings.Join(g.Units, " "), "fresh") || !reflect.DeepEqual(g.Unkept["lift"], system.Marks{Names: []string{"Old"}}) {
+	if g.Reef != "test" || strings.Contains(strings.Join(g.Units, " "), "fresh") || !reflect.DeepEqual(g.Unkept["lift"], system.Marks{Names: []string{"Old"}}) {
 		t.Errorf("%s", b)
 	}
 	// But the files are those of the tree that the round starts from: what an earlier round made isn't this one's.
@@ -184,20 +184,20 @@ func TestAManifestThatWasAFolder(t *testing.T) {
 }
 
 // Why not is said once for each runner and version, in words that fit.
-func TestWhyCuttleCheckIsNotOffered(t *testing.T) {
+func TestWhyReefCheckIsNotOffered(t *testing.T) {
 	e := setup(t, editLift)
 	e.b.Version = "v2"
 	var log []string
 	e.b.Logf = func(f string, a ...any) { log = append(log, fmt.Sprintf(f, a...)) }
 	for range 2 {
-		for _, l := range []store.Lease{{Runner: "a", Cuttle: "v1"}, {Runner: "b", Cuttle: "v1"}, {Runner: "a", Cuttle: "v3"}, {Runner: "a"}} {
+		for _, l := range []store.Lease{{Runner: "a", Reef: "v1"}, {Runner: "b", Reef: "v1"}, {Runner: "a", Reef: "v3"}, {Runner: "a"}} {
 			if e.b.offersCheck(&l) {
 				t.Errorf("offered to %+v", l)
 			}
 		}
 	}
-	want := []string{"runner a has cuttle v1 and this is v2;", "runner b has cuttle v1 and this is v2;", "runner a has cuttle v3 and this is v2;",
-		"runner a took its round before this Cuttle knew of versions."}
+	want := []string{"runner a has reef v1 and this is v2;", "runner b has reef v1 and this is v2;", "runner a has reef v3 and this is v2;",
+		"runner a took its round before this Reef knew of versions."}
 	if len(log) != len(want) {
 		t.Fatalf("%q", log)
 	}
@@ -208,7 +208,7 @@ func TestWhyCuttleCheckIsNotOffered(t *testing.T) {
 	}
 }
 
-// folderInTheWay leaves something where the file for cuttle check goes.
+// folderInTheWay leaves something where the file for reef check goes.
 type folderInTheWay struct{ ContextBuilder }
 
 func (f folderInTheWay) Build(ctx context.Context, r store.Request, tree, dir string) error {
@@ -222,10 +222,10 @@ func (f folderInTheWay) Build(ctx context.Context, r store.Request, tree, dir st
 	return f.ContextBuilder.Build(ctx, r, tree, dir)
 }
 
-// The file for cuttle check can't be written: the round goes on without the command.
-func TestARoundGoesOnWithoutCuttleCheck(t *testing.T) {
+// The file for reef check can't be written: the round goes on without the command.
+func TestARoundGoesOnWithoutReefCheck(t *testing.T) {
 	const look = `case "$BRIEF" in *"` + "\\`" + CheckCommand + "\\`" + `"*) echo named;; *) echo "not named";; esac
-if [ -e "$CUTTLE_CONTEXT/check.json" ]; then echo "a file"; else echo "no file"; fi
+if [ -e "$REEF_CONTEXT/check.json" ]; then echo "a file"; else echo "no file"; fi
 `
 	for _, c := range []struct {
 		what  string

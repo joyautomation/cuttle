@@ -14,9 +14,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // SensitiveKeys are the manifest keys that a request must not
@@ -325,7 +325,7 @@ func noPlace(data []byte) (none, known bool) {
 }
 
 // gainsPlace reports whether the change of a manifest from a to b gives a unit a place that
-// Cuttle takes from one run to the next, or may do so.
+// Reef takes from one run to the next, or may do so.
 func gainsPlace(a, b []byte) bool {
 	if none, known := noPlace(b); none && known {
 		return false
@@ -458,7 +458,7 @@ func keepsMore(dir string, a, b map[string][]byte, changed map[string]bool) keep
 func isPlain(n *yaml.Node) bool { return n.Anchor == "" && n.Style&yaml.TaggedStyle == 0 }
 
 // savesHere reports whether n, a manifest's retain:, plainly has naut save in retain.json, the
-// file that Cuttle takes from one run to the next.
+// file that Reef takes from one run to the next.
 func savesHere(n *yaml.Node) bool {
 	if n == nil || !isPlain(n) || n.Kind != yaml.MappingNode {
 		return false

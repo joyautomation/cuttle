@@ -36,9 +36,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // Defaults and caps.
@@ -382,10 +382,10 @@ func (m *Modeler) runFile(ctx context.Context, commit, p, unit, rel string, pick
 		}
 		alias = crel
 	}
-	argv := []string{"/cuttle-bin/naut", "diagram", "model", crel}
+	argv := []string{"/reef-bin/naut", "diagram", "model", crel}
 	var stdin io.Reader
 	if missing {
-		argv = []string{"/cuttle-bin/naut", "diagram", "model", "-", "--at", rel}
+		argv = []string{"/reef-bin/naut", "diagram", "model", "-", "--at", rel}
 		stdin = strings.NewReader("")
 	}
 	max := m.MaxOut
@@ -400,7 +400,7 @@ func (m *Modeler) runFile(ctx context.Context, commit, p, unit, rel string, pick
 		if cmax <= 0 {
 			cmax = DefaultMaxCompose
 		}
-		cout, cerr, ccode, fb, fin := m.exec(cctx, p, commit, croot, scratch, []string{"/cuttle-bin/naut", "compose", crel}, nil, cmax, "compose", took)
+		cout, cerr, ccode, fb, fin := m.exec(cctx, p, commit, croot, scratch, []string{"/reef-bin/naut", "compose", crel}, nil, cmax, "compose", took)
 		if fb != nil {
 			return *fb, fin
 		}
@@ -563,12 +563,12 @@ func composeView(udir, view, rel string) (string, string, error) {
 	}
 	// A name no file of the view has: a root file of the unit may be called
 	// anything, and the program is a root file of the view.
-	name := "cuttle-program" + path.Ext(rel)
+	name := "reef-program" + path.Ext(rel)
 	for i := 1; ; i++ {
 		if _, err := os.Lstat(filepath.Join(view, name)); err != nil {
 			break
 		}
-		name = fmt.Sprintf("cuttle-program-%d%s", i, path.Ext(rel))
+		name = fmt.Sprintf("reef-program-%d%s", i, path.Ext(rel))
 	}
 	if err := put(filepath.Join(udir, filepath.FromSlash(rel)), filepath.Join(view, name)); err != nil {
 		return "", "", err
@@ -585,7 +585,7 @@ func (m *Modeler) exec(cctx context.Context, p, commit, udir, scratch string, ar
 		Argv:      argv,
 		Dir:       "/work",
 		Env:       map[string]string{"HOME": "/scratch", "TMPDIR": "/scratch"},
-		ReadOnly:  []sandbox.Bind{{Src: m.Naut, Dst: "/cuttle-bin/naut"}, {Src: udir, Dst: "/work"}},
+		ReadOnly:  []sandbox.Bind{{Src: m.Naut, Dst: "/reef-bin/naut"}, {Src: udir, Dst: "/work"}},
 		ReadWrite: []sandbox.Bind{{Src: scratch, Dst: "/scratch"}},
 		Stdin:     stdin, Stdout: out, Stderr: errb,
 	})
@@ -640,7 +640,7 @@ func (m *Modeler) parse(out []byte, code int, rel string) (result, bool) {
 	}
 	final := code >= 0 && code <= 2
 	if e.Schema != Schema {
-		return fallback(fmt.Sprintf("naut sends diagram schema %d; Cuttle reads %d", e.Schema, Schema)), final
+		return fallback(fmt.Sprintf("naut sends diagram schema %d; Reef reads %d", e.Schema, Schema)), final
 	}
 	if e.Error != nil {
 		if m.KeyShaped(e.Error.Message) {

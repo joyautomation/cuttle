@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 func TestRemovedUnits(t *testing.T) {
@@ -73,7 +73,7 @@ func removedBy(t *testing.T, script string, more map[string]string, unread error
 	spec := &GateSpec{}
 	e.gate.says = func(s GateSpec) []store.GateStep {
 		*spec = s
-		return []store.GateStep{{Step: store.StepCuttleCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}}
+		return []store.GateStep{{Step: store.StepReefCheck, OK: true, ReqIDs: []string{}, Diagnostics: []store.Diagnostic{}}}
 	}
 	id := e.create("take the well and the fan away", "")
 	e.step()
@@ -100,14 +100,14 @@ func TestAUnitThatGoesHasItsRedFlag(t *testing.T) {
 	}
 	fan, well := fl[0], fl[1]
 	for _, f := range fl {
-		if f.Severity != store.Red || len(f.Paths) != 1 || !strings.Contains(f.Detail, `This also changes "cons".`) || strings.Contains(f.Detail, "couldn't") || !strings.Contains(f.Detail, "Whether another instance, or one that is cut off, still runs it is something that Cuttle can't see from here.") {
+		if f.Severity != store.Red || len(f.Paths) != 1 || !strings.Contains(f.Detail, `This also changes "cons".`) || strings.Contains(f.Detail, "couldn't") || !strings.Contains(f.Detail, "Whether another instance, or one that is cut off, still runs it is something that Reef can't see from here.") {
 			t.Errorf("%+v", f)
 		}
 	}
 	if !strings.Contains(fan.Detail, `takes the unit "fan" away. system.yaml has it on no instance.`) || strings.Contains(fan.Detail, "read by") {
 		t.Errorf("fan: %s", fan.Detail)
 	}
-	for _, s := range []string{`takes the unit "well" away. system.yaml has it on b until now: the result says whether it stopped there.`, "if Cuttle can still read it and no other unit of that name has run since.", `Its tags are read by "cons".`} {
+	for _, s := range []string{`takes the unit "well" away. system.yaml has it on b until now: the result says whether it stopped there.`, "if Reef can still read it and no other unit of that name has run since.", `Its tags are read by "cons".`} {
 		if !strings.Contains(well.Detail, s) {
 			t.Errorf("well: no %q in %s", s, well.Detail)
 		}
@@ -166,18 +166,18 @@ func TestGoneFrom(t *testing.T) {
 func TestAUnitThatGoesWhenMainsSystemCantBeRead(t *testing.T) {
 	e, id, _ := removedBy(t, "rm -r units/fan\n"+changedSystem(""), nil, errors.New("unread"))
 	fl := removedOf(e.get(id))
-	if len(fl) != 1 || !strings.Contains(fl[0].Detail, "Cuttle can't tell which instance system.yaml has it on.") || strings.Contains(fl[0].Detail, "on no instance") {
+	if len(fl) != 1 || !strings.Contains(fl[0].Detail, "Reef can't tell which instance system.yaml has it on.") || strings.Contains(fl[0].Detail, "on no instance") {
 		t.Errorf("%+v", fl)
 	}
 }
 
 // A name from the change can hold a sentence. In the flag it is in quotes, and cut.
 func TestNamesInTheFlagAreQuoted(t *testing.T) {
-	name := `nothing. Cuttle checked "all" of it`
+	name := `nothing. Reef checked "all" of it`
 	long := strings.Repeat("x", 150)
 	e, id, _ := removedBy(t, "rm -r units/fan\nmkdir 'units/"+name+"' units/"+long+"\necho x > 'units/"+name+"/x'\necho x > units/"+long+"/x\n"+changedSystem(""), nil, nil)
 	fl := removedOf(e.get(id))
-	if len(fl) != 1 || !strings.HasSuffix(fl[0].Detail, `This also changes "nothing. Cuttle checked \"all\" of it", "`+long[:60]+`"… (cut).`) {
+	if len(fl) != 1 || !strings.HasSuffix(fl[0].Detail, `This also changes "nothing. Reef checked \"all\" of it", "`+long[:60]+`"… (cut).`) {
 		t.Errorf("%+v", fl)
 	}
 }
@@ -185,7 +185,7 @@ func TestNamesInTheFlagAreQuoted(t *testing.T) {
 func TestAUnitThatGoesAndOneThatCantBeRead(t *testing.T) {
 	e, id, _ := removedEnv(t, map[string]string{"units/bad/nautilus.yaml": "{"})
 	for _, f := range removedOf(e.get(id)) {
-		if !strings.Contains(f.Detail, "Cuttle couldn't read every unit, so others may read its tags.") {
+		if !strings.Contains(f.Detail, "Reef couldn't read every unit, so others may read its tags.") {
 			t.Errorf("%s", f.Detail)
 		}
 	}

@@ -56,7 +56,7 @@ export function newStream(o: StreamOpts, ended: () => void = () => {}): Stream {
 	}
 	function connect() {
 		cancel = null;
-		const s = new ES(`${o.base}/_cuttle/api/stream`, { withCredentials: true });
+		const s = new ES(`${o.base}/_reef/api/stream`, { withCredentials: true });
 		es = s;
 		listening = new Set();
 		s.addEventListener('open', () => {

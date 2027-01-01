@@ -25,13 +25,13 @@ import (
 )
 
 // The test binary doubles as a probe run inside the sandbox: the Runner
-// binds it as the tool "probe", and with CUTTLE_SBX_PROBE set it does one
+// binds it as the tool "probe", and with REEF_SBX_PROBE set it does one
 // hostile thing and reports.
 func TestMain(m *testing.M) {
-	if os.Getenv("CUTTLE_SBX_PROBE") == "1" {
+	if os.Getenv("REEF_SBX_PROBE") == "1" {
 		os.Exit(probe(os.Args[1:]))
 	}
-	if os.Getenv("CUTTLE_SBX_PARENT") == "1" {
+	if os.Getenv("REEF_SBX_PARENT") == "1" {
 		os.Exit(parentMain(os.Args[1:]))
 	}
 	if os.Getenv(starterEnv) != "" {
@@ -332,7 +332,7 @@ func run(t *testing.T, r Runner, spec Spec) (int, error, string) {
 	if spec.Env == nil {
 		spec.Env = map[string]string{}
 	}
-	spec.Env["CUTTLE_SBX_PROBE"] = "1"
+	spec.Env["REEF_SBX_PROBE"] = "1"
 	h, err := r.Start(context.Background(), spec)
 	if err != nil {
 		t.Fatalf("start: %v", err)
@@ -345,16 +345,16 @@ func probeArgv(a ...string) []string { return append([]string{ToolsDir + "/probe
 
 func TestBwrapEnvAndBinds(t *testing.T) {
 	b := newTB(t)
-	t.Setenv("CUTTLE_SECRET_TEST", "leak")
+	t.Setenv("REEF_SECRET_TEST", "leak")
 	tree, cdir := b.dir(t, "tree"), b.dir(t, "ctx")
 	os.WriteFile(filepath.Join(cdir, "context.md"), []byte("ctx"), 0o600)
 	var out bytes.Buffer
 	h, err := b.Start(context.Background(), Spec{
 		Profile:   Agent,
-		Argv:      []string{"/bin/sh", "-c", `env | sort; pwd; id -un; cat /cuttle/context.md; echo; echo hi > made; echo no > /cuttle/x; touch /usr/x; touch /x; echo done`},
+		Argv:      []string{"/bin/sh", "-c", `env | sort; pwd; id -un; cat /reef/context.md; echo; echo hi > made; echo no > /reef/x; touch /usr/x; touch /x; echo done`},
 		Env:       map[string]string{"ROUND": "2"},
 		ReadWrite: []Bind{{Src: tree, Dst: "/work"}},
-		ReadOnly:  []Bind{{Src: cdir, Dst: "/cuttle"}},
+		ReadOnly:  []Bind{{Src: cdir, Dst: "/reef"}},
 		Dir:       "/work",
 		Stdout:    &out,
 		Stderr:    &out,
@@ -366,10 +366,10 @@ func TestBwrapEnvAndBinds(t *testing.T) {
 		t.Fatalf("exit %d %v: %s", code, err, out.String())
 	}
 	s := out.String()
-	if strings.Contains(s, "CUTTLE_SECRET_TEST") || strings.Contains(s, "XDG_RUNTIME_DIR") || strings.Contains(s, "DBUS") {
+	if strings.Contains(s, "REEF_SECRET_TEST") || strings.Contains(s, "XDG_RUNTIME_DIR") || strings.Contains(s, "DBUS") {
 		t.Errorf("environment inherited:\n%s", s)
 	}
-	for _, want := range []string{"ROUND=2", "HOME=/home/sandbox", "PATH=/opt/cuttle/bin:/usr/bin:/bin", "\n/work\n", "sandbox\n", "ctx\n", "done"} {
+	for _, want := range []string{"ROUND=2", "HOME=/home/sandbox", "PATH=/opt/reef/bin:/usr/bin:/bin", "\n/work\n", "sandbox\n", "ctx\n", "done"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in:\n%s", want, s)
 		}
@@ -381,7 +381,7 @@ func TestBwrapEnvAndBinds(t *testing.T) {
 		t.Errorf("wrote into a read-only bind")
 	}
 	if strings.Count(s, "Read-only file system") < 3 {
-		t.Errorf("expected /cuttle, /usr and / to be read-only:\n%s", s)
+		t.Errorf("expected /reef, /usr and / to be read-only:\n%s", s)
 	}
 }
 
@@ -431,8 +431,8 @@ func TestBwrapBindRule(t *testing.T) {
 	}
 	// A tool bound read-only by its host path is accepted (the gate binds
 	// naut this way).
-	code, err, out := run(t, b, Spec{Profile: Gate, Argv: []string{"/cuttle-bin/probe", "read", "/proc/self/comm"},
-		ReadOnly: []Bind{{Src: b.Tools["probe"], Dst: "/cuttle-bin/probe"}}})
+	code, err, out := run(t, b, Spec{Profile: Gate, Argv: []string{"/reef-bin/probe", "read", "/proc/self/comm"},
+		ReadOnly: []Bind{{Src: b.Tools["probe"], Dst: "/reef-bin/probe"}}})
 	if code != 0 || err != nil {
 		t.Fatalf("tool bind: %d %v %s", code, err, out)
 	}
@@ -578,7 +578,7 @@ func TestBwrapForwardIn(t *testing.T) {
 	sock := filepath.Join(sd, "t.sock")
 	pr, pw := io.Pipe()
 	h, err := b.Start(context.Background(), Spec{Profile: Twin, Argv: probeArgv("serve", "127.0.0.1:18080"),
-		Env:      map[string]string{"CUTTLE_SBX_PROBE": "1"},
+		Env:      map[string]string{"REEF_SBX_PROBE": "1"},
 		Forwards: []Forward{{Dir: In, Port: 18080, Socket: sock}}, Stdout: pw, Stderr: pw})
 	if err != nil {
 		t.Fatal(err)
@@ -842,15 +842,15 @@ func (l *lockedBuf) String() string {
 	return l.b.String()
 }
 
-// Real naut (CUTTLE_TEST_NAUT, or one on PATH) in the gate and twin profiles:
+// Real naut (REEF_TEST_NAUT, or one on PATH) in the gate and twin profiles:
 // naut check passes, and naut run answers through an In forward.
 func TestBwrapNaut(t *testing.T) {
-	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		naut, _ = exec.LookPath("naut")
 	}
 	if naut == "" {
-		skipOrFail(t, "CUTTLE_TEST_NAUT is not set and no naut is on PATH")
+		skipOrFail(t, "REEF_TEST_NAUT is not set and no naut is on PATH")
 	}
 	naut, err := filepath.EvalSymlinks(naut)
 	if err != nil {
@@ -928,7 +928,7 @@ func TestBwrapHostsAndTokenPipeRules(t *testing.T) {
 	}
 }
 
-// The helper's own program under another name, as the agent's `cuttle` is: one more file on
+// The helper's own program under another name, as the agent's `reef` is: one more file on
 // PATH, the same one that each sandbox has, and nothing else changes.
 func TestTheHelperAsAToolAddsOneMount(t *testing.T) {
 	b := newTB(t)
@@ -936,12 +936,12 @@ func TestTheHelperAsAToolAddsOneMount(t *testing.T) {
 	look := func(b *Bwrap) (at map[string]string, rest string) {
 		t.Helper()
 		code, err, out := run(t, b, Spec{Profile: Agent, Dir: "/work", ReadWrite: []Bind{{Src: tree, Dst: "/work"}},
-			Argv: []string{"/bin/sh", "-c", "cat /proc/self/mountinfo; echo; env | sort; ls -A / /tmp $HOME /.cuttle; ls -l /proc/self/fd | wc -l"}})
+			Argv: []string{"/bin/sh", "-c", "cat /proc/self/mountinfo; echo; env | sort; ls -A / /tmp $HOME /.reef; ls -l /proc/self/fd | wc -l"}})
 		if code != 0 || err != nil {
 			t.Fatalf("%d %v %s", code, err, out)
 		}
 		// Each run has a folder of its own for its /etc files.
-		out = regexp.MustCompile(`cuttle-sbx-\d+`).ReplaceAllString(out, "cuttle-sbx")
+		out = regexp.MustCompile(`reef-sbx-\d+`).ReplaceAllString(out, "reef-sbx")
 		mounts, rest, _ := strings.Cut(out, "\n\n")
 		at = map[string]string{}
 		for l := range strings.Lines(mounts) {
@@ -951,12 +951,12 @@ func TestTheHelperAsAToolAddsOneMount(t *testing.T) {
 		return at, rest
 	}
 	was, envWas := look(b.Bwrap)
-	tools := map[string]string{"cuttle": b.helper}
+	tools := map[string]string{"reef": b.helper}
 	for n, p := range b.Tools {
 		tools[n] = p
 	}
 	now, envNow := look(&Bwrap{Tools: tools, Roots: b.Roots, Refuse: b.Refuse, Scope: b.Scope, UnscopedForTests: b.UnscopedForTests, Helper: b.Helper})
-	const name = ToolsDir + "/cuttle"
+	const name = ToolsDir + "/reef"
 	if now[name] == "" || now[name] != now[helperPath] || !strings.HasSuffix(now[name], " ro") {
 		t.Errorf("%s shows %q, the helper %q", name, now[name], now[helperPath])
 	}

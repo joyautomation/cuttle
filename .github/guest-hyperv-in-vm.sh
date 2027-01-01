@@ -1,13 +1,13 @@
 # The steps of guest-hyperv-vm.sh inside its virtual machine. guest-in-vm.sh sources this.
 hv=(hyperv "$url" api-key 10.0.2.2 10.0.2.3) # QEMU's own addresses for the host and for a DNS server
-rules=/etc/cuttle/egress.nft
-block=/etc/modprobe.d/cuttle-no-vsock.conf
+rules=/etc/reef/egress.nft
+block=/etc/modprobe.d/reef-no-vsock.conf
 extra=(snapd packagekit fwupd modemmanager udisks2 open-vm-tools lxd-installer multipath-tools open-iscsi fuse3)
 
-manager() { systemctl show -p MainPID --value "user@$(id -u cuttle)"; }
+manager() { systemctl show -p MainPID --value "user@$(id -u reef)"; }
 # Families by number: vsock, smc, rxrpc, rds, pppox; appletalk, atmpvc, atmsvc, can, bluetooth, nfc, qipcrtr.
 kinds="40 43 33 21 24 5 8 20 29 31 39 42"
-ssh_file=/etc/ssh/sshd_config.d/20-cuttle-guest.conf
+ssh_file=/etc/ssh/sshd_config.d/20-reef-guest.conf
 rare=/etc/modprobe.d/blacklist-rare-network.conf # Ubuntu's own, which stops rds
 # opens FAMILY: can this login have a socket of the family?
 opens() { python3 -c 'import socket, sys; f = int(sys.argv[1]); d = (socket.SOCK_DGRAM, 0); q = (socket.SOCK_SEQPACKET, 0); socket.socket(f, *{33: (socket.SOCK_DGRAM, 2), 21: q, 5: d, 8: d, 20: d, 29: (socket.SOCK_RAW, 1), 39: q, 42: d}.get(f, (socket.SOCK_STREAM, 0)))' "$1" 2>/tmp/err; }
@@ -25,8 +25,8 @@ except OSError as e: print(e.errno)' "$2" "$3"
 firewall() {
   local run='^TestFirewallFromTheSetup$'
   [ "${REST:-}" != 1 ] || run='^Test(Firewall|Guest)FromTheSetup$'
-  sudo systemd-run --user -M cuttle@ --quiet --pipe --wait --collect -p NoNewPrivileges=yes --setenv=CUTTLE_TEST_GUEST=1 \
-    --setenv=CUTTLE_TEST_FIREWALL="$1" --setenv=CUTTLE_TEST_CUTTLE=cuttle.test:8443 \
+  sudo systemd-run --user -M reef@ --quiet --pipe --wait --collect -p NoNewPrivileges=yes --setenv=REEF_TEST_GUEST=1 \
+    --setenv=REEF_TEST_FIREWALL="$1" --setenv=REEF_TEST_REEF=reef.test:8443 \
     /opt/guest.test -test.count=1 -test.v -test.run "$run" >/tmp/out 2>&1 || { cat /tmp/out; die "the firewall isn't $1, or another check fails"; }
   grep -F -- "--- PASS: TestFirewallFromTheSetup" /tmp/out || { cat /tmp/out; die "it didn't run"; }
   [ "${REST:-}" != 1 ] || grep -F -- "--- PASS: TestGuestFromTheSetup" /tmp/out || { cat /tmp/out; die "the rest didn't run"; }
@@ -35,7 +35,7 @@ firewall() {
 # families WANT: the runner's look for sockets that the firewall can't stop, as the
 # runner's account. WANT is the family that it must name, or none.
 families() {
-  sudo systemd-run --user -M cuttle@ --quiet --pipe --wait --collect -p NoNewPrivileges=yes --setenv=CUTTLE_TEST_FAMILIES="$1" \
+  sudo systemd-run --user -M reef@ --quiet --pipe --wait --collect -p NoNewPrivileges=yes --setenv=REEF_TEST_FAMILIES="$1" \
     /opt/guest.test -test.count=1 -test.v -test.run '^TestFamiliesFromTheSetup$' >/tmp/out 2>&1 || { cat /tmp/out; die "the runner's look at the families isn't: $1"; }
   grep -F -- "--- PASS: TestFamiliesFromTheSetup" /tmp/out || { cat /tmp/out; die "it didn't run"; }
   grep -F "$1: " /tmp/out
@@ -51,11 +51,11 @@ hv_refusals() {
   no usage hyperv "$url" api-key 10.0.2.2 10.0.2.3 other
   no usage hyperv "$url" api-key 10.0.2.2 10.0.2.3 own-ca more
   no usage lima "$url" api-key 10.0.2.2 10.0.2.3
-  no "Cuttle's address must be" hyperv "$url" api-key '10.0.2.2 accept' 10.0.2.3
-  no "Cuttle's address must be" hyperv "$url" api-key 10.0.2.0/24 10.0.2.3
-  no "Cuttle's address must be" hyperv "$url" api-key 127.0.0.1 10.0.2.3
+  no "Reef's address must be" hyperv "$url" api-key '10.0.2.2 accept' 10.0.2.3
+  no "Reef's address must be" hyperv "$url" api-key 10.0.2.0/24 10.0.2.3
+  no "Reef's address must be" hyperv "$url" api-key 127.0.0.1 10.0.2.3
   no "The DNS server must be" hyperv "$url" api-key 10.0.2.2 $'10.0.2.3\nDNSSEC=no'
-  no "is no port" hyperv https://cuttle.test:99999 api-key 10.0.2.2 10.0.2.3
+  no "is no port" hyperv https://reef.test:99999 api-key 10.0.2.2 10.0.2.3
   no "in one place and" hyperv https://10.0.2.9:8443 api-key 10.0.2.2 10.0.2.3
 
   step "a guest for another kind"
@@ -85,12 +85,12 @@ hv_purge() {
   no "cloud-init is on" "${hv[@]}"
   sudo touch /etc/cloud/cloud-init.disabled
   sudo touch /usr/bin/newuidmap; no "/usr/bin/newuidmap is here" "${hv[@]}"; sudo rm /usr/bin/newuidmap
-  echo "192.0.2.9 other Cuttle.Test" | sudo tee -a /etc/hosts >/dev/null
-  no "/etc/hosts has 192.0.2.9 for cuttle.test" "${hv[@]}"
-  sudo sed -i '/Cuttle.Test/d' /etc/hosts
+  echo "192.0.2.9 other Reef.Test" | sudo tee -a /etc/hosts >/dev/null
+  no "/etc/hosts has 192.0.2.9 for reef.test" "${hv[@]}"
+  sudo sed -i '/Reef.Test/d' /etc/hosts
   local f
   for f in /etc/cron.allow /etc/at.allow; do
-    echo cuttle | sudo tee $f >/dev/null; no "$f lets the account cuttle" "${hv[@]}"; sudo rm $f
+    echo reef | sudo tee $f >/dev/null; no "$f lets the account reef" "${hv[@]}"; sudo rm $f
   done
   # So that the rules are tried against SMC: the image has rxrpc and vsock, and no smc.
   sudo apt-get -q update >/dev/null
@@ -117,8 +117,8 @@ hv_restart_first() {
   sudo sh "$S" "${hv[@]}" >/tmp/out 2>&1 || code=$?
   tail -n 2 /tmp/out
   [ $code = 3 ] && grep -qF "RESTART THIS GUEST" /tmp/out || die "exit code $code"
-  ! getent passwd cuttle || die "the account is there"
-  [ ! -e $unit ] && [ ! -e $rules ] && [ ! -e /opt/cuttle ] || die "it went on"
+  ! getent passwd reef || die "the account is there"
+  [ ! -e $unit ] && [ ! -e $rules ] && [ ! -e /opt/reef ] || die "it went on"
   for i in /boot/initrd.img-*; do sudo lsinitramfs "$i" | grep -F "${block#/}" || die "$i doesn't have the file"; done
 }
 
@@ -136,36 +136,36 @@ hv_setup() {
   no_sockets
   step "the setup"
   sudo sh "$S" "${hv[@]}" | tee /tmp/out
-  grep -F 'ssh joe@<guest> "sudo -H -u cuttle sh -c' /tmp/out || die "no line for the keys"
+  grep -F 'ssh joe@<guest> "sudo -H -u reef sh -c' /tmp/out || die "no line for the keys"
   ! grep -F limactl /tmp/out || die "a line for a Mac"
   cat $rules
-  id cuttle
-  for f in $rules /etc/cuttle/egress-check.sh /etc/systemd/system/cuttle-egress.service $block $ssh_file /etc/apt/preferences.d/cuttle-guest /etc/hosts; do owned "root:root 644" $f; done
-  [ "$(systemctl is-active cuttle-egress) $(systemctl is-enabled cuttle-egress)" = "active enabled" ] || die "the firewall's unit"
+  id reef
+  for f in $rules /etc/reef/egress-check.sh /etc/systemd/system/reef-egress.service $block $ssh_file /etc/apt/preferences.d/reef-guest /etc/hosts; do owned "root:root 644" $f; done
+  [ "$(systemctl is-active reef-egress) $(systemctl is-enabled reef-egress)" = "active enabled" ] || die "the firewall's unit"
   [ "$(systemctl is-enabled nftables 2>/dev/null)" = masked ] || die "nftables.service isn't masked"
-  [ "$(systemctl show -p Requires --value "user@$(id -u cuttle)" | tr ' ' '\n' | grep -cx cuttle-egress.service)" = 1 ] || die "the account starts without the firewall"
-  ! grep -E "^(cuttle|$(id -u cuttle)):" /etc/subuid /etc/subgid || die "the account has further numbers"
-  systemd-analyze verify /etc/systemd/system/cuttle-egress.service
+  [ "$(systemctl show -p Requires --value "user@$(id -u reef)" | tr ' ' '\n' | grep -cx reef-egress.service)" = 1 ] || die "the account starts without the firewall"
+  ! grep -E "^(reef|$(id -u reef)):" /etc/subuid /etc/subgid || die "the account has further numbers"
+  systemd-analyze verify /etc/systemd/system/reef-egress.service
   for p in snapd fuse3 uidmap linux-cloud-tools-common; do
     apt-cache policy $p | grep -F "Candidate: (none)" || die "apt would install $p"
   done
   ! sudo apt-get -q -y -s install uidmap || die "apt installs uidmap"
   resolvectl dns; resolvectl domain
-  [ "$(getent ahostsv4 cuttle.test | cut -d' ' -f1 | sort -u)" = 10.0.2.2 ] || die "Cuttle's name"
+  [ "$(getent ahostsv4 reef.test | cut -d' ' -f1 | sort -u)" = 10.0.2.2 ] || die "Reef's name"
 
   step "no jobs of cron and at for the account; the login may"
   sudo cat /etc/cron.deny /etc/at.deny
-  ! echo '0 0 1 1 * true' | (cd / && sudo -u cuttle crontab -) 2>/tmp/err || die "the account has a crontab"
+  ! echo '0 0 1 1 * true' | (cd / && sudo -u reef crontab -) 2>/tmp/err || die "the account has a crontab"
   grep -F "not allowed" /tmp/err || { cat /tmp/err; die "crontab fails for another reason"; }
-  ! echo true | (cd / && sudo -u cuttle at now + 1 hour) 2>/tmp/err || die "the account has a job of at"
+  ! echo true | (cd / && sudo -u reef at now + 1 hour) 2>/tmp/err || die "the account has a job of at"
   grep -F "You do not have permission to use at" /tmp/err || { cat /tmp/err; die "at fails for another reason"; }
   echo '0 0 1 1 * true' | crontab - && crontab -l && crontab -r || die "joe has no crontab"
   echo true | at now + 1 hour && atrm $(atq | cut -f1) || die "joe has no job of at"
 
   step "who gets out"
   local u
-  for u in root joe; do [ "$(connects $u 10.0.2.2 8443)" = yes ] || die "$u can't reach Cuttle"; done
-  [ "$(connects cuttle 10.0.2.2 8443)" = yes ] || die "the account can't reach Cuttle"
+  for u in root joe; do [ "$(connects $u 10.0.2.2 8443)" = yes ] || die "$u can't reach Reef"; done
+  [ "$(connects reef 10.0.2.2 8443)" = yes ] || die "the account can't reach Reef"
   [ "$(connects nobody 10.0.2.2 8443)" = 113 ] || die "nobody isn't refused: $(connects nobody 10.0.2.2 8443)"
   sudo install -m 0755 /tmp/ci/guest.test /opt/guest.test
 }
@@ -173,12 +173,12 @@ hv_setup() {
 # hv_ssh WHAT: for the try from the PC whether ssh lets the account in, with a key in its own home.
 hv_ssh() {
   case $1 in
-  key) sudo -H -u cuttle sh -c 'umask 077; mkdir ~/.ssh; cat >~/.ssh/authorized_keys' <~/.ssh/authorized_keys ;;
+  key) sudo -H -u reef sh -c 'umask 077; mkdir ~/.ssh; cat >~/.ssh/authorized_keys' <~/.ssh/authorized_keys ;;
   open) sudo mv $ssh_file /root/ssh_file; sudo systemctl reload ssh ;;
   shut) sudo mv /root/ssh_file $ssh_file; sudo systemctl reload ssh ;;
   end)
-    sudo journalctl -q -b -o cat -t sshd | grep -F "User cuttle from 10.0.2.2 not allowed because listed in DenyUsers" || die "sshd refused it for another reason"
-    sudo rm -r ~cuttle/.ssh
+    sudo journalctl -q -b -o cat -t sshd | grep -F "User reef from 10.0.2.2 not allowed because listed in DenyUsers" || die "sshd refused it for another reason"
+    sudo rm -r ~reef/.ssh
     ;;
   esac
 }
@@ -204,7 +204,7 @@ hv_families() {
     ! cmp -s <(sudo cat /root/block) $block || die "nothing to change"
     families "${c#*:}"
     # The account can have rds listen, too: 276 is SOL_RDS, 8 its transport and 2 TCP.
-    [ "$c" != "rds[a-z_]*:AF_RDS" ] || sudo -u cuttle python3 -c 'import socket; socket.socket(21, socket.SOCK_SEQPACKET).setsockopt(276, 8, 2)'
+    [ "$c" != "rds[a-z_]*:AF_RDS" ] || sudo -u reef python3 -c 'import socket; socket.socket(21, socket.SOCK_SEQPACKET).setsockopt(276, 8, 2)'
   done
   loaded
   sudo mv /root/rare $rare
@@ -221,9 +221,9 @@ hv_rules() {
   sudo mv $block /root/block
   modinfo -n smc || sudo apt-get -q -y install "linux-modules-extra-$(uname -r)" >/dev/null # a newer kernel since
   firewall on
-  sudo nft delete table inet cuttle_egress
+  sudo nft delete table inet reef_egress
   firewall off
-  sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+  sudo nft -f $rules && sudo sh /etc/reef/egress-check.sh
   firewall on
   [ -n "$(loaded)" ] || die "SMC was never loaded"
   step "older rules, which SMC gets past: the runner sees it"
@@ -234,7 +234,7 @@ hv_rules() {
   sudo cat $rules | old_shape >/tmp/last.nft
   sudo nft -f /tmp/last.nft
   firewall last
-  sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+  sudo nft -f $rules && sudo sh /etc/reef/egress-check.sh
   sudo mv /root/block $block
 
   step "with SMC loaded the script wants a restart, also now"
@@ -287,14 +287,14 @@ while True:
 P
   step "listeners of the account and of this login"
   opens 43 || die "no SMC: $(cat /tmp/err)"
-  sudo systemd-run --user -M cuttle@ --quiet --collect --unit=ci-serve python3 /tmp/serve.py tcp:18081 udp:18081 mptcp:18083 smc:18084 tcp:18085:1 mptcp:18086:1 tcp6:18088:1 rxrpc:18087
+  sudo systemd-run --user -M reef@ --quiet --collect --unit=ci-serve python3 /tmp/serve.py tcp:18081 udp:18081 mptcp:18083 smc:18084 tcp:18085:1 mptcp:18086:1 tcp6:18088:1 rxrpc:18087
   sudo systemd-run --uid=joe --quiet --collect --unit=ci-serve-joe python3 /tmp/serve.py tcp:18082 udp:18082
   until_true 20 "they listen" sh -c '[ "$(ss -Htuln | grep -cE ":1808[123568] ")" = 8 ]'
   hv_peer
   ss -tuln
 }
 # What the account's listeners read, for the job's log.
-hv_served() { sudo journalctl -q --no-pager -o cat _UID="$(id -u cuttle)" | grep -E '^1808[0-9] read |Errno|timed out' || true; }
+hv_served() { sudo journalctl -q --no-pager -o cat _UID="$(id -u reef)" | grep -E '^1808[0-9] read |Errno|timed out' || true; }
 
 # hv_peer makes another machine: a network of its own in this guest, with an address that isn't the PC's.
 hv_peer() {
@@ -349,7 +349,7 @@ hv_others() {
     noinput:22) want=SSH-2.0-Open ;;
     noinput:16385) want=connected ;;
     noinput:*%ci1) want=nothing ;;
-    noinput:*) want="from cuttle" ;;
+    noinput:*) want="from reef" ;;
     *) want=nothing ;;
     esac
     [ "$got" = "$want" ] || bad+=" port $p gave \"$got\", not \"$want\";"
@@ -366,17 +366,17 @@ hv_order() {
   if [ "$1" = before ]; then
     sudo cat $rules | no_input | before_order >/tmp/before.nft
     sudo nft -f /tmp/before.nft
-    ! sudo sh /etc/cuttle/egress-check.sh >/tmp/out || die "the check takes that order"
+    ! sudo sh /etc/reef/egress-check.sh >/tmp/out || die "the check takes that order"
     grep -F "chain output does not begin with" /tmp/out || { cat /tmp/out; die "it fails for another reason"; }
   elif [ "$1" = noinput ]; then
     sudo cat $rules | no_input >/tmp/noinput.nft
     sudo nft -f /tmp/noinput.nft
-    ! sudo sh /etc/cuttle/egress-check.sh >/tmp/out 2>&1 || die "the check takes rules without the chain input"
+    ! sudo sh /etc/reef/egress-check.sh >/tmp/out 2>&1 || die "the check takes rules without the chain input"
     grep -F "chain input is not where" /tmp/out || { cat /tmp/out; die "it fails for another reason"; }
   else
-    sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+    sudo nft -f $rules && sudo sh /etc/reef/egress-check.sh
   fi
-  sudo nft list table inet cuttle_egress
+  sudo nft list table inet reef_egress
 }
 
 # The rules as an older script left them, with the account's chain that began with connections.
@@ -413,14 +413,14 @@ while True:
   for state in older now; do
     port=$((port + 1))
     if [ $state = now ]; then sudo nft -f $rules; else sudo nft -f /tmp/flow.nft; fi
-    if [ $state = older ]; then ! sudo sh /etc/cuttle/egress-check.sh || die "the check takes the older rule"; fi
+    if [ $state = older ]; then ! sudo sh /etc/reef/egress-check.sh || die "the check takes the older rule"; fi
     sudo -u systemd-resolve python3 /tmp/flow.py $port "$state-system"
-    sudo -u cuttle python3 /tmp/flow.py $port "$state-account" | tee /tmp/flow.$state
+    sudo -u reef python3 /tmp/flow.py $port "$state-account" | tee /tmp/flow.$state
     sudo -u systemd-resolve python3 /tmp/ping.py $port "$state-system" | tee /tmp/ping.$state
-    sudo -u cuttle python3 /tmp/ping.py $port "$state-account" | tee -a /tmp/ping.$state
+    sudo -u reef python3 /tmp/ping.py $port "$state-account" | tee -a /tmp/ping.$state
   done
   sudo sysctl -qw net.ipv4.ping_group_range="$pings"
-  sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+  sudo nft -f $rules && sudo sh /etc/reef/egress-check.sh
   cat /tmp/flow.log
   for state in now-system older-system older-account; do grep -qx "got $state" /tmp/flow.log || die "the control: $state didn't arrive"; done
   grep -qx "older-account answered: yes" /tmp/flow.older || die "the control: the account gets no answer"
@@ -432,57 +432,57 @@ while True:
 hv_blocked() {
   step "after a restart: the firewall, and no SMC"
   no_sockets
-  until_true 60 "the account's manager" sh -c "systemctl is-active user@$(id -u cuttle)"
+  until_true 60 "the account's manager" sh -c "systemctl is-active user@$(id -u reef)"
   REST=1 firewall blocked
   families none
   step "an older script's rules, which have none for what comes in: the runner refuses"
-  sudo nft 'flush chain inet cuttle_egress input; delete chain inet cuttle_egress input'
+  sudo nft 'flush chain inet reef_egress input; delete chain inet reef_egress input'
   firewall older
   step "the rules of the script before this one: the same"
   sudo cat $rules | older_rules >/tmp/older.nft
   sudo nft -f /tmp/older.nft
-  sudo nft list chain inet cuttle_egress runner | grep -F "ct direction original accept" || die "it isn't the older one"
+  sudo nft list chain inet reef_egress runner | grep -F "ct direction original accept" || die "it isn't the older one"
   firewall older
-  sudo nft -f $rules && sudo sh /etc/cuttle/egress-check.sh
+  sudo nft -f $rules && sudo sh /etc/reef/egress-check.sh
   firewall blocked
 }
 
 hv_again() {
   step "with its keys the runner starts, and refuses this machine: it is no Hyper-V"
-  sudo -H -u cuttle sh -c 'umask 077; mkdir -p ~/.config/cuttle; cd ~/.config/cuttle; echo x >runner-token; echo x >anthropic-key'
-  user start cuttle-runner
-  until_true 30 "exit code 5" sh -c "sudo systemctl --user -M cuttle@ show -p ExecMainStatus --value cuttle-runner | grep -qx 5"
+  sudo -H -u reef sh -c 'umask 077; mkdir -p ~/.config/reef; cd ~/.config/reef; echo x >runner-token; echo x >anthropic-key'
+  user start reef-runner
+  until_true 30 "exit code 5" sh -c "sudo systemctl --user -M reef@ show -p ExecMainStatus --value reef-runner | grep -qx 5"
   log | tail -n 1
   log | grep -F -- "--guest=hyperv: this machine didn't start by UEFI" || die "it ended for another reason"
-  user stop cuttle-runner
+  user stop reef-runner
 
   step "the setup again, while a runner works: its rules come back, and it isn't cut off"
   printf '[Service]\nExecStart=\nExecStart=/bin/sleep 6000\n' | dropin
-  user start cuttle-runner
+  user start reef-runner
   local pid m code=0; pid=$(prop MainPID) m=$(manager)
   sudo cp $rules /root/good.nft
   sudo cat /root/good.nft | no_input >/tmp/noinput.nft # as an older script left it
   sudo cp /tmp/noinput.nft $rules
   sudo nft -f $rules
-  sudo nft flush chain inet cuttle_egress runner
+  sudo nft flush chain inet reef_egress runner
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it failed"; }
-  sudo nft list chain inet cuttle_egress runner | grep -F "10.0.2.2 tcp dport 8443 accept" || die "the rules aren't back"
-  sudo nft list chain inet cuttle_egress input | grep -F "ip saddr 10.0.2.2 tcp dport 22 accept" || die "the rules for what comes in aren't there"
+  sudo nft list chain inet reef_egress runner | grep -F "10.0.2.2 tcp dport 8443 accept" || die "the rules aren't back"
+  sudo nft list chain inet reef_egress input | grep -F "ip saddr 10.0.2.2 tcp dport 22 accept" || die "the rules for what comes in aren't there"
   sudo cmp $rules /root/good.nft
   [ "$pid" != 0 ] && [ "$(prop MainPID) $(manager)" = "$pid $m" ] || die "it was $pid under $m, and is $(prop MainPID) under $(manager)"
-  [ "$(grep -c 'cuttle guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Cuttle's line"; }
-  for f in /etc/cron.deny /etc/at.deny; do [ "$(grep -cx cuttle $f)" = 1 ] || { cat $f; die "$f"; }; done
+  [ "$(grep -c 'reef guest-setup' /etc/hosts)" = 1 ] || { cat /etc/hosts; die "Reef's line"; }
+  for f in /etc/cron.deny /etc/at.deny; do [ "$(grep -cx reef $f)" = 1 ] || { cat $f; die "$f"; }; done
 
-  step "Cuttle has another address: the script again, and the account reaches it there, and opens no new connection to the old one"
+  step "Reef has another address: the script again, and the account reaches it there, and opens no new connection to the old one"
   hv_peer
   sudo ip netns exec peer timeout 300 python3 -m http.server --bind 198.51.100.2 8443 >/dev/null 2>&1 &
-  until_true 10 "the other Cuttle" sh -c '[ "$(sudo ip netns exec peer ss -Htln | grep -c ":8443 ")" = 1 ]'
-  [ "$(connects cuttle 198.51.100.2 8443) $(connects cuttle 10.0.2.2 8443)" = "113 yes" ] || die "the control"
+  until_true 10 "the other Reef" sh -c '[ "$(sudo ip netns exec peer ss -Htln | grep -c ":8443 ")" = 1 ]'
+  [ "$(connects reef 198.51.100.2 8443) $(connects reef 10.0.2.2 8443)" = "113 yes" ] || die "the control"
   sudo sh "$S" hyperv "$url" api-key 198.51.100.2 10.0.2.3 >/tmp/out || { cat /tmp/out; die "it failed"; }
-  [ "$(connects cuttle 198.51.100.2 8443) $(connects cuttle 10.0.2.2 8443)" = "yes 113" ] || die "the account's way to Cuttle"
-  firewall blocked # names and Anthropic too, and Cuttle by its name
+  [ "$(connects reef 198.51.100.2 8443) $(connects reef 10.0.2.2 8443)" = "yes 113" ] || die "the account's way to Reef"
+  firewall blocked # names and Anthropic too, and Reef by its name
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it failed"; }
-  [ "$(connects cuttle 198.51.100.2 8443) $(connects cuttle 10.0.2.2 8443)" = "113 yes" ] || die "the account's way back"
+  [ "$(connects reef 198.51.100.2 8443) $(connects reef 10.0.2.2 8443)" = "113 yes" ] || die "the account's way back"
   firewall blocked
   sudo cmp $rules /root/good.nft
   sudo ip link del ci0; sudo ip netns del peer
@@ -506,12 +506,12 @@ hv_again() {
   until_true 20 "it is gone" sh -c "! resolvectl dns | grep -F 192.0.2.53"
 
   step "rules for another account number"
-  sudo sed -i "s/skuid $(id -u cuttle) jump/skuid 4242 jump/" $rules
+  sudo sed -i "s/skuid $(id -u reef) jump/skuid 4242 jump/" $rules
   hv_stops "are for account number 4242"
-  sudo sed -i "s/skuid 4242 jump/skuid $(id -u cuttle) jump/" $rules
+  sudo sed -i "s/skuid 4242 jump/skuid $(id -u reef) jump/" $rules
   sudo mkdir /etc/systemd/system/user@4242.service.d
-  sudo touch /etc/systemd/system/user@4242.service.d/cuttle-egress.conf
-  hv_stops "is for another account number than cuttle's"
+  sudo touch /etc/systemd/system/user@4242.service.d/reef-egress.conf
+  hv_stops "is for another account number than reef's"
   sudo rm -r /etc/systemd/system/user@4242.service.d
   [ "$(prop MainPID)" = "$pid" ] || die "the runner was ended"
 
@@ -519,19 +519,19 @@ hv_again() {
   sed 's/policy accept;/policy nonsense;/' "$S" >/tmp/bad.sh
   ! cmp -s "$S" /tmp/bad.sh || die "nothing to change"
   # The control: with the firewall's unit left active, a start by hand asks nobody about the rules.
-  sed '/^  systemctl stop "user@/s/ cuttle-egress.service//' /tmp/bad.sh >/tmp/half.sh
+  sed '/^  systemctl stop "user@/s/ reef-egress.service//' /tmp/bad.sh >/tmp/half.sh
   ! cmp -s /tmp/bad.sh /tmp/half.sh || die "nothing to change"
-  local u; u=user@$(id -u cuttle)
+  local u; u=user@$(id -u reef)
   hv_stops "so the runner is STOPPED" /tmp/half.sh
   sudo systemctl start "$u" || die "the control: $u doesn't start"
   hv_stops "so the runner is STOPPED" /tmp/bad.sh
-  [ "$(systemctl is-active "$u")" != active ] && ! pgrep -u cuttle || die "something of the account runs"
+  [ "$(systemctl is-active "$u")" != active ] && ! pgrep -u reef || die "something of the account runs"
   ! sudo systemctl start "$u" || die "$u starts by hand, with a file that doesn't load"
-  ! pgrep -u cuttle || die "something of the account runs"
-  sudo nft list chain inet cuttle_egress runner | grep -F "reject" || die "the rules of the run before are gone"
+  ! pgrep -u reef || die "something of the account runs"
+  sudo nft list chain inet reef_egress runner | grep -F "reject" || die "the rules of the run before are gone"
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it doesn't come back"; }
-  until_true 30 "the runner is back" sh -c "sudo systemctl --user -M cuttle@ is-active cuttle-runner"
-  user stop cuttle-runner
+  until_true 30 "the runner is back" sh -c "sudo systemctl --user -M reef@ is-active reef-runner"
+  user stop reef-runner
   sudo rm $unit.d/ci.conf; user daemon-reload
 }
 hv_stops() {
@@ -556,20 +556,20 @@ hv_bad_file() {
 # hv_down WHY: after a start with a bad file nothing of the account runs, and this login came in.
 hv_down() {
   step "the start with that file"
-  local u; u=user@$(id -u cuttle)
-  [ "$(systemctl is-active cuttle-egress)" = failed ] || die "the firewall's unit is $(systemctl is-active cuttle-egress)"
+  local u; u=user@$(id -u reef)
+  [ "$(systemctl is-active reef-egress)" = failed ] || die "the firewall's unit is $(systemctl is-active reef-egress)"
   case $1 in
-  shape) sudo journalctl -q -b -o cat -u cuttle-egress | grep -F "chain output does not end in a plain reject" || die "it failed for another reason" ;;
-  failed) ! sudo nft list table inet cuttle_egress 2>/dev/null || die "there are rules" ;;
+  shape) sudo journalctl -q -b -o cat -u reef-egress | grep -F "chain output does not end in a plain reject" || die "it failed for another reason" ;;
+  failed) ! sudo nft list table inet reef_egress 2>/dev/null || die "there are rules" ;;
   esac
   [ "$(systemctl is-active "$u")" = inactive ] || die "$u is $(systemctl is-active "$u")"
   ! sudo systemctl start "$u" || die "$u starts by hand"
-  ! pgrep -u cuttle || die "something of the account runs"
+  ! pgrep -u reef || die "something of the account runs"
   # A sign-in of the account, by PAM as ssh does it: logind makes a session, and asks for the account's unit again.
-  sudo systemd-run --quiet --wait --collect --pipe -p User=cuttle -p PAMName=login /bin/sh -c 'echo "session $XDG_SESSION_ID"' |
+  sudo systemd-run --quiet --wait --collect --pipe -p User=reef -p PAMName=login /bin/sh -c 'echo "session $XDG_SESSION_ID"' |
     grep -E '^session [a-z0-9]+$' || die "logind gave the sign-in no session"
   [ "$(systemctl is-active "$u")" = inactive ] || die "$u is $(systemctl is-active "$u") after a sign-in"
-  ! pgrep -u cuttle || die "something of the account runs after a sign-in"
+  ! pgrep -u reef || die "something of the account runs after a sign-in"
   hv_quiet
   sudo cp /root/good.nft $rules
 }
@@ -580,8 +580,8 @@ hv_down() {
 # list-units shows only what is there, and loads nothing.
 hv_quiet() {
   local g=/sys/fs/cgroup/system.slice/systemd-logind.service a b m p q u
-  [ "$(systemctl is-active cuttle-egress)" = failed ] || die "the firewall's unit is $(systemctl is-active cuttle-egress)"
-  u=user@$(id -u cuttle).service
+  [ "$(systemctl is-active reef-egress)" = failed ] || die "the firewall's unit is $(systemctl is-active reef-egress)"
+  u=user@$(id -u reef).service
   [ -n "$(systemctl list-units --all --plain --no-legend "$u")" ] || die "systemd doesn't keep $u in memory"
   sleep 5
   a=$(sed -n 's/^usage_usec //p' $g/cpu.stat) p=$(cut -d' ' -f14,15 /proc/1/stat | tr ' ' +)
@@ -598,7 +598,7 @@ hv_good_file() {
   sudo sed -i '/meta skuid 0-999 accept/,$d' $rules
   sudo sh "$S" "${hv[@]}" >/tmp/out || { cat /tmp/out; die "it failed"; }
   sudo cmp $rules /root/good.nft
-  [ "$(systemctl is-active cuttle-egress "user@$(id -u cuttle)" | sort -u)" = active ] || die "the firewall or the account is down"
+  [ "$(systemctl is-active reef-egress "user@$(id -u reef)" | sort -u)" = active ] || die "the firewall or the account is down"
 }
 
 # Every family of sockets that the account gets, by the numbers of the kernel, with some kinds and protocols each: some
@@ -606,7 +606,7 @@ hv_good_file() {
 hv_every_family() {
   step "the families of sockets that the account gets"
   cut -d' ' -f1 /proc/modules | sort >/tmp/before
-  sudo -u cuttle python3 - <<'P' | tee /tmp/families
+  sudo -u reef python3 - <<'P' | tee /tmp/families
 import errno, socket
 for f in range(64):
     got = {}

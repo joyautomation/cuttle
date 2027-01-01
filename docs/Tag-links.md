@@ -5,7 +5,7 @@ read: nothing goes back to the owner.
 
 > **Links need naut 0.25.0 or newer.** An older one doesn't connect to a broker that comes up after it, and starts
 > 30 s late when the broker hangs. A naut that you build yourself goes by the time of its commit: build it from one that has
-> `a5527c0c` in its history, or it passes for one that fits and isn't. With an older one Cuttle checks links and shows them on the card, and runs every unit with its
+> `a5527c0c` in its history, or it passes for one that fits and isn't. With an older one Reef checks links and shows them on the card, and runs every unit with its
 > links cut off, whatever `--link-broker` says. The log and the front page say so.
 
 ## What a link is good for, and what it isn't
@@ -14,7 +14,7 @@ read: nothing goes back to the owner.
   equipment doesn't belong on a link. Keep it in the unit that has the sensor.
 - **Look at `<prefix>__Online`.** It is TRUE while the owner answers, and FALSE from the first scan until the owner is
   first heard. It is always FALSE when links are cut off. Logic that uses a linked value has to say what holds then.
-  `cuttle check` warns, and the card says so, when nothing in the reader looks at it.
+  `reef check` warns, and the card says so, when nothing in the reader looks at it.
 - **A hang shows late.** When the owner ends, `__Online` falls at once. When the owner hangs, its values are marked as stale after
   about 19 s, and `__Online` falls after about 45 s. The values stand still until then. When the broker hangs, `__Online` falls after about 17 s. So logic can work with a value that
   is up to 45 s old.
@@ -24,10 +24,10 @@ read: nothing goes back to the owner.
 
 ## The broker
 
-Give `cuttle serve` a broker on this machine that wants no password:
+Give `reef serve` a broker on this machine that wants no password:
 
 ```sh
-cuttle serve ... --link-broker tcp://127.0.0.1:1883
+reef serve ... --link-broker tcp://127.0.0.1:1883
 ```
 
 **With this flag, every unit publishes all its tags to that broker, not only those that another unit reads.** Every
@@ -37,14 +37,14 @@ program on the machine that can reach the broker can read them, and can publish 
 Without the flag, no unit publishes, and one with links starts with its links cut off. An instance that follows a
 builder takes the flag too: a link never leaves the machine.
 
-**Give each `cuttle serve` a broker of its own.** Two of them on one broker with units of the same name would read each
+**Give each `reef serve` a broker of its own.** Two of them on one broker with units of the same name would read each
 other's tags, and the units would push each other off the broker.
 
 A unit whose `nautilus.yaml` has a `sparkplug:` section of its own keeps that one. No other unit can read it over a link.
 
 ## Write a link
 
-An agent does this when a request asks for it. Agents are told of links only when `cuttle serve` runs with a broker and a
+An agent does this when a request asks for it. Agents are told of links only when `reef serve` runs with a broker and a
 naut that fit. When a change brings a link without them, the card says before the approval that no value will come, and why.
 
 By hand, write `units/<reader>/links.yaml`:
@@ -66,11 +66,11 @@ at its owner.
 
 Then, from the root of the tree, with naut on `PATH`:
 
-1. Run `cuttle links`. It makes `links_manifest.yaml`, `links_types.st` and `tags/links.yaml` in the reader's folder. Commit
+1. Run `reef links`. It makes `links_manifest.yaml`, `links_types.st` and `tags/links.yaml` in the reader's folder. Commit
    them, and don't edit them: the checks make them again and compare.
 2. List `tags/links.yaml` under `tag-files` in the reader's `nautilus.yaml`.
 
-To take the last link away, write `reads: []`, take `tags/links.yaml` out of `tag-files`, and run `cuttle links`: it
+To take the last link away, write `reads: []`, take `tags/links.yaml` out of `tag-files`, and run `reef links`: it
 removes `links.yaml` and the files made from it.
 
 ## Two requests, not one
@@ -93,7 +93,7 @@ for a new one. A later revert shows it too, and asks again only for a link that 
 ## When an owner doesn't have what is read
 
 naut takes a tag that the owner doesn't have, or has as another type, without a word: the reader sees zero, or the last value,
-and `__Online` is TRUE. So Cuttle compares both each time that a reader starts, and **cuts the link** to an owner that
+and `__Online` is TRUE. So Reef compares both each time that a reader starts, and **cuts the link** to an owner that
 doesn't fit. Its tags are marked as not connected, and `__Online` is FALSE. The reader's other links go on.
 
 - **A reader that runs is never restarted for it.** When its owner changes under it, the front page says so in red and names the tags.
@@ -107,9 +107,9 @@ doesn't fit. Its tags are marked as not connected, and `__Online` is FALSE. The 
 - **An owner that runs and doesn't answer within 5 s** counts as one that doesn't fit: the link is cut. One that doesn't run
   doesn't count: its link stays on. Once it runs, it is compared for the front page.
 - **The names of a structure's fields count to the letter.** In a program `Hz` and `hz` are one field. A link takes them for two, and
-  the reader would see zero. So Cuttle compares the names that the owner says, and the checks do too. When the
+  the reader would see zero. So Reef compares the names that the owner says, and the checks do too. When the
   owner doesn't say them, the link is cut.
-- For the types of the fields, Cuttle asks naut, with one `naut check` on a copy of the owner's files for all that is read of it.
+- For the types of the fields, Reef asks naut, with one `naut check` on a copy of the owner's files for all that is read of it.
   When that takes longer than the reader's start may wait, the link is cut, and the answer is there for the next start. It
   is kept for each version of the owner and its naut in `links/` in the state folder. On the builder this runs in the checks' sandbox. **An instance that follows has no
   sandbox:** there it runs as the units do, the same naut on the same signed version, with an empty home and nothing else in
@@ -121,24 +121,24 @@ The front page says why, for each unit that reads another one:
 
 | It says | What to do |
 |---|---|
-| no broker is set | Start Cuttle with `--link-broker` |
-| naut is too old for links | Start Cuttle with the naut that the line names |
+| no broker is set | Start Reef with `--link-broker` |
+| naut is too old for links | Start Reef with the naut that the line names |
 | the broker isn't there | Start the broker. The units connect again by themselves |
 | the broker takes connections and doesn't answer | Restart the broker |
 | the owner doesn't run here | Start the owner, or see why it ended |
 | the owner doesn't publish | Look at the owner's log |
-| Cuttle cut the link, and some tags | The owner doesn't have them, or has another type there. File a request that mends one of the two |
+| Reef cut the link, and some tags | The owner doesn't have them, or has another type there. File a request that mends one of the two |
 | the link was cut, and what runs now fits again | [Start the reader again](#start-one-unit-again) |
-| Cuttle cut the link, and the tags couldn't be compared | Look at the owner's log. Once it runs well, [start the reader again](#start-one-unit-again) |
+| Reef cut the link, and the tags couldn't be compared | Look at the owner's log. Once it runs well, [start the reader again](#start-one-unit-again) |
 | the reader shows wrong values | The owner changed while the reader ran, and the link isn't cut. File a request that mends one of the two. To have the link cut until then, [start the reader again](#start-one-unit-again) |
-| `links_manifest.yaml` can't be read | Run `cuttle links` and commit what it makes |
+| `links_manifest.yaml` can't be read | Run `reef links` and commit what it makes |
 | they run different versions | Apply again. One of the two units stayed on an older version |
 
-To find out why a value doesn't come, Cuttle itself connects to the broker, about every 5 s for as long as a unit
+To find out why a value doesn't come, Reef itself connects to the broker, about every 5 s for as long as a unit
 that reads another one runs. It publishes and subscribes to nothing.
 
 ### Start one unit again
 
-Cuttle has no button for it. File a request that adds a comment to `units/<reader>/links.yaml`: once it is approved, the reader
+Reef has no button for it. File a request that adds a comment to `units/<reader>/links.yaml`: once it is approved, the reader
 restarts. A change to programs, tests or `.md` files alone may not restart it. Restarting
-`cuttle serve` does it too, and restarts every unit on that machine.
+`reef serve` does it too, and restarts every unit on that machine.

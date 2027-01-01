@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 const two = `version: 1
@@ -44,8 +44,8 @@ func TestCanServe(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"plc-1": "",
-		"plc-2": `instance "plc-2" (CUTTLE_INSTANCE) is not the builder, "plc-1" is`,
-		"PLC-1": `no instance is named "PLC-1" (CUTTLE_INSTANCE). It names: plc-1, plc-2`,
+		"plc-2": `instance "plc-2" (REEF_INSTANCE) is not the builder, "plc-1" is`,
+		"PLC-1": `no instance is named "PLC-1" (REEF_INSTANCE). It names: plc-1, plc-2`,
 		"":      `no instance is named ""`,
 	} {
 		err := s.CanServe(name)

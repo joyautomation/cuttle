@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
-// A push that comes to Cuttle's own limit is tried again: the server has refused nothing, whatever it says of what
-// broke off. The words of a server don't make a limit Cuttle's.
-func TestCuttlesOwnLimitIsNoRefusal(t *testing.T) {
+// A push that comes to Reef's own limit is tried again: the server has refused nothing, whatever it says of what
+// broke off. The words of a server don't make a limit Reef's.
+func TestReefsOwnLimitIsNoRefusal(t *testing.T) {
 	t.Parallel()
 	const rejected = "!\tabc:refs/heads/main\t[remote rejected] (unpacker error)"
-	const ours = "Cuttle gives git at most 512 MB of memory"
+	const ours = "Reef gives git at most 512 MB of memory"
 	for name, c := range map[string]struct {
 		says, prints string
 		own          bool
@@ -63,7 +63,7 @@ func TestAFileOverTheLimitIsNamed(t *testing.T) {
 		writeScript(t, f.r.git, "echo 'error: git-http-push died of signal 25' >&2\nexit 1\n")
 		err := f.r.PushBranch(ctx, "r-20260101-0001", strings.Repeat("a", 40))
 		var no *builder.RefusedError
-		if err == nil || errors.As(err, &no) || strings.HasPrefix(err.Error(), "Cuttle lets git write no file over 10 MB") != want {
+		if err == nil || errors.As(err, &no) || strings.HasPrefix(err.Error(), "Reef lets git write no file over 10 MB") != want {
 			t.Errorf("%s: %T %v", scheme, err, err)
 		}
 	}
@@ -104,12 +104,12 @@ func TestAPushThatIsTooLargeIsNoRefusal(t *testing.T) {
 	f.r.fetch = 16 << 10
 	err := f.r.PushBranch(ctx, "r-20260101-0001", c)
 	var no *builder.RefusedError
-	if err == nil || errors.As(err, &no) || !strings.HasPrefix(err.Error(), "Cuttle gives git at most 16 MB") {
+	if err == nil || errors.As(err, &no) || !strings.HasPrefix(err.Error(), "Reef gives git at most 16 MB") {
 		t.Errorf("%T %v", err, err)
 	}
 	f.r.fetch = fetchMemory
 	if err := f.r.PushBranch(ctx, "r-20260101-0001", c); err != nil {
-		t.Errorf("with the limit that Cuttle has: %v", err)
+		t.Errorf("with the limit that Reef has: %v", err)
 	}
 }
 

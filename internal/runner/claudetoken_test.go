@@ -97,10 +97,10 @@ func TestCheckClaudeTokenPath(t *testing.T) {
 }
 
 func TestCheckCgroup(t *testing.T) {
-	if err := checkCgroup("0::/user.slice/user-1000.slice/user@1000.service/app.slice/cuttle-runner.service\n"); err != nil {
+	if err := checkCgroup("0::/user.slice/user-1000.slice/user@1000.service/app.slice/reef-runner.service\n"); err != nil {
 		t.Error(err)
 	}
-	if err := checkCgroup("0::/system.slice/cuttle-runner.service\n"); err == nil {
+	if err := checkCgroup("0::/system.slice/reef-runner.service\n"); err == nil {
 		t.Error("system.slice accepted")
 	}
 }
@@ -136,14 +136,14 @@ func TestCheckPtraceScope(t *testing.T) {
 // refuse a CI host's system.slice): run in a child, which then reports
 // PR_GET_DUMPABLE.
 func TestGuardMakesNonDumpable(t *testing.T) {
-	if os.Getenv("CUTTLE_GUARD_CHILD") == "1" {
-		if p := os.Getenv("CUTTLE_GUARD_CORE_PATTERN"); p != "" {
+	if os.Getenv("REEF_GUARD_CHILD") == "1" {
+		if p := os.Getenv("REEF_GUARD_CORE_PATTERN"); p != "" {
 			corePatternFile = p
 		}
-		if p := os.Getenv("CUTTLE_GUARD_PTRACE_SCOPE"); p != "" {
+		if p := os.Getenv("REEF_GUARD_PTRACE_SCOPE"); p != "" {
 			ptraceScopeFile = p
 		}
-		if p := os.Getenv("CUTTLE_GUARD_CGROUP"); p != "" {
+		if p := os.Getenv("REEF_GUARD_CGROUP"); p != "" {
 			cgroupFile = p
 		}
 		err := Guard()
@@ -153,7 +153,7 @@ func TestGuardMakesNonDumpable(t *testing.T) {
 	}
 	self, _ := os.Executable()
 	cmd := exec.Command(self, "-test.run=^TestGuardMakesNonDumpable$")
-	cmd.Env = append(os.Environ(), "CUTTLE_GUARD_CHILD=1")
+	cmd.Env = append(os.Environ(), "REEF_GUARD_CHILD=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "== dumpable 0\n") {
 		t.Errorf("%v:\n%s", err, out)
@@ -164,7 +164,7 @@ func TestGuardMakesNonDumpable(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "core_pattern")
 	os.WriteFile(sock, []byte("@@/run/systemd/coredump\n"), 0o600)
 	cmd = exec.Command(self, "-test.run=^TestGuardMakesNonDumpable$")
-	cmd.Env = append(os.Environ(), "CUTTLE_GUARD_CHILD=1", "CUTTLE_GUARD_CORE_PATTERN="+sock)
+	cmd.Env = append(os.Environ(), "REEF_GUARD_CHILD=1", "REEF_GUARD_CORE_PATTERN="+sock)
 	out, _ = cmd.CombinedOutput()
 	if !strings.Contains(string(out), "socket core_pattern") || !strings.Contains(string(out), "== dumpable 0\n") {
 		t.Errorf("a socket core_pattern at start:\n%s", out)
@@ -181,16 +181,16 @@ func TestGuardMakesNonDumpable(t *testing.T) {
 	}
 	pattern := file("core_pattern", "core\n")
 	scope1, scope0 := file("scope1", "1\n"), file("scope0", "0\n")
-	user := file("cg-user", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/cuttle-runner.service\n")
-	system := file("cg-system", "0::/system.slice/cuttle-runner.service\n")
+	user := file("cg-user", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/reef-runner.service\n")
+	system := file("cg-system", "0::/system.slice/reef-runner.service\n")
 	for _, c := range []struct{ name, scope, cgroup, want string }{
 		{"control: all fine", scope1, user, "== guard: <nil>\n"},
 		{"ptrace_scope 0", scope0, user, "ptrace_scope 1 or more, and it is 0"},
 		{"system.slice", scope1, system, "system service (system.slice)"},
 	} {
 		cmd = exec.Command(self, "-test.run=^TestGuardMakesNonDumpable$")
-		cmd.Env = append(os.Environ(), "CUTTLE_GUARD_CHILD=1", "CUTTLE_GUARD_CORE_PATTERN="+pattern,
-			"CUTTLE_GUARD_PTRACE_SCOPE="+c.scope, "CUTTLE_GUARD_CGROUP="+c.cgroup)
+		cmd.Env = append(os.Environ(), "REEF_GUARD_CHILD=1", "REEF_GUARD_CORE_PATTERN="+pattern,
+			"REEF_GUARD_PTRACE_SCOPE="+c.scope, "REEF_GUARD_CGROUP="+c.cgroup)
 		out, _ = cmd.CombinedOutput()
 		if !strings.Contains(string(out), c.want) || !strings.Contains(string(out), "== dumpable 0\n") {
 			t.Errorf("%s: want %q:\n%s", c.name, c.want, out)

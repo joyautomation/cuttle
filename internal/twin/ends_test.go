@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // heldRunner's first run isn't stopped before release is closed; stopping says

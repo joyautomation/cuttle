@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 // A server that refuses main and takes the go-ahead, --atomic or not: git's own does that
@@ -98,7 +98,7 @@ func TestMainMovesAfterTheGoAheadLanded(t *testing.T) {
 	}
 }
 
-// Cuttle ends after a step of the try that takes main to a go-ahead that is there already.
+// Reef ends after a step of the try that takes main to a go-ahead that is there already.
 func TestACrashAsMainFollowsItsGoAhead(t *testing.T) {
 	t.Parallel()
 	for _, step := range []string{"pushed", "saved"} {
@@ -219,7 +219,7 @@ func TestReached(t *testing.T) {
 		g.change("two")
 		is(t, g, c, true, true)
 	})
-	// The answer is lost and the server is gone after it: Cuttle saved nothing of what landed.
+	// The answer is lost and the server is gone after it: Reef saved nothing of what landed.
 	for _, main := range []bool{true, false} {
 		t.Run(fmt.Sprint("a lost answer, main landed ", main), func(t *testing.T) {
 			g := start(t)
@@ -355,7 +355,7 @@ func TestALookThatFailsSaysWhy(t *testing.T) {
 	t.Run("it refuses", func(t *testing.T) {
 		g, c := start(t)
 		fails(g, "fatal: Authentication failed")
-		is(t, g, ctx, c, false, "the git server didn't let Cuttle read the repository, or it isn't there")
+		is(t, g, ctx, c, false, "the git server didn't let Reef read the repository, or it isn't there")
 	})
 	t.Run("git isn't there", func(t *testing.T) {
 		g, c := start(t)
@@ -380,11 +380,11 @@ func TestALookThatFailsSaysWhy(t *testing.T) {
 			Instances: []goahead.Instance{{Name: "plc-1", Commit: strings.Repeat("1", 40), Files: strings.Repeat("0", 64)}}})
 		g.ok(err)
 		g.server("update-ref", goRef, g.putFiles(map[string][]byte{goahead.RecordFile: rec, goahead.SignatureFile: sig}))
-		is(t, g, ctx, c, false, "the git server's go-ahead isn't this Cuttle's, and doesn't say whether one of its own was there before")
+		is(t, g, ctx, c, false, "the git server's go-ahead isn't this Reef's, and doesn't say whether one of its own was there before")
 	})
 }
 
-// A kill of Cuttle inside a look or a push leaves its folder. The next start removes it, and nothing else.
+// A kill of Reef inside a look or a push leaves its folder. The next start removes it, and nothing else.
 func TestAStartRemovesWhatALookOrAPushLeft(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, nil)

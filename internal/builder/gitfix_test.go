@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
-// The commands are typed into a shell: only whole ids and Cuttle's own words get there, and
+// The commands are typed into a shell: only whole ids and Reef's own words get there, and
 // only where they put something right. That they do is tested on real git (internal/remote).
 func TestGitFix(t *testing.T) {
 	theirs, ours, merge := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
@@ -27,7 +27,7 @@ func TestGitFix(t *testing.T) {
 		return r
 	}
 	same := func(*store.Request) {}
-	fetch := "git fetch origin refs/heads/cuttle/r-20261224-0001"
+	fetch := "git fetch origin refs/heads/reef/r-20261224-0001"
 	put := fetch + " && git fetch origin refs/heads/main && git push origin " + theirs + ":refs/heads/by-hand-aaaaaaaaaaaa" +
 		" && git push --force-with-lease=refs/heads/main:" + theirs + " origin " + ours + ":refs/heads/main"
 	for name, c := range map[string]struct {
@@ -86,7 +86,7 @@ func TestTheCardHasTheCommands(t *testing.T) {
 	if d, err = s.Get(e.ctx, agent, e.rv); err != nil || d.GitFix != "" {
 		t.Errorf("an agent gets %q, %v", d.GitFix, err)
 	}
-	// Nothing for one that has ended, nor when Cuttle runs without the git server.
+	// Nothing for one that has ended, nor when Reef runs without the git server.
 	r := e.get(e.rv)
 	r.State = store.Applied
 	if got, err := e.b.gitFix(e.ctx, r); got != "" || err != nil {
@@ -428,7 +428,7 @@ func TestOursIsNotTaken(t *testing.T) {
 		was := e.fr.branches[e.rv]
 		e.one()
 		g := e.want(e.rv, store.Approved).Remote
-		if g.AtBranch != "" || e.fr.branches[e.rv] != was || !strings.Contains(g.Detail, "changed by hand. The branch cuttle/"+e.rv) || g.Trouble != store.TroubleDiverged || e.b.errs[e.rv] != 0 {
+		if g.AtBranch != "" || e.fr.branches[e.rv] != was || !strings.Contains(g.Detail, "changed by hand. The branch reef/"+e.rv) || g.Trouble != store.TroubleDiverged || e.b.errs[e.rv] != 0 {
 			t.Errorf("%s: %+v, branches %v", name, g, e.fr.branches)
 		}
 		e.fr.pushErr = nil

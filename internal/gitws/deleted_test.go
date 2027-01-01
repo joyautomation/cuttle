@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 func TestGapsOnMain(t *testing.T) {

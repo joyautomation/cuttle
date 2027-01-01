@@ -13,9 +13,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // naut check opens a unit's screens in a browser, and says in "render" and
@@ -32,7 +32,7 @@ const ScreensNotChecked = builder.ScreensNotChecked
 // review card looks for that too.
 const ScreensOpened = builder.ScreensOpened
 
-const screensFailed = "cuttle/screens"
+const screensFailed = "reef/screens"
 
 // skipped is one screen naut check did not open.
 type skipped struct {
@@ -80,7 +80,7 @@ const (
 // asked only about a check without errors.
 func (g *Gate) screens(ctx context.Context, udir string, res *checkOut, p *probe) (notice, problem string, err error) {
 	if res.Render == nil {
-		return "", "this naut doesn't say whether it looked at the screens, so no unit can pass. Nothing in the unit is wrong. The person who runs Cuttle has to update naut to " + NeedsNaut, nil
+		return "", "this naut doesn't say whether it looked at the screens, so no unit can pass. Nothing in the unit is wrong. The person who runs Reef has to update naut to " + NeedsNaut, nil
 	}
 	var own, known, bad []string // own: why the unit's own screens weren't opened
 	for _, s := range res.RenderSkipped {
@@ -102,7 +102,7 @@ func (g *Gate) screens(ctx context.Context, udir string, res *checkOut, p *probe
 		case s.Reason == "budget":
 			bad = append(bad, name(s.Page)+" (the time for looking at screens ran out)")
 		default:
-			bad = append(bad, fmt.Sprintf("%s (for a reason cuttle doesn't know: %s)", name(s.Page), name(s.Reason)))
+			bad = append(bad, fmt.Sprintf("%s (for a reason reef doesn't know: %s)", name(s.Page), name(s.Reason)))
 		}
 	}
 	if len(bad) > 0 {
@@ -152,7 +152,7 @@ func (g *Gate) screens(ctx context.Context, udir string, res *checkOut, p *probe
 	case "failed":
 		return "", "a screen doesn't build, doesn't finish loading or fails the browser", nil
 	}
-	return "", fmt.Sprintf("naut says %s about the screens, which cuttle doesn't know", name(render)), nil
+	return "", fmt.Sprintf("naut says %s about the screens, which reef doesn't know", name(render)), nil
 }
 
 // unseen is the notice: first that the unit's own screens were not opened, and
@@ -211,7 +211,7 @@ func unreadWhy(udir string) string {
 // of apps that naut wouldn't build either.
 func hidesSource(udir, page string) (what, fix string, others []string) {
 	if why := unreadWhy(udir); why != "" {
-		return "a screen that nautilus.yaml may name", "Cuttle doesn't read nautilus.yaml (" + why + "): put that right", nil
+		return "a screen that nautilus.yaml may name", "Reef doesn't read nautilus.yaml (" + why + "): put that right", nil
 	}
 	key := screenFolder(udir)
 	app, inNaut := appDir(udir, key), page == builtHMI
@@ -240,7 +240,7 @@ func hidesSource(udir, page string) (what, fix string, others []string) {
 // it has none (naut makes pages from a plant model then).
 func ownScreen(udir string) string {
 	if why := unreadWhy(udir); why != "" {
-		return "maybe: Cuttle doesn't read nautilus.yaml (" + why + ")"
+		return "maybe: Reef doesn't read nautilus.yaml (" + why + ")"
 	}
 	key := screenFolder(udir)
 	if app := appDir(udir, key); app != "" {
@@ -310,7 +310,7 @@ type probe struct {
 var probeFiles = map[string]string{
 	"nautilus.yaml":               "name: probe\ntasks:\n  - { program: main.st, scan: 100ms }\nserver: { hmi: hmi }\n",
 	"main.st":                     "PROGRAM Main\nVAR x : BOOL; END_VAR\nx := TRUE;\nEND_PROGRAM\n",
-	"hmi/src/routes/+page.svelte": "<h1>Cuttle</h1>\n",
+	"hmi/src/routes/+page.svelte": "<h1>Reef</h1>\n",
 }
 
 // startFiles are the start check's project: the gate's own page, and one that
@@ -418,7 +418,7 @@ func (g *Gate) project(files map[string]string) (dir string, err error) {
 
 // NautWarning asks the gate's naut once, on a small project without a screen,
 // whether it is new enough for the gate. "" when it is; else a warning for the
-// person who runs Cuttle, who would otherwise hear of it from an agent whose
+// person who runs Reef, who would otherwise hear of it from an agent whose
 // every change fails.
 func (g *Gate) NautWarning(ctx context.Context) string {
 	res, say, err := g.ask(ctx, map[string]string{
@@ -429,7 +429,7 @@ func (g *Gate) NautWarning(ctx context.Context) string {
 	case res != nil && res.Render != nil:
 		return ""
 	case res != nil:
-		return "this naut doesn't say whether it looked at a unit's screens, so EVERY change fails the gate. The running units are not affected. What to do: install a naut, " + NeedsNaut + ", and restart cuttle serve."
+		return "this naut doesn't say whether it looked at a unit's screens, so EVERY change fails the gate. The running units are not affected. What to do: install a naut, " + NeedsNaut + ", and restart reef serve."
 	}
-	return "the gate's naut gave no answer on a small test project (" + clip(say, 500) + "), so changes may fail the gate. The running units are not affected. What to do: check that naut, " + NeedsNaut + ", runs on this machine, and restart cuttle serve."
+	return "the gate's naut gave no answer on a small test project (" + clip(say, 500) + "), so changes may fail the gate. The running units are not affected. What to do: check that naut, " + NeedsNaut + ", runs on this machine, and restart reef serve."
 }

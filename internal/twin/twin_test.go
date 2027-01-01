@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 // fakeRunner stands in for the sandbox: it records the Spec, creates each In

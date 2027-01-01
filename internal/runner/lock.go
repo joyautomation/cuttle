@@ -11,7 +11,7 @@ import (
 
 // ErrLocked is a second runner on the same state dir (one lease
 // per token; on one machine the lock file stops the second runner).
-var ErrLocked = errors.New("another cuttle runner uses this state dir")
+var ErrLocked = errors.New("another reef runner uses this state dir")
 
 // LockState takes an exclusive lock on <state>/lock for the process's
 // life. The returned file must stay open.

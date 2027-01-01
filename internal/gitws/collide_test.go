@@ -129,15 +129,15 @@ func TestCaseCollisionsWork(t *testing.T) {
 }
 
 // What Export doesn't write never reaches a runner's disk: a symlink on
-// main and Cuttle's own records clash with nothing.
+// main and Reef's own records clash with nothing.
 func TestCaseCollisionsOnlyExported(t *testing.T) {
-	r, main := newRepo(t, map[string]string{"x": "1", ".cuttle/requests/R1.md": "r"})
+	r, main := newRepo(t, map[string]string{"x": "1", ".reef/requests/R1.md": "r"})
 	link := r.blobID([]byte("x"))
 	if err := r.writeBlob(ctx, []byte("x"), link); err != nil {
 		t.Fatal(err)
 	}
 	main = seed(t, r, main, nil, map[string]entry{"Link": {mode: "120000", oid: link}})
-	to := seed(t, r, main, map[string]string{"link": "2", ".cuttle/requests/r1.md": "s"}, nil)
+	to := seed(t, r, main, map[string]string{"link": "2", ".reef/requests/r1.md": "s"}, nil)
 	if got := clashes(t, r, main, to); got != "" {
 		t.Errorf("got %q", got)
 	}

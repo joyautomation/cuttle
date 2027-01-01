@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 	"golang.org/x/sys/unix"
 )
 
@@ -116,7 +116,7 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 	}
 	spec := func(id, onto, commit, tree string) builder.MergeSpec {
 		return builder.MergeSpec{ID: id, Onto: onto, Commit: commit, Tree: tree, Record: []byte("record of " + id + "\n"),
-			Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}
+			Trailers: [][2]string{{"Reef-Approved-By", "admin"}}}
 	}
 
 	dir := export(t, r, main)
@@ -140,7 +140,7 @@ func TestARefMovesOnlyToWhatIsOnTheDisk(t *testing.T) {
 	check("rebase", "req/"+id2, merged, rp.Commit, err)
 
 	staged, err := r.Stage(ctx, spec(id2, merged, rp.Commit, rp.Tree))
-	check("stage", "cuttle-stage/"+id2, merged, staged, err)
+	check("stage", "reef-stage/"+id2, merged, staged, err)
 	landed, err := r.Land(ctx, spec(id2, merged, rp.Commit, rp.Tree), staged)
 	check("land", "main", merged, landed, err)
 
@@ -291,7 +291,7 @@ func TestPackedObjectsNeedNoFile(t *testing.T) {
 	}
 }
 
-// Open syncs what an older Cuttle may have left. A disk that reports an error,
+// Open syncs what an older Reef may have left. A disk that reports an error,
 // which can be an old one of any program, is no reason not to start.
 func TestOpenSyncsTheDisk(t *testing.T) {
 	r, main := newRepo(t, map[string]string{"a": "a\n"})
@@ -522,7 +522,7 @@ func handRef(t *testing.T, r *Repo, name, commit string) {
 
 func mergeSpec(onto, commit, tree string) builder.MergeSpec {
 	return builder.MergeSpec{ID: id1, Onto: onto, Commit: commit, Tree: tree, Record: []byte("r\n"),
-		Trailers: [][2]string{{"Cuttle-Approved-By", "admin"}}}
+		Trailers: [][2]string{{"Reef-Approved-By", "admin"}}}
 }
 
 // What a request's commit has is left out of a merge only when it is known to
@@ -589,7 +589,7 @@ func TestOnlyADurableCommitIsLeftOut(t *testing.T) {
 	}
 }
 
-// A main that somebody else moved while Cuttle runs: the whole disk is synced
+// A main that somebody else moved while Reef runs: the whole disk is synced
 // before a change goes on it, or each file when that fails, or failed before.
 func TestAMainMovedByHandIsSyncedFirst(t *testing.T) {
 	t.Cleanup(func() { syncfs = unix.Syncfs })

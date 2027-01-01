@@ -1,7 +1,7 @@
-// Package runner is `cuttle runner`, the runner end: it takes
+// Package runner is `reef runner`, the runner end: it takes
 // a round on a lease, fetches its context, runs the agent headless in the
 // sandbox, and uploads the tree. It imports no builder, store or serve:
-// everything it knows of Cuttle comes over HTTP.
+// everything it knows of Reef comes over HTTP.
 package runner
 
 import (
@@ -16,9 +16,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/budget"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/budget"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // Times the runner keeps. Tests shorten them.
@@ -99,22 +99,22 @@ type Runner struct {
 }
 
 // unstartedMax is how many rounds in a row a runner may release unstarted
-// before it stops taking. Cuttle fails a request after
+// before it stops taking. Reef fails a request after
 // runnerapi.UncountedCutsMax uncounted cuts, so with fewer, one
 // misconfigured runner can't fail a request, let alone the queue.
 const unstartedMax = 3
 
-// ErrVersionMismatch: Cuttle runs another naut. The runner stops taking
+// ErrVersionMismatch: Reef runs another naut. The runner stops taking
 // until its owner fixes it; it never releases or fails a round.
 type ErrVersionMismatch struct{ Want, Have string }
 
 func (e *ErrVersionMismatch) Error() string {
-	return fmt.Sprintf("Cuttle runs naut %q and this runner has %q: install that version and restart", e.Want, e.Have)
+	return fmt.Sprintf("Reef runs naut %q and this runner has %q: install that version and restart", e.Want, e.Have)
 }
 
 // ErrStopTaking is a runner that a person has to look at. Either it can't start
 // its agent: it released the round as not started and stops, so one
-// misconfigured runner can't fail the queue. Or Cuttle refuses its token.
+// misconfigured runner can't fail the queue. Or Reef refuses its token.
 type ErrStopTaking struct{ Why string }
 
 func (e *ErrStopTaking) Error() string { return "the runner stopped taking: " + e.Why }
@@ -238,8 +238,8 @@ func (r *Runner) Run(ctx context.Context) error {
 		case IsNet(err) || IsCode(err, runnerapi.CodeInternal):
 			r.logf("runner: take: %v; retrying", err)
 		case IsCode(err, runnerapi.CodeUnauthenticated):
-			// Cuttle's own word: a proxy's 401 has another code.
-			return &ErrStopTaking{Why: fmt.Sprintf("Cuttle doesn't take this runner's token, which was revoked or is another Cuttle's (%v)", err)}
+			// Reef's own word: a proxy's 401 has another code.
+			return &ErrStopTaking{Why: fmt.Sprintf("Reef doesn't take this runner's token, which was revoked or is another Reef's (%v)", err)}
 		default:
 			// forbidden, validation, a proxy's refusal: retrying can't help.
 			return fmt.Errorf("runner: take: %w", err)
@@ -251,7 +251,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-// tellClock logs that this machine's clock and Cuttle's are far apart: once,
+// tellClock logs that this machine's clock and Reef's are far apart: once,
 // and again when the difference changes. Rounds work all the same, but the
 // day's budget turns over by this clock.
 func (r *Runner) tellClock() {
@@ -268,7 +268,7 @@ func (r *Runner) tellClock() {
 	if off < 0 {
 		way = "ahead of"
 	}
-	r.logf("runner: this machine's clock is %v %s Cuttle's: a round's deadline is kept by Cuttle's, but the day's budget goes by this one; set it right", off.Abs().Round(time.Minute), way)
+	r.logf("runner: this machine's clock is %v %s Reef's: a round's deadline is kept by Reef's, but the day's budget goes by this one; set it right", off.Abs().Round(time.Minute), way)
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

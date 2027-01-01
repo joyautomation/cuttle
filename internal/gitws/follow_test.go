@@ -429,7 +429,7 @@ func packSize(t *testing.T, dir string) (n int64) {
 	return n
 }
 
-// A repo of a Cuttle that kept the commit of the go-ahead goes on: that commit is what obeyed is on there.
+// A repo of a Reef that kept the commit of the go-ahead goes on: that commit is what obeyed is on there.
 func TestAKeptGoAheadGoesOn(t *testing.T) {
 	r, c1 := newRepo(t, assign("a"))
 	old, err := r.WriteGoAhead(ctx, []byte("rec"), []byte("sig"), []string{c1})

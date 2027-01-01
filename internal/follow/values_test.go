@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 // A naut that answers as a healthy unit does, and saves only what the test has it save.
@@ -27,13 +27,13 @@ host, port = os.environ["NAUTILUS_ADDR"].rsplit(":", 1)
 http.server.ThreadingHTTPServer((host, int(port)), H).serve_forever()
 `
 
-// realPlant is the plant of cuttle serve: the reconciler and the host of the units' controllers.
+// realPlant is the plant of reef serve: the reconciler and the host of the units' controllers.
 type realPlant struct {
 	*serve.NautHost
 	t      *testing.T
 	r      *reconcile.Reconciler
 	sick   string // the version that is never well
-	dies   string // the one whose health wait Cuttle is killed in, having saved values
+	dies   string // the one whose health wait Reef is killed in, having saved values
 	values string // that
 	last   contract.UnitApply
 }
@@ -92,7 +92,7 @@ func (p *realPlant) saves(b string) {
 	}
 }
 
-// processes gives what starts a cuttle serve on the box's state, with the real reconciler and the stand-in.
+// processes gives what starts a reef serve on the box's state, with the real reconciler and the stand-in.
 func (b *box) processes(port int) func() (*Follower, *realPlant) {
 	t := b.t
 	t.Helper()
@@ -117,7 +117,7 @@ func (b *box) processes(port int) func() (*Follower, *realPlant) {
 }
 
 // An instance that follows another keeps the hashes of the last good version and the new one alone, so it
-// can't read the files of one that Cuttle was killed in. V has its own values back all the same.
+// can't read the files of one that Reef was killed in. V has its own values back all the same.
 func TestOwnValuesPastAVersionThatWasCutOff(t *testing.T) {
 	const with, without = "name: tank\nretain: {}\n", "name: tank\n"
 	const own, others = `{"tags":{"SP":71.5}}`, `{"tags":{"SP":62}}`
@@ -161,7 +161,7 @@ func TestOwnValuesPastAVersionThatWasCutOff(t *testing.T) {
 	}
 }
 
-// "Go back" with the reconciler of cuttle serve: the unit goes on with the values that are saved then, a start while it
+// "Go back" with the reconciler of reef serve: the unit goes on with the values that are saved then, a start while it
 // is held has it on the older version, and after the letting go it has the newest one.
 func TestGoBackWithTheRealReconciler(t *testing.T) {
 	const tank = "name: tank\nretain: {}\n"

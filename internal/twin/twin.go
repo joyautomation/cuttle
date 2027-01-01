@@ -23,12 +23,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/links"
-	"github.com/joyautomation/cuttle/internal/proxy"
-	"github.com/joyautomation/cuttle/internal/sandbox"
-	"github.com/joyautomation/cuttle/internal/serve"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/links"
+	"github.com/joyautomation/reef/internal/proxy"
+	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
 )
 
 // DefaultIdle is how long a twin lives with no requests.
@@ -38,7 +38,7 @@ const DefaultIdle = 30 * time.Minute
 const innerPort = 18080
 
 // NautPath is where naut is inside the twin's sandbox: the gate's place.
-const NautPath = "/cuttle-bin/naut"
+const NautPath = "/reef-bin/naut"
 
 // Manager implements contract.Twins.
 type Manager struct {
@@ -183,11 +183,11 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	}
 	// The forward's socket lives in a host-only 0700 directory that is never
 	// bound into the sandbox. The twin runs unapproved code: a socket inside
-	// its scratch dir could be replaced by a symlink to any socket the cuttle
+	// its scratch dir could be replaced by a symlink to any socket the reef
 	// user can reach (the model proxy's, the ssh agent's), and the proxy
 	// would dial it. (The short temp path also keeps it under the unix
 	// socket path limit.)
-	sd, err := os.MkdirTemp("", "cuttle-twin-")
+	sd, err := os.MkdirTemp("", "reef-twin-")
 	if err != nil {
 		return fail(err)
 	}
@@ -226,7 +226,7 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	if no != nil {
 		no.Unit = name
 		if h := out.helperSaid(); h != "" {
-			log.Printf("cuttle: twin %s/%s: no start: %s", spec.RequestID, name, h)
+			log.Printf("reef: twin %s/%s: no start: %s", spec.RequestID, name, h)
 		}
 		return fail(no)
 	}
@@ -260,7 +260,7 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	return u, contract.TwinLink{Unit: name, URL: own + "/", Notes: f.notes()}, nil
 }
 
-// watchEnd tells when u's naut ends by itself. An end that Cuttle brought about is
+// watchEnd tells when u's naut ends by itself. An end that Reef brought about is
 // none: a teardown closes t.stop first, and ctx's end kills the sandbox.
 func watchEnd(ctx context.Context, t *twin, u *unit, out *said, ended func(string, contract.TwinNote)) {
 	<-u.exited
@@ -269,12 +269,12 @@ func watchEnd(ctx context.Context, t *twin, u *unit, out *said, ended func(strin
 	}
 	words := out.ending()
 	// words apart from the rest: the log's cut must not take their end.
-	log.Printf("cuttle: twin %s/%s: naut ended: %s", t.req, u.name, words)
-	log.Printf("cuttle: twin %s/%s: wait: %v; its last lines: %s; helper: %s", t.req, u.name, u.waitErr, out.last(), out.helperSaid())
+	log.Printf("reef: twin %s/%s: naut ended: %s", t.req, u.name, words)
+	log.Printf("reef: twin %s/%s: wait: %v; its last lines: %s; helper: %s", t.req, u.name, u.waitErr, out.last(), out.helperSaid())
 	ended(u.name, contract.TwinNote{Text: endText(u.waitErr), Naut: words})
 }
 
-// endText is the card's line for a unit that ended by itself, with Cuttle's
+// endText is the card's line for a unit that ended by itself, with Reef's
 // reason when its own limit ended it.
 func endText(err error) string {
 	how := "naut ended after this twin had started"
@@ -283,9 +283,9 @@ func endText(err error) string {
 		// Its own limit, or the machine had none left: the error is one.
 		how = "This twin was ended after it had started, because memory ran out: it passed its limit, or the machine had too little left"
 	case errors.Is(err, sandbox.ErrDiskCap):
-		how = "Cuttle ended this twin after it had started, because its files passed their size limit, or the disk under them ran too low on free space"
+		how = "Reef ended this twin after it had started, because its files passed their size limit, or the disk under them ran too low on free space"
 	}
-	return how + ", so the twin no longer answers. Cuttle does not start it again."
+	return how + ", so the twin no longer answers. Reef does not start it again."
 }
 
 func (m *Manager) closeUnit(u *unit) {
@@ -297,7 +297,7 @@ func (m *Manager) closeUnit(u *unit) {
 	if u.h != nil {
 		left, err := sandbox.End(u.h, cmp.Or(m.Grace, sandbox.DefaultGrace), cmp.Or(m.stopLimit, sandbox.StopLimit))
 		if err != nil {
-			log.Printf("cuttle: twin %s: stop: %v", u.name, err)
+			log.Printf("reef: twin %s: stop: %v", u.name, err)
 		}
 		if left != nil {
 			m.leave(u, left)
@@ -316,19 +316,19 @@ func (m *Manager) closeUnit(u *unit) {
 // network but its own, and its listener is closed. Its folder moves out of the way of
 // the request's next twin, since what is left may still write there.
 func (m *Manager) leave(u *unit, left *sandbox.Left) {
-	log.Printf("cuttle: twin %s: something of %s is still alive after it was stopped. Cuttle goes on without its end", u.name, left)
+	log.Printf("reef: twin %s: something of %s is still alive after it was stopped. Reef goes on without its end", u.name, left)
 	aside, err := os.MkdirTemp(filepath.Dir(u.scr), u.name+".left-") // no unit's name has a dot
 	if err == nil {
 		err = os.Rename(u.scr, filepath.Join(aside, "scratch"))
 	}
 	if err != nil {
-		log.Printf("cuttle: twin %s: moving its folder away: %v", u.name, err)
+		log.Printf("reef: twin %s: moving its folder away: %v", u.name, err)
 	}
 	go func() {
 		for !left.Gone() {
 			time.Sleep(time.Second)
 		}
-		log.Printf("cuttle: twin %s: %s has ended", u.name, left)
+		log.Printf("reef: twin %s: %s has ended", u.name, left)
 		if aside != "" {
 			wipe(aside)
 		}
@@ -370,7 +370,7 @@ func (m *Manager) end(t *twin) {
 	}
 }
 
-// stopping says whether Cuttle is ending t, or has ended it.
+// stopping says whether Reef is ending t, or has ended it.
 func (t *twin) stopping() bool {
 	select {
 	case <-t.stop:
@@ -403,7 +403,7 @@ func (m *Manager) Origins() map[string]string {
 	return out
 }
 
-// StopAll stops every twin (cuttle stopping).
+// StopAll stops every twin (reef stopping).
 func (m *Manager) StopAll() {
 	m.mu.Lock()
 	all := slices.Collect(maps.Values(m.twins))
@@ -435,7 +435,7 @@ func (m *Manager) watchIdle(t *twin) {
 			return
 		case <-tk.C:
 			if t.inflight.Load() == 0 && time.Since(time.Unix(0, t.last.Load())) >= idle {
-				log.Printf("cuttle: twin %s idle for %s, stopping", t.req, idle)
+				log.Printf("reef: twin %s idle for %s, stopping", t.req, idle)
 				m.end(t)
 				return
 			}

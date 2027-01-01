@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// The fixtures in testdata/ are the contract between Cuttle and the
+// The fixtures in testdata/ are the contract between Reef and the
 // runner. Each one must decode strictly into its Go type and encode back to
 // the same JSON, so a renamed, dropped or added field breaks this test
 // until the fixture (and the other end) follows.
@@ -175,12 +175,12 @@ func TestCodes(t *testing.T) {
 func TestPaths(t *testing.T) {
 	l := "l-abcdefghijklmnopqrstuvwxyz"
 	for got, want := range map[string]string{
-		TakePath():        "/_cuttle/runner/v1/take",
-		HeartbeatPath(l):  "/_cuttle/runner/v1/leases/" + l + "/heartbeat",
-		ReleasePath(l):    "/_cuttle/runner/v1/leases/" + l + "/release",
-		ContextPath(l, 3): "/_cuttle/runner/v1/leases/" + l + "/rounds/3/context",
-		EventsPath(l, 3):  "/_cuttle/runner/v1/leases/" + l + "/rounds/3/events",
-		UploadPath(l, 3):  "/_cuttle/runner/v1/leases/" + l + "/rounds/3/upload",
+		TakePath():        "/_reef/runner/v1/take",
+		HeartbeatPath(l):  "/_reef/runner/v1/leases/" + l + "/heartbeat",
+		ReleasePath(l):    "/_reef/runner/v1/leases/" + l + "/release",
+		ContextPath(l, 3): "/_reef/runner/v1/leases/" + l + "/rounds/3/context",
+		EventsPath(l, 3):  "/_reef/runner/v1/leases/" + l + "/rounds/3/events",
+		UploadPath(l, 3):  "/_reef/runner/v1/leases/" + l + "/rounds/3/upload",
 	} {
 		if got != want {
 			t.Errorf("%s, want %s", got, want)
@@ -208,7 +208,7 @@ func TestShapes(t *testing.T) {
 		t.Error("ValidVersion")
 	}
 	if !ValidToken(TokenPrefix+strings.Repeat("A", 42)+"_") || ValidToken(TokenPrefix+strings.Repeat("A", 42)) ||
-		ValidToken("cuttle_pat_"+strings.Repeat("A", 43)) {
+		ValidToken("reef_pat_"+strings.Repeat("A", 43)) {
 		t.Error("ValidToken")
 	}
 	if ValidLease("l-ABCDEFGHIJKLMNOPQRSTUVWXYZ") || ValidLease("l-abcdefghijklmnopqrstuvwxy1") {
@@ -303,7 +303,7 @@ func TestTakeValidate(t *testing.T) {
 	if b.Leases = LeaseVersion; b.Validate() != nil {
 		t.Error("leases 2 refused")
 	}
-	// Only a runner in a declared guest names its kernel: a Cuttle from
+	// Only a runner in a declared guest names its kernel: a Reef from
 	// before the field refuses a take that has it.
 	if out, _ := json.Marshal(b); strings.Contains(string(out), "kernel") {
 		t.Errorf("a take without a kernel says %s", out)
@@ -465,7 +465,7 @@ func TestStdlibOnly(t *testing.T) {
 			}
 			for _, imp := range pf.Imports {
 				p, _ := strconv.Unquote(imp.Path.Value)
-				if p == "github.com/joyautomation/cuttle/internal/runnerapi" && dir != "." {
+				if p == "github.com/joyautomation/reef/internal/runnerapi" && dir != "." {
 					continue // treetar shares runnerapi's limits; runnerapi is checked itself
 				}
 				if first, _, _ := strings.Cut(p, "/"); strings.Contains(first, ".") {

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/gitws"
+	"github.com/joyautomation/reef/internal/gitws"
 )
 
 // Reader is the git server as an instance sees it that follows another one's go-aheads. It

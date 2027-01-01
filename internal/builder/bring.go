@@ -8,14 +8,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // The loop lands a change, pushes it for the first instance and applies it here. From then on this file's own
 // loop brings it to the others, one after the other, as package rollout says. It is apart from Step, which can
 // take many minutes. It touches no unit here, and what it goes on from is what is saved with the request and the
-// go-ahead that landed, so a start of Cuttle goes on where the last one ended.
+// go-ahead that landed, so a start of Reef goes on where the last one ended.
 
 // DefaultWindow is RolloutTimes.Window when nobody says another one.
 const DefaultWindow = 5 * time.Minute
@@ -62,7 +62,7 @@ func everyone(string) bool { return true }
 func nobody(string) bool   { return false }
 
 // MayHave says which instances a go-ahead that follows last may bring to commit (remote.Who). While a change is on
-// its way or stopped that is nobody, but for the push that this Cuttle makes for it just now. It reads the store each
+// its way or stopped that is nobody, but for the push that this Reef makes for it just now. It reads the store each
 // time, so a stop that was saved counts at once. The remote asks it under its own lock: it takes no lock that is held
 // during a call of the remote's.
 func (b *Builder) MayHave(ctx context.Context, commit string, last rollout.Landed) (func(instance string) bool, error) {
@@ -228,7 +228,7 @@ func (b *Builder) goRound(ctx context.Context) {
 	if !b.leads() {
 		if all, err := b.Store.List(); err == nil {
 			if r := rolling(all); r != nil {
-				b.Logf("builder: WARNING: %s is on its way from one instance to the next, and this start has no git server or no signing key: it goes no further, and nothing else lands. Start Cuttle with them again", r.ID)
+				b.Logf("builder: WARNING: %s is on its way from one instance to the next, and this start has no git server or no signing key: it goes no further, and nothing else lands. Start Reef with them again", r.ID)
 			}
 		}
 		return
@@ -247,7 +247,7 @@ func (b *Builder) goRound(ctx context.Context) {
 	}
 }
 
-// leads: other instances can follow this Cuttle.
+// leads: other instances can follow this Reef.
 func (b *Builder) leads() bool { return b.Fleet != nil && b.Remote != nil && b.Remote.Signs() }
 
 // roundTrouble logs an error of goRound's, once while it is the same.
@@ -401,7 +401,7 @@ func (b *Builder) landedSince(ctx context.Context, was rollout.Landed) (wait boo
 }
 
 // stopFor stops h's way to the instances as by approves r, which takes h's change out: nobody gets it from then on,
-// whatever becomes of the approval. It is saved before the approval is: a Cuttle that ends between the two leaves a change
+// whatever becomes of the approval. It is saved before the approval is: a Reef that ends between the two leaves a change
 // that stands still. undo takes it away again, when the approval came to nothing.
 func (b *Builder) stopFor(r store.Request, by string) (undo func(), err error) {
 	undo = func() {}

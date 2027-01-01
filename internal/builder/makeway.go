@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // An approved revert doesn't wait for the remote's CI on another request: that one is

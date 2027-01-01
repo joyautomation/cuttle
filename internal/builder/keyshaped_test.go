@@ -8,17 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Made-up strings, none a real key.
 var fakeKeys = map[string]string{
 	"anthropic": "sk-ant-api03-" + "FAKEFAKEFAKEFAKEFAKE0123",
-	"runner":    "cuttle_rt_" + "FAKEFAKEFAKEFAKE0123",
-	"service":   "cuttle_svc_" + "FAKEFAKEFAKEFAKE0123",
-	"instance":  "cuttle_inst_" + "FAKEFAKEFAKEFAKE0123",
-	"personal":  "cuttle_pat_" + "FAKEFAKEFAKEFAKE0123",
+	"runner":    "reef_rt_" + "FAKEFAKEFAKEFAKE0123",
+	"service":   "reef_svc_" + "FAKEFAKEFAKEFAKE0123",
+	"instance":  "reef_inst_" + "FAKEFAKEFAKEFAKE0123",
+	"personal":  "reef_pat_" + "FAKEFAKEFAKEFAKE0123",
 	"bearer":    "Authorization: Bearer " + "fakefakefake0123456789.fake",
 	"pem":       "-----BEGIN OPENSSH PRIVATE KEY-----",
 
@@ -96,9 +96,9 @@ func TestKeyShapedCleanNegative(t *testing.T) {
 		"the sk-ant prefix is what Anthropic keys start with",
 		"export ANTHROPIC=sk-ant-<key>",
 		"send Authorization: Bearer <token> to the server",
-		"a cuttle_rt_ token is the runner's",
-		"a cuttle_svc_ token is a service's, a cuttle_pat_ one a person's",
-		"cuttle_xx_FAKEFAKEFAKEFAKE0123 is no token of ours",
+		"a reef_rt_ token is the runner's",
+		"a reef_svc_ token is a service's, a reef_pat_ one a person's",
+		"reef_xx_FAKEFAKEFAKEFAKE0123 is no token of ours",
 		"-----BEGIN CERTIFICATE-----",
 		"Bearer short",
 		"bearer: the person who holds it",
@@ -404,7 +404,7 @@ func TestRedactKeysSameLineAsPEM(t *testing.T) {
 		t.Errorf("shown: %q", red)
 	}
 	one := "@@ -0,0 +1 @@\n+" + k + " -----BEGIN PRIVATE KEY----- x -----END PRIVATE KEY----- " + fakeKeys["runner"] + "\n"
-	if red, _ := RedactKeys(one); strings.Contains(red, "FAKE") || strings.Contains(red, "sk-ant") || strings.Contains(red, "cuttle_rt") {
+	if red, _ := RedactKeys(one); strings.Contains(red, "FAKE") || strings.Contains(red, "sk-ant") || strings.Contains(red, "reef_rt") {
 		t.Errorf("one line: %q", red)
 	}
 }

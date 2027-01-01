@@ -1,8 +1,8 @@
 package report
 
 import (
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 // Seen is what the last report of an instance says to a change that goes from one instance to

@@ -5,8 +5,8 @@ import (
 	"io/fs"
 	"path/filepath"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // naut check says with complete whether it looked at everything. It doesn't say what
@@ -14,7 +14,7 @@ import (
 // complete from being true comes with an error, but for one thing: a second manifest
 // below the directory, whose programs are compiled and whose tags are not checked. So
 // with no error of naut's but rules', and the unit's own manifest there, a second one
-// is the one reason, and Cuttle, which runs only the unit's own, lets the unit through
+// is the one reason, and Reef, which runs only the unit's own, lets the unit through
 // and says what was not checked. A new pin has to look at this again.
 
 const projectNotChecked = builder.ProjectNotChecked
@@ -58,7 +58,7 @@ func projectsIn(udir string) (own bool, below []string) {
 
 func belowNotice(below []string) store.Diagnostic {
 	return store.Diagnostic{Severity: store.SevWarning, ID: projectNotChecked, Message: clip(fmt.Sprintf(
-		"naut checked the unit's own project only. These projects in folders of the unit were NOT checked: %s. Cuttle doesn't run them.",
+		"naut checked the unit's own project only. These projects in folders of the unit were NOT checked: %s. Reef doesn't run them.",
 		list(below, listRoom)), maxMessage)}
 }
 
@@ -68,12 +68,12 @@ func whyIncomplete(own bool, below []string, pinned bool) string {
 	switch {
 	case own && len(below) > 0 && !pinned:
 		return fmt.Sprintf("naut says that it didn't check everything. The unit has projects in folders of its own (%s), which naut doesn't check, "+
-			"but with this naut Cuttle can't be sure that nothing else was left out. The person who runs Cuttle has to install naut built from Nautilus %s",
+			"but with this naut Reef can't be sure that nothing else was left out. The person who runs Reef has to install naut built from Nautilus %s",
 			list(below, listRoom), store.NautPin[:12])
 	case !own && len(below) > 0:
 		return fmt.Sprintf("naut didn't check any project: the unit has no nautilus.yaml of its own, only in folders below it (%s). "+
 			"Put the unit's nautilus.yaml at the top of the unit's folder", list(below, listRoom))
 	}
 	return "naut says that it didn't check everything, and doesn't say what it left out. Run naut check --json in the unit's folder, " +
-		"and tell the person who runs Cuttle: nothing may be wrong with the unit"
+		"and tell the person who runs Reef: nothing may be wrong with the unit"
 }

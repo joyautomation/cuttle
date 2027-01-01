@@ -360,7 +360,7 @@ func cutAndSay(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return strings.ToValidUTF8(s[:n], "") + fmt.Sprintf("\n\n(Cuttle cut off the rest here: the text is over %d bytes.)", n)
+	return strings.ToValidUTF8(s[:n], "") + fmt.Sprintf("\n\n(Reef cut off the rest here: the text is over %d bytes.)", n)
 }
 
 // splitFile is SplitQuestions for one file. divided: see byItem.
@@ -413,7 +413,7 @@ func splitFile(lines []qline) (questions []string, background string, divided bo
 }
 
 // titled is a question under its heading, without "#": it is quoted into
-// Markdown of Cuttle's own, where a heading would start a section.
+// Markdown of Reef's own, where a heading would start a section.
 func titled(title string, body []qline) string {
 	t := "**" + strings.ReplaceAll(title, "**", "") + "**"
 	if b := textOf(body); b != "" {

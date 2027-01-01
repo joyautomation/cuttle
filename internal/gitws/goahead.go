@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // The builder's go-aheads: each is a commit whose tree is the record and its signature,
@@ -27,7 +27,7 @@ type UnsignableError struct{ Why string }
 func (e *UnsignableError) Error() string { return e.Why }
 
 // FilesSum is the hash (goahead.Files) of what Export writes for commit. It refuses a
-// commit with an entry that Export leaves out, other than Cuttle's own .cuttle/, and one
+// commit with an entry that Export leaves out, other than Reef's own .reef/, and one
 // that names a path twice.
 func (r *Repo) FilesSum(ctx context.Context, commit string) (string, error) {
 	if err := checkOID("commit", commit); err != nil {
@@ -65,7 +65,7 @@ func (r *Repo) FilesSum(ctx context.Context, commit string) (string, error) {
 		if why := badPath(p); why != "" {
 			return "", &UnsignableError{fmt.Sprintf("the path %q has %s", shown(p), why)}
 		}
-		if inCuttle(p) {
+		if inReef(p) {
 			continue
 		}
 		keys, ents[p] = append(keys, p), entry{mode: f[0], oid: f[2]}
@@ -109,9 +109,9 @@ func (r *Repo) InstancesAt(ctx context.Context, commit string) ([]string, error)
 // goRefRe are the refs of the go-aheads, below goRefs.
 var goRefRe = regexp.MustCompile(`^(?:go|pending|replaced-by|given-up/[1-9][0-9]{0,15})$`)
 
-const goRefs = "refs/cuttle/"
+const goRefs = "refs/reef/"
 
-// GoRefs are the go-ahead refs that are there, by their name below refs/cuttle/.
+// GoRefs are the go-ahead refs that are there, by their name below refs/reef/.
 func (r *Repo) GoRefs(ctx context.Context) (map[string]string, error) {
 	out, err := r.run(ctx, nil, nil, "for-each-ref", "--format=%(objectname) %(refname)", goRefs)
 	if err != nil {

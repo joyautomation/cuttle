@@ -45,7 +45,7 @@ func (b *Bwrap) CoreCheck(ctx context.Context) error {
 	before := crashFiles()
 	var m [16]byte
 	rand.Read(m[:])
-	marker := "cuttle-core-check-" + hex.EncodeToString(m[:])
+	marker := "reef-core-check-" + hex.EncodeToString(m[:])
 	var out bytes.Buffer
 	h, err := b.Start(ctx, Spec{Profile: Agent, Argv: []string{helperPath, crashArg},
 		ReadWrite: []Bind{{Src: work, Dst: "/work"}}, Dir: "/work",
@@ -72,7 +72,7 @@ func (b *Bwrap) CoreCheck(ctx context.Context) error {
 	case code != 128+6 || line == "":
 		return fmt.Errorf("sandbox: core check: the dummy didn't die of SIGABRT (exit %d)", code)
 	case !strings.HasSuffix(line, "core dumped: no"):
-		return fmt.Errorf("sandbox: core check: the kernel dumped the dummy's core despite the limit of 1: %s", strings.TrimPrefix(line, "cuttle-sandbox-init: "))
+		return fmt.Errorf("sandbox: core check: the kernel dumped the dummy's core despite the limit of 1: %s", strings.TrimPrefix(line, "reef-sandbox-init: "))
 	}
 	// A handler, if one ran after all, may still be writing.
 	time.Sleep(500 * time.Millisecond)
@@ -100,7 +100,7 @@ var apportOwnDir, apportOwnUID = "/var/crash", 0
 // ubuntu-24.04 runner: systemd-coredump stores the core of
 // a crash the kernel did dump (the tests' controls, at an unlimited
 // limit), then hands it to apport, which stats the crashed executable by
-// a path that exists only in the sandbox (/.cuttle/..., /opt/cuttle/...),
+// a path that exists only in the sandbox (/.reef/..., /opt/reef/...),
 // gets FileNotFoundError, and files /var/crash/_usr_share_apport_apport.
 // 0.crash about 4 s later, which can land inside a later check. That
 // report is of apport's own Python state (its Traceback, /proc maps and
@@ -108,7 +108,7 @@ var apportOwnDir, apportOwnUID = "/var/crash", 0
 //
 // It passes only if it is all of: that exact name (apport names a report
 // by the crashed ExecutablePath and the uid it runs as, so a report on our
-// dummy is named after /.cuttle/cuttle-sandbox-init), in apportOwnDir,
+// dummy is named after /.reef/reef-sandbox-init), in apportOwnDir,
 // owned by apportOwnUID, readable by us, with a Traceback: key and no
 // CoreDump: key. The last two matter because apport, handling a SIGNAL
 // crash of the Python apport process, would give that report the same

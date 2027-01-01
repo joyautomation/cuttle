@@ -13,7 +13,7 @@
 	import { mergeEvents } from './card';
 	import type { AgentEvent, AheadRevert, BuilderPage, Summary, UnitStatus, InstanceEvent, StartFailed, Follows, ReportedInstance } from './types';
 
-	// The cuttle front's own page (/_cuttle/): the list, and the review card for #/requests/<id>.
+	// The reef front's own page (/_reef/): the list, and the review card for #/requests/<id>.
 	// An expired session sends the person to sign in, then back here.
 	// Not while something typed would be lost with the page: then the page says so and stays.
 	let ended = $state(false);
@@ -34,7 +34,7 @@
 	let all = $state<UnitStatus[]>([]); // also those without a page
 	const linked = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.url && safeHref(x.url));
 	let ahead = $state<AheadRevert[]>([]);
-	let older = $state<StartFailed[]>([]); // units that don't run what Cuttle started on
+	let older = $state<StartFailed[]>([]); // units that don't run what Reef started on
 	let unsaved = $state<UnitStatus[]>([]); // units whose saved values aren't copied now, or weren't when a run ended
 	let cut = $state<{ text: string; bad: boolean }[]>([]); // what units read of others and don't get
 	const cutOf = (u?: UnitStatus[]) => (u ?? []).flatMap((x) => linkLines(x.unit, x.links ?? []));
@@ -94,13 +94,13 @@
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
-{#if ended}<p class="ended" role="alert">Your session has ended. What you typed is still here. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one.</p>{/if}
+{#if ended}<p class="ended" role="alert">Your session has ended. What you typed is still here. <a href={loginUrl(FRONT, { pathname: '/_reef/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one.</p>{/if}
 <main class:open={!!id || writing}>
 	<nav aria-label="Requests">
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
-		{#if down}<p class="err" role="alert">Cannot reach Cuttle</p>{/if}
+		{#if down}<p class="err" role="alert">Cannot reach Reef</p>{/if}
 		{#each ahead as a (a.request)}{@const t = aheadNotice(a)}<p class="ahead" role="status" aria-label="Ahead of the git server"><b>{t.before}<a href="#/requests/{encodeURIComponent(a.request)}">{a.request}</a>{t.after}</b></p>{/each}
-		{#each older as u (u.unit + u.request)}{@const t = startNotice(u)}<p class="ahead" role="status" aria-label="Since Cuttle's start"><b>{t.before}{#if u.request}<a href="#/requests/{encodeURIComponent(u.request)}">{u.request}</a>{/if}{t.after}</b></p>{/each}
+		{#each older as u (u.unit + u.request)}{@const t = startNotice(u)}<p class="ahead" role="status" aria-label="Since Reef's start"><b>{t.before}{#if u.request}<a href="#/requests/{encodeURIComponent(u.request)}">{u.request}</a>{/if}{t.after}</b></p>{/each}
 		{#if follows}{@const f = followLines(follows, all)}
 			{#each f.bad as l (l)}<p class="ahead" role="status">{l}</p>{/each}
 			<Hold {client} {follows} units={all} onDone={(i) => { follows = i.follows; all = i.units ?? []; units = linked(i.units); }} />

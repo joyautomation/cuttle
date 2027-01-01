@@ -39,13 +39,13 @@
 <main>
 	{#if back}
 	<div class="box">
-		<h1>Cuttle</h1>
+		<h1>Reef</h1>
 		<p>You are signed in.</p>
 		<a class="go" href={back}>Open {unit}</a>
 	</div>
 	{:else}
 	<form class="box" onsubmit={submit}>
-		<h1>Cuttle</h1>
+		<h1>Reef</h1>
 		{#if unit}<p>Sign in to use <b>{unit}</b>.</p>{/if}
 		<label>Access token
 			<input type="password" name="token" autocomplete="current-password" bind:value={token} required />

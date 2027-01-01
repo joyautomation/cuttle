@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A twin that didn't start leaves the card with why, naut's words apart, and
@@ -22,7 +22,7 @@ func TestARefusedTwinIsSaidOnTheCard(t *testing.T) {
 	}{
 		"refused":               {fmt.Errorf("twin x/lift: %w", no), said},
 		"refused behind others": {errors.Join(other, fmt.Errorf("twin x/lift: %w", no)), said},
-		"other":                 {other, contract.TwinNote{Text: "No twin was started for any unit of this request: the log of cuttle serve says why."}},
+		"other":                 {other, contract.TwinNote{Text: "No twin was started for any unit of this request: the log of reef serve says why."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t, editLift)

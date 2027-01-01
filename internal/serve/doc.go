@@ -1,2 +1,2 @@
-// Package serve is cuttle serve: the front listener, the /_cuttle/api routes and child supervision.
+// Package serve is reef serve: the front listener, the /_reef/api routes and child supervision.
 package serve

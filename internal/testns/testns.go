@@ -21,7 +21,7 @@ import (
 )
 
 // marker is on a tmpfs that only the namespace has.
-const marker = "/run/cuttle-testns"
+const marker = "/run/reef-testns"
 
 // hostPIDs is the first PID namespace's name: a constant of the kernel
 // (PROC_PID_INIT_INO).
@@ -60,7 +60,7 @@ func Main(m *testing.M) {
 
 // enter replaces this process with itself inside; it returns only an error.
 func enter() error {
-	if os.Getenv("CUTTLE_TESTNS") != "" {
+	if os.Getenv("REEF_TESTNS") != "" {
 		return fmt.Errorf("bwrap did not make one")
 	}
 	self, err := os.Executable()
@@ -75,7 +75,7 @@ func enter() error {
 	if err != nil {
 		return err
 	}
-	return syscall.Exec(bwrap, Args(dir, append([]string{self}, os.Args[1:]...)...), append(os.Environ(), "CUTTLE_TESTNS=1"))
+	return syscall.Exec(bwrap, Args(dir, append([]string{self}, os.Args[1:]...)...), append(os.Environ(), "REEF_TESTNS=1"))
 }
 
 func standIns() error {

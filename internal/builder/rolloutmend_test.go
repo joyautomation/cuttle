@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/rollout"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/rollout"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // on brings h to a, or to b too.
@@ -172,7 +172,7 @@ func TestARevertThatBreaksALink(t *testing.T) {
 	w.allAt(rv)
 }
 
-// Cuttle ends between the stop and the approval: the change stands still.
+// Reef ends between the stop and the approval: the change stands still.
 func TestAKillBetweenTheStopAndTheApproval(t *testing.T) {
 	w := newWorld(t)
 	h := w.on("a")

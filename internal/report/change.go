@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // Changes gives what the instances say of a change that is on main as merge, of the units away
@@ -124,7 +124,7 @@ func (b *Book) after(ctx context.Context, commit, old string) (yes, known bool) 
 
 // TooOld are the instances, of names and of those that the newest go-ahead names, that haven't
 // said that they can read this version of system.yaml. The last report counts, however old it
-// is: an instance whose Cuttle was put back since refuses the version by itself.
+// is: an instance whose Reef was put back since refuses the version by itself.
 func (b *Book) TooOld(ctx context.Context, version int, names []string) ([]string, error) {
 	sg, err := b.Signed(ctx)
 	if err != nil {
@@ -135,7 +135,7 @@ func (b *Book) TooOld(ctx context.Context, version int, names []string) ([]strin
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.DeleteFunc(slices.Compact(all), func(n string) bool {
-		// A report without the field is from a Cuttle that reads version 1.
+		// A report without the field is from a Reef that reads version 1.
 		return n == sg.Builder || max(1, b.last[n].Report.Reads) >= version
 	}), nil
 }

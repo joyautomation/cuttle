@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 const id4 = "r-20261210-0004"
@@ -25,7 +25,7 @@ func landed(t *testing.T, r *Repo, id string, files map[string]string) string {
 		t.Fatal(err)
 	}
 	m, err := r.Merge(ctx, builder.MergeSpec{ID: id, Onto: main, Commit: in.Commit, Tree: in.Tree, Record: []byte("rec\n"),
-		Message: "m", Trailers: [][2]string{{"Cuttle-Request", id}, {"Cuttle-Approved-By", "admin"}}})
+		Message: "m", Trailers: [][2]string{{"Reef-Request", id}, {"Reef-Approved-By", "admin"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

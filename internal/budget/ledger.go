@@ -118,7 +118,7 @@ func Open(path string, capUSD float64, now func() time.Time) (*Ledger, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		l.breakWith(true, "the spend ledger can't be read; no new rounds: fix the file's permissions or path, then restart Cuttle", err)
+		l.breakWith(true, "the spend ledger can't be read; no new rounds: fix the file's permissions or path, then restart Reef", err)
 	default:
 		var f file
 		dec := json.NewDecoder(bytes.NewReader(b))
@@ -128,11 +128,11 @@ func Open(path string, capUSD float64, now func() time.Time) (*Ledger, error) {
 			if err == nil {
 				err = errors.New("not a ledger")
 			}
-			l.breakWith(true, "the spend ledger is corrupt; no new rounds: a person fixes or removes the file, then restarts Cuttle", fmt.Errorf("%s: %v", path, err))
+			l.breakWith(true, "the spend ledger is corrupt; no new rounds: a person fixes or removes the file, then restarts Reef", fmt.Errorf("%s: %v", path, err))
 		case f.Day > l.day:
 			// The clock is behind the ledger: reading it as a new day
 			// would forget what was spent. Never roll backwards.
-			l.breakWith(true, "the clock is behind the spend ledger's day; no new rounds: set the clock right (or a person fixes the ledger file), then restart Cuttle",
+			l.breakWith(true, "the clock is behind the spend ledger's day; no new rounds: set the clock right (or a person fixes the ledger file), then restart Reef",
 				fmt.Errorf("%s: ledger day %s, clock day %s", path, f.Day, l.day))
 		case f.Day == l.day:
 			l.spent = f.SpentMicroUSD
@@ -158,7 +158,7 @@ func (l *Ledger) breakWith(noWrite bool, short string, err error) {
 	l.broken = &brokenError{Short: short, err: err}
 	l.noWrite = l.noWrite || noWrite
 	if l.Logf != nil {
-		l.Logf("cuttle: budget: %s: %v", short, err)
+		l.Logf("reef: budget: %s: %v", short, err)
 	}
 }
 
@@ -195,7 +195,7 @@ func (l *Ledger) save() error {
 	}
 	b, _ := json.Marshal(file{Day: l.day, SpentMicroUSD: l.spent + l.held})
 	if err := writeAtomic(l.path, append(b, '\n')); err != nil {
-		l.breakWith(false, "the spend ledger can't be written; no new rounds: make the state directory writable and its disk not full, then restart Cuttle", fmt.Errorf("%s: %w", l.path, err))
+		l.breakWith(false, "the spend ledger can't be written; no new rounds: make the state directory writable and its disk not full, then restart Reef", fmt.Errorf("%s: %w", l.path, err))
 		return l.broken
 	}
 	return nil

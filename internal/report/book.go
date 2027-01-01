@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 const (
@@ -90,7 +90,7 @@ type entry struct {
 	twice time.Time // when prev was heard again
 	back  time.Time // when it last obeyed an older one than High
 
-	fresh bool      // taken since this Cuttle started, so At can be compared with now
+	fresh bool      // taken since this Reef started, so At can be compared with now
 	saved time.Time // when it was saved, zero: not yet
 	newer bool      // a report in a newer form came after it
 }
@@ -129,7 +129,7 @@ func (b *Book) Open(state string) {
 		}
 	}
 	if err == nil && in.V != Form {
-		err = fmt.Errorf("it has form %d, and this Cuttle reads %d", in.V, Form)
+		err = fmt.Errorf("it has form %d, and this Reef reads %d", in.V, Form)
 	}
 	if err != nil {
 		b.Logf("WARNING: %s can't be used, so no instance counts as heard until it reports again: %v", b.path, err)
@@ -196,7 +196,7 @@ func (b *Book) take(ctx context.Context, from string, body io.Reader) error {
 		e.newer = true
 		b.last[from] = e
 		b.mu.Unlock()
-		return &Refusal{http.StatusUnprocessableEntity, "it is in a newer form than this Cuttle can read: update the builder"}
+		return &Refusal{http.StatusUnprocessableEntity, "it is in a newer form than this Reef can read: update the builder"}
 	case errors.Is(err, runnerapi.ErrBodyTooLarge):
 		return &Refusal{http.StatusRequestEntityTooLarge, "it is too large"}
 	case err != nil:
@@ -312,7 +312,7 @@ func replace(path string, data []byte) error {
 // back hides no silence, and the other one stands still while the machine sleeps.
 func gap(now, t time.Time) time.Duration { return max(now.Sub(t), now.Round(0).Sub(t.Round(0))) }
 
-// heardAt is t, a time of this run of Cuttle, by the wall clock as it is now: one that was set
+// heardAt is t, a time of this run of Reef, by the wall clock as it is now: one that was set
 // back since would put it in the future.
 func heardAt(now, t time.Time) time.Time {
 	if !t.Round(0).After(now.Round(0)) {
@@ -357,7 +357,7 @@ func (b *Book) News(ctx context.Context) []api.ReportedInstance {
 		e, had := last[n]
 		r := api.ReportedInstance{Name: n, Heard: api.HeardNever, Out: !named, Newest: sg.Number, Newer: e.newer, Unread: !ok, Units: []api.ReportedUnit{}}
 		if had && e.Report.V != 0 {
-			r.Number, r.State, r.Cuttle, r.Naut = e.Report.Obeys.Number, e.Report.State, e.Report.Cuttle, e.Report.Naut
+			r.Number, r.State, r.Reef, r.Naut = e.Report.Obeys.Number, e.Report.State, e.Report.Reef, e.Report.Naut
 			r.Heard, r.At = e.heard(now)
 			r.Twice, r.Back, r.ClockOff = e.isTwice(now), e.isBack(now), e.clockOff()
 			if h := e.Report.Held; h != nil {

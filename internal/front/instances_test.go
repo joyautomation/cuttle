@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/proxy"
-	"github.com/joyautomation/cuttle/internal/report"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/proxy"
+	"github.com/joyautomation/reef/internal/report"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // fakeReports notes who reported.
@@ -163,9 +163,9 @@ func TestInstanceTokenAtEveryRoute(t *testing.T) {
 	naut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached++
 		for _, vs := range r.Header {
-			leaked = leaked || strings.Contains(strings.Join(vs, " "), "cuttle_inst_")
+			leaked = leaked || strings.Contains(strings.Join(vs, " "), "reef_inst_")
 		}
-		leaked = leaked || strings.HasPrefix(r.URL.Path, "/_cuttle/instance")
+		leaked = leaked || strings.HasPrefix(r.URL.Path, "/_reef/instance")
 	}))
 	defer naut.Close()
 	target, _ := url.Parse(naut.URL)
@@ -256,10 +256,10 @@ func TestWhoMayReport(t *testing.T) {
 		hdr    map[string]string
 		want   int
 	}{
-		"nobody": {"", nil, 401}, "session": {"", cookie, 401}, "CUTTLE_TOKEN": {e.f.Token, nil, 401},
+		"nobody": {"", nil, 401}, "session": {"", cookie, 401}, "REEF_TOKEN": {e.f.Token, nil, 401},
 		"runner": {e.rtTok, nil, 401}, "service": {e.svcTok, nil, 401}, "personal": {e.patTok, nil, 401},
-		"changed": {e.tok[:len(e.tok)-1] + "!", nil, 401}, "a runner's behind the prefix": {runnertoken.InstancePrefix + strings.TrimPrefix(e.rtTok, "cuttle_rt_"), nil, 401},
-		"as a runner's": {"cuttle_rt_" + body, nil, 401}, "basic": {"", map[string]string{"Authorization": "Basic " + e.tok}, 401},
+		"changed": {e.tok[:len(e.tok)-1] + "!", nil, 401}, "a runner's behind the prefix": {runnertoken.InstancePrefix + strings.TrimPrefix(e.rtTok, "reef_rt_"), nil, 401},
+		"as a runner's": {"reef_rt_" + body, nil, 401}, "basic": {"", map[string]string{"Authorization": "Basic " + e.tok}, 401},
 		"a page": {e.tok, map[string]string{"Origin": frontO}, 403}, "a page's fetch": {e.tok, map[string]string{"Sec-Fetch-Site": "same-origin"}, 403},
 		"through a proxy": {e.tok, map[string]string{"X-Forwarded-For": "10.0.0.7"}, 421},
 	} {
@@ -414,7 +414,7 @@ func TestAnInstanceFilesOverHTTP(t *testing.T) {
 		}
 	}
 	// A page and a service can't send what is an instance's.
-	if b, ct := multipartBody(map[string]string{"text": "x", "unit": "well"}); e.call(t, "POST", "/_cuttle/service/v1/requests", e.svcTok, b, map[string]string{"Content-Type": ct}).StatusCode != 400 {
+	if b, ct := multipartBody(map[string]string{"text": "x", "unit": "well"}); e.call(t, "POST", "/_reef/service/v1/requests", e.svcTok, b, map[string]string{"Content-Type": ct}).StatusCode != 400 {
 		t.Error("a service names a unit")
 	}
 
@@ -499,7 +499,7 @@ func TestAnInstanceWaitsItsTurn(t *testing.T) {
 // on another port of the builder's own host, nothing is filed or decided.
 func TestAnInstancesPageReachesNoBuilder(t *testing.T) {
 	e := instSetup(t)
-	const id = "/_cuttle/api/requests/r1"
+	const id = "/_reef/api/requests/r1"
 	cookie := sessionCookie() + "=" + e.f.newSession()
 	call := func(front, method, path, origin, site string) int {
 		h := map[string]string{"Cookie": cookie, ReqHeader: "1", "Content-Type": "application/json"}
@@ -521,7 +521,7 @@ func TestAnInstancesPageReachesNoBuilder(t *testing.T) {
 	defer func() { e.f.Origins = was }()
 	const builder = "http://builder.plant.example:8080"
 	e.f.Origins = func() authz.Origins { return authz.Origins{Front: builder} }
-	if code := call(builder, "GET", "/_cuttle/api/requests", "", "same-origin"); code != 200 {
+	if code := call(builder, "GET", "/_reef/api/requests", "", "same-origin"); code != 200 {
 		t.Fatalf("the builder's own page: %d", code)
 	}
 	n := len(e.svc.calls)
@@ -529,7 +529,7 @@ func TestAnInstancesPageReachesNoBuilder(t *testing.T) {
 		for _, op := range []string{"/approve", "/answer", "/comment", "/reject", "/revert", "/stop", "/pickup", "/apply-now", "/plan", ""} {
 			method, path := "POST", id+op
 			if op == "" {
-				path = "/_cuttle/api/requests"
+				path = "/_reef/api/requests"
 			}
 			if code := call(builder, method, path, origin, "same-site"); code != 403 {
 				t.Errorf("%s from %s: %d", op, origin, code)
@@ -600,18 +600,18 @@ func TestClearSpool(t *testing.T) {
 	if err := ClearSpool(at("none")); err != nil {
 		t.Errorf("no folder: %v", err)
 	}
-	for _, d := range []string{"spool/cuttle-upload-dir", "spool/sub", "other"} {
+	for _, d := range []string{"spool/reef-upload-dir", "spool/sub", "other"} {
 		if err := os.MkdirAll(at(d), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	keep := []string{"cuttle-upload-3", "spool/notes", "spool/sub/cuttle-upload-4", "spool/cuttle-upload-dir/x", "other/cuttle-upload-5"}
-	for _, f := range append([]string{"spool/cuttle-upload-1", "spool/cuttle-upload-2"}, keep...) {
+	keep := []string{"reef-upload-3", "spool/notes", "spool/sub/reef-upload-4", "spool/reef-upload-dir/x", "other/reef-upload-5"}
+	for _, f := range append([]string{"spool/reef-upload-1", "spool/reef-upload-2"}, keep...) {
 		if err := os.WriteFile(at(f), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for link, to := range map[string]string{"spool/cuttle-upload-link": "other/cuttle-upload-5", "linked": "other"} {
+	for link, to := range map[string]string{"spool/reef-upload-link": "other/reef-upload-5", "linked": "other"} {
 		if err := os.Symlink(at(to), at(link)); err != nil {
 			t.Fatal(err)
 		}
@@ -621,12 +621,12 @@ func TestClearSpool(t *testing.T) {
 			t.Errorf("%s: %v", d, err)
 		}
 	}
-	for _, f := range append(keep, "spool/cuttle-upload-link") {
+	for _, f := range append(keep, "spool/reef-upload-link") {
 		if _, err := os.Lstat(at(f)); err != nil {
 			t.Errorf("not an upload of ours: %v", err)
 		}
 	}
-	for _, f := range []string{"spool/cuttle-upload-1", "spool/cuttle-upload-2"} {
+	for _, f := range []string{"spool/reef-upload-1", "spool/reef-upload-2"} {
 		if _, err := os.Lstat(at(f)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s stays: %v", f, err)
 		}

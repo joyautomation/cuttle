@@ -17,9 +17,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const (
@@ -523,7 +523,7 @@ func TestTheGateGivesOutAfterADrawingRound(t *testing.T) {
 		e.b.Step(e.ctx)
 	}
 	r := e.want(id, store.Review)
-	if len(r.Rounds) != 1 || r.Latest().Drawing.Why != store.DrawingCuttle || !gatePassedSteps(r.Latest().Gate) {
+	if len(r.Rounds) != 1 || r.Latest().Drawing.Why != store.DrawingReef || !gatePassedSteps(r.Latest().Gate) {
 		t.Errorf("%+v", r.Rounds)
 	}
 }
@@ -601,13 +601,13 @@ func TestCountDrawing(t *testing.T) {
 		{Unit: "a", Step: store.StepScreens, Diagnostics: []store.Diagnostic{warn("hmi/render-warning"), warn("render/overlap"), warn("render/allow-unused"), warn("hmi/render-blocked"), warn("mimics/warning"),
 			{Severity: store.SevError, ID: "hmi/render-warning"}, {Severity: store.SevInfo, ID: truncated, Message: "4 more findings not shown"}, {Severity: store.SevInfo, ID: truncated, Message: "9 more findings not shown", Stock: true},
 			{Severity: store.SevWarning, ID: "hmi/render-warning", Message: "naut's", Stock: true}}},
-		{Step: store.StepCuttleCheck, Diagnostics: []store.Diagnostic{warn("cuttle/screen-unpiped"), warn("cuttle/retain")}},
+		{Step: store.StepReefCheck, Diagnostics: []store.Diagnostic{warn("reef/screen-unpiped"), warn("reef/retain")}},
 	}
 	var got []string
 	for _, w := range ofDrawing(g) {
 		got = append(got, string(w.Step)+" "+w.ID+" "+w.Unit)
 	}
-	if want := []string{"check mimics/warning a", "screens hmi/render-warning a", "screens render/overlap a", "cuttle-check cuttle/screen-unpiped a"}; !slices.Equal(got, want) {
+	if want := []string{"check mimics/warning a", "screens hmi/render-warning a", "screens render/overlap a", "reef-check reef/screen-unpiped a"}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
 	if n := countDrawing(g); n != 8 {
@@ -683,7 +683,7 @@ func TestTheBriefOfADrawingRoundIsBounded(t *testing.T) {
 func TestTheBriefSaysWhatWasNotRun(t *testing.T) {
 	r := store.Request{Rounds: []store.Round{{N: 1, Commit: "c", Gate: []store.GateStep{
 		{Unit: "lift", Step: store.StepCheck, Diagnostics: []store.Diagnostic{{Severity: store.SevError, ID: "st/compile", Message: "no"}}},
-		{Unit: "lift", Step: store.StepTest, Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "cuttle/skipped", Message: "NOT run"}}}}},
+		{Unit: "lift", Step: store.StepTest, Diagnostics: []store.Diagnostic{{Severity: store.SevInfo, ID: "reef/skipped", Message: "NOT run"}}}}},
 		{N: 2, Kind: store.RoundGate}}}
 	s := Brief(r, *r.Latest(), "", "", false, false, false, true)
 	r.Rounds[0].Gate[1].Diagnostics = nil
@@ -807,7 +807,7 @@ func TestSortDrawing(t *testing.T) {
 		{"the same text twice, one of them new", []store.Diagnostic{page("a")}, []store.Diagnostic{page("a"), page("a")}, []string{"units/lift/" + mimic}, []string{"a", "a*"}, nil},
 		{"it names the file, as naut does", []store.Diagnostic{w("mimics/warning", mimic, "a")}, []store.Diagnostic{w("mimics/warning", mimic, "a"), page("b")}, []string{"units/lift/" + mimic}, []string{"b", "a*"}, nil},
 		{"it names another file", []store.Diagnostic{w("mimics/warning", mimic, "a")}, []store.Diagnostic{w("mimics/warning", mimic, "a"), page("b")}, []string{sys}, []string{"b"}, map[string]int{store.LeftOld: 1}},
-		{"it names the file, as cuttle check does", []store.Diagnostic{w("cuttle/screen-unpiped", sys, "a")}, []store.Diagnostic{w("cuttle/screen-unpiped", sys, "a"), page("b")}, []string{sys}, []string{"b", "a*"}, nil},
+		{"it names the file, as reef check does", []store.Diagnostic{w("reef/screen-unpiped", sys, "a")}, []store.Diagnostic{w("reef/screen-unpiped", sys, "a"), page("b")}, []string{sys}, []string{"b", "a*"}, nil},
 		{"new ones push the old one out", []store.Diagnostic{page("a")}, append([]store.Diagnostic{page("a")}, many(maxDrawing)...), []string{"units/lift/" + mimic}, func() (out []string) {
 			for _, d := range many(maxDrawing) {
 				out = append(out, d.Message)
@@ -822,8 +822,8 @@ func TestSortDrawing(t *testing.T) {
 					switch d.ID {
 					case "mimics/warning":
 						s.Step = store.StepCheck
-					case "cuttle/screen-unpiped":
-						s.Step, s.Unit = store.StepCuttleCheck, ""
+					case "reef/screen-unpiped":
+						s.Step, s.Unit = store.StepReefCheck, ""
 					}
 					out = append(out, s)
 				}
@@ -963,7 +963,7 @@ func TestWordsOf(t *testing.T) {
 		t.Errorf("%q", s)
 	}
 	m.Summary = strings.Repeat("ä", maxWords)
-	if s := wordsOf(m); len(s) > maxWords+100 || !utf8.ValidString(s) || !strings.Contains(s, "Cuttle cut off the rest") {
+	if s := wordsOf(m); len(s) > maxWords+100 || !utf8.ValidString(s) || !strings.Contains(s, "Reef cut off the rest") {
 		t.Errorf("%d bytes", len(s))
 	}
 }
@@ -972,7 +972,7 @@ func TestWordsOf(t *testing.T) {
 type failWS struct {
 	*memWS
 	export, ingest bool
-	base           bool // each time: the files of the base, for cuttle check
+	base           bool // each time: the files of the base, for reef check
 }
 
 func (w *failWS) Export(ctx context.Context, commit, dst string) error {
@@ -994,14 +994,14 @@ func (w *failWS) Ingest(ctx context.Context, id, parent, dir string, refused []R
 	return w.memWS.Ingest(ctx, id, parent, dir, refused)
 }
 
-func TestCuttleFailsInADrawingRound(t *testing.T) {
+func TestReefFailsInADrawingRound(t *testing.T) {
 	t.Run("its files", func(t *testing.T) {
 		e := drawEnv(t, "true")
 		id := e.create("draw a pump", "lift")
 		e.upload()
 		w := &failWS{memWS: e.ws, export: true}
 		e.b.WS = w
-		e.dropped(id, store.DrawingCuttle)
+		e.dropped(id, store.DrawingReef)
 		if w.export {
 			t.Error("nothing failed")
 		}
@@ -1013,7 +1013,7 @@ func TestCuttleFailsInADrawingRound(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.b.WS = &failWS{memWS: e.ws, ingest: true}
-		e.dropped(id, store.DrawingCuttle)
+		e.dropped(id, store.DrawingReef)
 	})
 }
 
@@ -1035,7 +1035,7 @@ func TestALongLookAtTheBase(t *testing.T) {
 	}
 }
 
-// What the round for the drawing needs is Cuttle's own.
+// What the round for the drawing needs is Reef's own.
 func TestTheCardDoesntGetWhatIsKeptForTheDrawing(t *testing.T) {
 	e := drawEnv(t, "true")
 	id, _ := e.extra()

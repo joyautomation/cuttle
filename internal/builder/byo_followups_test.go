@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // pushPending is a request merged on local main whose push of main keeps
@@ -306,7 +306,7 @@ func TestRemoteStagedRefIsDroppedOnBothPaths(t *testing.T) {
 // flag, as the setup text says, besides the refused one.
 func TestFlagsRefusedProtectedPath(t *testing.T) {
 	r := store.Request{Where: store.Where{Unit: "lift"}}
-	ing := Ingested{Refused: []Refusal{{Path: ".github/workflows/cuttle-gate.yml", Why: "protected"}, {Path: ".gitlab-ci.yml", Why: "protected"}}}
+	ing := Ingested{Refused: []Refusal{{Path: ".github/workflows/reef-gate.yml", Why: "protected"}, {Path: ".gitlab-ci.yml", Why: "protected"}}}
 	var prot, refused *store.Flag
 	for _, f := range Flags(r, nil, ing, store.Round{Kind: store.RoundRebase}, nil) {
 		f := f
@@ -448,7 +448,7 @@ func TestStopTidiesAnEndedRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fr.count("deletebranch") != n+1 {
-		t.Error("cuttle/<id> is still on the remote")
+		t.Error("reef/<id> is still on the remote")
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("the agent dir stayed: %v", err)
@@ -558,7 +558,7 @@ func TestStopByRequesterOfPickedUp(t *testing.T) {
 }
 
 // An approval that only waited for another at the remote never went there itself. When
-// Cuttle is started again without the remote, it merges and applies as any other.
+// Reef is started again without the remote, it merges and applies as any other.
 func TestAWaitingNoteWithoutTheRemote(t *testing.T) {
 	e, fr, _ := remoteEnv(t)
 	fr.ci = []CIResult{{State: CIPending, Seen: true}}
@@ -614,7 +614,7 @@ func TestAWaitingNoteWithoutTheRemote(t *testing.T) {
 	e.step()
 	e.want(a, store.Applied)
 
-	// One that landed after its CI, right before Cuttle was stopped: main was never pushed,
+	// One that landed after its CI, right before Reef was stopped: main was never pushed,
 	// and that isn't forgotten.
 	e, _, _ = remoteEnv(t)
 	a = toWaiting(t, e)

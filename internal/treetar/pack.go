@@ -8,7 +8,7 @@ package treetar
 // ~/.ssh/id_ed25519) is never followed: it goes in Unsent, as do devices,
 // FIFOs, sockets, hard links and anything that can't be read. What ingest
 // skips (Skip paths and ELF files) is left out entirely: it is not a
-// deletion on Cuttle's side.
+// deletion on Reef's side.
 
 import (
 	"archive/tar"
@@ -21,7 +21,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 // Unsent reasons.
@@ -38,7 +38,7 @@ const (
 
 const treePrefix = TreeDir + "/"
 
-// UnsentEntry is a path the packer left out and Cuttle must keep at the
+// UnsentEntry is a path the packer left out and Reef must keep at the
 // parent's version (result.json "unsent").
 type UnsentEntry struct {
 	Path string `json:"path"`
@@ -293,7 +293,7 @@ func (m *matcher) Write(b []byte) (int, error) {
 // trimLong takes out every entry whose path breaks the path rules. Each
 // goes in Unsent at its deepest ancestor that passes the rules and holds no
 // packed file (an unsent directory keeps the parent's whole subtree on
-// Cuttle's side, and an unsent path above a packed file breaks the upload).
+// Reef's side, and an unsent path above a packed file breaks the upload).
 // With no such ancestor it is left out with a note: a path that long can't
 // be on main either, so leaving it out deletes nothing.
 func (p *Plan) trimLong(l runnerapi.Limits) {
@@ -399,7 +399,7 @@ func (p *Plan) Write(w io.Writer, result []byte) error {
 }
 
 // WriteResult writes an archive that holds result.json alone: the upload
-// of a round whose result has error set, which Cuttle ends without a tree.
+// of a round whose result has error set, which Reef ends without a tree.
 func WriteResult(w io.Writer, result []byte) error {
 	tw := tar.NewWriter(w)
 	if err := writeResult(tw, result); err != nil {
@@ -477,7 +477,7 @@ func (p *Plan) open(root int, f packed) (*os.File, error) {
 }
 
 // oPath is Linux's O_PATH, which syscall leaves out on amd64. It is the
-// same on every architecture Cuttle builds for (amd64, arm64); a test
+// same on every architecture Reef builds for (amd64, arm64); a test
 // checks it against x/sys.
 const oPath = 0x200000
 

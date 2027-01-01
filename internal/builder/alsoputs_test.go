@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 var tankOnly = map[string]string{"units/tank/programs/x.st": "y"}
@@ -75,7 +75,7 @@ func TestARevertThatIsAheadDidNotTakeEither(t *testing.T) {
 	}
 }
 
-// After a start of Cuttle the answer is the same: it is read from the new reconciler.
+// After a start of Reef the answer is the same: it is read from the new reconciler.
 func TestACardAfterAStart(t *testing.T) {
 	e, _, x := failed(t)
 	y := e.inReview(tankOnly)

@@ -14,14 +14,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/adapter"
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/front"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/treetar"
+	"github.com/joyautomation/reef/internal/adapter"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/front"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/treetar"
 )
 
-const e2eBearer = "cuttle_rt_" + "e2eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+const e2eBearer = "reef_rt_" + "e2eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 // e2eRunner plays a runner against a builder in Run over real HTTP: the
 // builder behind front.Runner on an httptest server, and a client that
@@ -124,7 +124,7 @@ func e2eRound(ctx context.Context, h *e2eHTTP, c runnerapi.Caller, a adapter.Ada
 		for range events {
 		}
 	}()
-	res, aerr := a.Run(ctx, adapter.Job{Dir: tree, Context: filepath.Join(work, "cuttle"), Brief: string(brief), Model: "test",
+	res, aerr := a.Run(ctx, adapter.Job{Dir: tree, Context: filepath.Join(work, "reef"), Brief: string(brief), Model: "test",
 		BudgetUSD: l.BudgetLeftUSD, Timeout: time.Duration(l.TimeoutS) * time.Second}, events)
 	close(events)
 	result := runnerapi.Result{Agent: a.Name(), AgentVersion: "1", Model: "test", Auth: c.Auth, ExitCode: res.ExitCode,

@@ -53,7 +53,7 @@ func (f *File) Make(dir string, run func() error) (map[string][]byte, error) {
 	return out, nil
 }
 
-const madeBy = "Made by `cuttle links` from links.yaml. Don't edit it: change links.yaml and run that again."
+const madeBy = "Made by `reef links` from links.yaml. Don't edit it: change links.yaml and run that again."
 
 // head puts our words over a file, in place of naut's, which tell how to use its own import.
 func head(name string, b []byte) []byte {

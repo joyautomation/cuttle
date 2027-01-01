@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/budget"
+	"github.com/joyautomation/reef/internal/budget"
 )
 
 func dayLedger(t *testing.T, capUSD float64) *budget.Ledger {

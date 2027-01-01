@@ -87,7 +87,7 @@ func waitRun(t *testing.T, h *bwrapHandle, what string) {
 	}
 }
 
-// All of a sandbox ends when the pipe from Cuttle closes, also what ignores SIGTERM.
+// All of a sandbox ends when the pipe from Reef closes, also what ignores SIGTERM.
 func TestTheSandboxEndsWhenItsPipeCloses(t *testing.T) {
 	mark := "mark-" + randHex(8)
 	var out strings.Builder
@@ -112,7 +112,7 @@ func TestTheSandboxEndsWhenItsPipeCloses(t *testing.T) {
 
 // A pipe that closes before the command has started: the command isn't started at all.
 func TestNoCommandStartsAfterThePipeClosed(t *testing.T) {
-	const said = "Cuttle ended before the command started"
+	const said = "Reef ended before the command started"
 	for range 20 { // on a slow machine the sandbox can be faster than this test
 		var out strings.Builder
 		h := startStubborn(t, "mark-"+randHex(8), &out)
@@ -214,7 +214,7 @@ func TestBubblewrapKilledWhileItsChildLeavesTheGroup(t *testing.T) {
 
 // starterEnv has this test binary start a stubborn sandbox and then signal its own process group,
 // as a closed terminal, Ctrl-\ or a kill of the whole group does: "<signal> <delay> <mark>".
-const starterEnv = "CUTTLE_SBX_STARTER"
+const starterEnv = "REEF_SBX_STARTER"
 
 func starterMain(root, tree string) int {
 	var sig int
@@ -245,13 +245,13 @@ func starterMain(root, tree string) int {
 	return 1
 }
 
-// A Cuttle that is ended at once takes its sandboxes along, at whatever moment of their start.
-func TestNoSandboxOutlivesASignalToCuttlesGroup(t *testing.T) {
+// A Reef that is ended at once takes its sandboxes along, at whatever moment of their start.
+func TestNoSandboxOutlivesASignalToReefsGroup(t *testing.T) {
 	b := newTB(t)
 	self, _ := os.Executable()
 	t.Logf("in a scope: %v", b.Scope)
 	runs := 2
-	if n, err := strconv.Atoi(os.Getenv("CUTTLE_TEST_SBX_RUNS")); err == nil {
+	if n, err := strconv.Atoi(os.Getenv("REEF_TEST_SBX_RUNS")); err == nil {
 		runs = n
 	}
 	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGHUP, syscall.SIGQUIT} {

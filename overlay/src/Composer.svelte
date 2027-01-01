@@ -67,11 +67,11 @@
 		} catch (e) {
 			if (isUnauth(e)) needSignIn = true;
 			else if (e instanceof NoAnswer) {
-				errors = ['No answer from Cuttle: the request may or may not have been sent. Check that it is not among the newest requests before you send it again.'];
+				errors = ['No answer from Reef: the request may or may not have been sent. Check that it is not among the newest requests before you send it again.'];
 				reading = true;
 				await readList();
 				reading = false;
-			} else errors = [e instanceof ApiError ? (SAID.has(e.body.code) ? e.message : `${e.body.code}: ${e.message}`) : 'could not reach Cuttle'];
+			} else errors = [e instanceof ApiError ? (SAID.has(e.body.code) ? e.message : `${e.body.code}: ${e.message}`) : 'could not reach Reef'];
 		} finally {
 			busy = false;
 		}
@@ -98,7 +98,7 @@
 		<label class="file">Attach<input type="file" multiple accept=".png,.jpg,.jpeg,.pdf,.svg,.txt,.csv" disabled={locked} onchange={pick} /></label>
 		<span>{files.map((f) => f.name).join(', ')}</span>
 	</div>
-	{#if needSignIn}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_cuttle/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>, then send again.</p>{/if}
+	{#if needSignIn}<p class="err" role="alert">You are signed out. <a href={loginUrl(FRONT, { pathname: '/_reef/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in at the front</a>, then send again.</p>{/if}
 	{#each errors as er}<p class="err" role="alert">{er}</p>{/each}
 	{#if noList}<p class="err" role="alert">{noList}</p>{/if}
 	{#if newest}

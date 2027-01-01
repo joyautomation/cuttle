@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 const (
@@ -270,7 +270,7 @@ func TestAnInstanceThatComesTakesNoMainAlong(t *testing.T) {
 	g.names(v1, all("plc-1 plc-2 plc-3", v1))
 }
 
-// A version is tried again as a new commit with the same files. Cuttle ends when that is on main here, and nothing is
+// A version is tried again as a new commit with the same files. Reef ends when that is on main here, and nothing is
 // signed for it: a start leaves everybody where it was, and the next push names it for those that may have it.
 func TestAKillBetweenANewTryAndItsGoAhead(t *testing.T) {
 	t.Parallel()
@@ -348,7 +348,7 @@ func TestAnInstanceThatComesIsNamedAtItsVersion(t *testing.T) {
 	g.names(v2, map[string]string{"plc-1": v2, "plc-2": v1, "plc-3": v1, "plc-4": v2})
 }
 
-// Today's push, with Cuttle ended after any step of it: every instance has the one version or every one the other.
+// Today's push, with Reef ended after any step of it: every instance has the one version or every one the other.
 func TestACrashLeavesAllAtOneVersion(t *testing.T) {
 	t.Parallel()
 	for _, step := range []string{"given up", "written", "pending", "pushed", "saved"} {
@@ -396,7 +396,7 @@ func TestACrashLeavesAllAtOneVersion(t *testing.T) {
 	}
 }
 
-// Cuttle ends after any step of any push of a change that goes to one instance at a time, and starts
+// Reef ends after any step of any push of a change that goes to one instance at a time, and starts
 // again. What the server has then names nobody that it wasn't to, and goes on from there.
 func TestACrashAtEachStepOfOneAtATime(t *testing.T) {
 	t.Parallel()

@@ -1,5 +1,5 @@
 // The card's side of the diagram viewer (Nautilus's webview-ui, built from a
-// pinned commit and served at /_cuttle/diagram/host.html, see diagram/).
+// pinned commit and served at /_reef/diagram/host.html, see diagram/).
 //
 // The viewer is not ours, so it runs in an iframe with sandbox="allow-scripts"
 // and no allow-same-origin: an opaque origin, no cookies, no storage, no
@@ -16,7 +16,7 @@ export interface DiagramFrame {
 }
 
 export interface DiagramFrameOpts {
-	/** The front's origin, where /_cuttle/diagram/ is served. */
+	/** The front's origin, where /_reef/diagram/ is served. */
 	base: string;
 	/** Called once if the server has no viewer or it did not say ready in time. */
 	onFail?: (why: string) => void;
@@ -28,7 +28,7 @@ export interface DiagramFrameOpts {
 }
 
 export function openDiagram(host: HTMLElement, o: DiagramFrameOpts): DiagramFrame {
-	const url = o.base.replace(/\/+$/, '') + '/_cuttle/diagram/host.html';
+	const url = o.base.replace(/\/+$/, '') + '/_reef/diagram/host.html';
 	let closed = false, failed = false;
 	let frame: Frame | null = null;
 	const queue: unknown[] = [];

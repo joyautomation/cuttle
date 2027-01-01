@@ -17,12 +17,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/front"
-	"github.com/joyautomation/cuttle/internal/runnertoken"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/front"
+	"github.com/joyautomation/reef/internal/runnertoken"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 type fake struct {
@@ -287,7 +287,7 @@ func TestOlderProtocol(t *testing.T) {
 		t.Errorf("tools/list: %d %s", st, b)
 	}
 	// Behind `tailscale serve` the Host is a name and the address loopback.
-	if st, b := e.post("laptop", getSystem, "MCP-Protocol-Version", "2025-11-25", "Host", "cuttle.tail1234.ts.net"); st != 200 || !strings.Contains(b, "plant-laptop") {
+	if st, b := e.post("laptop", getSystem, "MCP-Protocol-Version", "2025-11-25", "Host", "reef.tail1234.ts.net"); st != 200 || !strings.Contains(b, "plant-laptop") {
 		t.Errorf("tools/call: %d %s", st, b)
 	}
 }
@@ -519,16 +519,16 @@ func TestNoCallerRefused(t *testing.T) {
 }
 
 // The tools can reach no decision: what they hold has no such method.
-func TestCuttleHoldsNoDecision(t *testing.T) {
-	it := reflect.TypeFor[Cuttle]()
+func TestReefHoldsNoDecision(t *testing.T) {
+	it := reflect.TypeFor[Reef]()
 	for _, m := range []string{"Approve", "ApplyNow", "ApplyAgain", "Rollout", "Reject", "Stop", "Revert", "Pickup", "Drop", "Share", "Subscribe", "Attachment"} {
 		if _, ok := it.MethodByName(m); ok {
-			t.Errorf("Cuttle has %s", m)
+			t.Errorf("Reef has %s", m)
 		}
 	}
 	for _, m := range []string{"Instance", "List", "Get", "Create", "Answer", "Comment"} {
 		if _, ok := it.MethodByName(m); !ok {
-			t.Errorf("Cuttle has no %s", m)
+			t.Errorf("Reef has no %s", m)
 		}
 	}
 }

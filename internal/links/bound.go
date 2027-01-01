@@ -12,15 +12,15 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // What a reader's driver takes from others, as naut's import manifest (ManifestFile) says it.
 
 // cutPrefix begins the node that a cut link waits for. No unit's name has a _.
-const cutPrefix = "cuttle_cut_"
+const cutPrefix = "reef_cut_"
 
-// bound is naut's import manifest, as far as `cuttle links` makes one.
+// bound is naut's import manifest, as far as `reef links` makes one.
 type bound struct {
 	Group string `yaml:"group"`
 	Types []struct {
@@ -49,7 +49,7 @@ type bound struct {
 }
 
 // ReadBound gives what a ManifestFile reads, as a links.yaml would say it. One with anything in it that
-// `cuttle links` never writes is an error.
+// `reef links` never writes is an error.
 func ReadBound(data []byte) (*File, error) {
 	if err := yamlfile.Check(data); err != nil {
 		return nil, err
@@ -146,20 +146,20 @@ type Wanted struct {
 }
 
 // FieldsFile is the name of the FieldsProgram number n in the folder.
-func FieldsFile(n int) string { return fmt.Sprintf("cuttle_links_probe_%d.st", n) }
+func FieldsFile(n int) string { return fmt.Sprintf("reef_links_probe_%d.st", n) }
 
 // FieldsProgram puts each field of the unit's tag into a variable of the type that it is read as, and back.
 // naut compiles it if the tag has those fields, of the same types. Field i is on line i+2. Each w has a program
 // of its own: two readers can want one tag as two structures.
 func FieldsProgram(n int, w Wanted) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "PROGRAM CuttleLinksProbe%d VAR_EXTERNAL %s : %s; END_VAR VAR", n, w.Tag, w.Type.Name)
+	fmt.Fprintf(&b, "PROGRAM ReefLinksProbe%d VAR_EXTERNAL %s : %s; END_VAR VAR", n, w.Tag, w.Type.Name)
 	for i, f := range w.Type.Fields {
-		fmt.Fprintf(&b, " cuttle%d : %s;", i, f.Type)
+		fmt.Fprintf(&b, " reef%d : %s;", i, f.Type)
 	}
 	b.WriteString(" END_VAR\n")
 	for i, f := range w.Type.Fields {
-		fmt.Fprintf(&b, "cuttle%d := %s.%s; %s.%s := cuttle%d;\n", i, w.Tag, f.Name, w.Tag, f.Name, i)
+		fmt.Fprintf(&b, "reef%d := %s.%s; %s.%s := reef%d;\n", i, w.Tag, f.Name, w.Tag, f.Name, i)
 	}
 	b.WriteString("END_PROGRAM\n")
 	return []byte(b.String())

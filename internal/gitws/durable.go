@@ -34,7 +34,7 @@ var Durable = []string{
 var syncfs = unix.Syncfs
 
 // Sync puts everything on dir's filesystem on the disk: what another git, or
-// a Cuttle that didn't sync, wrote there just before.
+// a Reef that didn't sync, wrote there just before.
 func Sync(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -238,7 +238,7 @@ func (r *Repo) isDurable(ctx context.Context, commit string) bool {
 // unless its file has another time now: somebody may have pruned it, and git
 // wrote it again (or git, about to write it, only touched it). An object that
 // isn't a file of its own is in a pack, which git syncs when it writes one with
-// its defaults; Cuttle makes none.
+// its defaults; Reef makes none.
 func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 	args := []string{"rev-list", "--objects", "--no-object-names", commit}
 	if base != "" {

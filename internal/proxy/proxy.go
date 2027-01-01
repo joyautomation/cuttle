@@ -1,5 +1,5 @@
 // Package proxy is the per-unit listener: a reverse proxy to one naut run
-// that injects the overlay script into HTML and strips Cuttle's credentials
+// that injects the overlay script into HTML and strips Reef's credentials
 // before forwarding.
 package proxy
 
@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/session"
+	"github.com/joyautomation/reef/internal/session"
 )
 
 // MaxInject caps how much HTML the proxy buffers to inject. A larger body
@@ -33,7 +33,7 @@ const MaxInject = 8 << 20
 type Config struct {
 	// Target is the unit's naut run, e.g. http://127.0.0.1:18101.
 	Target *url.URL
-	// FrontOrigin is the cuttle front, e.g. http://127.0.0.1:8080. The
+	// FrontOrigin is the reef front, e.g. http://127.0.0.1:8080. The
 	// overlay and its API are served from there.
 	FrontOrigin string
 	// Twin marks a twin listener: the overlay script gets ?mode=twin.
@@ -139,8 +139,8 @@ func newProxy(c Config) http.Handler {
 // reads none; a later one must not see a write the guard took for a read.
 var methodOverrides = []string{"X-Http-Method-Override", "X-Http-Method", "X-Method-Override"}
 
-// stripCredentials removes every Cuttle's session cookie (keeping other cookies),
-// Authorization and every X-Cuttle-* header.
+// stripCredentials removes every Reef's session cookie (keeping other cookies),
+// Authorization and every X-Reef-* header.
 func stripCredentials(h http.Header) {
 	h.Del("Authorization")
 	for k := range h {
@@ -156,7 +156,7 @@ func stripCredentials(h http.Header) {
 	for _, v := range vals {
 		for _, part := range strings.Split(v, ";") {
 			p := strings.TrimSpace(part)
-			// The name as net/http reads it: "cuttle_session_a =x" is ours too.
+			// The name as net/http reads it: "reef_session_a =x" is ours too.
 			name, _, _ := strings.Cut(p, "=")
 			if p == "" || strings.HasPrefix(strings.TrimSpace(name), session.CookieName) {
 				continue
@@ -201,7 +201,7 @@ func inject(resp *http.Response, c Config) error {
 		}
 		body = zr
 	default:
-		log.Printf("cuttle: proxy: not injecting into %q-encoded HTML", enc)
+		log.Printf("reef: proxy: not injecting into %q-encoded HTML", enc)
 		return nil
 	}
 	// Read one byte past the cap: over it, pass the whole body through.
@@ -226,7 +226,7 @@ func inject(resp *http.Response, c Config) error {
 	}
 	resp.Body.Close()
 	data := head
-	if !bytes.Contains(data, []byte("/_cuttle/overlay.js")) {
+	if !bytes.Contains(data, []byte("/_reef/overlay.js")) {
 		tag := []byte(overlayTag(c))
 		if locs := bodyClose.FindAllIndex(data, -1); len(locs) > 0 {
 			i := locs[len(locs)-1][0]
@@ -244,7 +244,7 @@ func inject(resp *http.Response, c Config) error {
 }
 
 func overlayTag(c Config) string {
-	src := strings.TrimRight(c.FrontOrigin, "/") + "/_cuttle/overlay.js"
+	src := strings.TrimRight(c.FrontOrigin, "/") + "/_reef/overlay.js"
 	if c.Twin {
 		src += "?mode=twin"
 	}
@@ -257,7 +257,7 @@ func overlayTag(c Config) string {
 func runnerless(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := path.Clean("/" + r.URL.Path)
-		if frontOnly(p, "/_cuttle/runner") || frontOnly(p, "/_cuttle/instance") || frontOnly(p, "/_cuttle/service") || frontOnly(p, "/_cuttle/mcp") {
+		if frontOnly(p, "/_reef/runner") || frontOnly(p, "/_reef/instance") || frontOnly(p, "/_reef/service") || frontOnly(p, "/_reef/mcp") {
 			http.NotFound(w, r)
 			return
 		}

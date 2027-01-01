@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/goahead"
 	"golang.org/x/sys/unix"
 )
 
@@ -70,7 +70,7 @@ func TestACopyWaitsForAPerson(t *testing.T) {
 	b.down = true
 	f := b.start()
 	b.runs()
-	if w := f.News().Waiting; !strings.Contains(w, "from a copy") || !strings.Contains(w, "cuttle instance confirm") {
+	if w := f.News().Waiting; !strings.Contains(w, "from a copy") || !strings.Contains(w, "reef instance confirm") {
 		t.Fatalf("waiting: %q", w)
 	}
 	b.turn(f)
@@ -192,7 +192,7 @@ func TestAStateThatCanNotBeUsed(t *testing.T) {
 			f := b.start()
 			b.turn(f)
 			b.runs()
-			if w := f.News().Waiting; !strings.Contains(w, "cuttle instance join") || b.plant.ended != 0 {
+			if w := f.News().Waiting; !strings.Contains(w, "reef instance join") || b.plant.ended != 0 {
 				t.Errorf("waiting: %q", w)
 			}
 			if _, err := OpenDir(b.state).Join(b.join(), JoinOpts{Now: time.Now()}); err != nil {

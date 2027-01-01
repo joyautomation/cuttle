@@ -36,7 +36,7 @@ import (
 //     root itself read-only;
 //   - an environment built only from the profile's base and the Spec's Env,
 //     with NAUT_BROWSER=none, so that naut check never looks for a browser;
-//   - the Runner's tool binaries read-only at /opt/cuttle/bin, on PATH;
+//   - the Runner's tool binaries read-only at /opt/reef/bin, on PATH;
 //   - a systemd user scope that caps CPU, memory and tasks (Scope; Start
 //     refuses to run without it unless UnscopedForTests is set);
 //   - a watchdog that kills the sandbox when its writable binds pass a size
@@ -52,7 +52,7 @@ import (
 // symlink after the check is never mounted. No bind's sandbox path may lie
 // under another's.
 //
-// Forwards pass through a helper inside the sandbox: the cuttle binary
+// Forwards pass through a helper inside the sandbox: the reef binary
 // itself (or the test binary), bound read-only and run under the name
 // HelperName, which this package's init recognises. An In forward's
 // socket is made by the Runner on the host and only its listening file
@@ -60,11 +60,11 @@ import (
 // directory) is bound in read-only. Either way the socket must sit in a
 // 0700 directory of ours that no bind and no root covers.
 type Bwrap struct {
-	// Bwrap is the bubblewrap binary. Default: Cuttle's own copy at CopyPath
+	// Bwrap is the bubblewrap binary. Default: Reef's own copy at CopyPath
 	// when it is there (Ubuntu, ubuntu.go), else "bwrap" on PATH.
 	Bwrap string
 	// Tools are host binaries (or directories) bound read-only at
-	// /opt/cuttle/bin/<name>, e.g. "naut", "claude".
+	// /opt/reef/bin/<name>, e.g. "naut", "claude".
 	Tools map[string]string
 	// Browser is the folder of the browser that naut check opens a unit's
 	// screens in, with BrowserLauncher in it; "" for none. It is bound in the
@@ -121,11 +121,11 @@ var _ Runner = (*Bwrap)(nil)
 
 // Paths inside every sandbox.
 const (
-	HelperName  = "cuttle-sandbox-init"
-	helperPath  = "/.cuttle/" + HelperName
-	ToolsDir    = "/opt/cuttle/bin"
+	HelperName  = "reef-sandbox-init"
+	helperPath  = "/.reef/" + HelperName
+	ToolsDir    = "/opt/reef/bin"
 	SandboxHome = "/home/sandbox"
-	fwdDir      = "/.cuttle/fwd"
+	fwdDir      = "/.reef/fwd"
 )
 
 // Inside says whether this process runs in one of Bwrap's sandboxes: each has the helper.
@@ -238,7 +238,7 @@ func (b *Bwrap) alwaysRefused(p string) error {
 	case p == filepath.Join(b.homeDir, ".claude") || under(p, filepath.Join(b.homeDir, ".claude")):
 		return fmt.Errorf("%q is under ~/.claude", p)
 	case p == copyDir || under(p, copyDir) || under(copyDir, p):
-		return fmt.Errorf("%q is, holds or is in %s, where Cuttle's copy of bubblewrap is", p, copyDir)
+		return fmt.Errorf("%q is, holds or is in %s, where Reef's copy of bubblewrap is", p, copyDir)
 	}
 	return nil
 }
@@ -366,7 +366,7 @@ func (b *Bwrap) loadConfig() error {
 	return nil
 }
 
-var reservedDst = []string{"/usr", "/etc", "/proc", "/dev", "/sys", "/run", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/.cuttle", "/opt/cuttle"}
+var reservedDst = []string{"/usr", "/etc", "/proc", "/dev", "/sys", "/run", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/.reef", "/opt/reef"}
 
 func checkDst(d string) error {
 	if !filepath.IsAbs(d) || filepath.Clean(d) != d || d == "/" {
@@ -714,7 +714,7 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	if err != nil {
 		return nil, err
 	}
-	rt, err := os.MkdirTemp(tmp, "cuttle-sbx-")
+	rt, err := os.MkdirTemp(tmp, "reef-sbx-")
 	if err != nil {
 		return nil, err
 	}
@@ -828,7 +828,7 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 
 	argv := append([]string{b.bwrap}, args...)
 	if b.Scope {
-		h.unit = "cuttle-" + string(spec.Profile) + "-" + randHex(6)
+		h.unit = "reef-" + string(spec.Profile) + "-" + randHex(6)
 		l := p.limits
 		scope := []string{"systemd-run", "--user", "--scope", "--quiet", "--unit", h.unit,
 			"-p", "CPUQuota=" + strconv.Itoa(l.CPUQuotaPercent) + "%",
@@ -840,10 +840,10 @@ func (b *Bwrap) Start(ctx context.Context, spec Spec) (Handle, error) {
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = outerEnv()
-	cmd.Dir = "/" // the sandbox can read bubblewrap's PWD: not where Cuttle was started
+	cmd.Dir = "/" // the sandbox can read bubblewrap's PWD: not where Reef was started
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = spec.Stdin, spec.Stdout, spec.Stderr
 	cmd.ExtraFiles = extra
-	// A signal to Cuttle's own group (Ctrl-C in a terminal) is Cuttle's to act on: Stop ends the sandbox.
+	// A signal to Reef's own group (Ctrl-C in a terminal) is Reef's to act on: Stop ends the sandbox.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("sandbox: start: %w", err)

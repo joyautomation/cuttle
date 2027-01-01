@@ -5,20 +5,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 const (
 	antKey = "sk-ant-api03-AAAABBBBCCCCDDDDEEEEFFFF"
-	patKey = "cuttle_pat_AAAABBBBCCCCDDDDEEEEFFFF"
+	patKey = "reef_pat_AAAABBBBCCCCDDDDEEEEFFFF"
 	pem    = "-----BEGIN RSA PRIVATE KEY-----\nMIIEbody1\n@@ MIIEbody2\ndiff MIIEbody3\n+MIIEbody4\n-----END RSA PRIVATE KEY-----"
 )
 
 func TestWordsHidesKeys(t *testing.T) {
 	for name, s := range map[string]string{
 		"anthropic":           "use " + antKey + " now",
-		"cuttle":              "use " + patKey + " now",
+		"reef":                "use " + patKey + " now",
 		"split by zero width": "use sk-ant-api03-AAAA​BBBBCCCCDDDDEEEEFFFF now",
 		"split by a joiner":   "use sk-ant-api03-AAAA‍BBBBCCCCDDDDEEEEFFFF now",
 		"split by a selector": "use sk-ant-api03-AAAA️BBBBCCCCDDDDEEEEFFFF now",

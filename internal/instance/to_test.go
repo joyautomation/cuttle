@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
-	"github.com/joyautomation/cuttle/internal/serve"
-	"github.com/joyautomation/cuttle/internal/system"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/serve"
+	"github.com/joyautomation/reef/internal/system"
 )
 
 // noUnits is a plant without any.

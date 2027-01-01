@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 func startOne(t *testing.T, r *fakeRunner) (*Manager, []contract.TwinLink, error) {
@@ -69,9 +69,9 @@ func TestTwinNotStarted(t *testing.T) {
 	}{
 		"no header": {&fakeRunner{handler: quiet}, "without saying that it runs sim-only", ""},
 		"old naut": {&fakeRunner{exit: true, output: old},
-			"it doesn't know a flag that a twin needs. Cuttle needs one built from Nautilus 8f104cc14 or newer.", "flag provided but not defined: -sim-drivers"},
+			"it doesn't know a flag that a twin needs. Reef needs one built from Nautilus 8f104cc14 or newer.", "flag provided but not defined: -sim-drivers"},
 		"ends": {&fakeRunner{exit: true, output: "nautilus.yaml: field nosuchkey not found\n"}, "naut ended before it answered.", "field nosuchkey not found"},
-		"killed": {&fakeRunner{exit: true, output: "field nosuchkey not found\ncuttle-sandbox-init: the command was killed by signal 9, core dumped: no\n"},
+		"killed": {&fakeRunner{exit: true, output: "field nosuchkey not found\nreef-sandbox-init: the command was killed by signal 9, core dumped: no\n"},
 			"naut ended before it answered.", "field nosuchkey not found"},
 		"never": {&fakeRunner{handler: func(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
@@ -83,10 +83,10 @@ func TestTwinNotStarted(t *testing.T) {
 			if !errors.As(err, &no) || no.Unit != "lift" || !strings.Contains(no.Why, c.why) || !strings.Contains(no.Naut, c.naut) || links != nil {
 				t.Fatalf("%v %v", links, err)
 			}
-			if strings.Contains(no.Naut, "cuttle-sandbox-init") {
+			if strings.Contains(no.Naut, "reef-sandbox-init") {
 				t.Errorf("naut: %q", no.Naut)
 			}
-			// What naut said is never in Cuttle's words, and an older naut is
+			// What naut said is never in Reef's words, and an older naut is
 			// only blamed when it named a flag.
 			if (c.naut != "" && strings.Contains(no.Why, c.naut)) || strings.Contains(no.Why, "8f104cc14") && name != "old naut" && name != "no header" {
 				t.Errorf("why: %q", no.Why)
@@ -115,7 +115,7 @@ var (
 	offline   = note("No device is connected: inputs that nothing in the program writes read their initial values, and on the plant the logic can fault until the device answers. I/O settings can't be opened.")
 )
 
-// Printed by naut at Cuttle's pin for a unit with the service tokens hist and
+// Printed by naut at Reef's pin for a unit with the service tokens hist and
 // plant_sync2.
 const tokenLines = "sim-only: auth.service-tokens.hist has no effect: NAUTILUS_TOKEN_HIST is not set\n" +
 	"sim-only: auth.service-tokens.plant_sync2 has no effect: NAUTILUS_TOKEN_PLANT_SYNC2 is not set\n"

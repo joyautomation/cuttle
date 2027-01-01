@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // keyPatterns are the shapes of a key or token (the MCP tool
@@ -22,8 +22,8 @@ import (
 var keyPatterns = []*regexp.Regexp{
 	// Anthropic.
 	regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]{20,}`),
-	// Cuttle: a runner's, a service's and a personal token.
-	regexp.MustCompile(`cuttle_(?:rt|svc|pat|inst)_[A-Za-z0-9_-]{16,}`),
+	// Reef: a runner's, a service's and a personal token.
+	regexp.MustCompile(`reef_(?:rt|svc|pat|inst)_[A-Za-z0-9_-]{16,}`),
 	// An OAuth bearer, in a header, or as a name and its value. After a colon or
 	// a quote it starts with a letter or digit, which in the code
 	// `"Bearer "+a.systemAccessToken` it doesn't.
@@ -434,7 +434,7 @@ func hiddenFlag(has []store.Flag, hidden []string) *store.Flag {
 
 // KeyShaped is the red flag for a changed file that holds a key-shaped
 // string on a line the change adds. It names the files and
-// never the string. It is Cuttle's own second check, computed from what it
+// never the string. It is Reef's own second check, computed from what it
 // received, so a file the runner did upload is caught too. nil if none.
 func KeyShaped(diffs []api.FileDiff) *store.Flag {
 	var ps []string
@@ -455,5 +455,5 @@ func KeyShaped(diffs []api.FileDiff) *store.Flag {
 		return nil
 	}
 	return &store.Flag{Kind: store.FlagKeyShaped, Severity: store.Red,
-		Detail: "a changed file holds a string shaped like a key or token (an API key or token of a known maker, a bearer, a private key): read the file, and treat the secret as leaked if it is real. The card hides what Cuttle knows of it, so part of a key can still show", Paths: ps}
+		Detail: "a changed file holds a string shaped like a key or token (an API key or token of a known maker, a bearer, a private key): read the file, and treat the secret as leaked if it is real. The card hides what Reef knows of it, so part of a key can still show", Paths: ps}
 }

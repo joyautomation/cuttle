@@ -7,9 +7,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/runnerapi"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // A revert goes first: before every approval, and before any other request's gate
@@ -443,7 +443,7 @@ func (b *Builder) turnView(all []store.Request, id string) turnView {
 }
 
 // waitingTurn says what an approval, a revert (which no runner takes) or a request in
-// its checks waits for: Cuttle does one thing at a time (pick). nil: nothing, or it
+// its checks waits for: Reef does one thing at a time (pick). nil: nothing, or it
 // isn't one of these.
 func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting {
 	if r.State == store.Approved && !holdsMain(r) {
@@ -514,7 +514,7 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 		}
 		return say(api.WaitRevert, "ending the wait "+waited+" "+front+"; this goes first")
 	case v.left:
-		return say(api.WaitChecks, "something of an earlier check hasn't ended yet, so no other checks start. The log of cuttle serve says which. If it doesn't end, restart cuttle serve")
+		return say(api.WaitChecks, "something of an earlier check hasn't ended yet, so no other checks start. The log of reef serve says which. If it doesn't end, restart reef serve")
 	case v.gating != "" && r.RevertOf != "" && gatingRevert:
 		return say(api.WaitChecks, "waiting for the checks of the revert "+v.gating+" to end")
 	case v.gating != "" && r.RevertOf != "":

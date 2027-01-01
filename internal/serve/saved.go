@@ -34,8 +34,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/reconcile"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/reconcile"
 )
 
 var _ reconcile.Keeper = (*NautHost)(nil)
@@ -46,8 +46,8 @@ var _ reconcile.Keeper = (*NautHost)(nil)
 const putBackWhole = true
 
 // sameTry is how old the copy may be for a roll-back whose failed version started more than
-// once: Cuttle was killed while it was tried, or the power failed. The old version starts on the
-// copy then too, if Cuttle was back soon. Later, people may have worked with the failed version
+// once: Reef was killed while it was tried, or the power failed. The old version starts on the
+// copy then too, if Reef was back soon. Later, people may have worked with the failed version
 // for hours: it starts on what that left, and people get the list. The time that the machine was
 // off counts.
 const sameTry = 10 * time.Minute
@@ -218,14 +218,14 @@ func (h *NautHost) addCopy(unit, to, kind string, trial bool) (string, error) {
 	}
 	if err != nil && trial {
 		if rerr := os.Rename(filepath.Join(dir, trialFile), filepath.Join(dir, name(kind))); rerr == nil {
-			log.Printf("cuttle: %s: its saved values could not be copied after the stop (%v): the copy from just before it is used", unit, err)
+			log.Printf("reef: %s: its saved values could not be copied after the stop (%v): the copy from just before it is used", unit, err)
 			err = syncDir(dir)
 		}
 	}
 	if err != nil {
 		// Still say who writes the file from here on: this takes no room on a full disk.
 		if merr := writeSynced(filepath.Join(dir, name(kindNoCopy)), nil); merr != nil {
-			log.Printf("cuttle: WARNING: %s: %v", unit, merr)
+			log.Printf("reef: WARNING: %s: %v", unit, merr)
 		}
 		return "", err
 	}
@@ -296,7 +296,7 @@ func (h *NautHost) firstPutBack(unit string) (pin, left *savedCopy) {
 	return nil, nil
 }
 
-// addEarlier adds to u what the first roll-back since the pin undid. Cuttle may have died before
+// addEarlier adds to u what the first roll-back since the pin undid. Reef may have died before
 // that result was saved; so not after sameTry, and only in this process's first list of the unit.
 func (h *NautHost) addEarlier(unit string, u *contract.Undone) *contract.Undone {
 	_, told := h.told.LoadOrStore(unit, true)
@@ -359,9 +359,9 @@ func (h *NautHost) TryKeep(unit string) error {
 		case !errors.Is(serr, os.ErrNotExist):
 			then = "but the copy made before can't be read now, so what the unit then starts from isn't known"
 		}
-		return fmt.Errorf("its saved values are over %d MiB, so no copy of them can be made. Restarting Cuttle applies the change, %s. Write down what matters of what was set since, before you restart", MaxSaved>>20, then)
+		return fmt.Errorf("its saved values are over %d MiB, so no copy of them can be made. Restarting Reef applies the change, %s. Write down what matters of what was set since, before you restart", MaxSaved>>20, then)
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.EROFS):
-		return h.plain(fmt.Errorf("%w for a copy of its saved values (%w). Make room there. A restart of Cuttle then tries this again, and the next change brings it along", reconcile.ErrNoRoom, err))
+		return h.plain(fmt.Errorf("%w for a copy of its saved values (%w). Make room there. A restart of Reef then tries this again, and the next change brings it along", reconcile.ErrNoRoom, err))
 	default:
 		return h.plain(fmt.Errorf("its saved values could not be copied: %w", err))
 	}
@@ -382,7 +382,7 @@ func (h *NautHost) setTrial(unit string, on bool) bool {
 }
 
 // Wrote says whether commit is known to be the version that wrote the unit's saved file last.
-// Cuttle's start goes by it (builder.Start.Wrote): only that version can start on the file as it is.
+// Reef's start goes by it (builder.Start.Wrote): only that version can start on the file as it is.
 // A unit that was relabelled runs commit under the name of an earlier one, so that one counts too
 // if nothing that the unit reads differs between them. What can't be compared is a no.
 func (h *NautHost) Wrote(unit, commit string) bool {
@@ -407,7 +407,7 @@ func (h *NautHost) sameVersion(unit, by, commit string) bool {
 	defer cancel()
 	differ, err := h.Changes(ctx, by, commit)
 	if err != nil {
-		log.Printf("cuttle: %s: whether %s and %s are the same to it can't be read: %v", unit, short(by), short(commit), err)
+		log.Printf("reef: %s: whether %s and %s are the same to it can't be read: %v", unit, short(by), short(commit), err)
 		return false
 	}
 	own, root := reconcile.Touches(differ, unit)
@@ -486,7 +486,7 @@ func (h *NautHost) setAside(unit, commit string, remade bool) {
 	}()
 	testHookStep("aside")
 	if err != nil {
-		log.Printf("cuttle: WARNING: %s: %s, and the values from before could not be set aside (%v): a later version that saves can start with these old ones", unit, why, h.plain(err))
+		log.Printf("reef: WARNING: %s: %s, and the values from before could not be set aside (%v): a later version that saves can start with these old ones", unit, why, h.plain(err))
 		return
 	}
 	gone()
@@ -499,7 +499,7 @@ func (h *NautHost) setAside(unit, commit string, remade bool) {
 	}
 	h.asides[unit]++
 	h.mu.Unlock()
-	log.Printf("cuttle: %s: %s: the values from before are set aside, in its newest copy", unit, why)
+	log.Printf("reef: %s: %s: the values from before are set aside, in its newest copy", unit, why)
 }
 
 // syncCopy has a copy, its folder and that one's own entry on the disk.
@@ -547,7 +547,7 @@ func (h *NautHost) goBack(ctx context.Context, unit, commit string, k reconcile.
 	is := map[string]bool{}
 	mine := func(by string) bool {
 		if _, ok := is[by]; !ok {
-			// Of an unknown one nothing else is known: it is the version that ran before Cuttle kept copies.
+			// Of an unknown one nothing else is known: it is the version that ran before Reef kept copies.
 			is[by] = by == "" || by == label("") || h.sameVersion(unit, by, commit)
 		}
 		return is[by]
@@ -606,13 +606,13 @@ func (h *NautHost) goBack(ctx context.Context, unit, commit string, k reconcile.
 			why = "what was saved since can't be copied: " + h.plain(err).Error()
 			w.own, w.old, w.older, w.left = nil, nil, false, nil
 		}
-		log.Printf("cuttle: WARNING: %s: the values in the copy %s are not taken for %s: %s", unit, w.mine.name, short(commit), why)
+		log.Printf("reef: WARNING: %s: the values in the copy %s are not taken for %s: %s", unit, w.mine.name, short(commit), why)
 	}
 	if has {
 		w.others, w.by = true, by
 	} else if w.old = w.mine; w.old == nil && last >= 0 {
 		w.old = &cs[last]
-		log.Printf("cuttle: WARNING: %s: the values in the copy %s are not taken for %s: another version saved them", unit, w.old.name, short(commit))
+		log.Printf("reef: WARNING: %s: the values in the copy %s are not taken for %s: another version saved them", unit, w.old.name, short(commit))
 	}
 	return w
 }
@@ -638,8 +638,8 @@ func (h *NautHost) readCopy(unit, name string) ([]byte, error) {
 
 // onlyTried says why the values in cs[o] can't be taken for the version that saved them, "" when they can:
 // every version that ran since is known, and has no place to save, or has one and never got a result. That
-// is one that Cuttle's end cut off in its first try, not longer ago than sameTry: its controller may have
-// outlived Cuttle, and people may have worked with it. No result wrote a list for it (lostFile) or that it
+// is one that Reef's end cut off in its first try, not longer ago than sameTry: its controller may have
+// outlived Reef, and people may have worked with it. No result wrote a list for it (lostFile) or that it
 // was well, and nothing was rolled back to it. nothing: the version of cs[o] itself ran since, and saved nothing.
 func (h *NautHost) onlyTried(ctx context.Context, unit string, cs []savedCopy, o int, k reconcile.Kept, mine func(string) bool) (why string, nothing bool) {
 	since, last := cs[o+1:], cs[len(cs)-1]
@@ -716,7 +716,7 @@ func (h *NautHost) bringBack(unit string, c savedCopy) bool {
 		err = writeSynced(h.retainPath(unit), b)
 	}
 	if err != nil {
-		log.Printf("cuttle: WARNING: %s: its saved values from before the version that failed could not be brought back: %v. They are in the copy %s", unit, err, from)
+		log.Printf("reef: WARNING: %s: its saved values from before the version that failed could not be brought back: %v. They are in the copy %s", unit, err, from)
 	}
 	return err == nil
 }
@@ -758,7 +758,7 @@ func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.K
 		if need {
 			return reconcile.Kept{}, fmt.Errorf("the unit is not started on %s: %w: %w", short(commit), reconcile.ErrNotCopied, err)
 		}
-		log.Printf("cuttle: WARNING: unit %s starts on %s without a copy of its saved values, as it can't be noted that %s wrote them: %v. A value that this version can't take is lost.", unit, short(commit), short(by), err)
+		log.Printf("reef: WARNING: unit %s starts on %s without a copy of its saved values, as it can't be noted that %s wrote them: %v. A value that this version can't take is lost.", unit, short(commit), short(by), err)
 		h.runsUnmarked(unit, commit)
 		return reconcile.Kept{None: true}, nil
 	}
@@ -778,7 +778,7 @@ func (h *NautHost) keepBefore(unit, commit, kind string, need bool) (reconcile.K
 	}
 	name, err := h.addCopy(unit, commit, kind, trial)
 	if err != nil {
-		log.Printf("cuttle: WARNING: unit %s starts on %s and no copy of its saved values could be made: %v. A value that this version can't take is lost.", unit, short(commit), err)
+		log.Printf("reef: WARNING: unit %s starts on %s and no copy of its saved values could be made: %v. A value that this version can't take is lost.", unit, short(commit), err)
 		if wrote(h.copies(unit)) != label(commit) {
 			h.runsUnmarked(unit, commit)
 		}
@@ -864,7 +864,7 @@ func (h *NautHost) neverRan(unit, commit string, k reconcile.Kept) reconcile.Kep
 	last := cs[len(cs)-1]
 	name := fmt.Sprintf("%06d.%s.%s.%s.json", last.n+1, last.to, last.from, kindNotRun)
 	if err := writeSynced(filepath.Join(h.beforeDir(unit), name), nil); err != nil {
-		log.Printf("cuttle: WARNING: %s: %v", unit, err)
+		log.Printf("reef: WARNING: %s: %v", unit, err)
 		return k
 	}
 	return reconcile.Kept{}
@@ -889,7 +889,7 @@ func (h *NautHost) plain(err error) error {
 	return plainErr{strings.ReplaceAll(s, h.StateDir, "the state folder"), err}
 }
 
-// finishRestore puts back the copy that the note names, also when Cuttle died in the middle
+// finishRestore puts back the copy that the note names, also when Reef died in the middle
 // of it. Each step can be done twice. It reports whether a copy was put back, and why the one that is named
 // was not. The saved file then counts as the failed version's, which left it.
 func (h *NautHost) finishRestore(unit string) (bool, error) {
@@ -922,7 +922,7 @@ func (h *NautHost) finishRestore(unit string) (bool, error) {
 				if !named(h.newest(unit)) { // the old values would count as the failed version's
 					return fmt.Errorf("what the failed version saved can't be copied: %w", err)
 				}
-				log.Printf("cuttle: %s: what the failed version saved could not be copied: %v", unit, err)
+				log.Printf("reef: %s: what the failed version saved could not be copied: %v", unit, err)
 			}
 		}
 		testHookStep("set aside")
@@ -930,7 +930,7 @@ func (h *NautHost) finishRestore(unit string) (bool, error) {
 			return nil
 		}
 		if now, rerr := h.readSaved(unit); rerr == nil && bytes.Equal(now, b) {
-			log.Printf("cuttle: WARNING: %s: its saved values are put back, and a power cut now can undo that: %v", unit, err)
+			log.Printf("reef: WARNING: %s: its saved values are put back, and a power cut now can undo that: %v", unit, err)
 			return nil
 		}
 		// Without room for the copy above or its mark, the file never got the old one's name.
@@ -941,7 +941,7 @@ func (h *NautHost) finishRestore(unit string) (bool, error) {
 	}()
 	testHookStep("put back")
 	if err != nil {
-		log.Printf("cuttle: WARNING: %s: its saved values from before the change that failed could not be put back (%v): it starts on what that version left. The copy is %s", unit, err, filepath.Join(h.beforeDir(unit), name))
+		log.Printf("reef: WARNING: %s: its saved values from before the change that failed could not be put back (%v): it starts on what that version left. The copy is %s", unit, err, filepath.Join(h.beforeDir(unit), name))
 	}
 	os.Remove(note)
 	return err == nil, err
@@ -962,7 +962,7 @@ func (h *NautHost) putSaved(unit string, b []byte) error {
 // errDamaged: a copy that was to be put back isn't whole.
 var errDamaged = errors.New("their copy is damaged")
 
-// isBack: Cuttle was killed after the put-back that made the copy last, of what the failed version left, had
+// isBack: Reef was killed after the put-back that made the copy last, of what the failed version left, had
 // replaced the saved file: that is another one by now.
 func (h *NautHost) isBack(unit string, last savedCopy) bool {
 	if last.kind != kindFailed {
@@ -990,7 +990,7 @@ func (h *NautHost) stillOf(unit string, last savedCopy) {
 		}
 	}
 	if err != nil {
-		log.Printf("cuttle: WARNING: %s: its saved values are those that a version that failed left, and that can't be noted: %v", unit, err)
+		log.Printf("reef: WARNING: %s: its saved values are those that a version that failed left, and that can't be noted: %v", unit, err)
 	}
 }
 
@@ -1049,11 +1049,11 @@ func (h *NautHost) StartBack(ctx context.Context, unit, commit string, k reconci
 			dir := h.beforeDir(unit)
 			if h.named(unit, pinFile) == "" {
 				if err := writeSynced(filepath.Join(dir, pinFile), []byte(from.name)); err != nil {
-					log.Printf("cuttle: %s: %v", unit, err)
+					log.Printf("reef: %s: %v", unit, err)
 				}
 			}
 			if err := writeSynced(filepath.Join(dir, noteFile), []byte(from.name)); err != nil {
-				log.Printf("cuttle: WARNING: %s: its saved values from before the change that failed are not put back: %v", unit, err)
+				log.Printf("reef: WARNING: %s: its saved values from before the change that failed are not put back: %v", unit, err)
 			}
 		}
 	} else if w.others {
@@ -1158,7 +1158,7 @@ func (h *NautHost) ofThisTry(unit string, c savedCopy, now time.Time) bool {
 }
 
 // recent: c was made less than sameTry ago, by its name and by its file's time. One without a
-// time in its name is of an older Cuttle and counts as old.
+// time in its name is of an older Reef and counts as old.
 func (c savedCopy) recent(now time.Time) bool {
 	made, file := now.Sub(c.made), now.Sub(c.at)
 	return made > -time.Second && made < sameTry && file >= 0 && file < sameTry

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gate"
-	"github.com/joyautomation/cuttle/internal/sandbox"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gate"
+	"github.com/joyautomation/reef/internal/sandbox"
 )
 
 // standIn is a naut that passes every step but the one that the unit's file "hangs"

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/rollout"
+	"github.com/joyautomation/reef/internal/rollout"
 )
 
 func TestWhatAReportSaysToARollout(t *testing.T) {
@@ -65,7 +65,7 @@ func TestWhatAReportSaysToARollout(t *testing.T) {
 		t.Error("it is silent")
 	}
 
-	// A report of before this start of the builder's Cuttle is no word of now.
+	// A report of before this start of the builder's Reef is no word of now.
 	d.send("b", good(seq+1))
 	if !d.Seen("b").Heard {
 		t.Error("it is heard again")

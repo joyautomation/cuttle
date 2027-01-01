@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => { fake = await start(18392, 18412); await pa
 test.afterEach(() => fake.close());
 type Page = import('@playwright/test').Page;
 const open = async (page: Page, id: string) => {
-	await page.goto(`${fake.front}/_cuttle/#/requests/${id}`);
+	await page.goto(`${fake.front}/_reef/#/requests/${id}`);
 	const list = page.locator('article.card').getByRole('region', { name: 'What this stands on' });
 	await expect(list).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -34,7 +34,7 @@ test('new and changed values, and what the list lacks', async ({ page }) => {
 	expect((await list.boundingBox())!.y).toBeLessThan((await diff.boundingBox())!.y);
 });
 
-test('each value has its source, in quotes behind Cuttle\'s own label', async ({ page }) => {
+test('each value has its source, in quotes behind Reef\'s own label', async ({ page }) => {
 	const list = await open(page, 'r-stands'), tank = list.getByRole('group', { name: 'Values of tank' });
 	const high = tank.getByRole('listitem').filter({ hasText: 'HighSP' });
 	await expect(high).toContainText('min, max: A person said, on the plan: "It is 5 m high and 4 m wide"');
@@ -43,7 +43,7 @@ test('each value has its source, in quotes behind Cuttle\'s own label', async ({
 	await expect(high.getByRole('link', { name: 'the plan' })).toHaveAttribute('href', '#/requests/r-20261209-0003');
 	await expect(tank.getByText('on tag: no source given')).toBeVisible();
 	await expect(list.getByRole('group', { name: 'Sources that fit no value' })).toContainText('Gain');
-	await expect(list).toContainText("message was longer than Cuttle keeps");
+	await expect(list).toContainText("message was longer than Reef keeps");
 	await expect(list).toContainText("doesn't show that it is about this value");
 	const evil = await open(page, 'r-standsevil');
 	await expect(evil).toContainText('Assumed: "x\\" · A person said: \\"5 m');
@@ -84,7 +84,7 @@ test('very many units leave the change within reach', async ({ page }) => {
 	expect((await list.boundingBox())!.height).toBeLessThan(3 * 844);
 	await expect(list.getByText('Show 6, and 13 notes on what the list lacks')).toHaveCount(50);
 	await expect(list.getByText('Show 6, and 13 notes on what the list lacks').filter({ visible: true })).toHaveCount(8);
-	await expect(list).toContainText("The change touches 9 more units, and Cuttle didn't read their values");
+	await expect(list).toContainText("The change touches 9 more units, and Reef didn't read their values");
 	await list.getByText('Show 6').first().click();
 	await expect(list.getByLabel('Not in this list').first()).toBeVisible();
 	await list.getByText('42 more units').click();
@@ -93,7 +93,7 @@ test('very many units leave the change within reach', async ({ page }) => {
 });
 
 test('a card without such values has no list', async ({ page }) => {
-	await page.goto(`${fake.front}/_cuttle/#/requests/r-twin`);
+	await page.goto(`${fake.front}/_reef/#/requests/r-twin`);
 	await expect(page.getByRole('region', { name: /^Diff: / }).first()).toBeVisible();
 	await expect(page.getByText('What this stands on')).toHaveCount(0);
 });

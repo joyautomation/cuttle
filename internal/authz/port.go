@@ -29,7 +29,7 @@ type PortReq struct {
 	OpensPage bool
 }
 
-// NeedsSession says whether the call needs a Cuttle session.
+// NeedsSession says whether the call needs a Reef session.
 func (r PortReq) NeedsSession() bool { return r.All || r.Action != PortRead && r.Action != PortOperate }
 
 // CheckPort decides one call on a unit's own port, before the proxy changes

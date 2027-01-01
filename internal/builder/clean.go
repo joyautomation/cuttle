@@ -8,8 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 // Caps on what a person sends (control characters stripped,
@@ -172,10 +172,10 @@ func attachName(name, id string) string {
 	return name
 }
 
-var keyPattern = regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{8,}|cuttle_(?:rt|svc|pat|inst)_[A-Za-z0-9_\-]{8,}|(?i)(x-api-key|authorization|api[_-]?key)(["':=\s]+)(bearer\s+)?[A-Za-z0-9_\-.]{12,}`)
+var keyPattern = regexp.MustCompile(`sk-ant-[A-Za-z0-9_\-]{8,}|reef_(?:rt|svc|pat|inst)_[A-Za-z0-9_\-]{8,}|(?i)(x-api-key|authorization|api[_-]?key)(["':=\s]+)(bearer\s+)?[A-Za-z0-9_\-.]{12,}`)
 
-// cuttleToken is the prefix of one of Cuttle's own tokens.
-var cuttleToken = regexp.MustCompile(`^cuttle_(?:rt|svc|pat|inst)_`)
+// reefToken is the prefix of one of Reef's own tokens.
+var reefToken = regexp.MustCompile(`^reef_(?:rt|svc|pat|inst)_`)
 
 // redact hides anything that looks like a key in agent text before it
 // reaches a browser. The agent never holds the real key (the model proxy
@@ -185,7 +185,7 @@ func redact(s string) string {
 		if strings.HasPrefix(m, "sk-ant-") {
 			return "sk-ant-[redacted]"
 		}
-		if t := cuttleToken.FindString(m); t != "" {
+		if t := reefToken.FindString(m); t != "" {
 			return t + "[redacted]"
 		}
 		sub := keyPattern.FindStringSubmatch(m)

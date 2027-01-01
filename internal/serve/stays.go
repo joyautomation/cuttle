@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/reef/internal/contract"
 )
 
 // keepInits is how many versions of a unit have their initial values kept.
@@ -99,7 +99,7 @@ func (h *NautHost) writeInits(unit, dir string, in inits) (key string) {
 		err = writeSynced(filepath.Join(h.initsDir(unit), key+".json"), b)
 	}
 	if err != nil {
-		log.Printf("cuttle: %s: the initial values of a version could not be kept: %v", unit, err)
+		log.Printf("reef: %s: the initial values of a version could not be kept: %v", unit, err)
 		return key
 	}
 	type kept struct {
@@ -292,7 +292,7 @@ func (h *NautHost) AddStays(ctx context.Context, a *DryAnswer, unit, exportDir s
 			defer os.RemoveAll(exp)
 			before, runs = exp, filepath.Join(exp, "units", unit)
 		} else if ctx.Err() == nil {
-			log.Printf("cuttle: %s: what it runs couldn't be read, to say which initial values are new: %v", unit, err)
+			log.Printf("reef: %s: what it runs couldn't be read, to say which initial values are new: %v", unit, err)
 		}
 	}
 	a.StayValues, _ = s.stays(dir, runs, func() (inits, bool) {
@@ -380,7 +380,7 @@ func (h *NautHost) staysAfter(ctx context.Context, unit, commit, from string, s 
 	for i, c := range []string{commit, from} {
 		exp, err := h.export(ctx, c)
 		if err != nil {
-			log.Printf("cuttle: %s: which new initial values it doesn't use: %v", unit, err)
+			log.Printf("reef: %s: which new initial values it doesn't use: %v", unit, err)
 			return nil
 		}
 		defer os.RemoveAll(exp)

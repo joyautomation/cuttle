@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/joyautomation/cuttle/internal/builder"
+	"github.com/joyautomation/reef/internal/builder"
 )
 
 const plain = "name: tank\ntags:\n  - { name: Level, type: REAL }\n  - { name: Pump, type: BOOL }\nalarms:\n  - { name: High, on: Level }\n"
@@ -486,10 +486,10 @@ func TestAPanicInTheSecondTryStaysGits(t *testing.T) {
 	}
 }
 
-// Files under .cuttle/ are never changed by a revert, so they get no second try.
-func TestAConflictInCuttlesFolderStaysGits(t *testing.T) {
+// Files under .reef/ are never changed by a revert, so they get no second try.
+func TestAConflictInReefsFolderStaysGits(t *testing.T) {
 	r, head := newRepo(t, map[string]string{tagsFile: "x: 1\n"})
-	const y = ".cuttle/x.yaml"
+	const y = ".reef/x.yaml"
 	at := func(parent, s string) string {
 		oid := r.blobID([]byte(s))
 		if err := r.writeBlob(ctx, []byte(s), oid); err != nil {
@@ -553,7 +553,7 @@ func TestARevertTakesOutListItems(t *testing.T) {
 	}
 	sameMap(t, "reverted", treeFiles(t, r, made.Commit), map[string]string{
 		y: add("  - T2\n"), st: "a\nb\nc\nd\ne2\n", "units/a/o.st": "o\n",
-		".cuttle/requests/" + id1 + ".md": "rec\n", ".cuttle/requests/" + id2 + ".md": "rec\n",
+		".reef/requests/" + id1 + ".md": "rec\n", ".reef/requests/" + id2 + ".md": "rec\n",
 	})
 }
 

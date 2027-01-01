@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/yamlfile"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 // Aliases make a small manifest long, and a long key is in the path of all that is below it. Past

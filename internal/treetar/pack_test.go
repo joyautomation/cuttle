@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/joyautomation/cuttle/internal/runnerapi"
+	"github.com/joyautomation/reef/internal/runnerapi"
 )
 
 func write(t *testing.T, path, data string, mode os.FileMode) {
@@ -230,7 +230,7 @@ func TestPackRefusesAChangedTree(t *testing.T) {
 }
 
 // TestPackUnpackRoundTrip packs a tree with every awkward case the packer
-// handles and checks that Unpack, Cuttle's end, takes the upload whole:
+// handles and checks that Unpack, Reef's end, takes the upload whole:
 // the two ends share CheckPath, so nothing Pack sends breaks it.
 func TestPackUnpackRoundTrip(t *testing.T) {
 	src := t.TempDir()
@@ -252,7 +252,7 @@ func TestPackUnpackRoundTrip(t *testing.T) {
 		t.Fatalf("over is %d bytes", len(over))
 	}
 	write(t, filepath.Join(src, over), "over", 0o644)
-	// Deeper than Depth: packed (the path rules allow it); Cuttle refuses it.
+	// Deeper than Depth: packed (the path rules allow it); Reef refuses it.
 	deep := strings.Repeat("d/", runnerapi.DepthMax) + "deep.st"
 	write(t, filepath.Join(src, deep), "deep", 0o644)
 	// A symlink beside packed files: unsent.

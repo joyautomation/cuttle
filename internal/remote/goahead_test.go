@@ -11,16 +11,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/joyautomation/cuttle/internal/builder"
-	"github.com/joyautomation/cuttle/internal/gitws"
-	"github.com/joyautomation/cuttle/internal/goahead"
+	"github.com/joyautomation/reef/internal/builder"
+	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/goahead"
 )
 
 // goFixture is a system repo with a key, and a git server that has its main.
 type goFixture struct {
 	*fixture
 	t          *testing.T
-	key, other *goahead.PrivateKey // plc-1, which this Cuttle is, and plc-2
+	key, other *goahead.PrivateKey // plc-1, which this Reef is, and plc-2
 	repo       *gitws.Repo
 	log        []string
 	main       string // local main
@@ -52,7 +52,7 @@ func newGoFixture(t *testing.T, systemYAML string) *goFixture {
 	return g
 }
 
-// open is a start of Cuttle: nothing in memory is kept.
+// open is a start of Reef: nothing in memory is kept.
 func (g *goFixture) open() {
 	g.t.Helper()
 	var err error
@@ -202,7 +202,7 @@ func (g *goFixture) hook(name, script string) {
 	}
 }
 
-const refuseGo = `case "$1" in refs/cuttle/*) echo "no such refs here" >&2; exit 1;; esac`
+const refuseGo = `case "$1" in refs/reef/*) echo "no such refs here" >&2; exit 1;; esac`
 
 func (g *goFixture) logged(want string) {
 	g.t.Helper()
@@ -297,7 +297,7 @@ func TestLanded(t *testing.T) {
 	}
 }
 
-// Cuttle ends after any step of a push, starts again, and pushes the same version or,
+// Reef ends after any step of a push, starts again, and pushes the same version or,
 // after a change of mind, another one.
 func TestACrashAtEachStep(t *testing.T) {
 	t.Parallel()
@@ -318,7 +318,7 @@ func TestACrashAtEachStep(t *testing.T) {
 						// A push that the server's disk refused leaves one that waits.
 						g.hook("pre-receive", "exit 1")
 						if start == "no go-ahead yet" {
-							g.hook("pre-receive", `while read o n r; do case $r in refs/cuttle/*) kill -9 $PPID;; esac; done`)
+							g.hook("pre-receive", `while read o n r; do case $r in refs/reef/*) kill -9 $PPID;; esac; done`)
 						}
 						if err := g.r.PushMain(ctx, g.merge("f", "refused")); err == nil {
 							t.Fatal("it went through")
@@ -448,7 +448,7 @@ func TestAServerThatTakesNone(t *testing.T) {
 	for name, set := range map[string]func(g *goFixture){
 		"no atomic push": func(g *goFixture) { g.server("config", "receive.advertiseAtomic", "false") },
 		"a hook":         func(g *goFixture) { g.hook("update", refuseGo) },
-		"a hidden ref":   func(g *goFixture) { g.server("config", "receive.hideRefs", "refs/cuttle") },
+		"a hidden ref":   func(g *goFixture) { g.server("config", "receive.hideRefs", "refs/reef") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -629,7 +629,7 @@ func TestAnotherBuilderTookOver(t *testing.T) {
 	}
 }
 
-// What the server has instead of ours, and isn't a newer builder's: Cuttle stops, writes
+// What the server has instead of ours, and isn't a newer builder's: Reef stops, writes
 // nothing over it, and doesn't step down for good.
 func TestAGoAheadThatIsNotOurs(t *testing.T) {
 	t.Parallel()
@@ -644,8 +644,8 @@ func TestAGoAheadThatIsNotOurs(t *testing.T) {
 	}{
 		"a stranger's":           {func(g *goFixture) { g.put(stranger, 9, 9) }, "no key held here signed it", "somebody else"},
 		"no signature":           {func(g *goFixture) { g.putFiles(junk) }, "signature can't be read", "somebody else"},
-		"a third file":           {func(g *goFixture) { x := maps.Clone(junk); x["more"] = nil; g.putFiles(x) }, "isn't this Cuttle's last one", "somebody else"},
-		"one far too large":      {func(g *goFixture) { g.putFiles(map[string][]byte{"go.json": make([]byte, 1<<20), "go.sig": nil}) }, "isn't this Cuttle's last one", "somebody else"},
+		"a third file":           {func(g *goFixture) { x := maps.Clone(junk); x["more"] = nil; g.putFiles(x) }, "isn't this Reef's last one", "somebody else"},
+		"one far too large":      {func(g *goFixture) { g.putFiles(map[string][]byte{"go.json": make([]byte, 1<<20), "go.sig": nil}) }, "isn't this Reef's last one", "somebody else"},
 		"the other's, my term":   {func(g *goFixture) { g.put(g.other, 1, 9) }, "it is of plc-2, term 1", "put the last one back"},
 		"an older one of ours":   {func(g *goFixture) { g.server("update-ref", goRef, g.goRefs()["go"]+"^1") }, "an older one, number 1", "restored from a copy"},
 		"our key, not from here": {func(g *goFixture) { g.put(g.key, 1, 9) }, "didn't make it", "copy of the key"},
@@ -654,9 +654,9 @@ func TestAGoAheadThatIsNotOurs(t *testing.T) {
 			p := filepath.Join(g.t.TempDir(), "x")
 			g.ok(os.WriteFile(p, []byte("junk"), 0o600))
 			g.server("update-ref", goRef, g.server("hash-object", "-w", p))
-		}, "isn't this Cuttle's last one", "somebody else"},
-		"a tree":                  {func(g *goFixture) { g.server("update-ref", goRef, g.server("rev-parse", g.main+"^{tree}")) }, "isn't this Cuttle's last one", "somebody else"},
-		"a version of the system": {func(g *goFixture) { g.server("update-ref", goRef, g.main) }, "isn't this Cuttle's last one", "somebody else"},
+		}, "isn't this Reef's last one", "somebody else"},
+		"a tree":                  {func(g *goFixture) { g.server("update-ref", goRef, g.server("rev-parse", g.main+"^{tree}")) }, "isn't this Reef's last one", "somebody else"},
+		"a version of the system": {func(g *goFixture) { g.server("update-ref", goRef, g.main) }, "isn't this Reef's last one", "somebody else"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -753,7 +753,7 @@ func TestTheFirstGoAheadNeedsTheSameMain(t *testing.T) {
 			if err := g.r.PushMain(ctx, g.main); err == nil || g.at(mainRef) != before || g.at(goRef) != "" {
 				t.Errorf("%v; main %s", err, g.at(mainRef))
 			}
-			// The line in the log puts it right, and never over a main that isn't Cuttle's.
+			// The line in the log puts it right, and never over a main that isn't Reef's.
 			err := typed(t, t.TempDir(), line)
 			if server == "changed by hand" {
 				if err == nil || g.at(mainRef) != before {
@@ -992,27 +992,27 @@ func TestTheNumberOfOneGivenUp(t *testing.T) {
 func TestRefusedForGood(t *testing.T) {
 	t.Parallel()
 	for line, want := range map[string]bool{
-		"[remote rejected] (hook declined)":                       true,
-		"[remote rejected] (pre-receive hook declined)":           true,
-		"[remote rejected] (deny updating a hidden ref)":          true,
-		"[remote rejected] (unpacker error)":                      false,
-		"[remote rejected] (atomic push failure)":                 false,
-		"[remote rejected] (cannot lock ref 'refs/cuttle/go': x)": false,
-		"[remote rejected] (failed to update ref)":                false,
-		"[remote rejected] (missing necessary objects)":           false,
-		"[rejected] (stale info)":                                 false,
-		"":                                                        false,
+		"[remote rejected] (hook declined)":                     true,
+		"[remote rejected] (pre-receive hook declined)":         true,
+		"[remote rejected] (deny updating a hidden ref)":        true,
+		"[remote rejected] (unpacker error)":                    false,
+		"[remote rejected] (atomic push failure)":               false,
+		"[remote rejected] (cannot lock ref 'refs/reef/go': x)": false,
+		"[remote rejected] (failed to update ref)":              false,
+		"[remote rejected] (missing necessary objects)":         false,
+		"[rejected] (stale info)":                               false,
+		"":                                                      false,
 	} {
 		if refusedForGood(line) != want {
 			t.Errorf("%q: %v", line, !want)
 		}
 	}
-	if l := goLine("To x\n!\tabc:refs/heads/main\t[a]\n!\tabc:refs/cuttle/go\t[b]\nDone"); l != "[b]" {
+	if l := goLine("To x\n!\tabc:refs/heads/main\t[a]\n!\tabc:refs/reef/go\t[b]\nDone"); l != "[b]" {
 		t.Errorf("%q", l)
 	}
 }
 
-// noKey is a start of Cuttle without the key that it had.
+// noKey is a start of Reef without the key that it had.
 func (g *goFixture) noKey() (warn string) {
 	g.t.Helper()
 	g.open()
@@ -1144,7 +1144,7 @@ func TestAnotherBuilderTookOverAndPushed(t *testing.T) {
 	}
 }
 
-// This machine was restored from a copy: the server is ahead, with this Cuttle's own key.
+// This machine was restored from a copy: the server is ahead, with this Reef's own key.
 // That isn't somebody's hand, for which the card has a command that puts the older main back.
 func TestARestoredMachineIsNotAChangeByHand(t *testing.T) {
 	t.Parallel()
@@ -1157,7 +1157,7 @@ func TestARestoredMachineIsNotAChangeByHand(t *testing.T) {
 			g.change("one")
 			g.change("two")
 			git(t, g.sys, "update-ref", "refs/heads/main", old)
-			git(t, g.sys, "update-ref", "refs/cuttle/go", oldGo)
+			git(t, g.sys, "update-ref", "refs/reef/go", oldGo)
 			on := g.main
 			g.main = old
 			g.open()
@@ -1180,14 +1180,14 @@ func TestARestoredMachineIsNotAChangeByHand(t *testing.T) {
 				return l
 			}
 			g.ok(typed(t, t.TempDir(), line(" . Or")))
-			says("this Cuttle signed it")
+			says("this Reef signed it")
 			g.ok(typed(t, t.TempDir(), line("\n")))
 			g.ok(g.r.CheckMain(ctx, on))
 			git(t, g.sys, "update-ref", "refs/heads/main", old)
 			if sys == twoInstances {
 				// Nobody's key, and none at all: neither says that a person moved main.
 				g.putFiles(map[string][]byte{"go.json": []byte("{}\n"), "go.sig": []byte("x\n")})
-				says("isn't this Cuttle's last one")
+				says("isn't this Reef's last one")
 				g.server("update-ref", "-d", goRef)
 				says("gone from the git server")
 			}
@@ -1199,7 +1199,7 @@ func TestARestoredMachineIsNotAChangeByHand(t *testing.T) {
 }
 
 // One instance in the system, and another builder's key: that builder may have taken over
-// before the go-ahead went missing, so this Cuttle doesn't put its own back.
+// before the go-ahead went missing, so this Reef doesn't put its own back.
 func TestABuilderKeyCountsAsSeveral(t *testing.T) {
 	t.Parallel()
 	g := newGoFixture(t, oneInstance)
@@ -1325,7 +1325,7 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 		g.ok(g.r.CheckMain(ctx, g.main))
 		g.change("one")
 		mine := g.main
-		theirs := g.server("commit-tree", mine+"^{tree}", "-p", mine, "-m", "theirs") // Cuttle's repo doesn't have it
+		theirs := g.server("commit-tree", mine+"^{tree}", "-p", mine, "-m", "theirs") // Reef's repo doesn't have it
 		if g.server("update-ref", "refs/heads/main", theirs); gone {
 			g.server("update-ref", "-d", "refs/heads/main")
 			theirs = ""
@@ -1387,7 +1387,7 @@ func TestAnInstanceThatIsTakenOutHearsOfIt(t *testing.T) {
 	g.ok(g.r.CheckMain(ctx, g.main))
 	was := g.main
 	out := g.merge("system.yaml", oneInstance)
-	g.hook("pre-receive", `while read o n r; do case $r in refs/cuttle/*) echo no such refs here >&2; exit 1;; esac; done`)
+	g.hook("pre-receive", `while read o n r; do case $r in refs/reef/*) echo no such refs here >&2; exit 1;; esac; done`)
 	if err := g.r.PushMain(ctx, out); err == nil {
 		t.Error("main went there alone")
 	}

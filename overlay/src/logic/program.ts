@@ -40,7 +40,7 @@ export async function readLimited(r: Response, max = MAX_BODY): Promise<string> 
 }
 
 export async function fetchProgram(task = '', fetchFn: typeof fetch = fetch): Promise<ProgramInfo> {
-	// With Cuttle's session, for a unit served with --unit-sign-in all. It stops at Cuttle: naut never gets it.
+	// With Reef's session, for a unit served with --unit-sign-in all. It stops at Reef: naut never gets it.
 	const r = await fetchFn(`/api/program${task ? `?task=${encodeURIComponent(task)}` : ''}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
 	if (r.status === 401) throw new Error('You are signed out. Reload the page to sign in.');
 	if (!r.ok) throw new Error(r.status === 404 ? 'This unit has no program to show.' : `Could not read the program (${r.status}).`);

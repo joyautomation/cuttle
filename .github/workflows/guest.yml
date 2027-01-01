@@ -1,5 +1,5 @@
 name: guest
-# `cuttle guest-setup` in a virtual machine with Ubuntu's own image. Each week too: Ubuntu deletes an image some months
+# `reef guest-setup` in a virtual machine with Ubuntu's own image. Each week too: Ubuntu deletes an image some months
 # after its date, and what the script downloads could go away. Take a newer image and its sum from
 # https://cloud-images.ubuntu.com/releases/noble/ then (.github/guest-vm.sh).
 on:
@@ -15,9 +15,9 @@ on:
       - internal/front/**
       - internal/runner/**
       - internal/runnerapi/**
-      - cmd/cuttle/guest_setup.go
-      - cmd/cuttle/runner.go
-      - cmd/cuttle/serve_runner.go
+      - cmd/reef/guest_setup.go
+      - cmd/reef/runner.go
+      - cmd/reef/serve_runner.go
   schedule:
     - cron: "41 5 * * 2"
   workflow_dispatch:
@@ -46,10 +46,10 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bash .github/test-machine.sh
       - run: |
-          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/cuttle" ./cmd/cuttle
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/reef" ./cmd/reef
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/guest.test" ./internal/guest
-          "$RUNNER_TEMP/cuttle" gate-browser install
-      - run: bash .github/guest-vm.sh "$RUNNER_TEMP/cuttle" "$RUNNER_TEMP/naut" "$RUNNER_TEMP/guest.test"
+          "$RUNNER_TEMP/reef" gate-browser install
+      - run: bash .github/guest-vm.sh "$RUNNER_TEMP/reef" "$RUNNER_TEMP/naut" "$RUNNER_TEMP/guest.test"
 
   # The same script for Hyper-V. The machine only has the name of one there, so this
   # shows the script and the guest's firewall, and nothing of Hyper-V.
@@ -68,6 +68,6 @@ jobs:
           bash .github/apt-install.sh --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
           sudo chmod 0666 /dev/kvm
       - run: |
-          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/cuttle" ./cmd/cuttle
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/reef" ./cmd/reef
           CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/guest.test" ./internal/guest
-      - run: bash .github/guest-hyperv-vm.sh "$RUNNER_TEMP/cuttle" "$RUNNER_TEMP/guest.test"
+      - run: bash .github/guest-hyperv-vm.sh "$RUNNER_TEMP/reef" "$RUNNER_TEMP/guest.test"

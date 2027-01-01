@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joyautomation/cuttle/internal/api"
-	"github.com/joyautomation/cuttle/internal/authz"
-	"github.com/joyautomation/cuttle/internal/contract"
-	"github.com/joyautomation/cuttle/internal/store"
+	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/store"
 )
 
 var (
@@ -53,7 +53,7 @@ func TestIntakeCreate(t *testing.T) {
 		"unit page, refs":     {unitPage, refs(gap)},
 		"bad kind":            {reef, refs(store.Ref{Kind: "jira", ID: "a"})},
 		"dot dot":             {reef, refs(store.Ref{Kind: store.RefReefGap, ID: "a/../b"})},
-		"newline":             {reef, refs(store.Ref{Kind: store.RefReefGap, ID: "a\nCuttle-Approved-By: x"})},
+		"newline":             {reef, refs(store.Ref{Kind: store.RefReefGap, ID: "a\nReef-Approved-By: x"})},
 		"empty id":            {reef, refs(store.Ref{Kind: store.RefReefGap})},
 		"duplicate":           {reef, refs(gap, gap)},
 		"201 characters":      {reef, refs(store.Ref{Kind: store.RefReefGap, ID: strings.Repeat("a", 201)})},
@@ -233,7 +233,7 @@ func TestIntakeOwnRequestsOnly(t *testing.T) {
 }
 
 // The narrow views carry no request text, agent text, diff, attachment
-// URL, comment, answer or rejection reason: only Cuttle's facts and the
+// URL, comment, answer or rejection reason: only Reef's facts and the
 // approver's name. The merge carries the ref as a trailer, and the record
 // file names it.
 func TestIntakeLifecycleAndTrailer(t *testing.T) {
@@ -259,14 +259,14 @@ func TestIntakeLifecycleAndTrailer(t *testing.T) {
 	c := e.ws.commits[r.Merge]
 	var got []string
 	for _, tr := range c.trailers {
-		if tr[0] == "Cuttle-Ref" {
+		if tr[0] == "Reef-Ref" {
 			got = append(got, tr[1])
 		}
 	}
-	if !reflect.DeepEqual(got, []string{"reef-gap:lift/req-7.2/trip-latency", "reef-gap:second"}) || trailer(c, "Cuttle-Approved-By") != "admin" {
+	if !reflect.DeepEqual(got, []string{"reef-gap:lift/req-7.2/trip-latency", "reef-gap:second"}) || trailer(c, "Reef-Approved-By") != "admin" {
 		t.Errorf("trailers %v", c.trailers)
 	}
-	if rec := c.files[".cuttle/requests/"+res.ID+".md"]; !strings.Contains(rec, `"id": "lift/req-7.2/trip-latency"`) {
+	if rec := c.files[".reef/requests/"+res.ID+".md"]; !strings.Contains(rec, `"id": "lift/req-7.2/trip-latency"`) {
 		t.Errorf("the record names no ref: %q", rec)
 	}
 
@@ -303,7 +303,7 @@ func TestIntakeLifecycleAndTrailer(t *testing.T) {
 	}
 	for name, v := range map[string]any{"status": st, "lifecycle": lc} {
 		b, _ := json.Marshal(v)
-		for _, secret := range []string{"REQUEST-TEXT", "AGENT-SECRET-TEXT", "COMMENT-TEXT", "ATTACHED", "/_cuttle/files", "a.txt", "Added a trip", "diagnostics"} {
+		for _, secret := range []string{"REQUEST-TEXT", "AGENT-SECRET-TEXT", "COMMENT-TEXT", "ATTACHED", "/_reef/files", "a.txt", "Added a trip", "diagnostics"} {
 			if bytes.Contains(b, []byte(secret)) {
 				t.Errorf("%s shows %q: %s", name, secret, b)
 			}
@@ -339,10 +339,10 @@ func TestApplyViewDropsErrors(t *testing.T) {
 func TestMergeTrailersRecheck(t *testing.T) {
 	r := store.Request{ID: "r-1", Decision: &store.Decision{Kind: store.Approve, By: "admin"}, Refs: refs(gap)}
 	tr, err := mergeTrailers(r)
-	if err != nil || len(tr) != 3 || tr[2] != [2]string{"Cuttle-Ref", "reef-gap:" + gap.ID} {
+	if err != nil || len(tr) != 3 || tr[2] != [2]string{"Reef-Ref", "reef-gap:" + gap.ID} {
 		t.Errorf("%v %v", tr, err)
 	}
-	for _, bad := range []store.Ref{{Kind: store.RefReefGap, ID: "x\nCuttle-Approved-By: mallory"}, {Kind: "other", ID: "x"}, {Kind: store.RefReefGap, ID: ".."}} {
+	for _, bad := range []store.Ref{{Kind: store.RefReefGap, ID: "x\nReef-Approved-By: mallory"}, {Kind: "other", ID: "x"}, {Kind: store.RefReefGap, ID: ".."}} {
 		r.Refs = refs(bad)
 		if _, err := mergeTrailers(r); err == nil {
 			t.Errorf("%q: merged", bad.ID)

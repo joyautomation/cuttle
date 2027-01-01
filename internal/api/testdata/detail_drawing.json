@@ -35,7 +35,7 @@
       "mime": "application/pdf",
       "size": 182044,
       "kind": "upload",
-      "url": "/_cuttle/files/r-20261209-0007/a1/f3a9c1d27e604b1d9a58c3e2b7d40f61"
+      "url": "/_reef/files/r-20261209-0007/a1/f3a9c1d27e604b1d9a58c3e2b7d40f61"
     },
     {
       "id": "a2",
@@ -43,7 +43,7 @@
       "mime": "image/png",
       "size": 40211,
       "kind": "crop",
-      "url": "/_cuttle/files/r-20261209-0007/a2/7be04c19d2a84f6e8b13c5a09e7f2d44"
+      "url": "/_reef/files/r-20261209-0007/a2/7be04c19d2a84f6e8b13c5a09e7f2d44"
     }
   ],
   "base": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
@@ -146,7 +146,7 @@
           "diagnostics": [
             {
               "severity": "info",
-              "id": "cuttle/screens-opened",
+              "id": "reef/screens-opened",
               "message": "All of the unit's screens were opened in a browser."
             },
             {
@@ -158,7 +158,7 @@
         },
         {
           "unit": "",
-          "step": "cuttle-check",
+          "step": "reef-check",
           "ok": true,
           "req_ids": [],
           "diagnostics": []
@@ -244,14 +244,14 @@
           "diagnostics": [
             {
               "severity": "info",
-              "id": "cuttle/screens-opened",
+              "id": "reef/screens-opened",
               "message": "All of the unit's screens were opened in a browser."
             }
           ]
         },
         {
           "unit": "",
-          "step": "cuttle-check",
+          "step": "reef-check",
           "ok": true,
           "req_ids": [],
           "diagnostics": []

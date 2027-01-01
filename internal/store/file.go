@@ -30,7 +30,7 @@ func ValidID(id string) bool { return idPattern.MatchString(id) }
 var (
 	ErrBadID          = errors.New("store: bad request id")
 	ErrExists         = errors.New("store: request exists")
-	ErrLocked         = errors.New("store: another cuttle holds this state directory")
+	ErrLocked         = errors.New("store: another reef holds this state directory")
 	ErrDecisionChange = errors.New("store: Update may not change Decision; use Transition")
 	ErrNoApproval     = errors.New("store: entering approved needs an approve decision")
 	ErrNoAgain        = errors.New("store: only a person's Try again leaves apply-failed")
@@ -76,7 +76,7 @@ type File struct {
 
 var _ Store = (*File)(nil)
 
-// OpenState opens the store of a cuttle state directory: <state>/requests.
+// OpenState opens the store of a reef state directory: <state>/requests.
 func OpenState(state string) (*File, error) { return Open(filepath.Join(state, "requests")) }
 
 // Open opens (creating if needed) the store in dir and takes its lock. It
