@@ -24,8 +24,21 @@ var (
 // JoinOpts are a person's words for a join that is out of the ordinary.
 type JoinOpts struct {
 	NewKeys, OldFile bool
-	Now              time.Time
+	// WasBuilder: the folder is that of the builder which the instance was, so this machine is the one that ran as it.
+	WasBuilder bool
+	// Answered is the Doubt that a person typed the instance's name under.
+	Answered Doubt
+	Now      time.Time
 }
+
+// Doubt is why another machine may run as the instance that joins. The zero value: there is no reason to think so.
+type Doubt struct {
+	Taken bool   // others may have joined under the name, and nothing here shows that it was this folder
+	Copy  string // the sign that the state here is from a copy
+}
+
+// ErrDoubt is a join that a person didn't answer the Doubt of.
+var ErrDoubt = errors.New("another machine may run as this instance, and nobody said that it is off")
 
 // Joined is what a join came to.
 type Joined struct {
@@ -38,32 +51,68 @@ type Joined struct {
 // state folder. It never lowers the number that was saved, but for go-aheads that no key in
 // j signed.
 func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
+	p, err := d.plan(j, o)
+	if err != nil {
+		return Joined{}, err
+	}
+	if p.doubt != (Doubt{}) && p.doubt != o.Answered {
+		return Joined{}, ErrDoubt
+	}
 	if err := os.MkdirAll(d.path, 0o700); err != nil {
 		return Joined{}, err
 	}
+	if err := d.save(&p.state); err != nil {
+		return Joined{}, err
+	}
+	if err := d.rejoin(p.old, p.state.Joined); err != nil {
+		return Joined{}, err
+	}
+	if err := d.replace(identityFile, p.identity); err != nil {
+		return Joined{}, err
+	}
+	d.dropConfirm()
+	return p.out, nil
+}
+
+// Doubts is what a person must answer before Join takes j. It changes nothing, and makes no folder.
+func (d *Dir) Doubts(j Join, o JoinOpts) (Doubt, error) {
+	p, err := d.plan(j, o)
+	return p.doubt, err
+}
+
+// joinPlan is what a join is going to save.
+type joinPlan struct {
+	state    state
+	identity []byte // the file
+	old      string // the hash of the one that was there
+	out      Joined
+	doubt    Doubt
+}
+
+func (d *Dir) plan(j Join, o JoinOpts) (joinPlan, error) {
 	// The same keys in another order are the same keys: each builder writes its own first.
 	if old, err := d.identity(); err == nil && sameKeys(old.builders, j.Builders) {
 		j.Builders = old.builders
 	}
 	b, err := encodeIdentity(j.System, j.Instance, j.Builders)
 	if err != nil {
-		return Joined{}, err
+		return joinPlan{}, err
 	}
 	keys, err := goahead.NewKeys(j.Builders...)
 	if err != nil {
-		return Joined{}, err
+		return joinPlan{}, err
 	}
 	next := identity{j.System, j.Instance, j.Builders, keys, sum(b)}
 	old, err := d.identity()
 	had := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return Joined{}, fmt.Errorf("%s can't be read (%w). Move it away to join as if this instance had never joined", d.file(identityFile), err)
+		return joinPlan{}, fmt.Errorf("%s can't be read (%w). Move it away to join as if this instance had never joined", d.file(identityFile), err)
 	}
 	if had && old.instance != j.Instance {
-		return Joined{}, fmt.Errorf("this state folder is that of the instance %s, and the file is for %s: one file is for one instance, and each has its own folder", old.instance, j.Instance)
+		return joinPlan{}, fmt.Errorf("this state folder is that of the instance %s, and the file is for %s: one file is for one instance, and each has its own folder", old.instance, j.Instance)
 	}
 	if had && old.hash != next.hash && !o.NewKeys {
-		return Joined{}, ErrNewKeys
+		return joinPlan{}, ErrNewKeys
 	}
 	s := state{Seen: j.Last.state(), Joined: next.hash}
 	out := Joined{Again: had}
@@ -97,23 +146,20 @@ func (d *Dir) Join(j Join, o JoinOpts) (Joined, error) {
 		}
 	}
 	if fromFile && o.Now.Sub(j.Made) > OldFile && !o.OldFile {
-		return Joined{}, ErrOldFile
+		return joinPlan{}, ErrOldFile
 	}
 	out.Number = s.Seen.Number
 	if s.Floor != nil {
 		out.Number = s.Floor.Number
 	}
-	if err := d.save(&s); err != nil {
-		return Joined{}, err
+	var doubt Doubt
+	if serr != nil {
+		// Who joined here and lost the state can have moved since. A file says first also when it is used again.
+		doubt.Taken = (!j.First || had) && !o.WasBuilder
+	} else if !d.isConfirmed(saved) { // Join makes a new marker, and the sign of a copy would be gone
+		doubt.Copy = d.restored(saved)
 	}
-	if err := d.rejoin(old.hash, next.hash); err != nil {
-		return Joined{}, err
-	}
-	if err := d.replace(identityFile, b); err != nil {
-		return Joined{}, err
-	}
-	d.dropConfirm()
-	return out, nil
+	return joinPlan{s, b, old.hash, out, doubt}, nil
 }
 
 func sameKeys(a, b []goahead.PublicKey) bool {

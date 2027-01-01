@@ -22,8 +22,10 @@ import (
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/contract"
+	"github.com/joyautomation/reef/internal/follow"
 	"github.com/joyautomation/reef/internal/front"
 	"github.com/joyautomation/reef/internal/gate"
+	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/instance"
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/report"
@@ -113,6 +115,10 @@ func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 // that becomes the builder does this only once its own go-ahead is the newest: before that, what the server has looks
 // like another's takeover, and that is saved for good.
 func (b *building) sign(ctx context.Context) error {
+	if err := follow.OpenGiven(b.o.Repo).Start(func() (follow.Before, error) { return beforeList(ctx, b.deps.Repo) }); err != nil && ctx.Err() == nil {
+		// Without the list a join asks once more than it must, and no unit here needs it.
+		fmt.Fprintln(os.Stderr, "reef serve: WARNING: the list of the instances that got a join file can't be made, so each join asks whether another machine runs as that instance:", err)
+	}
 	warn, err := startSigning(ctx, b.o.Remote, b.o.Keys, b.deps.Repo, b.tokens.Logf)
 	if err != nil {
 		return fmt.Errorf("go-aheads: %w", err)
@@ -121,6 +127,22 @@ func (b *building) sign(ctx context.Context) error {
 		fmt.Fprintln(os.Stderr, "reef serve: WARNING:", warn)
 	}
 	return nil
+}
+
+// beforeList is what the repo says of who may have joined before this builder kept a list of it.
+func beforeList(ctx context.Context, repo *gitws.Repo) (x follow.Before, err error) {
+	refs, err := repo.GoRefs(ctx)
+	if err != nil {
+		return x, err
+	}
+	last, err := remote.Saved(ctx, repo)
+	x.Signed, x.Later = len(refs) > 0, err != nil || last.Term > 1
+	head, err := repo.Head(ctx)
+	if err != nil {
+		return x, err
+	}
+	x.Named, err = repo.EverNamed(ctx, head)
+	return x, err
 }
 
 // twinsOf are the twins of an instance that builds.

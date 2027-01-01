@@ -146,7 +146,7 @@ func TestInstanceCommand(t *testing.T) {
 	}
 
 	token := regexp.MustCompile(`(?m)^REEF_TOKEN=\S{20,}$`)
-	code, first := run("", "join", at("b.join"), "--state", at("b"))
+	code, first := run("b\n", "join", at("b.join"), "--state", at("b")) // a repo without a list: it asks
 	if code != 0 || len(token.FindAllString(first, -1)) != 1 || !strings.Contains(first, a.ID()) || !strings.Contains(first, "no go-ahead older than number 7") || !strings.Contains(first, "One file is for one machine") {
 		t.Fatalf("join: %d %s", code, first)
 	}
@@ -160,7 +160,7 @@ func TestInstanceCommand(t *testing.T) {
 	if code, out := run("", "join", at("b.join"), "--state", at("b")); code != 0 || token.MatchString(out) || !strings.Contains(out, "stays as it was") {
 		t.Errorf("join again: %d %s", code, out)
 	}
-	if code, out := run("", "join", at("b.join"), "--state", at("b2")); code != 0 || strings.Contains(out, tok) {
+	if code, out := run("b\n", "join", at("b.join"), "--state", at("b2")); code != 0 || strings.Contains(out, tok) {
 		t.Errorf("another folder has the same token: %d %s", code, out)
 	}
 

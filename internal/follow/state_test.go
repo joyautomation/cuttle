@@ -195,7 +195,10 @@ func TestAStateThatCanNotBeUsed(t *testing.T) {
 			if w := f.News().Waiting; !strings.Contains(w, "reef instance join") || b.plant.ended != 0 {
 				t.Errorf("waiting: %q", w)
 			}
-			if _, err := OpenDir(b.state).Join(b.join(), JoinOpts{Now: time.Now()}); err != nil {
+			if _, err := OpenDir(b.state).Join(b.join(), JoinOpts{Now: time.Now()}); !errors.Is(err, ErrDoubt) {
+				t.Fatalf("who has lost the state can have moved: %v", err)
+			}
+			if _, err := OpenDir(b.state).Join(b.join(), JoinOpts{Now: time.Now(), Answered: Doubt{Taken: true}}); err != nil {
 				t.Fatal(err)
 			}
 			b.start()
