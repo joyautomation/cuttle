@@ -105,7 +105,7 @@ func promote(ctx context.Context, o promoteOpts, stdin io.Reader, stdout, stderr
 			return err
 		}
 		dir := follow.OpenDir(state)
-		return confirmed(dir, stdin, stdout, func(seen string) (follow.Answer, error) { return asks(ctx, dir, o, seen) })
+		return confirmed(dir, stdin, stdout, func(seen string) (follow.Answer, error) { return asks(ctx, dir, o, seen, stderr) })
 	}
 	if err != nil {
 		return err
@@ -175,18 +175,25 @@ func sayMain(w io.Writer, l follow.Look) {
 }
 
 // asks has the serve that runs do it.
-func asks(ctx context.Context, dir *follow.Dir, o promoteOpts, seen string) (follow.Answer, error) {
+func asks(ctx context.Context, dir *follow.Dir, o promoteOpts, seen string, stderr io.Writer) (follow.Answer, error) {
 	o.builds.At = time.Now().UTC().Truncate(time.Second)
 	id, err := dir.Ask(follow.Ask{Seen: seen, Builds: o.builds})
 	if err != nil {
 		return follow.Answer{}, err
 	}
-	giveUp := time.Now().Add(o.wait)
+	giveUp, say := time.Now().Add(o.wait), time.Now().Add(o.wait+time.Minute)
 	for {
-		if a, err := dir.Answered(id); err != nil {
+		if a, err := dir.Answered(id); errors.Is(err, follow.ErrNotTaken) {
+			// It may have been in the middle of it.
+			return follow.Answer{}, errors.New("reef serve ended or was started again before it answered. Run the same command again: it says who the builder is")
+		} else if err != nil {
 			return follow.Answer{}, err
 		} else if a != nil {
 			return *a, nil
+		}
+		if time.Now().After(say) {
+			fmt.Fprintln(stderr, "reef serve is still at it. If it has ended, stop this with Ctrl-C and run the same command again.")
+			say = say.Add(time.Minute)
 		}
 		// Once serve has it, its answer is waited for: it is at most some minutes of a git server.
 		if (ctx.Err() != nil || time.Now().After(giveUp)) && dir.TakeBack(id) {

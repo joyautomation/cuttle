@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -406,4 +409,159 @@ func TestAPromotedBuilderBuilds(t *testing.T) {
 	if now := gitOut(t, p.server, "cat-file", "blob", "refs/reef/go:go.json"); now != rec {
 		t.Errorf("a start signed %s after %s", now, rec)
 	}
+}
+
+// serve is killed at each step of a promote, and started again as its service does it. The controllers run on through the
+// kill. Either nothing had arrived on the git server, and a is still the builder until the command is run again, or it
+// had, and b builds by itself. Nobody signs twice.
+func TestServeKilledAtEachStepOfAPromote(t *testing.T) {
+	for _, x := range []struct {
+		name, at string
+		arrived  bool
+	}{
+		{"before it is saved", "update-ref --no-deref refs/reef/pending", false},
+		{"before the push", "push --porcelain", false},
+		{"in the server's hook", "pre-receive", false},
+		{"before the server answers", "post-receive", true},
+		{"before it is saved as the last one", "update-ref --no-deref refs/reef/go ", true},
+		{"before it has a main", "update-ref --no-deref refs/heads/main ", true},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			t.Parallel()
+			p := newPair(t)
+			key := filepath.Join(filepath.Dir(p.key), "b")
+			p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
+			p.run(true, "instance", "add", "b", "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, "b.join"))
+			p.join()
+			at, held := filepath.Join(p.tmp, "at"), filepath.Join(p.tmp, "held")
+			wait := fmt.Sprintf(`: > %q; while [ -e %q ]; do sleep 0.1; done`, held, at)
+			git, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(filepath.Join(p.tmp, "gitbin", "git"), []byte(fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nif [ -e %q ]; then p=$(cat %q; echo x); p=${p%%x}; case \"$* \" in *--dry-run*) ;; *\"$p\"*) %s;; esac; fi\nexec %q \"$@\"\n", p.gitLog, at, at, wait, git)), 0o755)
+			for _, h := range []string{"pre-receive", "post-receive"} {
+				os.WriteFile(filepath.Join(p.server, "hooks", h), []byte(fmt.Sprintf(
+					"#!/bin/sh\n[ -e %q ] && [ \"$(cat %q)\" = %s ] || exit 0\nwhile read o n r; do [ \"$r\" = refs/reef/go ] && { %s; }; done\nexit 0\n", at, at, h, wait)), 0o755)
+			}
+			p.naut = p.script("naut-stays", strings.Replace(servingNaut(t), "REEF_TEST_FAKE_NAUT=1 exec", "REEF_TEST_FAKE_NAUT_STAYS=1 REEF_TEST_FAKE_NAUT=1 exec", 1))
+			t.Cleanup(func() {
+				for _, pid := range pidsIn(t, p.state) {
+					if n, err := strconv.Atoi(pid); err == nil {
+						syscall.Kill(n, syscall.SIGKILL)
+					}
+				}
+			})
+			f, onB := p.follow()
+			waitFor(t, "b to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 })
+			runs := began(t, p.state)
+			syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
+			<-p.builder.done
+			first := gitOut(t, p.server, "rev-parse", "refs/reef/go")
+
+			command := func(in io.Reader) (int, string) {
+				var out bytes.Buffer
+				code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server,
+					"--remote-token-file", p.tokenFile, "--by", "ann", "--remote-no-ci"}, in, &out, &out)
+				return code, out.String()
+			}
+			// The hold is set once the command has looked and asks for the name: what it does from there on signs.
+			type res struct {
+				code int
+				out  string
+			}
+			done := make(chan res, 1)
+			go func() {
+				code, out := command(readerFunc(func(b []byte) (int, error) {
+					os.WriteFile(at, []byte(x.at), 0o600)
+					return copy(b, "b\n"), nil
+				}))
+				done <- res{code, out}
+			}()
+			waitFor(t, "a stop there", 60*time.Second, func() bool {
+				select {
+				case r := <-done:
+					t.Fatalf("no stop at %q: %d %s\n%s", x.at, r.code, r.out, f.out)
+				default:
+				}
+				_, err := os.Stat(held)
+				return err == nil
+			})
+			// serve alone: a hook that waits belongs to the git server, which goes on.
+			f.cmd.Process.Kill()
+			<-f.done
+			if now := began(t, p.state); !slices.Equal(now, runs) {
+				t.Errorf("after the kill b runs %v, ran %v", now, runs)
+			}
+			arrived := gitOut(t, p.server, "rev-parse", "refs/reef/go") != first
+			if arrived != x.arrived {
+				t.Errorf("the go-ahead has arrived: %v", arrived)
+			}
+			// What was held dies with its machine.
+			for _, e := range heldBy(t, at) {
+				syscall.Kill(e, syscall.SIGKILL)
+			}
+			os.Remove(at)
+
+			f, onB = p.follow()
+			select {
+			case r := <-done:
+				if r.code != 1 || !strings.Contains(r.out, "Run the same command again") {
+					t.Errorf("the command: %d %s", r.code, r.out)
+				}
+			case <-time.After(30 * time.Second):
+				t.Error("the command still waits")
+			}
+			state := func() (st api.InstanceStatus) {
+				if code, b := onB.do("GET", "/_reef/api/instance", "", nil); code != http.StatusOK || json.Unmarshal(b, &st) != nil {
+					t.Fatalf("instance: %d %s", code, b)
+				}
+				return st
+			}
+			well := func(st api.InstanceStatus) bool { return len(st.Units) == 1 && st.Units[0].Healthy }
+			if !x.arrived {
+				waitFor(t, "b to follow on", 60*time.Second, func() bool { st := state(); return st.Follows != nil && st.Follows.Builder == "a" && well(st) })
+				waitFor(t, "the command to get through", 60*time.Second, func() bool {
+					code, out := command(strings.NewReader("b\n"))
+					if code != 0 && !strings.Contains(out, errNotYet.Error()) {
+						t.Fatalf("once more: %d %s\n%s", code, out, f.out)
+					}
+					return code == 0
+				})
+			}
+			waitFor(t, "b to build", 90*time.Second, func() bool {
+				st := state()
+				return st.Follows == nil && st.Promoted != nil && st.Promoted.By == "ann" && well(st)
+			})
+			rec := gitOut(t, p.server, "cat-file", "blob", "refs/reef/go:go.json")
+			if !strings.Contains(rec, `"builder":"b"`) || !strings.Contains(rec, `"term":2`) || !strings.Contains(rec, `"number":2`) {
+				t.Errorf("the newest go-ahead: %s", rec)
+			}
+			if got, want := gitOut(t, filepath.Join(p.state, "follow", "system.git"), "rev-parse", "main"), gitOut(t, p.server, "rev-parse", "main"); got != want {
+				t.Errorf("b goes on from %s, the server has %s", got, want)
+			}
+		})
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(b []byte) (int, error) { return f(b) }
+
+// heldBy is the shells that wait for the file at to go, and what they belong to on the git server's side.
+func heldBy(t *testing.T, at string) (pids []int) {
+	t.Helper()
+	dir := filepath.Dir(at)
+	all, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range all {
+		b, _ := os.ReadFile(f)
+		cmd := strings.ReplaceAll(string(b), "\x00", " ")
+		if !strings.Contains(cmd, dir) || !(strings.Contains(cmd, "gitbin/git") || strings.Contains(cmd, "receive-pack") || strings.Contains(cmd, "hooks/")) {
+			continue
+		}
+		if n, err := strconv.Atoi(filepath.Base(filepath.Dir(f))); err == nil && n != os.Getpid() {
+			pids = append(pids, n)
+		}
+	}
+	return pids
 }
