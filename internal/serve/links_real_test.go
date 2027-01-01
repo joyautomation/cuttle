@@ -173,8 +173,10 @@ func (h *NautHost) shows(t *testing.T, when string, want float64, online bool, w
 	}
 }
 
-func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) {
+// up starts units one after the other, and says how long each took to be healthy.
+func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) map[string]time.Duration {
 	t.Helper()
+	took := map[string]time.Duration{}
 	for _, u := range units {
 		if err := h.Start(ctx, u, "c1"); err != nil {
 			t.Fatal(err)
@@ -182,6 +184,8 @@ func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) {
 		for began := time.Now(); ; {
 			err := h.Health(ctx, u)
 			if err == nil {
+				took[u] = time.Since(began)
+				t.Logf("%s: healthy after %v", u, took[u].Round(10*time.Millisecond))
 				break
 			}
 			if time.Since(began) > 10*time.Second {
@@ -191,6 +195,7 @@ func (h *NautHost) up(t *testing.T, ctx context.Context, units ...string) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
+	return took
 }
 
 // faults waits until the page would say want of the reader's link, "" for nothing.
@@ -431,7 +436,16 @@ func TestRealLinkHungBrokerAtStart(t *testing.T) {
 	front, frozen := frontOf(t, at)
 	h.LinkBroker = "tcp://" + front
 	frozen.Store(true)
-	h.up(t, ctx, "own", "rd") // each has 10 s to be healthy, and Cuttle gives 30
+	// The reader's first scan waits up to 2 s for the broker, by naut's own bound, and Cuttle gives a unit 30 s.
+	// Once it took 4.7 s, with 49 scans missed before the first that counted, and the cause isn't known.
+	if took := h.up(t, ctx, "own", "rd")["rd"]; took > 3500*time.Millisecond {
+		s, err := h.stateOf("rd")
+		log, _ := os.ReadFile(h.logPath("rd"))
+		t.Logf("the reader started late: lateness %+v, %v\n%s", s.Scan.Lateness, err, log)
+		if took > 6*time.Second {
+			t.Errorf("a broker that hangs held the reader's start up for %v", took)
+		}
+	}
 	h.scans(t, "hung", 10*time.Second)
 	frozen.Store(false)
 	h.shows(t, "the broker answers", 72.5, true, 90*time.Second)

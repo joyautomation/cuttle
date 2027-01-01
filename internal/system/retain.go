@@ -21,7 +21,8 @@ import (
 // What counts is what naut keeps once there is a place (TestWhatARealNautKeepsOverAStopAndAPowerCut
 // in cmd/cuttle tries each with the real one): a tag with retain: true in the manifest or in a
 // tag file, a library's VAR_GLOBAL RETAIN, and the VAR RETAIN of a task's program. RETAIN in a
-// function block keeps nothing with a place either, so it isn't named here. The retained members
+// function block is kept too, from naut 0.25.0 on, in every instance. It isn't named here: naut check warns
+// of it itself (retain/unkept). The retained members
 // of a wired instance are not here: naut check warns of those itself (wiring/retained-memory-unkept).
 
 // RetainLines are what a manifest needs so that its unit's values are kept.

@@ -116,6 +116,17 @@ You should see a line starting with:
 nautilus
 ```
 
+**If units ran with a naut before 0.25.0, two things change at their next start,** without a change of yours and without an
+approval. Cuttle starts a unit anew at each apply, each revert and each start of its own, so look at both before you update:
+
+- **A PID that is in automatic at the start begins at its `CV_MAN`.** Before, it began at what the proportional term gave.
+  With nothing at `CV_MAN` that is 0, or `CV_MIN` if that is higher, and the loop can take about `1/KI` seconds to come back.
+  Give `CV_MAN` an output that is safe to start from. An alarm on `SAT_HI` or `SAT_LO` can also come where none came before.
+- **What a function block declares `VAR RETAIN` is kept in every instance**, and so is a structure that holds such a block,
+  when the unit has a `retain:` section. Before, only an instance that was declared `VAR RETAIN` itself was kept. The first
+  start after the update still begins from the initial values. A block that has to start over each time declares the variable
+  in a plain `VAR`.
+
 `cuttle` and `naut` are now in `~/cuttle-demo/bin`.
 
 ## 3. Let Cuttle's sandbox start (once)
@@ -301,6 +312,10 @@ A newer naut can also bring errors that can't be approved. So a revert to a vers
 update: naut 0.25.0 has `retain/no-store` (a tag says `retain: true`, and `nautilus.yaml` has no `retain:` section) and
 `style/error` (the style file can't be read, or has something in it that naut doesn't know). The card names the rule and the
 file. File a change that does what the revert was for and mends that file too.
+A unit can't switch naut's warnings off: when `check: disable:` in `nautilus.yaml`, `@allow` in a screen's page or `"allow"` in its
+mimic keeps one back that naut would have given, the checks fail and name the rule and the file (`cuttle/rule-off`), on a
+revert too. Only `hmi/render-blocked` may be switched off. An `@allow` in a program or on a tag's entry is another matter: naut
+leaves the warning out and doesn't say so, and Cuttle can't know. Only the change's own lines show it.
 When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
 commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
 on its way there and no revert of it is open. If Cuttle ends before that try has a result, each start of Cuttle makes it again
@@ -576,7 +591,7 @@ version then saves it without its list, for good. Steps that are filed already g
 - [Cuttle on Ubuntu 24.04](docs/Ubuntu-setup.md)
 - [A runner on another machine](docs/Remote-runner.md)
 - [A revert before the git server has it](docs/Git-server.md)
-- [Tag links: a unit that reads tags of another one](docs/Tag-links.md) (needs a naut that isn't released yet)
+- [Tag links: a unit that reads tags of another one](docs/Tag-links.md) (needs naut 0.25.0 or newer)
 - [Signed go-aheads, for several instances](docs/Git-server.md#signed-go-aheads-for-several-instances)
 - [An instance that follows the builder](docs/Git-server.md#an-instance-that-follows-the-builder)
 - [How a change goes from one instance to the next](docs/Git-server.md#a-change-goes-from-one-instance-to-the-next)

@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// What a link needs came with Nautilus a5527c0c, and with its release 0.25.0. This is when that commit was made.
+func TestWhatALinkNeeds(t *testing.T) {
+	if at := time.Date(2026, 12, 31, 23, 25, 12, 0, time.UTC); needsVersion != "v0.25.0" || !needsCommit.Equal(at) || NautNeeded() != "naut 0.25.0 or newer" {
+		t.Errorf("%s, %v, %q", needsVersion, needsCommit, NautNeeded())
+	}
+}
+
 func TestFits(t *testing.T) {
 	at := time.Date(2027, 1, 2, 0, 0, 0, 0, time.UTC)
 	for _, c := range []struct {

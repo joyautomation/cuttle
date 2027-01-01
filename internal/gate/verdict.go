@@ -112,6 +112,7 @@ const (
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
 	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
+	deadOption   = "style/dead-option"  // a warning that only the browser run gives: an option of the style file that changes nothing
 	renderOther  = "hmi/other"          // naut has no such ID
 	ruleOff      = builder.RuleOff      // the gate's own words about a rule that the unit switches off
 )
@@ -160,7 +161,7 @@ func (r renderRun) answer() verdict {
 	for _, d := range *res.Diagnostics {
 		switch d.Severity {
 		case "warning":
-			if ofLook(d.ID) || d.ID == renderBlock { // the check has said the others already
+			if ofLook(d.ID) || d.ID == renderBlock || d.ID == deadOption { // the check has said the others already
 				warns = append(warns, d)
 			}
 		case "info":
@@ -316,6 +317,28 @@ func quiet(silent []silenced, has map[string]bool) (out []store.Diagnostic, bad 
 	return notices(ruleOff, lines("These screens asked for another address and didn't get it. The unit switches naut's warning about that off (check: disable: in nautilus.yaml, or @allow in the screen's page), so naut doesn't say which address: ", "These screens did so too: ", asked)), ""
 }
 
+// switchedOff is why the check fails for what the unit keeps naut from saying, "" for nothing. naut names
+// only a rule that would have warned, and the file. hmi/render-blocked is left to quiet: it comes from the
+// browser run. What @allow takes back in a program or on a tag naut doesn't name.
+func switchedOff(silent *[]silenced) string {
+	if silent == nil {
+		return ""
+	}
+	var said []string
+	for _, s := range *silent {
+		if x := name(s.ID) + " in " + name(s.Page); s.ID != renderBlock && !slices.Contains(said, x) {
+			said = append(said, x)
+			if len(said) > maxLeftOut {
+				break
+			}
+		}
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "the unit switches off warnings of naut's that the person who approves has to see (check: disable: in nautilus.yaml, @allow in a screen's page, or \"allow\" in its mimic). Take the rule out there, and mend what it warns of or leave the warning. naut would have warned: " + list(said, listRoom)
+}
+
 // leftOutWhy names a screen that naut left out, and why.
 func leftOutWhy(s skipped) string {
 	why := skipWords[s.Reason]
@@ -468,7 +491,7 @@ func shown(errs, warns []diag, no3D, stock map[string]bool) []store.Diagnostic {
 			return
 		}
 		x := store.Diagnostic{Severity: sev, ID: renderOther, Message: fmt.Sprintf("naut's answer has this, under an ID that cuttle doesn't know: %q", cut(d.Message))}
-		if d.ID == renderError || d.ID == renderNoGL || d.ID == renderFailed || ofLook(d.ID) || d.ID == renderBlock {
+		if d.ID == renderError || d.ID == renderNoGL || d.ID == renderFailed || ofLook(d.ID) || d.ID == renderBlock || d.ID == deadOption {
 			x.ID, x.Message = d.ID, inBrowser+strconv.Quote(cut(d.Message))
 		}
 		if route, _, text, ok := screenText(d); sev == store.SevError && ok {
