@@ -790,6 +790,14 @@ func (b *Builder) giveUp(r store.Request, err error) {
 			break
 		}
 		boxes, ferr := b.freezeFor(ctx, r, m)
+		// No push of Cuttle's came this far. Somebody's hand may have brought it there.
+		never := false
+		if b.Remote != nil && (boxes != nil || ferr != nil) {
+			short, cancel := context.WithTimeout(ctx, revertAsks)
+			has, aerr := b.Remote.Reached(short, m)
+			cancel()
+			never = aerr == nil && !has.Main && !has.GoAhead
+		}
 		_, gerr = b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 			x.Merge, x.Record = m, m
 			if o := b.newRollout(m, boxes); o != nil {
@@ -809,8 +817,8 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		if gerr == nil {
 			_, gerr = b.Store.Transition(r.ID, store.ApplyFailed, store.From(store.Applying, func(x *store.Request) error {
 				noTrouble(x)
-				if x.Rollout.Open() {
-					x.Rollout.End = store.RolloutNever // it was never pushed, so the next approval takes it along
+				if x.Rollout.Open() && never {
+					x.Rollout.End = store.RolloutNever // the next approval takes it along
 				}
 				x.SetResult(contract.ApplyResult{Commit: m, OK: false, Units: []contract.UnitApply{}})
 				return nil

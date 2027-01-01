@@ -126,10 +126,11 @@ func (b *Builder) neverOut(ctx context.Context, all []store.Request, commit stri
 				break
 			}
 			told, err := b.after(ctx, c, r.Merge)
-			if err != nil {
-				return "", err
+			if ctx.Err() != nil {
+				return "", ctx.Err()
 			}
-			in = !told
+			// A version that isn't here any more says nothing of the change. An error would hold up every push.
+			in = err != nil || !told
 		}
 		if in {
 			return r.ID, nil
@@ -311,11 +312,12 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		if b.now().Before(b.bringDue) {
 			return nil
 		}
+		at := whoseGoAhead(p, landed, s.Boxes)
 		err := b.bringTo(ctx, *r, landed, s.Boxes)
 		if no := (*RefusedError)(nil); errors.As(err, &no) { // asked again it would say the same
-			b.Logf("builder: %s: it stops at %s: %v", r.ID, s.Boxes[0], err)
+			b.Logf("builder: %s: it stops before %s: %v", r.ID, at, err)
 			return b.endTry(*r, func(o *store.Rollout, now time.Time) {
-				o.Stop = &store.RolloutStop{Stop: rollout.Stop{Box: s.Boxes[0], Why: rollout.NotSigned}, At: now, Said: CutText(no.Why)}
+				o.Stop = &store.RolloutStop{Stop: rollout.Stop{Box: at, Why: rollout.NotSigned}, At: now, Said: CutText(no.Why)}
 			})
 		}
 		if err != nil {
@@ -327,6 +329,23 @@ func (b *Builder) bringOn(ctx context.Context) error {
 		b.roundSaid, b.bringTries, b.bringDue = "", 0, time.Time{}
 	}
 	return nil
+}
+
+// whoseGoAhead is the instance that a go-ahead for these is about: the last one names all, also those that have the change.
+func whoseGoAhead(p rollout.Plan, landed rollout.Landed, to []string) string {
+	first := ""
+	for _, x := range p.Boxes {
+		if !slices.Contains(to, x.Name) || landed.Commits[x.Name] == p.Commit {
+			continue
+		}
+		if len(x.Runs)+len(x.Stops) > 0 {
+			return x.Name
+		}
+		if first == "" {
+			first = x.Name
+		}
+	}
+	return first
 }
 
 // landedSince looks at the git server once, for an instance that obeys a newer go-ahead than the last one that is known to have

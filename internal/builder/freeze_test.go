@@ -367,6 +367,22 @@ func TestARolloutBeginsWithTheMerge(t *testing.T) {
 			}
 		})
 	}
+	// Somebody's hand brought it to the git server, or nobody can say: then it stands still, and a person decides.
+	for name, set := range map[string]func(*fakeRemote){"main is there": func(f *fakeRemote) { f.reached = Reached{Main: true} },
+		"not known": func(f *fakeRemote) { f.reachedErr = errors.New("no route to host") }} {
+		t.Run("given up, and "+name, func(t *testing.T) {
+			e, _, id, ck := start(t)
+			set(e.b.Remote.(*fakeRemote))
+			e.b.Store = &failApplying{Store: e.st, n: MaxErrors}
+			for range MaxErrors {
+				e.b.Step(e.ctx) //nolint:errcheck // it fails
+				ck.add(time.Minute)
+			}
+			if o := e.want(id, store.ApplyFailed).Rollout; !o.Stopped() || o.Stop.Why != rollout.OwnFailed {
+				t.Errorf("%+v", o)
+			}
+		})
+	}
 	// Cuttle can end between the two writes of giving up: nobody may be brought to a change that nobody knows.
 	t.Run("ended while it was given up", func(t *testing.T) {
 		e, f, id, _ := start(t)

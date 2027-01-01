@@ -292,7 +292,6 @@ func TestAfterItsWindow(t *testing.T) {
 	}{
 		"refused":           {unit(Unit{Commit: "v1", Healthy: true, Refused: "v2"}), Refused, false},
 		"off the version":   {unit(Unit{Commit: "v1", Healthy: true}), Unwell, false},
-		"down":              {unit(Unit{}), Unwell, false},
 		"another go-ahead":  {func(s *Seen) { s.Hash = "x" }, WentBack, false},
 		"a newer one":       {func(s *Seen) { s.Number++; s.Hash = "x" }, WentBack, false},
 		"a newer term":      {func(s *Seen) { s.Term++; s.Number = 1 }, WentBack, false},
@@ -328,6 +327,64 @@ func TestAfterItsWindow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A reboot after the window, or in it: the instance reports before its units are up. That has Grace, and then it is a stop.
+func TestAReboot(t *testing.T) {
+	for _, passed := range []bool{true, false} {
+		for _, comes := range []bool{true, false} {
+			x := newPlant(t, "a", "b", "c")
+			x.brings(0, "a")
+			if passed {
+				x.brings(window, "b")
+				x.after(window - tick)
+			} else {
+				x.after(time.Minute)
+			}
+			x.off["a"] = func(s *Seen) { s.Boot, s.Units = "2", nil }
+			if !comes {
+				want := grace
+				if passed {
+					want += tick
+				}
+				s, at := x.after(time.Hour)
+				if s.Do != Halt || s.Stop.Box != "a" || s.Stop.Unit != "u-a" || at != want {
+					t.Errorf("passed %v: %+v after %v", passed, s, at)
+				}
+				continue
+			}
+			if s, _ := x.after(time.Minute); s.Do != Wait || !slices.Contains(s.Boxes, "a") {
+				t.Fatalf("passed %v: %+v", passed, s)
+			}
+			x.off["a"] = func(s *Seen) { s.Boot = "2" }
+			if passed {
+				x.brings(0, "a", "b", "c")
+			} else {
+				x.brings(window, "b")
+			}
+		}
+	}
+}
+
+// One that starts again every four minutes never has its window. That ends, too.
+func TestOneThatKeepsStarting(t *testing.T) {
+	x := newPlant(t, "a", "b")
+	x.brings(0, "a")
+	start := x.now
+	for boot := 2; ; boot++ {
+		x.off["a"] = func(s *Seen) { s.Boot = fmt.Sprint(boot) }
+		s, _ := x.after(4 * time.Minute)
+		d := x.now.Sub(start)
+		if s.Do == Halt {
+			if s.Stop != (Stop{Box: "a", Why: NotTaken}) || d < grace+2*window || d > grace+3*window {
+				t.Errorf("%+v after %v", s, d)
+			}
+			return
+		}
+		if s.Do != Wait || d > time.Hour {
+			t.Fatalf("%+v after %v", s, d)
+		}
 	}
 }
 

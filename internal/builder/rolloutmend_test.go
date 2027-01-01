@@ -305,6 +305,12 @@ func TestAGoAheadThatIsRefused(t *testing.T) {
 	}
 	w.fr.onPush = push
 	w.press(h, api.RolloutAgain)
+	w.until(func() bool { return slices.Contains(w.get(h).Rollout.Has, "b") })
+	// The last go-ahead names everybody. It is c's all the same.
+	w.fr.onPush = func(context.Context, string) error { return &RefusedError{Why: "another builder took over"} }
+	w.isStopped(h, "c", rollout.NotSigned)
+	w.fr.onPush = push
+	w.press(h, api.RolloutAgain)
 	w.turns(20 * time.Minute)
 	w.brought("a "+h, "b "+h, "c "+h)
 	if o := w.get(h).Rollout; len(o.Tries) != 1 || o.End != store.RolloutDone {
@@ -339,5 +345,34 @@ func TestAUnitThatTheBadChangeBrings(t *testing.T) {
 	i := slices.IndexFunc(got, func(b rollout.Box) bool { return b.Name == "b" })
 	if b := got[i]; !b.Back || !reflect.DeepEqual(b.Stops, []string{"extra"}) {
 		t.Errorf("%+v", b)
+	}
+}
+
+// A person stops the change while the go-ahead of the next one is on its way, so that push is refused here: the stop is theirs.
+func TestAStopDuringAGoAhead(t *testing.T) {
+	w := newWorld(t)
+	h := w.on("a")
+	w.fr.onPush = func(context.Context, string) error {
+		w.press(h, api.RolloutStop)
+		return &RefusedError{Why: "no instance may have it"}
+	}
+	w.until(func() bool { return w.get(h).Rollout.Stopped() })
+	w.turns(time.Minute)
+	w.stopped(h, "", rollout.ByHand)
+	w.brought("a " + h)
+}
+
+// A version that an instance has and that isn't in the repo any more doesn't hold up every push.
+func TestAVersionThatIsNotHere(t *testing.T) {
+	w := newWorld(t)
+	w.fr.onPush = func(context.Context, string) error { return &RefusedError{Why: "a rule"} }
+	x := w.approved(map[string]string{every: "x"})
+	w.turn()
+	m := w.get(x).Merge
+	for n := range w.landed.Commits {
+		w.landed.Commits[n] = strings.Repeat("9", 40)
+	}
+	if got := w.who(m); got != "" {
+		t.Errorf("%q may have it", got)
 	}
 }

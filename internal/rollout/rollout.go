@@ -137,6 +137,7 @@ type Watch struct {
 	commit string
 	asked  time.Time
 	of     map[string]*watched
+	down   map[string]time.Time // since when one that had its window has a unit that runs nothing
 }
 
 type watched struct {
@@ -153,7 +154,7 @@ type watched struct {
 // monotonic clock.
 func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen) Step {
 	if w.commit != p.Commit || now.Sub(w.asked) > Unwatched {
-		w.commit, w.of = p.Commit, map[string]*watched{}
+		w.commit, w.of, w.down = p.Commit, map[string]*watched{}, map[string]time.Time{}
 	}
 	w.asked = now
 
@@ -233,10 +234,25 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 			if !has(b) {
 				continue
 			}
-			if stop := against(p.Commit, landed, b, seen[b.Name], i < from && !b.Without); stop != nil {
+			stop, down := against(p.Commit, landed, b, seen[b.Name], i < from && !b.Without)
+			if stop != nil {
 				return Step{Do: Halt, Stop: *stop}
 			}
+			if down == "" {
+				delete(w.down, b.Name)
+				continue
+			}
+			if w.down[b.Name].IsZero() {
+				w.down[b.Name] = now
+			}
+			if now.Sub(w.down[b.Name]) >= p.Grace {
+				return Step{Do: Halt, Stop: Stop{b.Name, down, Unwell}}
+			}
+			step.Boxes, step.Left = append(step.Boxes, b.Name), p.Window
 		}
+	}
+	if len(step.Boxes) > 0 {
+		return step
 	}
 	switch {
 	case next < len(turn) && slices.ContainsFunc(turn[next+1:], func(b Box) bool { return !has(b) }):
@@ -255,33 +271,38 @@ func (w *Watch) Next(now time.Time, p Plan, landed Landed, seen map[string]Seen)
 }
 
 // against is what speaks against going on, of an instance that has the change and isn't waited for: it had its window, or it
-// got the change before its turn. passed: it was well with it. One that isn't heard now says nothing.
-func against(commit string, landed Landed, b Box, s Seen, passed bool) *Stop {
+// got the change before its turn. passed: it was well with it. One that isn't heard now says nothing. down is a unit of one
+// that passed which runs no version: so says an instance that just started again, too, so it has Grace to come up.
+func against(commit string, landed Landed, b Box, s Seen, passed bool) (stop *Stop, down string) {
 	if !s.Heard || s.Twice {
-		return nil
+		return nil, ""
 	}
 	for _, u := range b.Runs {
 		if s.Units[u].Refused == commit {
-			return &Stop{b.Name, u, Refused}
+			return &Stop{b.Name, u, Refused}, ""
 		}
 	}
 	if s.Term > landed.Term || s.Term == landed.Term && (s.Number > landed.Number || s.Number == landed.Number && s.Hash != landed.Hash) {
-		return &Stop{b.Name, "", WentBack}
+		return &Stop{b.Name, "", WentBack}, ""
 	}
 	if !passed {
-		return nil
+		return nil, ""
 	}
 	for _, u := range b.Runs {
-		if s.Units[u].Commit != commit {
-			return &Stop{b.Name, u, Unwell}
+		switch s.Units[u].Commit {
+		case commit:
+		case "":
+			down = u
+		default:
+			return &Stop{b.Name, u, Unwell}, ""
 		}
 	}
 	for _, u := range b.Stops {
 		if s.Units[u].Commit != "" {
-			return &Stop{b.Name, u, Unwell}
+			return &Stop{b.Name, u, Unwell}, ""
 		}
 	}
-	return nil
+	return nil, down
 }
 
 // look is how long b has to be well still, or why the change stops there.
@@ -333,12 +354,15 @@ func (w *Watch) look(now time.Time, p Plan, landed Landed, b Box, s Seen, more b
 		}
 	}
 	switch {
-	case bad != "" && x.wasWell:
+	case bad != "" && x.wasWell && (x.boot == s.Boot || s.Units[bad].Commit != ""): // else it starts its units still
 		return halt(Unwell, bad)
 	case bad != "" || !s.OK:
 		return late(NotTaken, bad)
 	}
 	if x.well.IsZero() || x.boot != s.Boot { // one that started again has its units started again
+		if x.wasWell && now.Sub(x.since) >= p.Grace+2*p.Window {
+			return halt(NotTaken, "")
+		}
 		x.well = now
 	}
 	x.wasWell, x.hash, x.boot = true, s.Hash, s.Boot
