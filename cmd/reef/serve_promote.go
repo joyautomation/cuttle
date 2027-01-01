@@ -236,6 +236,9 @@ func (l *leading) heed(ctx context.Context, a follow.Ask) follow.Answer {
 
 // promote is the whole way, in the loop of the follower: it gives end once this instance builds.
 func (l *leading) promote(ctx context.Context, a follow.Ask, ans *follow.Answer) (end bool, err error) {
+	if err := l.fo.Held(); err != nil {
+		return false, err
+	}
 	req, res, ok := l.fo.Took()
 	if !ok {
 		return false, errNotYet
@@ -288,7 +291,7 @@ func (l *leading) promote(ctx context.Context, a follow.Ask, ans *follow.Answer)
 	return true, nil
 }
 
-var errNotYet = errors.New("the units here haven't taken the newest version yet, or a person holds them, and nothing was signed. This instance's page says more. Try again once they have")
+var errNotYet = errors.New("the units here haven't taken the newest version yet, and nothing was signed. This instance's page says more. Try again once they have")
 
 // ready is open with the instance, and the runners' address taken.
 func (l *leading) ready(ctx context.Context, x follow.Builds) (*building, error) {

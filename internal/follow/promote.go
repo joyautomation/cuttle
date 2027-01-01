@@ -127,6 +127,19 @@ func (f *Follower) Main(ctx context.Context, repo Promoter) (string, error) {
 	return newest(ctx, repo, f.st.rec)
 }
 
+// Held refuses what can't be while a person holds the units here on an older version, and says who. To be called in
+// the loop.
+func (f *Follower) Held() error {
+	if f.way.Held == nil {
+		return nil
+	}
+	return f.way.Held.first()
+}
+
+func (h *held) first() error {
+	return fmt.Errorf("%s holds units here on an older version, since %s. Let go first, with reef serve running: on this instance's page, or with reef instance let-go", h.By, h.At.Format(time.RFC3339))
+}
+
 var errMoved = errors.New("the git server has another go-ahead by now, and nothing was signed. Run the same command again to see what it says")
 
 // newest is the version in r that has all the others in it.
@@ -185,7 +198,7 @@ func (f *Follower) mayPromote(key *goahead.PrivateKey) error {
 	case err != nil:
 		return fmt.Errorf("whether a person holds the units here on an older version can't be read (%s: %w). Let go first, with reef serve running: on this instance's page, or with reef instance let-go", f.Dir.file(backFile), err)
 	case w.Held != nil:
-		return fmt.Errorf("%s holds units here on an older version, since %s. Let go first, with reef serve running: on this instance's page, or with reef instance let-go", w.Held.By, w.Held.At.Format(time.RFC3339))
+		return w.Held.first()
 	case f.hold != free:
 		return errors.New("no unit may start here yet: this instance's page says why")
 	}

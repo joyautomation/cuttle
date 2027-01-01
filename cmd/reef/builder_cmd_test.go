@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -434,6 +436,132 @@ func TestAPromoteInPlace(t *testing.T) {
 	if now := gitOut(t, p.server, "rev-parse", "refs/reef/go"); now != first {
 		t.Errorf("a start signed %s after %s", now, first)
 	}
+	_, onB = p.fromCopy(f)
+	waitFor(t, "b to build from a copy", 90*time.Second, func() bool { return builds(onB) && runsAll(onB) })
+}
+
+// Three real Reefs. b is held on an older version by a person, and can't become the builder until they let go. Then it
+// does, while its serve runs, and c obeys it: each stays on its version, also where c never got the newest one.
+func TestAThirdInstanceObeysOnePromotedInPlace(t *testing.T) {
+	p := newPairWith(t, threeSystem, []string{"well"}, map[string]string{"units/tank/nautilus.yaml": "name: tank\n",
+		"units/tank/programs/main.st": "PROGRAM main\nEND_PROGRAM\n"}) // the change leaves c's unit alone
+	key := filepath.Join(filepath.Dir(p.key), "b")
+	p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
+	q := *p
+	q.name, q.unit, q.state = "c", "tank", filepath.Join(p.tmp, "c-state")
+	q.jar, _ = cookiejar.New(nil)
+	for _, x := range []*pair{p, &q} {
+		p.run(true, "instance", "add", x.name, "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, x.name+".join"))
+		x.join()
+	}
+	p.staysWell()
+	f, onB := p.follow()
+	_, onC := q.follow()
+	waitFor(t, "both to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 && q.edits(onC) == 0 })
+	p.approve(p.login(p.origin, p.frontToken))
+	waitFor(t, "b to run the change, and to offer the way back", 90*time.Second, func() bool { return p.edits(onB) == 1 && p.status(onB).Follows.GoBack != nil })
+	left := p.status(onB).Follows.GoBack.Leaves
+	p.hold(onB, "go-back", left)
+	waitFor(t, "b to be back", 60*time.Second, func() bool { return p.edits(onB) == 0 && p.status(onB).Follows.Held != nil })
+	syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
+	<-p.builder.done
+
+	command := func() (int, string) {
+		var out bytes.Buffer
+		code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server,
+			"--remote-token-file", p.tokenFile, "--by", "ann", "--remote-no-ci"}, strings.NewReader("b\n"), &out, &out)
+		return code, out.String()
+	}
+	onBoth := func() []string { return append(began(t, p.state), began(t, q.state)...) }
+	refs, runs := gitOut(t, p.server, "for-each-ref"), onBoth()
+	if code, out := command(); code != 1 || !strings.Contains(out, "holds units here on an older version") || !strings.Contains(out, "Let go first") {
+		t.Errorf("while it is held: %d %s", code, out)
+	}
+	if now := gitOut(t, p.server, "for-each-ref"); now != refs {
+		t.Errorf("signed while it is held: %s", now)
+	}
+	if now := onBoth(); !slices.Equal(now, runs) || p.status(onB).Follows.Held == nil || p.edits(onB) != 0 {
+		t.Errorf("after it: %v ran, %v run, %+v", runs, now, p.status(onB).Follows)
+	}
+
+	p.hold(onB, "let-go", left)
+	waitFor(t, "b to run the change again", 60*time.Second, func() bool { return p.edits(onB) == 1 && p.status(onB).Follows.Held == nil })
+	runs = onBoth()
+	var said string
+	waitFor(t, "the promote", 60*time.Second, func() bool {
+		code, out := command()
+		if said = out; code != 0 && !strings.Contains(out, errNotYet.Error()) {
+			t.Fatalf("%d %s\n%s", code, out, f.out)
+		}
+		return code == 0
+	})
+	if !strings.Contains(said, "b is the builder now") {
+		t.Errorf("%s", said)
+	}
+	waitFor(t, "c to obey b", 30*time.Second, func() bool { return q.status(onC).Follows.Builder == "b" })
+	time.Sleep(2 * time.Second) // ten looks of c's at the git server
+	if now := onBoth(); !slices.Equal(now, runs) || q.edits(onC) != 0 {
+		t.Errorf("after the promote: %v ran, %v run", runs, now)
+	}
+	if n := q.status(onC).Follows; n.Refused+n.Trouble+n.Waiting != "" {
+		t.Errorf("c's page: %+v", n)
+	}
+}
+
+// The front isn't on loopback, so the runners get a listener of their own, and another program has its address.
+func TestAPromoteNeedsTheRunnersAddress(t *testing.T) {
+	ip := nonLoopback()
+	if ip == "" {
+		t.Skip("this machine has only loopback")
+	}
+	p := newPair(t)
+	p.on = ip
+	key := filepath.Join(filepath.Dir(p.key), "b")
+	p.run(true, "builder-key", "new", "--name", "b", "--out", key, "--system-from", p.key+".pub")
+	p.run(true, "instance", "add", "b", "--repo", p.repo, "--signing-key", p.key+".pub", "--builder-key", key+".pub", "--out", filepath.Join(p.tmp, "b.join"))
+	p.join()
+	f, onB := p.follow()
+	waitFor(t, "b to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 })
+	runs := began(t, p.state)
+	syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
+	<-p.builder.done
+	runners := "127.0.0.1" + p.bOrigin[strings.LastIndex(p.bOrigin, ":"):]
+	other, err := net.Listen("tcp", runners)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	command := func() (int, string) {
+		var out bytes.Buffer
+		code := builderCmd(t.Context(), []string{"promote", "--state", p.state, "--signing-key", key, "--remote", "file://" + p.server,
+			"--remote-token-file", p.tokenFile, "--by", "ann", "--remote-no-ci"}, strings.NewReader("b\n"), &out, &out)
+		return code, out.String()
+	}
+	refs := gitOut(t, p.server, "for-each-ref")
+	if code, out := command(); code != 1 || !strings.Contains(out, "the runners' address "+runners) || strings.Contains(out, "--runner-addr") || strings.Contains(out, "type its name") {
+		t.Errorf("with the address taken: %d %s", code, out)
+	}
+	if now := gitOut(t, p.server, "for-each-ref"); now != refs {
+		t.Errorf("signed all the same: %s", now)
+	}
+	if st := p.status(onB); st.Follows.Builder != "a" || p.edits(onB) != 0 {
+		t.Errorf("it doesn't follow as before: %+v", st)
+	}
+	other.Close()
+	if code, out := command(); code != 0 {
+		t.Fatalf("once it is free: %d %s\n%s", code, out, f.out)
+	}
+	if now := began(t, p.state); !slices.Equal(now, runs) {
+		t.Errorf("b runs %v, ran %v", now, runs)
+	}
+	resp, err := http.Post("http://"+runners+"/_reef/runner/v1/take", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a runner without a token: %d", resp.StatusCode)
+	}
 }
 
 // A promoted builder does a builder's work: a request goes through it to the git server under its own go-ahead. Its next
@@ -498,6 +626,41 @@ func TestAPromotedBuilderBuilds(t *testing.T) {
 	}
 	f, onB = p.follow()
 	waitFor(t, "b to build without the git server", 60*time.Second, func() bool { return runs(onB) })
+	if err := os.Rename(p.server+".away", p.server); err != nil {
+		t.Fatal(err)
+	}
+	_, onB = p.fromCopy(f)
+	waitFor(t, "b to build from a copy", 60*time.Second, func() bool { return runs(onB) })
+}
+
+// fromCopy puts a copy of b's state in its place, and starts it: nothing may run, or build, before a person says that
+// no other copy does.
+func (p *pair) fromCopy(f *proc) (*proc, *client) {
+	p.t.Helper()
+	f.cmd.Process.Signal(syscall.SIGTERM)
+	<-f.done
+	if out, err := exec.Command("cp", "-a", p.state, p.state+".copy").CombinedOutput(); err != nil {
+		p.t.Fatalf("%v %s", err, out)
+	}
+	if err := errors.Join(os.RemoveAll(p.state), os.Rename(p.state+".copy", p.state)); err != nil {
+		p.t.Fatal(err)
+	}
+	first := gitOut(p.t, p.server, "rev-parse", "refs/reef/go")
+	f, c := p.follow()
+	if out := p.run(false, "instance", "confirm", "--state", p.state); !strings.Contains(out, "is from a copy") { // nobody types the name
+		p.t.Logf("this file system shows no copy: %s", out)
+		return f, c
+	}
+	waitFor(p.t, "the page to say that it waits", 30*time.Second, func() bool { return strings.Contains(p.status(c).Follows.Waiting, "from a copy") })
+	time.Sleep(3 * askEach) // it looks more than once whether it is to build
+	if n := runningIn(p.t, p.state); n != 0 || p.status(c).Promoted != nil {
+		p.t.Errorf("%d controllers run from a copy, and the page says %+v", n, p.status(c))
+	}
+	if now := gitOut(p.t, p.server, "rev-parse", "refs/reef/go"); now != first {
+		p.t.Errorf("a copy signed %s after %s", now, first)
+	}
+	p.run(true, "instance", "confirm", "--state", p.state, "--yes")
+	return f, c
 }
 
 // serve is killed at each step of a promote, and started again as its service does it. The controllers run on through the

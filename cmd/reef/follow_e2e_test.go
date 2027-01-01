@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -38,6 +39,7 @@ type pair struct {
 	jar                http.CookieJar
 	build, tell        []string // the builder's flags, and more of b's
 	env                []string // more of the builder's environment
+	on                 string   // the IP that b listens on, "" for 127.0.0.1
 }
 
 // newPair has a run and its agent edit well, which is b's. b hasn't joined yet. more are
@@ -160,7 +162,7 @@ func (p *pair) again(c *client, id string) {
 // follow starts b, and signs in on its page.
 func (p *pair) follow() (*proc, *client) {
 	p.t.Helper()
-	addr := net.JoinHostPort("127.0.0.1", fmt.Sprint(freePort(p.t)))
+	addr := net.JoinHostPort(cmp.Or(p.on, "127.0.0.1"), fmt.Sprint(freePort(p.t)))
 	p.bOrigin = "http://" + addr
 	lo := unitPorts()
 	f := start(p.t, "follower", []string{"REEF_TOKEN=" + p.token, "PATH=" + filepath.Join(p.tmp, "gitbin") + ":" + os.Getenv("PATH")}, p.reef, append([]string{"serve",

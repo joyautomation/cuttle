@@ -298,7 +298,7 @@ func (b *building) listen() (err error) {
 		return nil
 	}
 	if b.runners, err = net.Listen("tcp", b.o.RunnerAddr); err != nil {
-		return fmt.Errorf("the runners' address %s: %w (give another with --runner-addr)", b.o.RunnerAddr, err)
+		return fmt.Errorf("the runners' address %s: %w", b.o.RunnerAddr, err)
 	}
 	return nil
 }

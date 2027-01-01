@@ -293,7 +293,7 @@ func runServe(args []string) int {
 	var runnerFailed atomic.Bool // the runners' listener failed after it came up: serve ends, as for the front's
 	if err := b.listen(); err != nil {
 		ln.Close()
-		fmt.Fprintln(os.Stderr, "reef serve:", err)
+		fmt.Fprintln(os.Stderr, "reef serve:", err, "(give another with --runner-addr)")
 		return 1
 	}
 	b.serveRunners(ctx, func() { runnerFailed.Store(true); stop() })
