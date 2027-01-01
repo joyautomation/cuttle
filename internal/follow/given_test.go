@@ -153,13 +153,17 @@ func TestJoinDoubts(t *testing.T) {
 		want   Doubt // Copy: any sign
 		keys   bool  // other keys
 	}{
-		"a new box":                   {do: gone},
-		"a second file":               {do: gone, second: true, want: taken},
-		"again, sound":                {second: true},
-		"other keys, sound":           {second: true, keys: true, o: JoinOpts{NewKeys: true}},
-		"other keys, a copy":          {second: true, keys: true, do: copied, o: JoinOpts{NewKeys: true}, want: Doubt{Copy: "x"}},
-		"the state is lost":           {do: lose, second: true, want: taken},
-		"lost, the first file again":  {do: lose, want: taken},
+		"a new box":                  {do: gone},
+		"a second file":              {do: gone, second: true, want: taken},
+		"again, sound":               {second: true},
+		"other keys, sound":          {second: true, keys: true, o: JoinOpts{NewKeys: true}},
+		"other keys, a copy":         {second: true, keys: true, do: copied, o: JoinOpts{NewKeys: true}, want: Doubt{Copy: "x"}},
+		"the state is lost":          {do: lose, second: true, want: taken},
+		"lost, the first file again": {do: lose, want: taken},
+		"the keys were moved away": {do: func(b *box) {
+			os.Remove(OpenDir(b.state).file(identityFile))
+			os.WriteFile(OpenDir(b.state).file(stateFile), []byte("{"), 0o600)
+		}, want: taken},
 		"it was the builder":          {do: gone, second: true, o: JoinOpts{WasBuilder: true}},
 		"it was the builder, a copy":  {do: copied, second: true, o: JoinOpts{WasBuilder: true}, want: Doubt{Copy: "x"}},
 		"a copy":                      {do: copied, second: true, want: Doubt{Copy: "x"}},

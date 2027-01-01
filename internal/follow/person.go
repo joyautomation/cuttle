@@ -155,7 +155,9 @@ func (d *Dir) plan(j Join, o JoinOpts) (joinPlan, error) {
 	var doubt Doubt
 	if serr != nil {
 		// Who joined here and lost the state can have moved since. A file says first also when it is used again.
-		doubt.Taken = (!j.First || had) && !o.WasBuilder
+		_, err := os.Lstat(d.file(stateFile))
+		ran := had || !errors.Is(err, fs.ErrNotExist)
+		doubt.Taken = (!j.First || ran) && !o.WasBuilder
 	} else if !d.isConfirmed(saved) { // Join makes a new marker, and the sign of a copy would be gone
 		doubt.Copy = d.restored(saved)
 	}
