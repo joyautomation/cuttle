@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/joyautomation/reef/internal/goahead"
 )
 
 func someBuilds(at time.Time) Builds {
@@ -182,7 +180,7 @@ func TestAHeldInstanceDoesNotBecomeTheBuilder(t *testing.T) {
 				b.must(os.WriteFile(f.Dir.file(backFile), []byte(c.file), 0o600))
 			}
 			before := b.git(b.server, "for-each-ref")
-			if _, _, err, _ := b.promote(b.mine, func(goahead.Record) error { t.Error("a person was asked"); return nil }); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "Let go first") {
+			if _, _, err, _ := b.promote(b.mine, func(Found) error { t.Error("a person was asked"); return nil }); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "Let go first") {
 				t.Errorf("%v", err)
 			}
 			if now := b.git(b.server, "for-each-ref"); now != before {

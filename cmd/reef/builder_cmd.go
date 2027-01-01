@@ -94,8 +94,8 @@ func promote(ctx context.Context, o promoteOpts, stdin io.Reader, stdout, stderr
 		return fmt.Errorf("this instance's own repo: %w", err)
 	}
 	f.Server, f.Repo = reader, repo
-	r, already, err := f.Promote(ctx, key, repo, push, func(now goahead.Record) error {
-		sayPromote(stdout, now, f.Name(), dir.Builders())
+	r, already, err := f.Promote(ctx, key, repo, push, func(now follow.Found) error {
+		sayPromote(stdout, now.Record, f.Name(), dir.Builders())
 		fmt.Fprintf(stdout, "\nTo make %s the builder, type its name: ", f.Name())
 		l, err := bufio.NewReader(stdin).ReadString('\n')
 		if err != nil && l == "" || strings.TrimSpace(l) != f.Name() {
