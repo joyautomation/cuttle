@@ -5,7 +5,8 @@ package sandbox
 import "golang.org/x/sys/unix"
 
 // sysAbsent are denylisted calls this architecture does not have.
-var sysAbsent = []string{"iopl", "ioperm", "uselib", "_sysctl"}
+var sysAbsent = []string{"iopl", "ioperm", "uselib", "_sysctl",
+	"chmod", "chown", "lchown", "utime", "utimes", "futimesat"}
 
 // sysnum maps the filter's syscall names to this architecture's numbers.
 //
@@ -72,4 +73,22 @@ var sysnum = map[string]uint32{
 	"io_uring_register": unix.SYS_IO_URING_REGISTER,
 	"lookup_dcookie":    unix.SYS_LOOKUP_DCOOKIE,
 	"nfsservctl":        unix.SYS_NFSSERVCTL,
+	"kill":              unix.SYS_KILL,
+	"tgkill":            unix.SYS_TGKILL,
+	"tkill":             unix.SYS_TKILL,
+	"pidfd_open":        unix.SYS_PIDFD_OPEN,
+	"rt_sigqueueinfo":   unix.SYS_RT_SIGQUEUEINFO,
+	"rt_tgsigqueueinfo": unix.SYS_RT_TGSIGQUEUEINFO,
+	"fcntl":             unix.SYS_FCNTL,
+	"setpgid":           unix.SYS_SETPGID,
+	"utimensat":         unix.SYS_UTIMENSAT,
+	"fchmodat":          unix.SYS_FCHMODAT,
+	"fchmodat2":         unix.SYS_FCHMODAT2,
+	"fchownat":          unix.SYS_FCHOWNAT,
+	"setxattr":          unix.SYS_SETXATTR,
+	"lsetxattr":         unix.SYS_LSETXATTR,
+	"setxattrat":        unix.SYS_SETXATTRAT,
+	"removexattr":       unix.SYS_REMOVEXATTR,
+	"lremovexattr":      unix.SYS_LREMOVEXATTR,
+	"removexattrat":     unix.SYS_REMOVEXATTRAT,
 }

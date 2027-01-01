@@ -426,15 +426,7 @@ func coreLockProgram() ([]unix.SockFilter, error) {
 	a.label("kill")
 	a.ret(unix.SECCOMP_RET_KILL_PROCESS)
 
-	p, err := a.assemble()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]unix.SockFilter, len(p))
-	for i, in := range p {
-		out[i] = unix.SockFilter{Code: in.code, Jt: in.jt, Jf: in.jf, K: in.k}
-	}
-	return out, nil
+	return a.sockFilters()
 }
 
 // lockCoreLimit loads coreLockProgram on every thread of the calling

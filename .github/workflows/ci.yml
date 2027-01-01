@@ -188,7 +188,7 @@ jobs:
           path: ${{ runner.temp }}/tests
           merge-multiple: true
       - run: bash .github/test-parts.sh check "$RUNNER_TEMP/tests/list.txt" "$RUNNER_TEMP"/tests/ran-*.txt
-  # arm64, on real hardware: the sandbox with the escape tests, the packer, the
+  # arm64, on real hardware: the sandbox with the escape tests, a unit's wall, the packer, the
   # git walls, the twin and the command. Its seccomp filter has its own call numbers.
   # In the same parts as above, as far as they have these packages.
   arm64-part:
@@ -199,7 +199,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
-      PACKAGES: ./internal/sandbox ./internal/treetar ./internal/gitws ./internal/twin ./cmd/reef
+      PACKAGES: ./internal/sandbox ./internal/wall ./internal/treetar ./internal/gitws ./internal/twin ./cmd/reef
     steps:
       - uses: actions/checkout@v4
         with:
