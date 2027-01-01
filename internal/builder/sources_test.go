@@ -302,7 +302,7 @@ func TestParseSources(t *testing.T) {
 		}
 	}
 	r := store.Request{ID: "r-20261209-0001", Text: "do it", Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
-	b := Brief(r, r.Rounds[0], "", "", false, false, false)
+	b := Brief(r, r.Rounds[0], "", "", false, false, false, true)
 	for _, how := range []string{store.MoveSaid, sourceAnswered, store.MoveAssumed} {
 		if !strings.Contains(b, "\n- <unit> | <name> | "+how+" | <") {
 			t.Errorf("the brief doesn't name %q", how)

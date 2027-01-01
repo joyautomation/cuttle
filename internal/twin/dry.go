@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 	"github.com/joyautomation/cuttle/internal/serve"
 )
@@ -124,6 +125,9 @@ func (m *Manager) checkSaved(ctx context.Context, h *serve.NautHost, id, unit, e
 	if os.MkdirAll(run.dir, 0o700) != nil || copyTree(filepath.Join(exportDir, "units", unit), udir) != nil ||
 		copyTree(filepath.Join(exportDir, "system.yaml"), filepath.Join(proj, "system.yaml")) != nil {
 		return trouble("copying the change")
+	}
+	if links.Prepare(udir, unit, "") != nil {
+		return trouble("making the manifest for its links")
 	}
 	file := filepath.Join(udir, "retain.json")
 	if os.RemoveAll(file) != nil || os.WriteFile(file, saved, 0o600) != nil {

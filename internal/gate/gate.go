@@ -316,13 +316,25 @@ func (g *Gate) run(ctx context.Context, spec builder.GateSpec, pinned bool) ([]s
 	// non-empty change. A unit the change removed is covered only when
 	// system.yaml no longer assigns it.
 	if len(spec.Changed) > 0 || len(spec.Units) > 0 {
-		ch := system.Change{Added: spec.Added, Unkept: spec.Unkept}
+		ch := system.Change{Added: spec.Added, Unkept: spec.Unkept, Links: spec.Links}
 		if spec.Revert { // it can bring back a unit that nobody ran before either, and one that kept nothing
-			ch = system.Change{}
+			ch = system.Change{Revert: true, Links: spec.Links}
 		}
 		cs, err := systemStep(spec.Dir, ch)
 		if err != nil {
 			return nil, err
+		}
+		var linked []store.Diagnostic
+		if !spec.Look {
+			if linked, err = g.linksOf(ctx, spec); err != nil {
+				return nil, err
+			}
+		}
+		if len(linked) > 0 {
+			cs.Diagnostics = append(cs.Diagnostics, linked...)
+			if slices.ContainsFunc(linked, func(d store.Diagnostic) bool { return d.Severity == store.SevError }) {
+				cs.OK, cs.Finished = false, true
+			}
 		}
 		if !spec.Revert && hasID([]store.GateStep{cs}, system.IDSchema) { // cuttle check ends there
 			cs.Diagnostics = append(cs.Diagnostics, store.Diagnostic{Severity: store.SevInfo, ID: skippedID,

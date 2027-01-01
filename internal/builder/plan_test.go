@@ -721,7 +721,7 @@ func TestWhoIsOfferedAPlan(t *testing.T) {
 		t.Error("the repo's own file is gone")
 	}
 
-	with, without := Brief(base, store.Round{N: 1}, "", "", false, false, true), Brief(step, store.Round{N: 1}, "", "", false, false, false)
+	with, without := Brief(base, store.Round{N: 1}, "", "", false, false, true, true), Brief(step, store.Round{N: 1}, "", "", false, false, false, true)
 	if !strings.Contains(with, "## A plan") || !strings.Contains(with, "build nothing: write a plan") || strings.Contains(with, "build the first part") {
 		t.Error("the offer isn't in the brief")
 	}

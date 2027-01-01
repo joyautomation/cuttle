@@ -36,6 +36,21 @@ test('the second step warns, and only it sends', async ({ page }) => {
 	await expect(sure).toHaveCount(0);
 });
 
+test('a revert that leaves a link broken takes a second step, which names the link and sends the hash', async ({ page }) => {
+	const card = await open(page, 'r-cutlinks'), box = card.getByLabel('Decide');
+	await expect(box.getByLabel('Broken links')).toContainText("This revert breaks links between units.");
+	await expect(box.getByLabel('Broken links')).toContainText('units/overview: it reads Level of lift-station as LREAL, and there it is INT');
+	await expect(box.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
+	await box.getByRole('button', { name: 'Approve…' }).click();
+	const sure = box.getByRole('button', { name: 'Approve with broken links' });
+	expect((await sure.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+	expect(fake.state.decisions).toEqual([]);
+	await sure.click();
+	await expect.poll(() => fake.state.decisions.length).toBe(1);
+	expect(JSON.parse(fake.state.decisions[0].body).override).toEqual('7c2e'.repeat(16));
+});
+
 test('what nobody can approve says why, and what to do', async ({ page }) => {
 	const card = await open(page, 'r-overblocked'), box = card.getByLabel('Decide');
 	await expect(box).toContainText("Build naut from Nautilus ebe6bf2b0a93 in a clean clone, restart Cuttle with it, then reject this revert and file it again.");

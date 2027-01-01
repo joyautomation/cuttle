@@ -135,6 +135,7 @@ func (r *Request) NextN() int {
 //     A failing gate is never approved (the person comments or rejects),
 //     but for a revert whose failed checks they can take upon themselves
 //     (Request.Override), and do: override is the hash of the result they saw.
+//     So it is for a revert that leaves broken links (Request.CutLinks).
 //  3. round, commit and tree must be exactly the latest round's, and override
 //     its result's hash, "" for one that passes, else *StaleError with the
 //     current ones.
@@ -165,6 +166,11 @@ func (r *Request) CheckApprove(round int, commit, tree, override string) error {
 			return &WrongStateError{State: r.Shown(), Why: "the gate fails"}
 		}
 		want = o.Hash
+	} else if len(r.CutLinks()) > 0 {
+		if override == "" {
+			return &WrongStateError{State: r.Shown(), Why: "this revert breaks links between units, and the approval doesn't say that this is accepted"}
+		}
+		want = l.GateHash()
 	}
 	if round != l.N || commit != l.Commit || tree != l.Tree || override != want {
 		return &StaleError{Round: l.N, Commit: l.Commit, Tree: l.Tree}

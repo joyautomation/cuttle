@@ -115,6 +115,51 @@ func (r *Request) Override() (o *Overrode, why string) {
 	return o, ""
 }
 
+// The IDs of warnings about a link between two units that doesn't work (system.IDLinksCut and
+// IDLinksBroken). A revert that brings the first is accepted with the approval. The second was
+// there before, and asks nobody anything.
+const (
+	LinksCut    = "cuttle/links-cut"
+	LinksBroken = "cuttle/links-broken"
+)
+
+// CutLinks are the links that r, a revert, breaks, as its latest checks say it. An approval
+// of r carries the hash of those checks, as one of failed checks does.
+func (r *Request) CutLinks() []string {
+	l := r.Latest()
+	if r.RevertOf == "" || l == nil {
+		return nil
+	}
+	return linksWith(l.Gate, LinksCut)
+}
+
+// OldCuts are the links that were broken before r, a revert, and still are.
+func (r *Request) OldCuts() []string {
+	l := r.Latest()
+	if r.RevertOf == "" || l == nil {
+		return nil
+	}
+	return linksWith(l.Gate, LinksBroken)
+}
+
+func linksWith(gate []GateStep, id string) (out []string) {
+	for _, s := range gate {
+		for _, d := range s.Diagnostics {
+			if d.ID == id {
+				out = append(out, d.Message)
+			}
+		}
+	}
+	return out
+}
+
+// NewCuts are the links that r breaks and that seen, the checks that a person approved,
+// didn't name.
+func (r *Request) NewCuts(seen []GateStep) []string {
+	had := linksWith(seen, LinksCut)
+	return slices.DeleteFunc(r.CutLinks(), func(s string) bool { return slices.Contains(had, s) })
+}
+
 // whyNot says, behind the step's name, why it can't be overridden, and what to do.
 func (s GateStep) whyNot() string {
 	bad := s.blocking()

@@ -191,6 +191,7 @@
   ],
   "refs": [],
   "override": {
+    "cut_links": ["units/overview: it reads Level of lift-station as LREAL, and there it is INT"],
     "hash": "4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f4b1f",
     "failed": [
       {

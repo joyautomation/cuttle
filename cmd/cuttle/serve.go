@@ -31,6 +31,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/front"
 	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/instance"
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/runnertoken"
@@ -56,6 +57,7 @@ func runServe(args []string) int {
 	hi := fs.Int("port-hi", 18199, "last pool port")
 	runnerAddrFlag := fs.String("runner-addr", "", "the runners' own listen address, a loopback IP and a port: it serves the runner API only, and the front then doesn't. Always there when --addr is not loopback (default 127.0.0.1 and the front's port)")
 	runnerOriginFlag := fs.String("runner-origin", "", "the https://host[:port] runners on other machines use: a proxy there ends TLS and passes on to --runner-addr")
+	linkBrokerFlag := addLinkBroker(fs)
 	unitSignIn := fs.String("unit-sign-in", "changes", "what needs a Cuttle sign-in on a unit's port: changes (the program and the configuration) or all (reading too)")
 	rf := addRemoteFlags(fs)
 	ff := addFollowFlags(fs)
@@ -74,7 +76,7 @@ func runServe(args []string) int {
 		return 2
 	}
 	if *ff.url != "" {
-		return ff.run(fs, followOpts{state: *state, addr: *addr, origin: *frontOriginFlag, naut: *naut, unitSignIn: *unitSignIn, lo: *lo, hi: *hi})
+		return ff.run(fs, followOpts{state: *state, addr: *addr, origin: *frontOriginFlag, naut: *naut, unitSignIn: *unitSignIn, linkBroker: *linkBrokerFlag, lo: *lo, hi: *hi})
 	}
 	if err := ff.alone(fs); err != nil {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
@@ -176,6 +178,14 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
 		return 1
 	}
+	linksAt, oldNaut, err := linkBroker(ctx, *linkBrokerFlag, sb.Naut)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cuttle serve:", err)
+		return 2
+	}
+	if oldNaut {
+		fmt.Fprintf(os.Stderr, "cuttle serve: "+oldNautForLinks+"\n", links.NautNeeded())
+	}
 	tokens := runnertoken.OpenRegistry(*state)
 	tokens.Logf = func(format string, a ...any) { fmt.Fprintf(os.Stderr, "cuttle serve: "+format+"\n", a...) }
 	if err := tokens.Check(); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -217,7 +227,7 @@ func runServe(args []string) int {
 	sup := serve.NewSupervisor(pool)
 	frontOrigin := origin
 	watch := newNautWatch(*naut, sb.Naut, log.Printf)
-	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Changes: deps.Repo.Changes, Gaps: deps.Repo.Gaps, Sup: sup, Ctx: ctx}
+	nauts := &serve.NautHost{Naut: sb.Naut, Pick: watch.pick, StateDir: *state, Export: deps.Export, Changes: deps.Repo.Changes, Gaps: deps.Repo.Gaps, Sup: sup, Ctx: ctx, LinkBroker: linksAt, LinksOldNaut: oldNaut}
 	inst := &instance.Instance{
 		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
 		Pool: pool, Sup: sup, Nauts: nauts,
@@ -306,6 +316,7 @@ func runServe(args []string) int {
 		return 1
 	}
 	svc.Builder.Started(plan, res)
+	svc.Builder.LinksOff = whyLinksOff(linksAt, oldNaut)
 
 	// The builder loop starts after the start apply, so a pending push that
 	// goes through can't be applied and then overwritten by an older start.

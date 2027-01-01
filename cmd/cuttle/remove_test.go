@@ -177,12 +177,12 @@ func TestTheAgentMayRunWhatTheBriefNames(t *testing.T) {
 		}
 		return false
 	}
-	for _, c := range append([]string{builder.CheckCommand, builder.RemoveCommand + " units/lift/x.st", builder.RemoveCommand + " units/lift"}, builder.AgentCommands...) {
+	for _, c := range append([]string{builder.CheckCommand, builder.LinksCommand, builder.RemoveCommand + " units/lift/x.st", builder.RemoveCommand + " units/lift"}, builder.AgentCommands...) {
 		if !allowed(c) {
 			t.Errorf("%q is refused", c)
 		}
 	}
-	for _, c := range []string{"rm x", "cuttle", "cuttle serve", "cuttle check x", "cuttle removes x"} {
+	for _, c := range []string{"rm x", "cuttle", "cuttle serve", "cuttle check x", "cuttle links x", "cuttle removes x"} {
 		if allowed(c) {
 			t.Errorf("%q is allowed", c)
 		}

@@ -16,6 +16,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/yamlfile"
 )
 
@@ -121,6 +122,10 @@ type checker struct {
 	drawn    int // of findings: errors that are faults in drawings
 	// alw is for all the manifests and tag files of one check, whatever they are called.
 	alw *yamlfile.Allowance
+	// revert and broken say which faults of links are warnings: all (IDLinksCut), or those that were
+	// there before (IDLinksBroken, LinksBefore.Broken).
+	revert bool
+	broken []string
 }
 
 func open(dir string) (*checker, error) {
@@ -230,6 +235,12 @@ type Change struct {
 	// Unkept is what Unkept says of the repo before the change. What is unkept after it and
 	// isn't in here fails the check. Nil: not known, and none of it fails.
 	Unkept map[string]Marks
+	// Links is what LinksOf says of the repo before the change. Nil: not known, and no rule goes
+	// by it.
+	Links *LinksBefore
+	// Revert: the change is one. What is wrong with a link then is a warning (IDLinksCut), and of
+	// Links only Broken counts.
+	Revert bool
 }
 
 // CheckChange is Check on the repo as a change leaves it.
@@ -239,6 +250,10 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 		return nil, err
 	}
 	defer c.root.Close()
+	c.revert = ch.Revert
+	if ch.Links != nil {
+		c.broken = ch.Links.Broken
+	}
 	c.checkLabels() // first: a bad system.yaml ends the check
 
 	data, err := c.read("system.yaml")
@@ -259,9 +274,10 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 	for _, u := range names {
 		present[u] = true
 	}
-	assigned := map[string]bool{}
+	assigned, on := map[string]bool{}, map[string]string{}
 	var order []string
 	for _, a := range sys.Assign {
+		on[a.Unit] = a.On
 		if !assigned[a.Unit] {
 			assigned[a.Unit] = true
 			order = append(order, a.Unit)
@@ -291,6 +307,11 @@ func CheckChange(dir string, ch Change) ([]Finding, error) {
 		c.unkept(u, units[u], ch.Unkept, false)
 	}
 	c.resolve(order, units)
+	was := ch.Links
+	if ch.Revert { // what is taken out can't wait for a request before it
+		was = nil
+	}
+	c.checkLinks(names, units, on, was)
 	for _, u := range names {
 		if units[u] != nil {
 			c.unkept(u, units[u], ch.Unkept, true)
@@ -321,23 +342,28 @@ func (c *checker) unitDirs() []string {
 
 // unitInfo is what the cross-unit rules need from one unit.
 type unitInfo struct {
-	ok        bool            // nautilus.yaml loaded
-	hmi       string          // server.hmi
-	tags      map[string]bool // tag names the unit declares
-	group     string          // sparkplug: group-id
-	edge      string          // sparkplug: edge-node (default: the manifest name)
-	publishes bool
-	pubFile   string // the manifest the sparkplug identity came from
-	imports   []importRef
-	inputs    []inputTag // tags declared role: input, with where
-	marked    []string   // what is marked to be kept over a restart (retain.go), at most maxMarks
-	isMarked  map[string]bool
-	setpoints []string // those without a mark of their own, at most maxMarks
-	isSet     map[string]bool
-	manySet   bool     // there are more setpoints
-	tooMany   bool     // more is marked, or there is more source than is read
-	place     string   // why nothing of that is kept; "" when it is
-	unread    []string // the sources that couldn't be read, with why
+	ok       bool            // nautilus.yaml loaded
+	hmi      string          // server.hmi
+	tags     map[string]bool // tag names the unit declares
+	ownTags  map[string]bool // those of tags that don't come over a link
+	links    *links.File     // its links.yaml, nil without one
+	badLinks bool            // it has one that can't be read
+	// listsLinks: tag-files has the file with the linked tags.
+	listsLinks bool
+	group      string // sparkplug: group-id
+	edge       string // sparkplug: edge-node (default: the manifest name)
+	publishes  bool
+	pubFile    string // the manifest the sparkplug identity came from
+	imports    []importRef
+	inputs     []inputTag // tags declared role: input, with where
+	marked     []string   // what is marked to be kept over a restart (retain.go), at most maxMarks
+	isMarked   map[string]bool
+	setpoints  []string // those without a mark of their own, at most maxMarks
+	isSet      map[string]bool
+	manySet    bool     // there are more setpoints
+	tooMany    bool     // more is marked, or there is more source than is read
+	place      string   // why nothing of that is kept; "" when it is
+	unread     []string // the sources that couldn't be read, with why
 	// tagsUnread: a tag file couldn't be read, which is a finding of its own.
 	tagsUnread bool
 }
@@ -378,7 +404,7 @@ func (c *checker) read(rel string) ([]byte, error) {
 }
 
 func (c *checker) loadUnit(u string) *unitInfo {
-	info := &unitInfo{tags: map[string]bool{}}
+	info := &unitInfo{tags: map[string]bool{}, ownTags: map[string]bool{}}
 	dir := "units/" + u
 	fi, err := c.root.Lstat(dir)
 	if err != nil || !fi.IsDir() {
@@ -393,12 +419,16 @@ func (c *checker) loadUnit(u string) *unitInfo {
 	info.ok = true
 	info.hmi = scalar(get(get(root, "server"), "hmi"))
 	c.simRules(u, mf, root)
+	c.loadLinks(u, dir, info)
 	c.collect(u, dir, mf, root, info, true)
 	if info.place = noPlace(root); info.place != "" {
 		c.sources(u, dir, root, info)
 	}
 	if onlyMemory(root) {
 		for _, t := range info.inputs {
+			if info.links != nil && t.file == dir+"/"+links.TagsFile {
+				continue // the manifest that the unit runs has a driver for it
+			}
 			c.warn(u, t.file, IDUnownedInput, "tag %q is role: input but no driver owns it (the unit has only the memory driver), so naut run faults with \"undefined tag\"; declare it role: state here, or own it with a driver; keep the input form in a field config's tag files", clipText(t.name, 80))
 		}
 	}
@@ -622,7 +652,7 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 		if ts := get(m, "tags"); ts != nil && ts.Kind == yaml.SequenceNode {
 			for _, t := range ts.Content {
 				if n := scalar(get(t, "name")); n != "" {
-					info.tags[n] = true
+					info.tags[n], info.ownTags[n] = true, true
 					info.marks(t)
 					if strings.EqualFold(scalar(get(t, "role")), "input") {
 						info.inputs = append(info.inputs, inputTag{n, file})
@@ -640,6 +670,7 @@ func (c *checker) collect(u, dir, file string, m *yaml.Node, info *unitInfo, dec
 						continue
 					}
 					read[path.Clean(f.Value)] = true
+					info.listsLinks = info.listsLinks || path.Clean(f.Value) == links.TagsFile
 					c.tagFile(u, dir, f.Value, info)
 				}
 			}
@@ -702,6 +733,9 @@ func (c *checker) tagFile(u, dir, rel string, info *unitInfo) {
 	for _, t := range list.Content {
 		if n := scalar(get(t, "name")); n != "" {
 			info.tags[n] = true
+			if rel := strings.TrimPrefix(p, dir+"/"); rel != links.TagsFile || info.links == nil {
+				info.ownTags[n] = true
+			}
 			info.marks(t)
 			if strings.EqualFold(scalar(get(t, "role")), "input") {
 				info.inputs = append(info.inputs, inputTag{n, p})

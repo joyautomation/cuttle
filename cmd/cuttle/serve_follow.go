@@ -28,6 +28,7 @@ import (
 	"github.com/joyautomation/cuttle/internal/front"
 	"github.com/joyautomation/cuttle/internal/gitws"
 	"github.com/joyautomation/cuttle/internal/instance"
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/remote"
 	"github.com/joyautomation/cuttle/internal/serve"
@@ -61,11 +62,11 @@ func (f *followFlags) alone(fs *flag.FlagSet) (err error) {
 
 // withFollow are the flags that a following instance has. Any other one is for a builder.
 var withFollow = map[string]bool{"follow": true, "follow-token-file": true, "follow-poll": true, "state": true, "addr": true,
-	"report": true, "report-token-file": true, "report-ca": true, "front-origin": true, "naut": true, "port-lo": true, "port-hi": true, "unit-sign-in": true}
+	"report": true, "report-token-file": true, "report-ca": true, "front-origin": true, "naut": true, "port-lo": true, "port-hi": true, "unit-sign-in": true, "link-broker": true}
 
 type followOpts struct {
-	state, addr, origin, naut, unitSignIn string
-	lo, hi                                int
+	state, addr, origin, naut, unitSignIn, linkBroker string
+	lo, hi                                            int
 }
 
 func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
@@ -145,9 +146,16 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		return fail(2, err)
 	}
 	keepPort(pool, o.addr, "--addr")
+	linksAt, oldNaut, err := linkBroker(ctx, o.linkBroker, naut)
+	if err != nil {
+		return fail(2, err)
+	}
+	if oldNaut {
+		logf("cuttle serve: "+oldNautForLinks, links.NautNeeded())
+	}
 	sup := serve.NewSupervisor(pool)
 	watch := newNautWatch(o.naut, naut, log.Printf)
-	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Export: fo.Export, Changes: repo.Changes, Gaps: repo.Gaps, Sup: sup, Ctx: ctx, Repeat: true}
+	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Export: fo.Export, Changes: repo.Changes, Gaps: repo.Gaps, Sup: sup, Ctx: ctx, Repeat: true, LinkBroker: linksAt, LinksOldNaut: oldNaut}
 	inst := &instance.Instance{Name: name, StateDir: state, Host: at.host, FrontOrigin: at.origin, Pool: pool, Sup: sup, Nauts: nauts,
 		Rec:      &reconcile.Reconciler{Host: nauts, Instance: name, Changes: repo.Changes},
 		UnitTree: repo.UnitTree, Naut: watch}

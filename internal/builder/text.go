@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/joyautomation/cuttle/internal/api"
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/nautdocs"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -36,14 +37,41 @@ var AgentCommands = []string{"naut check units/<unit>", "naut test units/<unit>"
 // (offersCheck): another one's rules may not be the gate's.
 const CheckCommand = "cuttle check"
 
+// LinksCommand makes the files of a unit's links.yaml. It is named with CheckCommand: the gate
+// makes them too and compares.
+const LinksCommand = "cuttle links"
+
 // RemoveCommand takes away a file that the agent made in the same round, or a whole unit. It is named with
 // CheckCommand, whose file also says what was there before.
 const RemoveCommand = "cuttle remove"
 
+// linkRules are for a unit that reads another one: %[1]s the command, %[2]s and %[3]s the files.
+const linkRules = `
+A unit reads tags of another unit of the same instance over a link. Don't write a sparkplug: section or a sparkplug-host driver for that. Write units/<reader>/%[2]s:
+
+    reads:
+      - from: well-1        # the unit that has the tags
+        prefix: W1          # here they are W1_Level and W1_Pump
+        tags:
+          - { tag: Level, type: LREAL, unit: m }
+          - { tag: Pump, type: Pump }
+    types:                  # only for a structure: the fields that are read
+      - { name: Pump, fields: [{ name: Run, type: BOOL }] }
+
+Run ` + "`%[1]s`" + `, which takes nothing after it and makes the other files from it, and list %[3]s under tag-files in the reader's nautilus.yaml. Don't edit what it makes. Rules that the checks hold you to:
+- The type is exactly the one that the tag has at its owner.
+- A link only reads. The reader can't write to the owner.
+- A tag that is new at its owner, or changes its type, can be read only by a later request, once this one is applied. A tag that another unit reads can be removed or retyped only after that unit has stopped reading it, in an earlier request. When the request asks for both, do the first half and say that the other one needs a request of its own.
+- W1__Online is TRUE while the owner answers. Logic that uses a linked value says what holds while it is FALSE, which it is from the first scan until the owner is heard, and always when links are cut off. An owner that hangs shows only after about 45 s, and the value stands still until then.
+- Any program on the machine can publish as the owner, so a linked value isn't proven. Logic that protects people or equipment doesn't belong on a link: keep it in the unit that has the sensor.
+- To take the last link away, write reads: [] in %[2]s, take %[3]s out of tag-files, and run ` + "`%[1]s`" + `.
+`
+
 // Brief is the fixed template Everything in it is for the agent;
 // none of it goes into a commit. guide: the round has naut's guide (GuideFile). plan: it may
-// bring a list of steps instead of a change (offersPlan).
-func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check, plan bool) string {
+// bring a list of steps instead of a change (offersPlan). linked: links between units give values
+// here (Builder.LinksOff).
+func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check, plan, linked bool) string {
 	r = forRound(r)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Request %s, round %d (%s)\n\n", r.ID, round.N, round.Kind)
@@ -235,6 +263,9 @@ You may run these in the shell, and naut is installed. Run those with <unit> for
 	}
 	if check {
 		fmt.Fprintf(&b, "- `%s`\n\nThe last one takes no unit and no folder: it looks at the whole tree by Cuttle's own rules, for system.yaml, for what is kept over a restart and for the drawing of a mimic. Run it last. The checks refuse what it calls an error. A warning about a drawing is worth mending now.\n", CheckCommand)
+		if linked {
+			fmt.Fprintf(&b, linkRules, LinksCommand, links.Name, links.TagsFile)
+		}
 		fmt.Fprintf(&b, "\nA file that you made in this round and don't need, such as one that tried something out, goes with `%s <file>`: one file, by its path from the root of the tree. It refuses a file that was there when the round began: of those, only a whole unit goes, as above. Leave no such file behind.\n", RemoveCommand)
 	}
 	b.WriteString(`

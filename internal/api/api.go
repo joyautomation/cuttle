@@ -420,6 +420,9 @@ type Override struct {
 	Hash    string             `json:"hash,omitempty"`
 	Failed  []store.FailedStep `json:"failed,omitempty"`
 	Blocked string             `json:"blocked,omitempty"`
+	// CutLinks are the links between units that this revert leaves broken. The checks passed when
+	// Failed is empty, and the approval carries Hash all the same.
+	CutLinks []string `json:"cut_links,omitempty"`
 }
 
 // Detail.Can.
@@ -726,6 +729,9 @@ type UnitStatus struct {
 	// NotCopied is there while the unit's saved values aren't copied, so a later start loads
 	// an older copy.
 	NotCopied *contract.NotCopied `json:"not_copied,omitempty"`
+	// Links are the units that this one reads whose values don't come, or come from another
+	// version than its own.
+	Links []contract.LinkFault `json:"links,omitempty"`
 	// Kept are the files of ended runs that hold values which were not copied, the
 	// oldest first, until a person removes them (see contract.KeptValues.Replaceable).
 	Kept []contract.KeptValues `json:"kept,omitempty"`

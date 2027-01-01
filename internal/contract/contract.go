@@ -364,6 +364,26 @@ type KeptValues struct {
 	Replaceable bool `json:"replaceable,omitempty"`
 }
 
+// LinkFault says that what a running unit reads of another one doesn't come, or comes from another
+// version than the one that it was made with.
+type LinkFault struct {
+	From string `json:"from"` // the owner
+	Why  string `json:"why"`  // one of the Link values below
+	// Needs is the naut that links need, with LinkOldNaut.
+	Needs string `json:"needs,omitempty"`
+}
+
+// The values of LinkFault.Why.
+const (
+	LinkNoBroker     = "no_broker"     // cuttle serve has no --link-broker
+	LinkOldNaut      = "old_naut"      // naut is too old for links
+	LinkBrokerDown   = "broker_down"   // nothing listens there, or no broker that lets us in
+	LinkBrokerSilent = "broker_silent" // it takes connections and doesn't answer
+	LinkNotRunning   = "not_running"   // the owner doesn't run here
+	LinkNotHeard     = "not_heard"     // the broker answers and the owner runs, and nothing comes
+	LinkVersions     = "versions"      // values may come: the two run different versions
+)
+
 // NotCopied says that a running unit's saved values are not copied.
 type NotCopied struct {
 	Why string `json:"why"` // one of the NotCopied values below

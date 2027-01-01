@@ -80,7 +80,7 @@ func agentCheck(args []string, given string) (code int) {
 	for _, f := range fs {
 		fmt.Println(f)
 	}
-	const rest = "naut check, naut test and Cuttle's other checks, such as those on removed tests and on files outside units/, are not in this. Cuttle runs all of them on what you hand in, and those decide."
+	const rest = "naut check, naut test and Cuttle's other checks, such as those on removed tests, on the types of tags read from other units and on files outside units/, are not in this. Cuttle runs all of them on what you hand in, and those decide."
 	if n := system.Errors(fs); n > 0 {
 		fmt.Printf("cuttle check: %d of these are errors, which the checks refuse. %s\n", n, rest)
 		return 1

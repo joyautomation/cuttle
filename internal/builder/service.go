@@ -1106,6 +1106,7 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	}
 	approve := store.Approval(c.User, at, b.Round, b.Commit, b.Tree, b.Override)
 	var overrode *store.Overrode
+	var cut []string
 	d, err := s.act(ctx, c, decides, id, store.Approved, func(r *store.Request) error {
 		if err := notForPicker(c, r); err != nil {
 			return err
@@ -1113,10 +1114,13 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		if err := approve(r); err != nil {
 			return err
 		}
-		overrode, r.Stays = r.Decision.Overrode, stays
+		overrode, r.Stays, cut = r.Decision.Overrode, stays, r.CutLinks()
 		return nil
 	})
 	approved = err == nil
+	if err == nil && len(cut) > 0 {
+		s.Logf("service: %s: %s approved it although it breaks links: %s", id, oneLine(c.User), oneLine(strings.Join(cut, "; ")))
+	}
 	if err == nil && overrode != nil {
 		s.Logf("service: %s: %s approved it although checks failed: %s", id, oneLine(c.User), overrodeText(overrode))
 	}

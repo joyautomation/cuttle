@@ -1,0 +1,106 @@
+# Tag links: a unit that reads tags of another one
+
+A unit can read tags of another unit of the same instance, over an MQTT broker on the same machine. It can only
+read: nothing goes back to the owner.
+
+> **No released naut can do this yet.** Links need a naut that connects to a broker which comes up after it, and that
+> starts on time when the broker hangs. Until there is one, Cuttle checks links and shows them on the card, and runs
+> every unit with its links cut off, whatever `--link-broker` says. The log and the front page say so.
+
+## What a link is good for, and what it isn't
+
+- **A link's values aren't proven.** Any program on the machine can publish as `well-1`. Logic that protects people or
+  equipment doesn't belong on a link. Keep it in the unit that has the sensor.
+- **Look at `<prefix>__Online`.** It is TRUE while the owner answers, and FALSE from the first scan until the owner is
+  first heard. It is always FALSE when links are cut off. Logic that uses a linked value has to say what holds then.
+  `cuttle check` warns, and the card says so, when nothing in the reader looks at it.
+- **A hang shows late.** When the owner ends, `__Online` falls at once. When the owner hangs, its values are marked as stale after
+  about 19 s, and `__Online` falls after about 45 s. The values stand still until then. When the broker hangs, `__Online` falls after about 17 s. So logic can work with a value that
+  is up to 45 s old.
+- **Nothing is kept.** After a restart of the reader, a linked tag starts at zero until the owner is heard.
+- **A scan never waits for a link.** Owner and reader scan on time with a broker that is gone or hangs.
+
+## The broker
+
+Give `cuttle serve` a broker on this machine that wants no password:
+
+```sh
+cuttle serve ... --link-broker tcp://127.0.0.1:1883
+```
+
+**With this flag, every unit publishes all its tags to that broker, not only those that another unit reads.** Every
+program on the machine that can reach the broker can read them, and can publish as any unit. Let the broker listen on
+127.0.0.1 only.
+
+Without the flag, no unit publishes, and one with links starts with its links cut off. An instance that follows a
+builder takes the flag too: a link never leaves the machine.
+
+**Give each `cuttle serve` a broker of its own.** Two of them on one broker with units of the same name would read each
+other's tags, and the units would push each other off the broker.
+
+A unit whose `nautilus.yaml` has a `sparkplug:` section of its own keeps that one. No other unit can read it over a link.
+
+## Write a link
+
+An agent does this when a request asks for it. Agents are told of links only when `cuttle serve` runs with a broker and a
+naut that fit. When a change brings a link without them, the card says before the approval that no value will come, and why.
+
+By hand, write `units/<reader>/links.yaml`:
+
+```yaml
+reads:
+  - from: well-1          # the unit that has the tags
+    prefix: W1            # here they are W1_Level and W1_Pump1
+    tags:
+      - { tag: Level, type: LREAL, unit: m, desc: "Level of well 1" }
+      - { tag: Pump1, type: Pump }
+types:                    # only for a structure: the fields that are read
+  - name: Pump
+    fields: [{ name: Run, type: BOOL }, { name: SpeedHz, type: LREAL }]
+```
+
+A type is BOOL, one of the integers from SINT to ULINT, REAL, LREAL, STRING, or a structure under `types:`. It is exactly the one that the tag has
+at its owner.
+
+Then, from the root of the tree, with naut on `PATH`:
+
+1. Run `cuttle links`. It makes `links_manifest.yaml`, `links_types.st` and `tags/links.yaml` in the reader's folder. Commit
+   them, and don't edit them: the checks make them again and compare.
+2. List `tags/links.yaml` under `tag-files` in the reader's `nautilus.yaml`.
+
+To take the last link away, write `reads: []`, take `tags/links.yaml` out of `tag-files`, and run `cuttle links`: it
+removes `links.yaml` and the files made from it.
+
+## Two requests, not one
+
+The units of a request restart one after another, and one of them can be rolled back alone. So both ends of a link never
+change in one request:
+
+- **A new tag, or one with a new type:** first a request that changes the owner. Once it is applied, another one that reads the tag.
+- **A tag that another unit reads:** first a request that takes it out of the reader's `links.yaml`. Once it is applied,
+  another one that removes the tag or changes its type.
+
+The checks refuse a request that does both, and say which half comes first. An owner's structure may get more fields
+under its readers.
+
+**A revert is never held up by a link.** When it breaks one, by leaving a reader with a tag that is gone or has another type, the card
+names reader, tag and owner in red, and approving takes a second step that accepts it. Don't go by that reader's values of
+the owner until another request mends the link. Until then later requests get a warning for that link, and still fail the checks
+for a new one. A later revert shows it too, and asks again only for a link that it breaks itself, or worse than it was.
+
+## When a value doesn't come
+
+The front page says why, for each unit that reads another one:
+
+| It says | What to do |
+|---|---|
+| no broker is set | Start Cuttle with `--link-broker` |
+| naut is too old for links | Start Cuttle with the naut that the line names |
+| the broker isn't there | Start the broker. The units connect again by themselves |
+| the broker takes connections and doesn't answer | Restart the broker |
+| the owner doesn't run here | Start the owner, or see why it ended |
+| the owner doesn't publish | Look at the owner's log |
+| they run different versions | Apply again. One of the two units stayed on an older version |
+
+To find that out, Cuttle itself connects to the broker while somebody has the page open, at most every 5 s. It publishes and
+subscribes to nothing.

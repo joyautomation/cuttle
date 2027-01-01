@@ -285,7 +285,7 @@ export interface Detail {
 	git_fix?: string;
 	/** on a revert in review whose checks failed: what approving it anyway takes upon the person (hash goes back with the
 	 * approval), or, in blocked, why nobody can: a sentence without its full stop */
-	override?: { hash?: string; failed?: FailedStep[]; blocked?: string };
+	override?: { hash?: string; failed?: FailedStep[]; blocked?: string; /** the links between units that this revert leaves broken; without failed the checks passed, and the approval carries hash all the same */ cut_links?: string[] };
 }
 /** failed: CI failed, the remote refused, or (while approved) it waits behind another request. detail and url are
  * the remote's words, capped. */
@@ -353,10 +353,14 @@ export interface UnitStatus {
 	unit: string; commit: string; tree: string; healthy: boolean; port: number; url: string; last_apply?: UnitApply;
 	/** there while the unit's saved values aren't copied; copy: when the copy that a later start loads was written */
 	not_copied?: NotCopied;
+	/** the units that this one reads whose values don't come, or come from another version than its own */
+	links?: LinkFault[];
 	/** ended runs whose saved values were not copied, and the files that hold them */
 	kept?: KeptValues[];
 }
 export interface KeptValues { file: string; size: number; at: string; started?: boolean; copy?: string; unread?: boolean; replaceable?: boolean }
+/** needs: the naut that links need, with old_naut */
+export interface LinkFault { from: string; needs?: string; why: 'no_broker' | 'old_naut' | 'broker_down' | 'broker_silent' | 'not_running' | 'not_heard' | 'versions' }
 export interface NotCopied { why: 'too_big' | 'failed' | 'damaged'; copy?: string; unread?: boolean }
 export interface RunnerBudget {
 	day: string; cap_usd: number; spent_usd: number; remaining_usd: number; resets_at: string; exhausted: boolean; error?: string;

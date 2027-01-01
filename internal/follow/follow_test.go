@@ -186,6 +186,23 @@ func TestAVersionWithADrawingFaultIsObeyed(t *testing.T) {
 	b.runs("tank=" + c)
 }
 
+// A link that a revert broke is one that a person accepted at the builder.
+func TestAVersionWithABrokenLinkIsObeyed(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	c := b.version(map[string]string{"units/tank/links.yaml": "reads:\n  - from: gone\n    prefix: G\n    tags: [{ tag: Level, type: LREAL }]\n"})
+	dir := t.TempDir()
+	if err := b.repo.Export(ctx, c, dir); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := system.Check(dir); err != nil || system.Errors(found) == 0 {
+		t.Fatalf("no fault: %v, %v", found, err)
+	}
+	b.sign(nil)
+	b.start()
+	b.runs("tank=" + c)
+}
+
 func TestAnOlderGoAheadIsNotObeyed(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)

@@ -25,6 +25,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/authz"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/proxy"
 	"github.com/joyautomation/cuttle/internal/sandbox"
 	"github.com/joyautomation/cuttle/internal/serve"
@@ -175,6 +176,10 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	}
 	if _, err := os.Stat(filepath.Join(proj, "units", name, "nautilus.yaml")); err != nil {
 		return fail(fmt.Errorf("unit has no nautilus.yaml in the export"))
+	}
+	// No broker: a twin reaches nobody.
+	if err := links.Prepare(filepath.Join(proj, "units", name), name, ""); err != nil {
+		return fail(err)
 	}
 	// The forward's socket lives in a host-only 0700 directory that is never
 	// bound into the sandbox. The twin runs unapproved code: a socket inside

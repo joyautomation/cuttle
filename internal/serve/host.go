@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/system"
 )
@@ -56,6 +57,11 @@ type NautHost struct {
 	// Gaps are the times that main was without unit between two of its versions, oldest first; an error
 	// when that can't be told. Nil: nobody knows.
 	Gaps func(ctx context.Context, from, to, unit string) ([]reconcile.Gap, error)
+	// LinkBroker is where the units of this box publish their tags and read each other's, "" for
+	// nowhere: links are cut off then, and nothing about a unit without any changes.
+	LinkBroker string
+	// LinksOldNaut: a broker was asked for, and naut is too old for links. LinkBroker is "" then.
+	LinksOldNaut bool
 	// Repeat: results are kept nowhere but in memory, so a unit's first one says again what the version
 	// before it didn't take over.
 	Repeat bool
@@ -69,14 +75,16 @@ type NautHost struct {
 	carried map[string]os.FileInfo // unit -> the saved file that its run started from, as it was then
 	// notCopied are the units whose saved values aren't copied, and why.
 	notCopied map[string]contract.NotCopied
-	read      map[string]bool       // unit -> the lines of its load in its log were read
-	began     map[string]time.Time  // unit -> when its run was started
-	asides    map[string]int        // unit -> how often its saved values were set aside
-	trials    map[string]bool       // unit -> its trial copy is of the run that just ended
-	unmarked  map[string][]unmarked // unit -> its last runs that no copy and no mark names
-	repeated  sync.Map              // the units whose first result of this process was given
-	told      sync.Map              // the units of which this process gave a roll-back's list
-	puts      map[string]*putUse    // unit -> what a start on one commit puts back (putback.go)
+	links     map[string][]links.Read // unit -> what its run reads of others
+	watch     *links.Watch            // of LinkBroker
+	read      map[string]bool         // unit -> the lines of its load in its log were read
+	began     map[string]time.Time    // unit -> when its run was started
+	asides    map[string]int          // unit -> how often its saved values were set aside
+	trials    map[string]bool         // unit -> its trial copy is of the run that just ended
+	unmarked  map[string][]unmarked   // unit -> its last runs that no copy and no mark names
+	repeated  sync.Map                // the units whose first result of this process was given
+	told      sync.Map                // the units of which this process gave a roll-back's list
+	puts      map[string]*putUse      // unit -> what a start on one commit puts back (putback.go)
 }
 
 var _ reconcile.Host = (*NautHost)(nil)
@@ -88,6 +96,7 @@ func (h *NautHost) init() {
 		h.exports = map[string]string{}
 		h.carried = map[string]os.FileInfo{}
 		h.read = map[string]bool{}
+		h.links = map[string][]links.Read{}
 		h.began = map[string]time.Time{}
 	}
 	if h.Client == nil {
@@ -377,6 +386,12 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		os.RemoveAll(dir)
 		return kept, back, err
 	}
+	// Export has checked the files against what was signed, where that is so. From here on this
+	// copy is only looked into for the saved values.
+	if err := h.prepareLinks(udir, unit); err != nil {
+		os.RemoveAll(dir)
+		return kept, back, err
+	}
 	testHookStep("copied")
 	if err := h.writeRecord(unit, dir); err != nil {
 		os.RemoveAll(dir)
@@ -427,6 +442,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	h.mu.Lock()
 	h.units[unit], h.roots[unit], h.exports[unit], h.carried[unit] = commit, udir, dir, carried
 	h.read[unit], h.began[unit] = false, time.Now()
+	h.links[unit] = readsOf(udir)
 	h.mu.Unlock()
 	h.noteStart(unit, dir, on)
 	return kept, back, nil

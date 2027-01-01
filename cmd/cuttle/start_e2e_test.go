@@ -26,9 +26,7 @@ func TestRestartsKeepWhatThePlantRuns(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	gitServer(t, remoteDir, "init", "-b", "main")
 	tokenFile := filepath.Join(e.tmp, "remote.token")
 	if err := os.WriteFile(tokenFile, []byte(e2eToken+"\n"), 0o600); err != nil {
 		t.Fatal(err)

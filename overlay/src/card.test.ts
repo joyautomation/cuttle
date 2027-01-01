@@ -5,7 +5,7 @@ import { stateLabel } from './panel';
 import { askedBeside, besideText, drawingLine, drawingNotes, leftOutOf } from './card';
 import { changeLines, filedOn, planFiledOn, reportedState, stepsAreYours } from './card';
 import type { ReportedChange } from './types';
-import { backKey, keepTicks, keptValues, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
+import { backKey, cutLinksOf, keepTicks, keptValues, linkLines, notCopied, putBackLines, screenNotices, setInitLines, untickedElsewhere } from './card';
 import type { ReportedInstance, Detail, InstanceEvent, RemoteGate, Round, UnitApply, UnitStatus } from './types';
 
 const fx = (n: string) => JSON.parse(readFileSync(`${__dirname}/../../internal/api/testdata/${n}.json`, 'utf8')) as Detail;
@@ -1491,5 +1491,51 @@ describe('a request that another instance filed', () => {
 	});
 	it('says nothing of one that was filed here', () => {
 		expect(filedOn({ ...d, from_instance: undefined })).toBeUndefined();
+	});
+});
+
+describe('what a unit reads of others and doesn\'t get', () => {
+	it('is one line for each reason', () => {
+		expect(linkLines('scada', [])).toEqual([]);
+		expect(linkLines('scada', [{ from: 'well-1', why: 'broker_silent' }, { from: 'well-2', why: 'broker_silent' }, { from: 'booster-1', why: 'versions' }])).toEqual([
+			'scada gets no values of well-1, well-2: the broker takes connections and doesn\'t answer. Restart it: the units connect again by themselves.',
+			'scada reads tags of booster-1, and they run different versions. A tag that one version has and the other doesn\'t, or has with another type, reads wrong or not at all.',
+		]);
+	});
+	it('names the naut that links need', () => {
+		expect(linkLines('scada', [{ from: 'well-1', why: 'old_naut', needs: 'naut 0.26 or newer' }])).toEqual(['scada gets no values of well-1: naut is too old for links, or doesn\'t say which one it is. Links need naut 0.26 or newer.']);
+	});
+	it('has words for each reason, and for one that it doesn\'t know', () => {
+		for (const [why, words] of [['no_broker', '--link-broker'], ['old_naut', 'too old'], ['broker_down', 'isn\'t there'], ['not_running', 'well-1 doesn\'t run here'], ['not_heard', 'well-1 doesn\'t publish'], ['new', 'can\'t say why']] as const) {
+			expect(linkLines('scada', [{ from: 'well-1', why: why as 'no_broker' }])[0]).toContain(words);
+		}
+	});
+});
+
+describe('what a change makes a unit read of another one', () => {
+	it('is told to the person who approves, and a missing look at __Online when the change brings it', () => {
+		const gate = (severity: string) => ({ gate: [{ unit: '', step: 'cuttle-check', ok: true, req_ids: [], diagnostics: [
+			{ severity: 'info', id: 'cuttle/links-read', message: 'scada reads 2 tags of well-1' }, { severity, id: 'cuttle/links-online', message: 'nothing in scada looks at W1__Online' }] }] }) as unknown as Parameters<typeof screenNotices>[0];
+		expect(screenNotices(gate('warning')).map((n) => n.message)).toEqual(['scada reads 2 tags of well-1', 'nothing in scada looks at W1__Online']);
+		expect(screenNotices(gate('info')).every((n) => n.links)).toBe(true);
+		expect(screenNotices(gate('info')).map((n) => n.message)).toEqual(['scada reads 2 tags of well-1']);
+	});
+});
+
+describe('a revert that leaves a link broken', () => {
+	it('tells of one that was broken before, apart from those it breaks', () => {
+		const gate = { gate: [{ unit: '', step: 'cuttle-check', ok: true, req_ids: [], diagnostics: [
+			{ severity: 'warning', id: 'cuttle/links-broken', message: 'old' }, { severity: 'warning', id: 'cuttle/links-cut', message: 'new' }] }] } as unknown as Parameters<typeof screenNotices>[0];
+		expect(screenNotices(gate).map((n) => [n.message, !!n.cut])).toEqual([['old', false], ['new', true]]);
+	});
+	const d = (override: object, state = 'review') => ({ state, override }) as unknown as Parameters<typeof cutLinksOf>[0];
+	it('asks for a second step that carries the hash', () => {
+		expect(cutLinksOf(d({ hash: 'h', cut_links: ['units/scada: a'] }))).toEqual({ hash: 'h', links: ['units/scada: a'], more: 0 });
+		expect(cutLinksOf(d({ hash: 'h', cut_links: ['1', '2', '3', '4', '5', '6', '7'] }))?.more).toBe(2);
+	});
+	it('leaves it to the step for failed checks when there are some, and is nothing without a broken link', () => {
+		expect(cutLinksOf(d({ hash: 'h', cut_links: ['a'], failed: [{ unit: '', step: 'check', errors: 1 }] }))).toBeUndefined();
+		expect(cutLinksOf(d({ hash: 'h' }))).toBeUndefined();
+		expect(cutLinksOf(d({ hash: 'h', cut_links: ['a'] }, 'approved'))).toBeUndefined();
 	});
 });

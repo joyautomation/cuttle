@@ -377,8 +377,9 @@ settings on Windows: the rules on the virtual switch, checkpoints, or who can co
 ## What to expect
 
 - **An upgrade of Cuttle's `naut` stops every remote runner** at its next call, until someone installs that version there.
-- **A runner with another version of `cuttle` works, with two things less:** its agent isn't told that it may run `cuttle check`
-  before it hands in, since the rules of another version may not be the ones that Cuttle goes by, nor `cuttle remove`, which takes away a file
+- **A runner with another version of `cuttle` works, with less:** its agent isn't told that it may run `cuttle check`
+  before it hands in, since the rules of another version may not be the ones that Cuttle goes by, nor `cuttle links`, which makes the files
+  that let a unit [read tags of another one](Tag-links.md) (any agent is told of that one only where links work), nor `cuttle remove`, which takes away a file
   that the agent made in the same round, or a whole unit: without it an agent can't do what a request to take a unit away asks. Cuttle's log says so once.
   What comes back is checked as always. The same goes for a `cuttle` built from changed files or outside a clone.
 - **The `cuttle` program may not lie just anywhere,** since the agent's sandbox gets it for that command: not under `/run`, not under

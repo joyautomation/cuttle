@@ -454,7 +454,7 @@ func TestStepsAreSkippedAndReworded(t *testing.T) {
 	if p.Steps[1].Request != "" || !p.Steps[1].Skipped || !reflect.DeepEqual(r.OfPlan, &store.OfPlan{Wish: id, Step: 3, Of: 3, Skipped: []int{2}}) {
 		t.Fatalf("%+v %+v", p, r.OfPlan)
 	}
-	if brief := Brief(r, store.Round{N: 1}, "", "", false, false, false); !strings.Contains(brief, "were left out, and nobody built them: 2.") {
+	if brief := Brief(r, store.Round{N: 1}, "", "", false, false, false, true); !strings.Contains(brief, "were left out, and nobody built them: 2.") {
 		t.Error("the brief of step 3 doesn't say that step 2 isn't there")
 	}
 	// The last one that was left is skipped: that is the end of it.

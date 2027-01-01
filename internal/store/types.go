@@ -632,6 +632,9 @@ const (
 	FlagRemoteStopped  FlagKind = "remote-stopped"  // no CI there: a person ended the wait, or its main couldn't be read for too long
 	FlagUnchecked      FlagKind = "no-server-check" // staged while the git server had CI, and went on without it
 	FlagKeepsValues    FlagKind = "keeps-values"    // a unit keeps more over a restart from here on, and which tags. Info, no warning
+	FlagLinksCut       FlagKind = "links-cut"       // a revert breaks a link between units: the approval accepts it
+	FlagLinksBroken    FlagKind = "links-broken"    // a link between units was broken before this revert, and still is
+	FlagLinksOff       FlagKind = "links-off"       // the change brings or changes a link, and as Cuttle runs no link gives a value
 	FlagRunnerFailed   FlagKind = "runner-failed"   // the latest round ended without a tree; the card shows the last gated commit
 )
 

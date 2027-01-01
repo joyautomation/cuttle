@@ -113,7 +113,7 @@ func TestBriefPickedUp(t *testing.T) {
 		Attachments: []store.Attachment{{ID: "a1", Name: "BOB-FILE-CANARY.png", Kind: "image"}},
 		PickedBy:    "admin", PickedAt: &now, PickupText: "add a trip, in admin's words",
 		Rounds: []store.Round{{N: 1, Kind: store.RoundFirst}}}
-	b := Brief(r, r.Rounds[0], "", "", false, false, false)
+	b := Brief(r, r.Rounds[0], "", "", false, false, false, true)
 	if strings.Contains(b, "BOB-") || !strings.Contains(b, "add a trip, in admin's words") || strings.Contains(b, "Attachments") ||
 		!strings.Contains(b, "instance dev-1, unit lift") {
 		t.Errorf("brief:\n%s", b)
@@ -126,7 +126,7 @@ func TestBriefPickedUp(t *testing.T) {
 		t.Errorf("record:\n%s", rec)
 	}
 	r.PickedBy = ""
-	if b := Brief(r, r.Rounds[0], "", "", false, false, false); !strings.Contains(b, "BOB-TEXT-CANARY") || !strings.Contains(b, "BOB-FILE-CANARY") ||
+	if b := Brief(r, r.Rounds[0], "", "", false, false, false, true); !strings.Contains(b, "BOB-TEXT-CANARY") || !strings.Contains(b, "BOB-FILE-CANARY") ||
 		!strings.Contains(b, "BOB-ELEMENT-CANARY") {
 		t.Errorf("an unpicked brief lost the request's own words:\n%s", b)
 	}

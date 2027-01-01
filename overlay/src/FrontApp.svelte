@@ -6,7 +6,7 @@
 	import Composer from './Composer.svelte';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import { stepsEdited } from './plan';
-	import { aheadNotice, reportedState, followLines, reportedLines, startNotice, safeHref, keptValues, notCopied, NO_COPY, NAUT_MOVED } from './card';
+	import { aheadNotice, reportedState, followLines, reportedLines, startNotice, safeHref, keptValues, linkLines, notCopied, NO_COPY, NAUT_MOVED } from './card';
 	import { clean } from './safe';
 	import { farCard, farHost, farState, farTrouble, noRight, refused, RETRY, rowNotes, startFeed } from './panel';
 	import { mergeEvents } from './card';
@@ -35,6 +35,8 @@
 	let ahead = $state<AheadRevert[]>([]);
 	let older = $state<StartFailed[]>([]); // units that don't run what Cuttle started on
 	let unsaved = $state<UnitStatus[]>([]); // units whose saved values aren't copied now, or weren't when a run ended
+	let cut = $state<string[]>([]); // what units read of others and don't get
+	const cutOf = (u?: UnitStatus[]) => (u ?? []).flatMap((x) => linkLines(x.unit, x.links ?? []));
 	const unsavedOf = (u?: UnitStatus[]) => (u ?? []).filter((x) => x.not_copied || x.kept?.length);
 	let naut = $state<InstanceEvent['naut_moved']>();
 	let name = $state(''); // this instance's; '' until it is read
@@ -53,7 +55,7 @@
 	function instance() {
 		const mine = ++asks; // an older answer never shows over a newer one
 		clearTimeout(instRetry);
-		client.instance().then((i) => { if (mine === asks) { instStale = false; name = i.instance; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
+		client.instance().then((i) => { if (mine === asks) { instStale = false; name = i.instance; stub = !!i.stub; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; all = i.units ?? []; ahead = i.ahead ?? []; older = i.start_failed ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); uncopied = (i.units ?? []).filter((u) => u.last_apply?.no_copy).map((u) => clean(u.unit)); units = linked(i.units); } }, (e) => { if (mine === asks && instStale && !refused(e)) instRetry = setTimeout(instance, RETRY); });
 	}
 	onMount(() => { instance(); return () => clearTimeout(instRetry); });
 	let live = $state<Record<string, AgentEvent[]>>({});
@@ -63,7 +65,7 @@
 	const ofPlan = (of: string) => steps.includes(of) || (!!steps.length && !rows.some((r) => r.id === of));
 	let heard = $state(0); // instance events
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; unsaved = unsavedOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list().then((r) => { builder = r.builder; trouble = ''; onlyReports = false; return r; }, (e) => { trouble = farTrouble(e); if (noRight(e)) { onlyReports = true; builder = undefined; rows = []; } throw e; }), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; others = i.instances ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list().then((r) => { builder = r.builder; trouble = ''; onlyReports = false; return r; }, (e) => { trouble = farTrouble(e); if (noRight(e)) { onlyReports = true; builder = undefined; rows = []; } throw e; }), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
@@ -103,6 +105,7 @@
 			<p class="now" role="status">{f.now}</p>
 		{/if}
 		{#if naut}<p class="ahead" role="status">{NAUT_MOVED[naut]}</p>{/if}
+		{#each cut as l (l)}<p class="ahead" role="status">{l}</p>{/each}
 		{#each uncopied as u (u)}<p class="ahead" role="status">{u}: {NO_COPY}</p>{/each}
 		{#each unsaved as u (u.unit)}
 			{#if u.not_copied}<p class="ahead" role="status">{clean(u.unit)}: {notCopied(u.not_copied)}</p>{/if}

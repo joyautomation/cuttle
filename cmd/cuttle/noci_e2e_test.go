@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -25,9 +24,7 @@ func TestRemoteWithoutCIEndToEnd(t *testing.T) {
 	e := newE2ESystem(t, "version: 1\ninstances: [{name: a}]\nassign: [{unit: lift, on: a}]\n")
 	e.script("naut", servingNaut(t))
 	remoteDir := filepath.Join(e.tmp, "remote.git")
-	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", remoteDir).CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	gitServer(t, remoteDir, "init", "-b", "main")
 	// hold-branch, hold-main: a push of that kind waits, and says that it does.
 	// refuse-branch, refuse-main: it is refused.
 	hook := `#!/bin/sh

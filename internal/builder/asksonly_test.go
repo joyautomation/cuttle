@@ -56,7 +56,7 @@ func TestAStepThatOnlyAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = e.get(one)
-	b := Brief(r, store.Round{N: 2, Kind: store.RoundAnswers}, "", "", false, true, false)
+	b := Brief(r, store.Round{N: 2, Kind: store.RoundAnswers}, "", "", false, true, false, true)
 	if want := `Cuttle left these new files out of what came of it, since they held nothing: "units/lift/programs/trial.st".`; !strings.Contains(b, want) {
 		t.Errorf("not in the brief: %s", want)
 	}

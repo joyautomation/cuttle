@@ -20,6 +20,7 @@ type Given struct {
 	Cuttle string           `json:"cuttle"`
 	Units  []string         `json:"units"`  // those with a manifest
 	Unkept map[string]Marks `json:"unkept"` // as in Change; null: not known
+	Links  *LinksBefore     `json:"links"`  // as in Change; null: not known
 	// Files are all files that the round began with, for `cuttle remove`; null: not known.
 	Files []string `json:"files"`
 	// Stays are those in units that stay on main also when the round's tree is without them,
@@ -50,10 +51,13 @@ func GivenOf(base, version string) (g Given, err error) {
 	defer func() { // as in the gate: what was before isn't known then
 		if x := recover(); x != nil {
 			log.Printf("cuttle: looking for values that nothing keeps: %v", x)
-			g.Unkept, err = nil, nil
+			g.Unkept, g.Links, err = nil, nil, nil
 		}
 	}()
-	g.Unkept, err = Unkept(base)
+	if g.Unkept, err = Unkept(base); err != nil {
+		return g, err
+	}
+	g.Links, err = LinksOf(base)
 	return g, err
 }
 
@@ -93,7 +97,7 @@ func ReadGiven(p string) (g Given, err error) {
 
 // Change is what the gate would know of the change that made the repo at dir.
 func (g Given) Change(dir string) Change {
-	ch := Change{Unkept: g.Unkept}
+	ch := Change{Unkept: g.Unkept, Links: g.Links}
 	for _, u := range withManifest(dir) {
 		if !slices.Contains(g.Units, u) {
 			ch.Added = append(ch.Added, u)
