@@ -4,7 +4,7 @@ import { start } from './fake.mjs';
 
 // A change that goes from one instance to the next: what the card says before the approval, on the way, and at a stop.
 let fake: Awaited<ReturnType<typeof start>>;
-test.beforeEach(async () => { fake = await start(18097, 18117); });
+test.beforeEach(async () => { fake = await start(18095, 18115); });
 test.afterEach(() => fake.close());
 type Page = import('@playwright/test').Page;
 const open = async (page: Page, id: string) => {

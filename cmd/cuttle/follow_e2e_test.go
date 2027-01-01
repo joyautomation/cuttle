@@ -28,6 +28,7 @@ const followedSystem = "version: 1\ninstances: [{name: a}, {name: b}]\n" +
 // pair is two built Cuttles, the builder a and b, which follows it over a file:// git server.
 type pair struct {
 	*e2e
+	name, unit         string // of the one that follows, and of what it runs: b and well, unless a test has a third
 	server, key, state string
 	tokenFile          string // for the git server
 	token              string // b's own, for its page
@@ -43,10 +44,21 @@ type pair struct {
 // flags of the builder's.
 func newPair(t *testing.T, more ...string) *pair {
 	t.Helper()
-	e := newE2ESystem(t, followedSystem, map[string]string{
-		"units/well/nautilus.yaml": "name: well\n", "units/well/programs/main.st": "PROGRAM main\nEND_PROGRAM\n"})
+	return newPairOf(t, followedSystem, []string{"well"}, more...)
+}
+
+// newPairOf is newPair with that system, whose agent edits all of these units.
+func newPairOf(t *testing.T, system string, units []string, more ...string) *pair {
+	t.Helper()
+	files, edit := map[string]string{}, "#!/bin/sh\ncat >/dev/null\n"
+	for _, u := range units {
+		files["units/"+u+"/nautilus.yaml"] = "name: " + u + "\n"
+		files["units/"+u+"/programs/main.st"] = "PROGRAM main\nEND_PROGRAM\n"
+		edit += "echo '(* edited *)' >> units/" + u + "/programs/main.st\n"
+	}
+	e := newE2ESystem(t, system, files)
 	e.script("naut", servingNaut(t))
-	p := &pair{e2e: e, server: filepath.Join(e.tmp, "remote.git"), state: filepath.Join(e.tmp, "b-state"),
+	p := &pair{e2e: e, name: "b", unit: "well", server: filepath.Join(e.tmp, "remote.git"), state: filepath.Join(e.tmp, "b-state"),
 		tokenFile: filepath.Join(e.tmp, "remote.token"), gitLog: filepath.Join(e.tmp, "git.log")}
 	gitServer(t, p.server, "init", "-b", "main")
 	gitOut(t, e.repo, "push", "-q", p.server, "main:main") // the first one is by hand
@@ -57,7 +69,7 @@ func newPair(t *testing.T, more ...string) *pair {
 		t.Fatal(err)
 	}
 	p.run(true, "builder-key", "new", "--name", "a", "--out", p.key)
-	agent := e.script("agent", "#!/bin/sh\ncat >/dev/null\necho '(* edited *)' >> units/well/programs/main.st\necho '@cost 0.01'\n")
+	agent := e.script("agent", edit+"echo '@cost 0.01'\n")
 	p.build = append([]string{"--fake-agent", agent, "--remote", "file://" + p.server,
 		"--remote-token-file", p.tokenFile, "--remote-no-ci", "--signing-key", p.key}, more...)
 	p.startBuilder()
@@ -96,7 +108,7 @@ func (p *pair) add(ok bool, name, out string) string {
 // join has b take its file.
 func (p *pair) join() string {
 	p.t.Helper()
-	joined := p.run(true, "instance", "join", filepath.Join(p.tmp, "b.join"), "--state", p.state)
+	joined := p.run(true, "instance", "join", filepath.Join(p.tmp, p.name+".join"), "--state", p.state)
 	token := regexp.MustCompile(`CUTTLE_TOKEN=(\S+)`).FindStringSubmatch(joined)
 	if token == nil || token[1] == p.frontToken {
 		p.t.Fatalf("no sign-in token of its own: %s", joined)
@@ -108,8 +120,8 @@ func (p *pair) join() string {
 // reports has b report to the builder's --runner-addr from its start on: without that no change goes past b.
 func (p *pair) reports(addr string) (token string) {
 	p.t.Helper()
-	token = filepath.Join(p.tmp, "b.token")
-	p.run(true, "instance-token", "add", "--state", p.e2e.state, "--name", "b", "--out", token)
+	token = filepath.Join(p.tmp, p.name+".token")
+	p.run(true, "instance-token", "add", "--state", p.e2e.state, "--name", p.name, "--out", token)
 	p.tell = []string{"--report", "http://" + addr, "--report-token-file", token}
 	return token
 }
@@ -123,7 +135,7 @@ func (p *pair) staysWell() {
 	if strings.Count(naut, run) != 1 {
 		p.t.Fatalf("the fake naut has no %q", run)
 	}
-	p.naut = p.script("naut-well", strings.Replace(naut, run, "CUTTLE_TEST_FAKE_NAUT_WELL=1 "+run, 1))
+	p.naut = p.script("naut-well-"+p.name, strings.Replace(naut, run, "CUTTLE_TEST_FAKE_NAUT_WELL=1 "+run, 1))
 }
 
 // again is a person's click on a change that stopped on its way.
@@ -154,7 +166,7 @@ func (p *pair) follow() (*proc, *client) {
 			p.t.Fatalf("it ended: %v\n%s", f.cmd.ProcessState, f.out)
 		default:
 		}
-		return strings.Contains(f.out.String(), "cuttle serve: instance b on ")
+		return strings.Contains(f.out.String(), "cuttle serve: instance "+p.name+" on ")
 	})
 	return f, p.login(p.bOrigin, p.token)
 }
@@ -194,10 +206,10 @@ func (p *pair) status(c *client) (s api.InstanceStatus) {
 	return s
 }
 
-// edits is how often the program was edited that well's controller runs, -1 for none.
+// edits is how often the program was edited that its unit's controller runs, -1 for none.
 func (p *pair) edits(c *client) int {
 	for _, u := range p.status(c).Units {
-		if u.Unit != "well" || u.URL == "" {
+		if u.Unit != p.unit || u.URL == "" {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
