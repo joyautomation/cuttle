@@ -4,7 +4,9 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"sync"
 
+	"github.com/joyautomation/cuttle/internal/gate"
 	"github.com/joyautomation/cuttle/internal/links"
 )
 
@@ -26,6 +28,31 @@ func linkBroker(ctx context.Context, given, naut string) (broker string, oldNaut
 		return "", true, nil
 	}
 	return broker, false, nil
+}
+
+// linksFit is serve.NautHost.LinksFit, where checked is the file that linkBroker looked at: a unit can be
+// started from another one (nautWatch.pick), and that one's word is kept until it is another again.
+func linksFit(checked string) func(context.Context, string) bool {
+	var mu sync.Mutex
+	file, seen, fits := checked, gate.See(checked), true
+	return func(ctx context.Context, path string) bool {
+		now := gate.See(path)
+		mu.Lock()
+		if path == file && seen.Same(now) {
+			defer mu.Unlock()
+			return fits
+		}
+		mu.Unlock()
+		ver, err := nautVersion(ctx, path)
+		if err != nil {
+			return false // asked again at the next start
+		}
+		is := links.NautFits(path, ver)
+		mu.Lock()
+		defer mu.Unlock()
+		file, seen, fits = path, now, is
+		return is
+	}
 }
 
 // whyLinksOff is why no link gives a value here, for the builder's cards; "" when they do.

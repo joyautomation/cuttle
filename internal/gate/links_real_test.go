@@ -183,6 +183,11 @@ func TestRealLinksInTheGate(t *testing.T) {
 				if (d.ID == system.IDLinksCut || d.ID == system.IDLinksBroken) != (d.Severity == store.SevWarning) {
 					t.Errorf("%+v", d)
 				}
+				// A link whose owner doesn't fit has its two units by name. Files that were edited are no such thing.
+				misfit := d.Severity == store.SevWarning && strings.Contains(d.Message, "it reads ")
+				if (d.Link != nil) != misfit || misfit && *d.Link != (store.LinkPair{Reader: "scada", Owner: "well"}) {
+					t.Errorf("its units: %+v of %+v", d.Link, d)
+				}
 			}
 			for _, w := range c.want {
 				id, part, _ := strings.Cut(w, ": ")

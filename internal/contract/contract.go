@@ -371,7 +371,14 @@ type LinkFault struct {
 	Why  string `json:"why"`  // one of the Link values below
 	// Needs is the naut that links need, with LinkOldNaut.
 	Needs string `json:"needs,omitempty"`
+	// Tags are the owner's tags that aren't there or have another type, the first MaxLinkTags of them, and
+	// More is how many there are besides. With LinkCut and LinkUnfit.
+	Tags []string `json:"tags,omitempty"`
+	More int      `json:"more,omitempty"`
 }
+
+// MaxLinkTags is how many tags a LinkFault names.
+const MaxLinkTags = 10
 
 // The values of LinkFault.Why.
 const (
@@ -382,6 +389,11 @@ const (
 	LinkNotRunning   = "not_running"   // the owner doesn't run here
 	LinkNotHeard     = "not_heard"     // the broker answers and the owner runs, and nothing comes
 	LinkVersions     = "versions"      // values may come: the two run different versions
+	LinkCut          = "cut"           // Cuttle cut it: the owner lacks a tag that is read, or has it as another type
+	LinkCutFits      = "cut_fits"      // as LinkCut, and the owner that runs now fits: the reader's next start links it
+	LinkUncompared   = "uncompared"    // Cuttle cut it: the owner's tags couldn't be looked at when the reader started
+	LinkUnfit        = "unfit"         // it isn't cut, and the owner that runs now doesn't fit: the values are wrong
+	LinkUnread       = "unread"        // what the unit reads can't be told (From is ""), so nothing is linked
 )
 
 // NotCopied says that a running unit's saved values are not copied.

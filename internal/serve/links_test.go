@@ -2,13 +2,543 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/joyautomation/cuttle/internal/contract"
 	"github.com/joyautomation/cuttle/internal/links"
+	"github.com/joyautomation/cuttle/internal/reconcile"
 )
+
+// boundText is a ManifestFile that reads these: "owner: tag type, tag type". P is a structure.
+func boundText(reads ...string) string {
+	wire := map[string]string{"INT": "Int16", "DINT": "Int32", "P": "P"}
+	nodes, tags := "", ""
+	for _, r := range reads {
+		owner, all, _ := strings.Cut(r, ": ")
+		nodes += "  - edgenode: " + owner + "\n    prefix: " + owner + "\n    onlinetag: " + owner + links.OnlineSuffix + "\n"
+		for _, t := range strings.Split(all, ", ") {
+			n, typ, _ := strings.Cut(t, " ")
+			tags += "  - node: " + owner + "\n    metric: " + n + "\n    type: " + wire[typ] + "\n"
+		}
+	}
+	return "group: cuttle\ntypes:\n  - name: P\n    fields: [{ name: Run, type: Boolean }]\nnodes:\n" + nodes + "tags:\n" + tags
+}
+
+// plant is a system of fake units, by commit: what each has ("T INT, S P") and what it reads.
+type plant map[string]map[string]fakeUnit
+
+type fakeUnit struct {
+	has   string
+	reads []string
+	file  string // one more file in its folder, as "sick" or "slow" (fakeNaut)
+}
+
+func plantHost(t *testing.T, p plant) (*NautHost, *reconcile.Reconciler, context.Context) {
+	h, ctx := fakeHost(t)
+	h.LinkBroker = "tcp://127.0.0.1:1"
+	h.CheckFields = func(context.Context, string, string) ([]byte, int, error) {
+		return []byte(`{"diagnostics":[]}`), 0, nil
+	}
+	h.Export = func(_ context.Context, commit, dir string) error {
+		sys := "version: 1\ninstances:\n  - name: dev-1\nassign:\n"
+		if p[commit] == nil {
+			return errors.New("no such commit: " + commit)
+		}
+		for _, u := range slices.Sorted(maps.Keys(p[commit])) {
+			f := p[commit][u]
+			sys += "  - { unit: " + u + ", on: dev-1 }\n"
+			udir := filepath.Join(dir, "units", u)
+			if err := os.MkdirAll(udir, 0o755); err != nil {
+				return err
+			}
+			meta := map[string]map[string]map[string]string{"tags": {}}
+			for _, x := range strings.Split(f.has, ", ") {
+				if n, typ, ok := strings.Cut(x, " "); ok {
+					meta["tags"][n] = map[string]string{"type": typ}
+				}
+			}
+			b, _ := json.Marshal(meta)
+			files := map[string]string{"nautilus.yaml": "name: " + u + "\n", "meta.json": string(b)}
+			if f.reads != nil {
+				files[links.Name], files[links.ManifestFile] = "reads: []\n", boundText(f.reads...)
+				if f.reads[0] == "junk" {
+					files[links.ManifestFile] = "junk"
+				}
+			}
+			if f.file != "" {
+				files[f.file] = ""
+			}
+			for n, text := range files {
+				if err := os.WriteFile(filepath.Join(udir, n), []byte(text), 0o644); err != nil {
+					return err
+				}
+			}
+		}
+		return os.WriteFile(filepath.Join(dir, "system.yaml"), []byte(sys), 0o644)
+	}
+	return h, &reconcile.Reconciler{Host: h, Instance: "dev-1", HealthWait: 8 * time.Second,
+		Changes: func(_ context.Context, from, to string) (map[string][]string, error) {
+			out := map[string][]string{}
+			for u, f := range p[to] {
+				if !reflect.DeepEqual(f, p[from][u]) {
+					out[u] = []string{"nautilus.yaml"}
+				}
+			}
+			return out, nil
+		}}, ctx
+}
+
+// cutOf are the owners that the files of the running unit have cut.
+func (h *NautHost) cutOf(t *testing.T, unit string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(h.rootOf(unit), links.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if _, o, ok := strings.Cut(l, "edgenode: cuttle_cut_"); ok {
+			out = append(out, o)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func startAll(t *testing.T, h *NautHost, ctx context.Context, commit string, units ...string) {
+	t.Helper()
+	for _, u := range units {
+		if err := h.Start(ctx, u, commit); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(15 * time.Second); h.Port(u) == 0 || h.rootOf(u) == ""; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal(u, "doesn't come up")
+			}
+		}
+	}
+}
+
+func whys(fs []contract.LinkFault) string {
+	out := []string{}
+	for _, f := range fs {
+		s := f.From + " " + f.Why
+		if len(f.Tags) > 0 {
+			s += " " + strings.Join(f.Tags, ",")
+		}
+		if f.More > 0 {
+			s += fmt.Sprintf("+%d", f.More)
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, "; ")
+}
+
+// What a reader's start does with each owner, and which reason a later look gives. The broker isn't there, so
+// the page's own word is that, and the run's is looked at.
+func TestAReaderIsComparedAtItsStart(t *testing.T) {
+	many, have := []string{}, []string{}
+	for i := range 13 {
+		many, have = append(many, fmt.Sprintf("T%02d INT", i)), append(have, fmt.Sprintf("T%02d DINT", i))
+	}
+	for name, c := range map[string]struct {
+		own, two fakeUnit
+		reads    []string
+		skip     bool // own doesn't run
+		cut      []string
+		tags     string
+		dark     bool
+	}{
+		"all fits":          {own: fakeUnit{has: "T INT, More P"}, reads: []string{"own: T INT"}},
+		"a tag is gone":     {own: fakeUnit{has: "X INT"}, reads: []string{"own: T INT"}, cut: []string{"own"}, tags: "[T]"},
+		"another type":      {own: fakeUnit{has: "T DINT, X INT"}, reads: []string{"own: T INT, X INT"}, cut: []string{"own"}, tags: "[T]"},
+		"many":              {own: fakeUnit{has: strings.Join(have, ", ")}, reads: []string{"own: " + strings.Join(many, ", ")}, cut: []string{"own"}, tags: "[T00 T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 T12]"},
+		"beside a good one": {own: fakeUnit{has: "T DINT"}, two: fakeUnit{has: "T INT"}, reads: []string{"own: T INT", "two: T INT"}, cut: []string{"own"}, tags: "[T]"},
+		"two of them":       {own: fakeUnit{has: "T DINT"}, two: fakeUnit{has: "X INT"}, reads: []string{"own: T INT", "two: T INT"}, cut: []string{"own", "two"}, tags: "[T]"},
+		"it hangs":          {own: fakeUnit{has: "T INT", file: "slow"}, two: fakeUnit{has: "T INT"}, reads: []string{"own: T INT", "two: T INT"}, cut: []string{"own"}, tags: "[]", dark: true},
+		"it doesn't run":    {own: fakeUnit{has: "X INT"}, reads: []string{"own: T INT"}, skip: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, _, ctx := plantHost(t, plant{"c1": {"own": c.own, "two": c.two, "rd": {reads: c.reads}}})
+			startAll(t, h, ctx, "c1", "two")
+			if !c.skip {
+				startAll(t, h, ctx, "c1", "own")
+			}
+			began := time.Now()
+			startAll(t, h, ctx, "c1", "rd")
+			if took := time.Since(began); took > linkLimit+5*time.Second {
+				t.Errorf("the start took %v", took)
+			}
+			if got := h.cutOf(t, "rd"); !slices.Equal(got, c.cut) {
+				t.Errorf("cut: %q, want %q", got, c.cut)
+			}
+			h.mu.Lock()
+			m, is := h.linked["rd"].cut["own"]
+			h.mu.Unlock()
+			if is != slices.Contains(c.cut, "own") || is && (fmt.Sprint(m.tags) != c.tags || m.dark != c.dark) {
+				t.Errorf("%v %+v", is, m)
+			}
+			want := []string{}
+			for _, r := range c.reads {
+				if o, _, _ := strings.Cut(r, ":"); !slices.Contains(c.cut, o) {
+					want = append(want, o)
+				}
+			}
+			if got := h.Linked("rd"); !slices.Equal(got, want) && len(got)+len(want) > 0 {
+				t.Errorf("linked: %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A unit whose made file says nothing runs, with nothing linked, and the page says so.
+func TestAReaderWithAnUnreadableFile(t *testing.T) {
+	h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT"}, "rd": {reads: []string{"junk"}}}})
+	startAll(t, h, ctx, "c1", "own", "rd")
+	b, _ := os.ReadFile(filepath.Join(h.rootOf("rd"), "nautilus.yaml"))
+	if !strings.Contains(string(b), links.CutOff) || !strings.Contains(string(b), "edge-node: rd") {
+		t.Errorf("%s", b)
+	}
+	if got := h.LinkFaults(ctx, "rd"); len(got) != 1 || got[0].Why != contract.LinkUnread || got[0].From != "" {
+		t.Errorf("%+v", got)
+	}
+}
+
+// A naut that is too old takes all links away from the run that starts from it, and from no other.
+func TestAStartFromANautThatIsTooOld(t *testing.T) {
+	h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT"}, "rd": {reads: []string{"own: T INT"}}}})
+	var fits atomic.Bool
+	h.LinksFit = func(context.Context, string) bool { return fits.Load() }
+	startAll(t, h, ctx, "c1", "own", "rd")
+	b, _ := os.ReadFile(filepath.Join(h.rootOf("rd"), "nautilus.yaml"))
+	if !strings.Contains(string(b), links.CutOff) || strings.Contains(string(b), "edge-node") {
+		t.Errorf("%s", b)
+	}
+	if got := h.LinkFaults(ctx, "rd"); whys(got) != "own "+contract.LinkOldNaut || got[0].Needs == "" {
+		t.Errorf("%+v", got)
+	}
+	fits.Store(true)
+	h.Stop("rd")
+	startAll(t, h, ctx, "c1", "rd")
+	if b, _ = os.ReadFile(filepath.Join(h.rootOf("rd"), "nautilus.yaml")); strings.Contains(string(b), links.CutOff) {
+		t.Errorf("%s", b)
+	}
+}
+
+// A controller that ends by itself is compared again at its next start.
+func TestACrashedReaderIsComparedAgain(t *testing.T) {
+	p := plant{"c1": {"own": {has: "T INT"}, "rd": {reads: []string{"own: T INT"}}}, "c2": {"own": {has: "T DINT"}}}
+	h, _, ctx := plantHost(t, p)
+	startAll(t, h, ctx, "c1", "own", "rd")
+	if got := h.cutOf(t, "rd"); got != nil {
+		t.Fatal(got)
+	}
+	h.Stop("own")
+	startAll(t, h, ctx, "c2", "own")
+	if got := h.cutOf(t, "rd"); got != nil {
+		t.Error("the reader was touched while it ran:", got)
+	}
+	pids := controllers(h.lock("").Exports)["rd"] // of this test's own folder
+	if len(pids) != 1 {
+		t.Fatal(pids)
+	}
+	p1, err := os.FindProcess(pids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1.Kill()
+	for end := time.Now().Add(15 * time.Second); !slices.Equal(h.cutOf(t, "rd"), []string{"own"}); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not cut: ", h.cutOf(t, "rd"))
+		}
+	}
+}
+
+// What the page says of a link that works for the broker: by what the owner that runs now has.
+func TestThePageComparesTheOwnerThatRuns(t *testing.T) {
+	h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT"}, "rd": {reads: []string{"own: T INT"}}}, "c2": {"own": {has: "T DINT"}}})
+	h.LinkBroker = ""
+	at, _ := testBroker(t, "")
+	h.LinkBroker = "tcp://" + at
+	says := func(want string) {
+		t.Helper()
+		got := ""
+		for end := time.Now().Add(12 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if got = whys(h.LinkFaults(ctx, "rd")); got == want {
+				return
+			}
+		}
+		t.Errorf("%q, want %q", got, want)
+	}
+	again := func(unit, commit string) {
+		h.Stop(unit)
+		startAll(t, h, ctx, commit, unit)
+	}
+	startAll(t, h, ctx, "c1", "own", "rd")
+	says("own " + contract.LinkNotHeard) // the fakes publish nothing
+	again("own", "c2")
+	says("own " + contract.LinkUnfit + " T")
+	again("own", "c1")
+	if got := whys(h.LinkFaults(ctx, "rd")); strings.Contains(got, contract.LinkUnfit) {
+		t.Errorf("it says of this run of the owner what the one before had: %q", got)
+	}
+	says("own " + contract.LinkNotHeard)
+	again("own", "c2")
+	says("own " + contract.LinkUnfit + " T")
+	again("rd", "c1")
+	says("own " + contract.LinkCut + " T")
+	again("own", "c1")
+	says("own " + contract.LinkCutFits)
+	again("rd", "c1")
+	says("own " + contract.LinkNotHeard)
+	h.Stop("own")
+	says("own " + contract.LinkNotRunning)
+}
+
+// An owner that runs and doesn't answer: the page says that it couldn't be compared, and not that it lacks tags.
+func TestThePageSaysThatAnOwnerWasntCompared(t *testing.T) {
+	t.Parallel()
+	h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT", file: "slow"}, "rd": {reads: []string{"own: T INT"}}}})
+	at, _ := testBroker(t, "")
+	h.LinkBroker = "tcp://" + at
+	startAll(t, h, ctx, "c1", "own", "rd")
+	got := ""
+	for end := time.Now().Add(12 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		got = whys(h.LinkFaults(ctx, "rd"))
+		h.mu.Lock()
+		w := h.watch
+		h.mu.Unlock()
+		if w.State() != links.Answers {
+			continue // it may be on its way to the broker, which ends with the test
+		}
+		if got == "own "+contract.LinkUncompared {
+			return
+		}
+	}
+	t.Errorf("%q", got)
+}
+
+// A link that an apply holds cut is cut at the reader's start, also when its owner still fits, until it is let go.
+func TestALinkIsHeldCut(t *testing.T) {
+	h, _, ctx := plantHost(t, plant{"c1": {"own": {has: "T INT"}, "two": {has: "T INT"}, "rd": {reads: []string{"own: T INT", "two: T INT"}}}})
+	startAll(t, h, ctx, "c1", "own", "two")
+	h.HoldCut(map[string][]string{"rd": {"own"}})
+	startAll(t, h, ctx, "c1", "rd")
+	if got, on := h.cutOf(t, "rd"), h.Linked("rd"); !slices.Equal(got, []string{"own"}) || !slices.Equal(on, []string{"two"}) {
+		t.Errorf("held: cut %q, linked %q", got, on)
+	}
+	h.HoldCut(nil)
+	if !h.LinksMoved(ctx, "rd") {
+		t.Error("let go, it would start as it is")
+	}
+	h.Stop("rd")
+	startAll(t, h, ctx, "c1", "rd")
+	if got := h.cutOf(t, "rd"); got != nil {
+		t.Errorf("let go: cut %q", got)
+	}
+}
+
+// The saved values are no part of a version, and every other file is.
+func TestFilesSum(t *testing.T) {
+	dir := t.TempDir()
+	sum := func(name, text string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, err := filesSum(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	one := sum("types.st", "a")
+	if sum(retainFile, "{}") != one || sum(retainFile, "{1}") != one {
+		t.Error("the saved values count")
+	}
+	if sum("types.st", "b") == one || sum("types.st", "a") != one || sum("more.st", "") == one {
+		t.Error("the files don't count")
+	}
+}
+
+// The fields of a structure are asked once for each version of the owner's files, also by a Cuttle that
+// starts later, and an answer that didn't come isn't one.
+func TestTheFieldsAreAskedOnce(t *testing.T) {
+	p := plant{"c1": {"own": {has: "S P"}, "rd": {reads: []string{"own: S P"}}}, "c2": {"own": {has: "S P"}, "rd": {reads: []string{"own: S P"}}, "new": {}}, "c3": {"own": {has: "S P, T INT"}, "rd": {reads: []string{"own: S P"}}}}
+	h, _, ctx := plantHost(t, p)
+	var asked atomic.Int32
+	var mu sync.Mutex
+	say, fail := `{"diagnostics":[]}`, error(nil)
+	h.CheckFields = func(_ context.Context, unit, dir string) ([]byte, int, error) {
+		asked.Add(1)
+		if b, err := os.ReadFile(filepath.Join(dir, links.FieldsFile)); unit != "own" || err != nil || !strings.Contains(string(b), "S.Run") {
+			t.Errorf("%s: %s %v", unit, b, err)
+		}
+		if strings.HasPrefix(dir, h.StateDir) {
+			t.Error("it is in the state folder:", dir)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		return []byte(say), 0, fail
+	}
+	now := func(s string, err error) { mu.Lock(); say, fail = s, err; mu.Unlock() }
+	round := func(commit string, want int32, cut ...string) {
+		t.Helper()
+		asked.Store(0)
+		h.Stop("rd")
+		h.Stop("own")
+		startAll(t, h, ctx, commit, "own", "rd")
+		if got := h.cutOf(t, "rd"); !slices.Equal(got, cut) {
+			t.Errorf("%s: cut %q, want %q", commit, got, cut)
+		}
+		if n := asked.Load(); n != want {
+			t.Errorf("%s: asked %d times, want %d", commit, n, want)
+		}
+	}
+	const wrong = `{"diagnostics":[{"severity":"error","file":"` + links.FieldsFile + `","line":2,"message":"no such field"}]}`
+	round("c1", 1)
+	round("c1", 0)
+	round("c2", 0) // another commit, the same files
+	now(wrong, nil)
+	round("c3", 1, "own")
+	round("c1", 0)
+	round("c3", 0, "own")
+	h.Stop("rd")
+	os.RemoveAll(filepath.Join(h.StateDir, "links"))
+	now("", errors.New("no sandbox today"))
+	h.Stop("own")
+	startAll(t, h, ctx, "c1", "own", "rd")
+	if got := h.cutOf(t, "rd"); !slices.Equal(got, []string{"own"}) {
+		t.Errorf("one that can't be told isn't cut: %q", got)
+	}
+	now(`{"diagnostics":[]}`, nil)
+	h.Stop("rd")
+	startAll(t, h, ctx, "c1", "rd")
+	if got := h.cutOf(t, "rd"); got != nil {
+		t.Errorf("the failure was kept: %q", got)
+	}
+}
+
+// Without a sandbox naut runs plainly: with a clean environment, an empty home, nothing of the state folder,
+// and it ends with what it started.
+func TestThePlainCheck(t *testing.T) {
+	t.Setenv("FOO_SECRET", "hunter2")
+	h, ctx := fakeHost(t)
+	dir, out := t.TempDir(), t.TempDir()
+	script := func(s string) {
+		if err := os.WriteFile(h.Naut, []byte("#!/bin/sh\n"+s), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script("env >" + out + "/env; pwd >" + out + "/pwd; ls -A $HOME >" + out + "/home; echo \"$*\"; exit 3\n")
+	b, code, err := h.checkPlainly(ctx, "u", dir)
+	env, _ := os.ReadFile(out + "/env")
+	pwd, _ := os.ReadFile(out + "/pwd")
+	home, _ := os.ReadFile(out + "/home")
+	if err != nil || code != 3 || strings.TrimSpace(string(b)) != strings.Join(links.FieldsArgs, " ") || strings.TrimSpace(string(pwd)) != dir || len(home) > 0 {
+		t.Errorf("%q %d %v, in %s, home %q", b, code, err, pwd, home)
+	}
+	if strings.Contains(string(env), "FOO_SECRET") || strings.Contains(string(env), h.StateDir) {
+		t.Errorf("%s", env)
+	}
+	// What it started has its own way to say that it lives. It ends when the time is over, and also when naut
+	// itself is done before.
+	for _, then := range []string{"sleep 60", "sleep 0.3; exit 0"} {
+		os.Remove(out + "/beat")
+		script("(while :; do echo x >>" + out + "/beat; sleep 0.05; done) >/dev/null 2>&1 & " + then + "\n")
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		began := time.Now()
+		if _, _, err := h.checkPlainly(short, "u", dir); (err == nil) != (then != "sleep 60") || time.Since(began) > 7*time.Second {
+			t.Errorf("%s: %v after %v", then, err, time.Since(began))
+		}
+		time.Sleep(200 * time.Millisecond)
+		one, _ := os.ReadFile(out + "/beat")
+		time.Sleep(300 * time.Millisecond)
+		if two, _ := os.ReadFile(out + "/beat"); len(one) == 0 || string(one) != string(two) {
+			t.Errorf("%s: what it started goes on: %d, then %d", then, len(one), len(two))
+		}
+	}
+}
+
+// A whole apply of a revert that breaks a link: the reader starts first with the link cut, and never runs
+// with it against an owner that doesn't fit.
+func TestAnApplyThatBreaksALink(t *testing.T) {
+	old, now := fakeUnit{has: "T INT"}, fakeUnit{has: "T DINT"}
+	rd := fakeUnit{reads: []string{"own: T INT"}}
+	ring := func(has string, reads string) fakeUnit { return fakeUnit{has: has, reads: []string{reads}} }
+	for name, c := range map[string]struct {
+		p    plant
+		cuts map[string][]string
+		cut  map[string][]string // afterwards
+		runs map[string]string
+		same []string // runs on untouched
+		ok   bool
+	}{
+		"it goes well":        {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": now, "rd": rd}}, cuts: map[string][]string{"rd": {"own"}}, cut: map[string][]string{"rd": {"own"}}, runs: map[string]string{"own": "c2", "rd": "c2"}, ok: true},
+		"the owner goes back": {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": {has: "T DINT", file: "sick"}, "rd": rd}}, cuts: map[string][]string{"rd": {"own"}}, cut: map[string][]string{"rd": nil}, runs: map[string]string{"own": "c1", "rd": "c2"}},
+		"the reader does":     {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": now, "rd": {reads: rd.reads, file: "sick"}}}, cuts: map[string][]string{"rd": {"own"}}, cut: map[string][]string{"rd": {"own"}}, runs: map[string]string{"own": "c2", "rd": "c1"}},
+		"no word of it":       {p: plant{"c1": {"own": old, "rd": rd}, "c2": {"own": now, "rd": rd}}, cut: map[string][]string{"rd": nil}, runs: map[string]string{"own": "c2", "rd": "c2"}, same: []string{"rd"}, ok: true},
+		"a ring, from cold":   {p: plant{"c2": {"a": ring("T INT", "b: T INT"), "b": ring("T INT", "a: T INT")}}, cut: map[string][]string{"a": nil, "b": nil}, runs: map[string]string{"a": "c2", "b": "c2"}, ok: true},
+		"a ring, one wrong":   {p: plant{"c2": {"a": ring("T INT", "b: T INT"), "b": ring("T DINT", "a: T INT")}}, cut: map[string][]string{"a": {"b"}, "b": nil}, runs: map[string]string{"a": "c2", "b": "c2"}, ok: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, r, ctx := plantHost(t, c.p)
+			if c.p["c1"] != nil {
+				if res, err := r.Apply(ctx, contract.ApplyRequest{Commit: "c1"}); err != nil || !res.OK {
+					t.Fatalf("%+v %v", res, err)
+				}
+			}
+			roots := map[string]string{}
+			for u := range c.p["c2"] {
+				roots[u] = h.rootOf(u)
+			}
+			r.Cuts = func(_ context.Context, from, to string) (map[string][]string, error) {
+				if c.cuts == nil {
+					return nil, errors.New("the history isn't here")
+				}
+				return c.cuts, nil
+			}
+			changed, _ := r.Changes(ctx, "c1", "c2")
+			res, err := r.Apply(ctx, contract.ApplyRequest{Commit: "c2", Prev: "c1", Changed: changed})
+			if err != nil || res.OK != c.ok {
+				t.Errorf("%+v %v", res, err)
+			}
+			if got := h.Running(); !maps.Equal(got, c.runs) {
+				t.Errorf("runs %v, want %v", got, c.runs)
+			}
+			for u, want := range c.cut {
+				if got := h.cutOf(t, u); !slices.Equal(got, want) {
+					t.Errorf("%s: cut %q, want %q", u, got, want)
+				}
+			}
+			for u, was := range roots {
+				if is := h.rootOf(u) == was; is != slices.Contains(c.same, u) && u != "own" {
+					t.Errorf("%s wasn't touched: %v", u, is)
+				}
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.holds != nil {
+				t.Error("the links are still held cut")
+			}
+		})
+	}
+}
 
 func (h *NautHost) rootOf(unit string) string {
 	h.mu.Lock()
@@ -41,6 +571,7 @@ func TestTheManifestThatAUnitRuns(t *testing.T) {
 				udir := filepath.Join(dir, "units", "u")
 				if c.links != "" {
 					os.WriteFile(filepath.Join(udir, links.Name), []byte(c.links), 0o644)
+					os.WriteFile(filepath.Join(udir, links.ManifestFile), []byte(boundText("own: T INT")), 0o644)
 				}
 				err := os.WriteFile(filepath.Join(udir, "nautilus.yaml"), []byte(own), 0o644)
 				b, _ := os.ReadFile(filepath.Join(udir, "nautilus.yaml"))
@@ -104,5 +635,20 @@ func TestAManifestThatCantBeMade(t *testing.T) {
 		if b, _ := os.ReadFile(filepath.Join(h.rootOf("u"), "nautilus.yaml")); string(b) != own {
 			t.Errorf("%s", b)
 		}
+	}
+}
+
+// An owner that keeps ending has no process to ask. It counts as one that doesn't run, and keeps its link.
+func TestAnOwnerThatKeepsEnding(t *testing.T) {
+	h, ctx := fakeHost(t)
+	h.mu.Lock()
+	h.init()
+	h.units["own"] = "c1" // it was started, and the supervisor waits to start it again
+	h.mu.Unlock()
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	reads := &links.File{Reads: []links.Read{{From: "own", Tags: []links.Tag{{Tag: "T", Type: "INT"}}}}}
+	if got := h.compare(short, reads); len(got) != 0 {
+		t.Errorf("%+v", got)
 	}
 }

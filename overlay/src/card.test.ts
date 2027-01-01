@@ -1497,18 +1497,26 @@ describe('a request that another instance filed', () => {
 describe('what a unit reads of others and doesn\'t get', () => {
 	it('is one line for each reason', () => {
 		expect(linkLines('scada', [])).toEqual([]);
-		expect(linkLines('scada', [{ from: 'well-1', why: 'broker_silent' }, { from: 'well-2', why: 'broker_silent' }, { from: 'booster-1', why: 'versions' }])).toEqual([
+		expect(linkLines('scada', [{ from: 'well-1', why: 'broker_silent' }, { from: 'well-2', why: 'broker_silent' }, { from: 'booster-1', why: 'versions' }]).map((l) => l.text)).toEqual([
 			'scada gets no values of well-1, well-2: the broker takes connections and doesn\'t answer. Restart it: the units connect again by themselves.',
 			'scada reads tags of booster-1, and they run different versions. A tag that one version has and the other doesn\'t, or has with another type, reads wrong or not at all.',
 		]);
 	});
 	it('names the naut that links need', () => {
-		expect(linkLines('scada', [{ from: 'well-1', why: 'old_naut', needs: 'naut 0.26 or newer' }])).toEqual(['scada gets no values of well-1: naut is too old for links, or doesn\'t say which one it is. Links need naut 0.26 or newer.']);
+		expect(linkLines('scada', [{ from: 'well-1', why: 'old_naut', needs: 'naut 0.26 or newer' }]).map((l) => l.text)).toEqual(['scada gets no values of well-1: naut is too old for links, or doesn\'t say which one it is. Links need naut 0.26 or newer.']);
 	});
 	it('has words for each reason, and for one that it doesn\'t know', () => {
 		for (const [why, words] of [['no_broker', '--link-broker'], ['old_naut', 'too old'], ['broker_down', 'isn\'t there'], ['not_running', 'well-1 doesn\'t run here'], ['not_heard', 'well-1 doesn\'t publish'], ['new', 'can\'t say why']] as const) {
-			expect(linkLines('scada', [{ from: 'well-1', why: why as 'no_broker' }])[0]).toContain(words);
+			expect(linkLines('scada', [{ from: 'well-1', why: why as 'no_broker' }])[0].text).toContain(words);
 		}
+	});
+	it('names the tags of a link that Cuttle cut, and only the one that isn\'t cut is bad', () => {
+		const of = (why: 'cut' | 'cut_fits' | 'uncompared' | 'unfit', from = 'well-1', tags?: string[], more?: number) => ({ from, why, tags, more });
+		const got = linkLines('scada', [of('cut', 'well-1', ['Level', 'Run'], 3), of('cut', 'well-2', ['Hz']), of('cut_fits', 'a'), of('cut_fits', 'b'), of('uncompared', 'c'), of('unfit', 'd', ['P1']), { from: '', why: 'unread' }]);
+		expect(got.map((l) => l.bad)).toEqual([false, false, false, false, true, false]);
+		const want = ['well-1 doesn\'t have Level, Run and 3 more', 'well-2 doesn\'t have Hz, or', 'values of a, b: the link was cut', 'tags of c couldn\'t be compared', 'Don\'t go by what scada shows of d', 'links_manifest.yaml can\'t be read'];
+		want.forEach((w, i) => expect(got[i].text).toContain(w));
+		expect(linkLines('scada', [of('cut')])[0].text).toContain('doesn\'t have what is read');
 	});
 });
 
@@ -1523,6 +1531,12 @@ describe('what a change makes a unit read of another one', () => {
 });
 
 describe('a revert that leaves a link broken', () => {
+	it('can\'t be approved the plain way when the server blocks it, whatever the checks say', () => {
+		const d = { state: 'review', commit: 'c', tree: 't', flags: [], rounds: [{ n: 1, gate: [{ unit: '', step: 'cuttle-check', ok: true, diagnostics: [] }] }] };
+		const of = (override?: object) => canApprove({ ...d, override } as unknown as Parameters<typeof canApprove>[0]);
+		expect(of()).toEqual({ ok: true });
+		expect(of({ blocked: 'naut moved' })).toEqual({ ok: false, reason: 'Can\'t be approved: naut moved.' });
+	});
 	it('tells of one that was broken before, apart from those it breaks', () => {
 		const gate = { gate: [{ unit: '', step: 'cuttle-check', ok: true, req_ids: [], diagnostics: [
 			{ severity: 'warning', id: 'cuttle/links-broken', message: 'old' }, { severity: 'warning', id: 'cuttle/links-cut', message: 'new' }] }] } as unknown as Parameters<typeof screenNotices>[0];

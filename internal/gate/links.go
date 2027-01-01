@@ -30,7 +30,6 @@ import (
 const (
 	typesPort  = 18080 // in a network of its own
 	typesStart = 30 * time.Second
-	probeFile  = "cuttle_links_probe.st"
 )
 
 // linker does it for one run of the gate.
@@ -94,6 +93,9 @@ func (g *Gate) linksOf(ctx context.Context, spec builder.GateSpec) ([]store.Diag
 	say := func(u, owner, tag, id, at, file, format string, a ...any) {
 		told[u+"/"+owner+"/"+tag] = true
 		l.add(id, at, file, format, a...)
+		if d := &l.out[len(l.out)-1]; d.Severity == store.SevWarning {
+			d.Link = &store.LinkPair{Reader: u, Owner: owner}
+		}
 	}
 	// before says that main has the same broken link: not this change's to mend, nor a revert's to ask about.
 	before := func(u, owner string, t links.Tag, now string) (bool, error) {
@@ -387,59 +389,48 @@ func askTypes(ctx context.Context, c *http.Client) map[string]string {
 	return types
 }
 
-// fieldsOf says how the structure of the unit's tag isn't want: a field isn't there, or is of
-// another kind. More fields, and a REAL for an LREAL, do no harm (TestRealLinkOtherFields). naut
-// says it of a program that puts each field into a variable of the type that want has, and back.
+// fieldsOf says how the structure of the unit's tag isn't want: a field isn't there, or is of another type.
+// More fields do no harm. naut says it of a program that puts each field into a variable of the type that
+// want has, and back: so another width is refused too, which a link by itself takes (TestRealLinkNarrowField).
 func (g *Gate) fieldsOf(ctx context.Context, unit, udir, tag string, want links.Type) (string, error) {
 	c, why, err := g.bare(ctx, udir)
 	if err != nil || why != "" {
 		return why, err
 	}
 	defer c.remove()
-	var b strings.Builder
-	fmt.Fprintf(&b, "PROGRAM CuttleLinksProbe VAR_EXTERNAL %s : %s; END_VAR VAR", tag, want.Name)
-	for i, f := range want.Fields {
-		fmt.Fprintf(&b, " cuttle%d : %s;", i, f.Type)
-	}
-	b.WriteString(" END_VAR\n")
-	for i, f := range want.Fields { // field i is on line i+2
-		fmt.Fprintf(&b, "cuttle%d := %s.%s; %s.%s := cuttle%d;\n", i, tag, f.Name, tag, f.Name, i)
-	}
-	b.WriteString("END_PROGRAM\n")
-	root, err := os.OpenRoot(c.dir)
-	if err != nil {
+	if err := links.PutFields(c.dir, tag, want); err != nil {
 		return "", err
 	}
-	defer root.Close()
-	if err := root.WriteFile(probeFile, []byte(b.String()), 0o644); err != nil {
+	o, bad, err := g.exec(ctx, unit, c.dir, store.StepCuttleCheck, links.FieldsArgs...)
+	if err != nil {
 		return "", err
 	}
 	const cant = "its fields can't be compared: "
-	o, bad, err := g.exec(ctx, unit, c.dir, store.StepCuttleCheck, "check", "--json", "--render=false", ".")
-	if err != nil {
-		return "", err
-	}
 	if bad != nil {
 		return cant + bad.Diagnostics[0].Message, nil
 	}
-	var said checkOut
-	if json.Unmarshal([]byte(o.out), &said) != nil || said.Diagnostics == nil {
-		return cant + "naut check gave no result" + o.detail, nil
+	wrong, dark := links.FieldsSay(unit, want, []byte(o.out), o.code)
+	if dark != "" {
+		return cant + dark + o.detail, nil
 	}
-	other := ""
-	for _, d := range *said.Diagnostics {
-		switch i := d.Line - 2; {
-		case d.Severity != string(store.SevError):
-		case filepath.Base(d.File) != probeFile:
-			other = cmp.Or(other, d.Message)
-		case i >= 0 && i < len(want.Fields):
-			return fmt.Sprintf("%s has no field %s that is %s (%s)", want.Name, want.Fields[i].Name, want.Fields[i].Type, clip(d.Message, 150)), nil
-		default:
-			return cant + clip(d.Message, 200), nil
-		}
+	return wrong, nil
+}
+
+// CheckFields runs naut with links.FieldsArgs on the unit in dir, a private copy, for a unit that is to run
+// (serve.NautHost.CheckFields). It can run before Sweep, so nothing of it is where that removes.
+func (g *Gate) CheckFields(ctx context.Context, unit, dir string) ([]byte, int, error) {
+	scratch, err := os.MkdirTemp("", "cuttle-fields-run-")
+	if err != nil {
+		return nil, 0, err
 	}
-	if other != "" || o.code != 0 {
-		return cant + "naut check fails on " + unit + ": " + clip(other, 200), nil
+	defer removeAll(scratch)
+	apart := &Gate{Naut: g.Naut, Runner: g.Runner, Scratch: scratch, Timeout: g.Timeout}
+	o, bad, err := apart.exec(ctx, unit, dir, store.StepCuttleCheck, links.FieldsArgs...)
+	switch {
+	case err != nil:
+		return nil, 0, err
+	case bad != nil:
+		return nil, 0, errors.New(bad.Diagnostics[0].Message)
 	}
-	return "", nil
+	return []byte(o.out), o.code, nil
 }

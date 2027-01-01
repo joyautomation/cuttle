@@ -349,10 +349,27 @@ func TestBrokenLinksAreAcceptedOfAPlainUndoOnly(t *testing.T) {
 	if _, err := s.Approve(e.ctx, front, rv, b); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), whyNautMoved) {
 		t.Errorf("another naut, approved: %v", err)
 	}
+	// What the card says to do is the way on: after the restart the same checks can be accepted.
+	if !strings.Contains(whyNautMoved, "Restart cuttle serve") {
+		t.Error(whyNautMoved)
+	}
+	on, son, _, rvn := overrideEnv(t, cutGate(a))
+	son.NautMoved, son.NautNow = nautSays(api.NautChanged)
+	if d := on.detail(son, rvn); d.Override == nil || d.Override.Blocked == "" {
+		t.Errorf("before the restart: %+v", d.Override)
+	}
+	son.NautMoved, son.NautNow = nautSays("")
+	d = on.detail(son, rvn)
+	if d.Override == nil || d.Override.Hash == "" || d.Override.Blocked != "" {
+		t.Errorf("after the restart: %+v", d.Override)
+	}
+	_, err := son.Approve(on.ctx, front, rvn, approveBody(d))
+	on.ok(err)
+
 	s.NautMoved, s.NautNow = nautSays("")
-	_, err := e.st.Update(target, func(x *store.Request) error { x.Merge = e.ws.commits[x.Merge].parent; return nil })
+	_, err = e.st.Update(target, func(x *store.Request) error { x.Merge = e.ws.commits[x.Merge].parent; return nil })
 	e.ok(err)
-	if d = e.detail(s, rv); d.Override == nil || d.Override.Hash != "" || !strings.Contains(d.Override.Blocked, "no longer a plain undo of "+target) {
+	if d = e.detail(s, rv); d.Override == nil || d.Override.Hash != "" || !strings.Contains(d.Override.Blocked, "no longer a plain undo of "+target) || !strings.Contains(d.Override.Blocked, "file the revert again") {
 		t.Errorf("no plain undo, the card: %+v", d.Override)
 	}
 	if _, err := s.Approve(e.ctx, front, rv, b); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "plain undo") {
@@ -379,5 +396,55 @@ func TestARevertThatBringsALinkSaysThatTheyAreOff(t *testing.T) {
 	e.one()
 	if r := e.want(rv, store.Review); !hasFlag(r, store.FlagLinksOff) {
 		t.Errorf("%+v", r.Flags)
+	}
+}
+
+// What the card says of each link and what the merge tells every instance are the same links.
+func TestTheCardAndTheMergeNameTheSameLinks(t *testing.T) {
+	link := func(id string, sev store.DiagSeverity, l *store.LinkPair) store.Diagnostic {
+		return store.Diagnostic{Severity: sev, ID: id, Message: "units/rd: it reads T of own", Link: l}
+	}
+	rd, far, was := &store.LinkPair{Reader: "rd", Owner: "own"}, &store.LinkPair{Reader: "far", Owner: "own"}, &store.LinkPair{Reader: "old", Owner: "well-1"}
+	r := store.Request{ID: "r-20261209-0001", RevertOf: store.Reverts("r-20261209-0002"), Decision: &store.Decision{Kind: store.Approve, By: "Ann"},
+		Rounds: []store.Round{{N: 1, Gate: []store.GateStep{{Step: store.StepCuttleCheck, OK: true, Diagnostics: []store.Diagnostic{
+			link(system.IDLinksCut, store.SevWarning, rd), link(system.IDLinksCut, store.SevWarning, rd), link(system.IDLinksCut, store.SevWarning, far),
+			link(system.IDLinksCut, store.SevWarning, nil), link(system.IDLinksBroken, store.SevWarning, was), link(system.IDLinksRead, store.SevInfo, nil)}}}}}}
+	trailers := func(r store.Request) (out []string) {
+		t.Helper()
+		ts, err := mergeTrailers(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range ts {
+			if x[0] == CutsLink {
+				out = append(out, x[1])
+			}
+		}
+		return out
+	}
+	card := ""
+	for _, f := range withCuts(r, nil) {
+		if f.Kind == store.FlagLinksCut {
+			card = f.Detail
+		}
+	}
+	got := trailers(r)
+	if want := []string{"far own", "old well-1", "rd own"}; !slices.Equal(got, want) {
+		t.Errorf("the merge says %q, want %q", got, want)
+	}
+	for _, x := range got {
+		reader, owner, _ := strings.Cut(x, " ")
+		if said := strings.Contains(card, reader+" with its link to "+owner+" cut"); said != (reader != "old") {
+			t.Errorf("the card says %s: %v: %s", x, said, card)
+		}
+	}
+	// A change that isn't a revert breaks none, and still says which don't work.
+	r.RevertOf = ""
+	if got := trailers(r); !slices.Equal(got, []string{"old well-1"}) {
+		t.Errorf("no revert: %q", got)
+	}
+	r.Rounds[0].Gate[0].Diagnostics[4].Link = &store.LinkPair{Reader: "rd own\nCuttle-Cuts-Link: a", Owner: "b"}
+	if ts, err := mergeTrailers(r); err == nil {
+		t.Errorf("a name that is none: %v", ts)
 	}
 }

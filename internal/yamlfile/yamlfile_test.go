@@ -133,6 +133,7 @@ func TestWhoImportsTheLibrary(t *testing.T) {
 		"../gitws/keys.go":       "counts the nodes itself, with the paths to them",
 		"../gitws/listitems.go":  "nodes only, and refuses aliases",
 		"../gitws/outputs.go":    "counts the nodes itself, over all files of a unit",
+		"../links/bound.go":      "yaml.Node as the type of a field",
 		"../links/links.go":      "refuses unknown fields, after Check",
 		"../links/manifest.go":   "yaml.Node, after Check",
 		"../serve/lost.go":       "yaml.Node as the type of a field",

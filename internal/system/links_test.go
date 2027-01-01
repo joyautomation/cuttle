@@ -299,6 +299,9 @@ func TestABrokenLinkHoldsUpNoRevert(t *testing.T) {
 			if (f.ID == IDLinksCut || f.ID == IDLinksBroken) != (f.Warning && !f.Note) {
 				t.Errorf("%+v", f)
 			}
+			if pair := f.Warning && strings.Contains(f.Message, none); pair != (f.Warning && f.Reader == "scada" && f.Owner == "well") || !pair && f.Warning && f.Reader+f.Owner != "" {
+				t.Errorf("its units: %q, %q of %+v", f.Reader, f.Owner, f)
+			}
 		}
 		holds(t, fs, want)
 	}

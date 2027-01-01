@@ -116,15 +116,21 @@ func CutText(unit, msg string) string { return clipText("units/"+unit+": "+msg, 
 
 // addLink is add for the rules about links.
 func (c *checker) addLink(unit, file, id, format string, a ...any) {
-	msg := CutText(unit, fmt.Sprintf(format, a...))
+	c.addMisfit("", "", unit, file, id, format, a...)
+}
+
+// addMisfit is addLink for an owner that lacks what reader reads of it.
+func (c *checker) addMisfit(reader, owner, unit, file, id, format string, a ...any) {
+	f := Finding{Unit: unit, File: file, ID: id, Message: CutText(unit, fmt.Sprintf(format, a...)), Reader: reader, Owner: owner}
 	switch {
-	case slices.Contains(c.broken, msg):
-		c.put(Finding{Warning: true, Unit: unit, File: file, ID: IDLinksBroken, Message: msg})
+	case slices.Contains(c.broken, f.Message):
+		f.Warning, f.ID = true, IDLinksBroken
 	case c.revert:
-		c.put(Finding{Warning: true, Unit: unit, File: file, ID: IDLinksCut, Message: msg})
+		f.Warning, f.ID = true, IDLinksCut
 	default:
-		c.add(unit, file, id, format, a...)
+		f.Message = clipText(fmt.Sprintf(format, a...), maxFinding)
 	}
+	c.put(f)
 }
 
 // loadLinks reads a unit's links.yaml, if it has one.
@@ -191,7 +197,7 @@ func (c *checker) checkLinks(names []string, units map[string]*unitInfo, on map[
 				}
 			}
 			if len(gone) > 0 {
-				c.addLink(r.From, "units/"+r.From, IDLinksLater, "%s", withNames("the unit "+u+" reads tags of "+r.From+" that this change takes away. First a request that takes them out of units/"+u+"/"+links.Name+
+				c.addMisfit(u, r.From, r.From, "units/"+r.From, IDLinksLater, "%s", withNames("the unit "+u+" reads tags of "+r.From+" that this change takes away. First a request that takes them out of units/"+u+"/"+links.Name+
 					", and once that one is applied, another one that takes the tags away: ", gone, false))
 			}
 		}
@@ -231,8 +237,8 @@ func (c *checker) linksOf(u string, info *unitInfo, units map[string]*unitInfo, 
 				marked = append(marked, n)
 			}
 		}
-		c.linkTags(u, file, twice, "these come over the link from "+r.From+", so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: ")
-		c.linkTags(u, file, marked, "a value that comes over a link is never kept over a restart. Take the mark away from: ")
+		c.linkTags("", u, file, twice, "these come over the link from "+r.From+", so nothing else in the unit may declare them. Take them out of nautilus.yaml and the other tag files, or give the link another prefix: ")
+		c.linkTags("", u, file, marked, "a value that comes over a link is never kept over a restart. Take the mark away from: ")
 		if o := units[r.From]; o != nil && o.ok && !o.tagsUnread && r.From != u {
 			c.linkedTags(u, file, r, o, was)
 		}
@@ -291,26 +297,31 @@ func (c *checker) linkedTags(u, file string, r links.Read, o *unitInfo, was *Lin
 			fresh = append(fresh, t.Tag)
 		}
 	}
-	c.linkTags(u, file, none, "neither nautilus.yaml nor a tag file of "+r.From+" declares these tags: ")
-	c.linkTags(u, file, onward, r.From+" itself reads these over a link. Read them from the unit that has them: ")
+	c.linkTags(r.From, u, file, none, "neither nautilus.yaml nor a tag file of "+r.From+" declares these tags: ")
+	c.linkTags("", u, file, onward, r.From+" itself reads these over a link. Read them from the unit that has them: ")
 	if len(fresh) > 0 {
 		c.addLink(u, file, IDLinksLater, "%s", withNames("these tags of "+r.From+" are new with this change. First a request that adds them to "+r.From+", and once that one is applied, another one that reads them: ", fresh, false))
 	}
 }
 
 // linkTags is addLink of msg with the tags: one finding for each that is a warning, so that one
-// tag less, or more, doesn't make the others new, and one for the rest.
-func (c *checker) linkTags(u, file string, tags []string, msg string) {
+// tag less, or more, doesn't make the others new, and one for the rest. owner is the one that lacks them, if
+// that is what is wrong.
+func (c *checker) linkTags(owner, u, file string, tags []string, msg string) {
+	reader := ""
+	if owner != "" {
+		reader = u
+	}
 	var rest []string
 	for _, t := range tags {
 		if one := withNames(msg, []string{t}, false); c.revert || slices.Contains(c.broken, CutText(u, one)) {
-			c.addLink(u, file, IDLinksCut, "%s", one)
+			c.addMisfit(reader, owner, u, file, IDLinksCut, "%s", one)
 		} else {
 			rest = append(rest, t)
 		}
 	}
 	if len(rest) > 0 {
-		c.addLink(u, file, IDLinks, "%s", withNames(msg, rest, false))
+		c.addMisfit(reader, owner, u, file, IDLinks, "%s", withNames(msg, rest, false))
 	}
 }
 

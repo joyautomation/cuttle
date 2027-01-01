@@ -1847,7 +1847,8 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (b
 // mergeTrailers are the merge's trailers: the request, its approver, and
 // one Cuttle-Overrode per failed check that the approver took upon themselves, and
 // one Cuttle-Sent-Before-Push when a person sent it onto the plant first, and
-// one Cuttle-Ref per ref, and Cuttle-Plan on a step of a plan. The refs were checked at create; they are
+// one Cuttle-Ref per ref, Cuttle-Plan on a step of a plan, and one Cuttle-Cuts-Link per link that doesn't fit
+// afterwards. The refs were checked at create; they are
 // checked again here, where they become commit text, and a bad one stops
 // the merge rather than write a trailer from it. Last come the trailers of
 // what agents did (withVia).
@@ -1876,8 +1877,18 @@ func mergeTrailers(r store.Request) ([][2]string, error) {
 		}
 		t = append(t, [2]string{"Cuttle-Plan", fmt.Sprintf("%s step %d", p.Wish, p.Step)})
 	}
+	for _, l := range r.LinkPairs(true) {
+		if !system.UnitName(l.Reader) || !system.UnitName(l.Owner) {
+			return nil, fmt.Errorf("builder: %s: a link between %q and %q", r.ID, l.Reader, l.Owner)
+		}
+		t = append(t, [2]string{CutsLink, l.Reader + " " + l.Owner})
+	}
 	return withVia(t, r)
 }
+
+// CutsLink is the trailer of a merge after which a link doesn't fit: "<reader> <owner>". Each instance reads
+// it before it applies the merge (gitws.Repo.LinkCuts).
+const CutsLink = "Cuttle-Cuts-Link"
 
 type gateRun struct {
 	steps []store.GateStep

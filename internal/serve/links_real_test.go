@@ -45,7 +45,12 @@ func testBroker(t *testing.T, addr string) (string, func()) {
 		t.Fatal(err)
 	}
 	go s.Serve()
-	stop := sync.OnceFunc(func() { s.Close() })
+	stop := sync.OnceFunc(func() {
+		// Close waits for the clients on a WaitGroup that each adds itself to. This load comes after what a
+		// connected one added, so the race detector sees an order between the two.
+		atomic.LoadInt64(&s.Info.ClientsConnected)
+		s.Close()
+	})
 	t.Cleanup(stop)
 	return ln.Addr().String(), stop
 }
@@ -98,6 +103,13 @@ func realHost(t *testing.T, naut, src string) (*NautHost, context.Context) {
 	h, ctx := fakeHost(t)
 	h.Naut, h.Export = naut, copyExport(src)
 	return h, ctx
+}
+
+// uncompared has the fields of any structure count as the ones that are read, to see what naut itself does.
+func (h *NautHost) uncompared() {
+	h.CheckFields = func(context.Context, string, string) ([]byte, int, error) {
+		return []byte(`{"diagnostics":[]}`), 0, nil
+	}
 }
 
 func realNaut(t *testing.T) string {
@@ -248,6 +260,8 @@ func TestRealLinkCutOff(t *testing.T) {
 	h.shows(t, "no broker", 0, false, 5*time.Second)
 	h.faults(t, ctx, contract.LinkNoBroker)
 	h.LinksOldNaut = true
+	h.Stop("rd")
+	h.up(t, ctx, "rd")
 	h.faults(t, ctx, contract.LinkOldNaut)
 	s, err := h.stateOf("rd")
 	if err != nil || s.Quality["W_Level"] != "notConnected" {
@@ -446,6 +460,7 @@ func TestRealLinkOtherFields(t *testing.T) {
 				}
 			}
 			h, ctx := realHost(t, naut, src)
+			h.uncompared()
 			at, _ := testBroker(t, "")
 			h.LinkBroker = "tcp://" + at
 			h.up(t, ctx, "own", "rd")
@@ -536,6 +551,7 @@ func overLink(t *testing.T, is, as, sets map[string]string) (got, want map[strin
 		t.Fatal(err)
 	}
 	h, ctx := realHost(t, naut, dir)
+	h.uncompared()
 	at, _ := testBroker(t, "")
 	h.LinkBroker = "tcp://" + at
 	h.up(t, ctx, "own", "rd")
@@ -571,8 +587,8 @@ func overLink(t *testing.T, is, as, sets map[string]string) (got, want map[strin
 	return flat("rd", "W_"), flat("own", "")
 }
 
-// A field that the reader has as a narrower type than its owner comes whole: so the gate compares
-// only the kind (internal/gate/links.go).
+// A field that the reader has as a narrower type than its owner comes whole. The checks and a
+// reader's start refuse it all the same, as they go by what naut check says (links.FieldsProgram).
 func TestRealLinkNarrowField(t *testing.T) {
 	is := map[string]string{"A": "DINT", "B": "LREAL", "C": "INT", "D": "DINT", "E": "UINT", "G": "LREAL"}
 	as := map[string]string{"A": "INT", "B": "REAL", "C": "UINT", "D": "SINT", "E": "INT", "G": "LREAL"}
@@ -582,5 +598,58 @@ func TestRealLinkNarrowField(t *testing.T) {
 		if g, w := got["S.F"+n], want["S.F"+n]; g == nil || !reflect.DeepEqual(g, w) {
 			t.Errorf("%s as %s: %v is read as %v", is[n], as[n], w, g)
 		}
+	}
+}
+
+// A link that doesn't fit is cut when the reader starts, on a real naut: the tags are there and marked, and
+// what the unit doesn't read of that owner goes on.
+func TestRealLinkIsCut(t *testing.T) {
+	naut := realNaut(t)
+	for name, c := range map[string]struct {
+		file, from, to string
+		cut            bool
+	}{
+		"as it is":       {},
+		"another type":   {file: "nautilus.yaml", from: "{ name: Count, role: state, init: 0 }", to: "{ name: Count, role: state, type: DINT }", cut: true},
+		"a field more":   {file: "types.st", from: "    Run : BOOL;", to: "    Run : BOOL;\n    More : BOOL;"},
+		"a field's type": {file: "types.st", from: "    Hz : LREAL;", to: "    Hz : REAL;", cut: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := linkedPlant(t, naut)
+			if c.file != "" {
+				edit := func(f, from, to string) {
+					p := filepath.Join(src, "units/own", f)
+					b, err := os.ReadFile(p)
+					if err != nil || !strings.Contains(string(b), from) {
+						t.Fatal(p, err)
+					}
+					if err := os.WriteFile(p, []byte(strings.Replace(string(b), from, to, 1)), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				edit(c.file, c.from, c.to)
+				if c.file == "types.st" {
+					edit("nautilus.yaml", ", init: { Run: false, Hz: 0.0 }", "")
+				} else {
+					edit("main.st", "Count : INT", "Count : DINT")
+				}
+			}
+			h, ctx := realHost(t, naut, src)
+			at, _ := testBroker(t, "")
+			h.LinkBroker = "tcp://" + at
+			h.up(t, ctx, "own", "rd")
+			if !c.cut {
+				h.shows(t, name, 72.5, true, 15*time.Second)
+				h.faults(t, ctx, "")
+				return
+			}
+			h.faults(t, ctx, contract.LinkCut)
+			time.Sleep(3 * time.Second)
+			s, err := h.stateOf("rd")
+			if err != nil || s.Tags["W__Online"] != false || s.Tags["Shown"] != 0.0 || s.Quality["W_Level"] != "notConnected" || h.Health(ctx, "rd") != nil {
+				t.Errorf("%v %v", s, err)
+			}
+		})
 	}
 }

@@ -579,6 +579,14 @@ type Diagnostic struct {
 	// Stock is set when it is about a page that naut makes by itself, which no file of the
 	// unit draws.
 	Stock bool `json:"stock,omitempty"`
+	// Link is set on a warning about a link whose owner lacks what is read, or has it as another type.
+	Link *LinkPair `json:"link,omitempty"`
+}
+
+// LinkPair is a link between two units: Reader reads tags of Owner.
+type LinkPair struct {
+	Reader string `json:"reader"`
+	Owner  string `json:"owner"`
 }
 
 // Answer is the person's answer to one of the agent's questions.

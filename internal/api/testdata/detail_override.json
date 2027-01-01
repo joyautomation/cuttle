@@ -118,7 +118,14 @@
           "step": "cuttle-check",
           "ok": true,
           "req_ids": [],
-          "diagnostics": []
+          "diagnostics": [
+            {
+              "severity": "warning",
+              "id": "cuttle/links-cut",
+              "message": "units/overview: it reads Level of lift-station as LREAL, and there it is INT",
+              "link": {"reader": "overview", "owner": "lift-station"}
+            }
+          ]
         }
       ]
     }

@@ -84,9 +84,27 @@ The checks refuse a request that does both, and say which half comes first. An o
 under its readers.
 
 **A revert is never held up by a link.** When it breaks one, by leaving a reader with a tag that is gone or has another type, the card
-names reader, tag and owner in red, and approving takes a second step that accepts it. Don't go by that reader's values of
-the owner until another request mends the link. Until then later requests get a warning for that link, and still fail the checks
+names reader, tag and owner in red, and approving takes a second step that accepts it. No value comes over that link
+until another request mends it. Until then later requests get a warning for that link, and still fail the checks
 for a new one. A later revert shows it too, and asks again only for a link that it breaks itself, or worse than it was.
+
+## When an owner doesn't have what is read
+
+naut takes a tag that the owner doesn't have, or has as another type, without a word: the reader sees zero, or the last value,
+and `__Online` is TRUE. So Cuttle compares both each time that a reader starts, and **cuts the link** to an owner that
+doesn't fit. Its tags are marked as not connected, and `__Online` is FALSE. The reader's other links go on.
+
+- **A reader that runs is never restarted for it.** When its owner changes under it, the front page says so in red and names the tags.
+- **A revert that breaks a link restarts the reader first**, with the link cut. Then the owner follows. The card
+  says which links those are before the approval. If the owner doesn't take the revert and goes back, the reader starts once more, linked again.
+- **A change that mends a link** and restarts only the owner leaves the link cut until the reader's next start. The
+  front page says that it fits again.
+- **An owner that runs and doesn't answer within 5 s** counts as one that doesn't fit: the link is cut. One that doesn't run
+  doesn't count: its link stays on. Once it runs, it is compared for the front page.
+- For a structure, Cuttle asks naut whether the fields fit, with one `naut check` on a copy of the owner's files. The answer
+  is kept for each version of the owner in `links/` in the state folder. On the builder this runs in the checks' sandbox. **An instance that follows has no
+  sandbox:** there it runs as the units do, the same naut on the same signed version, with an empty home and nothing else in
+  its environment than `PATH`. It isn't given the saved values or the state folder, and it is ended when its time is over.
 
 ## When a value doesn't come
 
@@ -100,6 +118,11 @@ The front page says why, for each unit that reads another one:
 | the broker takes connections and doesn't answer | Restart the broker |
 | the owner doesn't run here | Start the owner, or see why it ended |
 | the owner doesn't publish | Look at the owner's log |
+| Cuttle cut the link, and some tags | The owner doesn't have them, or has another type there. File a request that mends one of the two |
+| the link was cut, and what runs now fits again | Restart the reader |
+| Cuttle cut the link, and the tags couldn't be compared | Look at the owner's log, then restart the reader |
+| don't go by what the reader shows | The owner changed while the reader ran, and the link isn't cut. Restart the reader, then mend it |
+| `links_manifest.yaml` can't be read | Run `cuttle links` and commit what it makes |
 | they run different versions | Apply again. One of the two units stayed on an older version |
 
 To find that out, Cuttle itself connects to the broker, about every 5 s for as long as a unit that reads another one runs. It

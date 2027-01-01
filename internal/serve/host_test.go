@@ -132,9 +132,11 @@ func TestStopWarnsWhenRetainDisappears(t *testing.T) {
 
 // fakeNaut is a stand-in naut: it serves the two health endpoints on
 // NAUTILUS_ADDR, writes env.txt, and writes retain.json once if absent. A file "answer" holds
-// the status of /api/state.
+// the status of /api/state, one "meta.json" what /api/meta says, and with one "slow" that hangs. One
+// "sick" ends it at once.
 const fakeNaut = `#!/usr/bin/env python3
-import http.server, json, os, sys
+import http.server, json, os, sys, time
+if os.path.exists("sick"): sys.exit(1)
 open("args.txt", "w").write(" ".join(sys.argv[1:]))
 open("env.txt", "w").write("\n".join(k + "=" + v for k, v in os.environ.items()))
 if not os.path.exists("retain.json"):
@@ -143,6 +145,8 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         body = json.dumps({"scans": 5, "programs": []} if self.path == "/api/program" else {"tags": {}}).encode()
+        if self.path == "/api/meta" and os.path.exists("slow"): time.sleep(20)
+        if self.path == "/api/meta" and os.path.exists("meta.json"): body = open("meta.json", "rb").read()
         code = int(open("answer").read()) if self.path.startswith("/api/state") and os.path.exists("answer") else 200
         self.send_response(code); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -163,6 +167,17 @@ var portBlock = sync.OnceValues(func() (ln net.Listener, err error) {
 	return nil, fmt.Errorf("no block of ports is free: %w", err)
 })
 
+// testPool is one for all fake hosts of this process: with a pool each, two that run side by side could take
+// one port, and a host would hear the other's unit.
+var testPool = sync.OnceValues(func() (*Pool, error) {
+	block, err := portBlock()
+	if err != nil {
+		return nil, err
+	}
+	lo := block.Addr().(*net.TCPAddr).Port + 1
+	return NewPool(lo, lo+49)
+})
+
 func fakeHost(t *testing.T) (*NautHost, context.Context) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "naut")
@@ -173,12 +188,10 @@ func fakeHost(t *testing.T) (*NautHost, context.Context) {
 	os.MkdirAll(filepath.Join(src, "units", "u"), 0o755)
 	os.WriteFile(filepath.Join(src, "units", "u", "nautilus.yaml"), []byte("name: u\nretain: {}\n"), 0o644)
 	os.WriteFile(filepath.Join(src, "system.yaml"), []byte("version: 1\ninstances:\n  - name: dev-1\nassign:\n  - { unit: u, on: dev-1 }\n"), 0o644)
-	block, err := portBlock()
+	pool, err := testPool()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lo := block.Addr().(*net.TCPAddr).Port + 1
-	pool, _ := NewPool(lo, lo+49)
 	sup := NewSupervisor(pool)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { cancel(); sup.StopAll() })

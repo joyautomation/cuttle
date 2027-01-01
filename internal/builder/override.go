@@ -102,7 +102,7 @@ func (b *Builder) plainUndo(ctx context.Context, r store.Request) (bool, error) 
 
 // notPlain is why failed checks can't be overridden on r then.
 func notPlain(r store.Request) string {
-	return "this is no longer a plain undo of " + strings.Join(r.RevertOf.Words(), ", ") + ", so it follows the normal rules"
+	return "this is no longer a plain undo of " + strings.Join(r.RevertOf.Words(), ", ") + ", so it follows the normal rules. Reject it and file the revert again, or file a change that mends what it breaks"
 }
 
 // checkedAgain goes on a revert whose failed checks were approved and ran again.
@@ -234,7 +234,7 @@ func (s *Service) overrideView(ctx context.Context, r store.Request) (*api.Overr
 	return out, nil
 }
 
-const whyNautMoved = "naut isn't as it was when Cuttle started. Restart cuttle serve, which restarts the units too, with a --naut that can be run"
+const whyNautMoved = "naut isn't as it was when Cuttle started. Restart cuttle serve, which restarts the units too, with a --naut that can be run. Then it can be approved here"
 
 const whyNautUnseen = "couldn't check whether the naut has moved. See that the disk it is on answers, then try again"
 

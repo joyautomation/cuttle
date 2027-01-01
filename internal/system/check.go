@@ -37,6 +37,9 @@ type Finding struct {
 	File    string
 	ID      string
 	Message string
+	// Reader and Owner are the units of a link whose owner lacks what is read, or has it as another type: where
+	// links are on, such a link is cut. "" for any other finding.
+	Reader, Owner string
 }
 
 func (f Finding) String() string {

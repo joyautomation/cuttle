@@ -110,7 +110,9 @@ export function canApprove(d: Detail): { ok: boolean; reason?: string } {
 	if (!d.commit || !d.tree || !r) return { ok: false, reason: 'This round has no commit to approve.' };
 	if (d.flags.some((f) => f.kind === 'no-change')) return { ok: false, reason: 'This request changes nothing on main.' };
 	if (r.gate.length === 0) return { ok: false, reason: 'No checks ran on this round.' };
-	if (!gatePassed(r)) return { ok: false, reason: d.override?.blocked ? `Can't be approved: ${clean(d.override.blocked)}.` : 'The latest checks did not pass.' };
+	// Also with checks that passed: a revert that breaks links has to be accepted, and that can be refused.
+	if (d.override?.blocked) return { ok: false, reason: `Can't be approved: ${clean(d.override.blocked)}.` };
+	if (!gatePassed(r)) return { ok: false, reason: 'The latest checks did not pass.' };
 	return { ok: true };
 }
 
@@ -896,23 +898,35 @@ export function notCopied(n: NotCopied): string {
 	return `${why} ${start} Write down what matters of what was set since.`;
 }
 
-/** What a running unit reads of others and doesn't get, one line for each reason. Its own logic goes on all the same. */
-export function linkLines(unit: string, faults: LinkFault[]): string[] {
-	const by = new Map<LinkFault['why'], string[]>();
-	for (const f of faults) by.set(f.why, [...(by.get(f.why) ?? []), clean(f.from)]);
-	return [...by].map(([why, from]) => {
-		const of = from.join(', ');
-		if (why === 'versions') return `${clean(unit)} reads tags of ${of}, and they run different versions. A tag that one version has and the other doesn't, or has with another type, reads wrong or not at all.`;
-		const reason = {
-			no_broker: 'no broker is set. Start Cuttle with --link-broker',
-			old_naut: `naut is too old for links, or doesn't say which one it is. Links need ${clean(faults.find((f) => f.needs)?.needs ?? 'a newer naut')}`,
-			broker_down: 'the broker isn\'t there. Start it: the units connect again by themselves',
-			broker_silent: 'the broker takes connections and doesn\'t answer. Restart it: the units connect again by themselves',
-			not_running: `${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} run here`,
-			not_heard: `the broker answers, and ${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} publish. If this stays, look at the log of ${of}`,
-		}[why] ?? 'Cuttle can\'t say why here';
-		return `${clean(unit)} gets no values of ${of}: ${reason}.`;
-	});
+/** What a running unit reads of others and doesn't get, one line for each reason, and for each owner whose tags are named.
+ * bad: what it shows of them is wrong, and nothing in the unit tells. Its own logic goes on all the same. */
+export function linkLines(unit: string, faults: LinkFault[]): { text: string; bad: boolean }[] {
+	const by = new Map<string, LinkFault[]>();
+	for (const f of faults) {
+		const k = f.tags?.length ? `${f.why} ${f.from}` : f.why;
+		by.set(k, [...(by.get(k) ?? []), f]);
+	}
+	return [...by.values()].map((fs) => ({ text: linkLine(unit, fs), bad: fs[0].why === 'unfit' }));
+}
+function linkLine(unit: string, faults: LinkFault[]): string {
+	const why = faults[0].why, from = faults.map((f) => clean(f.from)), of = from.join(', ');
+	const tags = (faults[0].tags ?? []).map(clean).join(', ') + (faults[0].more ? ` and ${faults[0].more} more` : '');
+	const it = from.length > 1 ? 'them' : 'it';
+	if (why === 'unfit') return `Don't go by what ${clean(unit)} shows of ${of}: ${of} changed while ${clean(unit)} ran, and doesn't have ${tags || 'what is read'} any more, or has another type there. Restart ${clean(unit)} to cut the link, then mend it with a request.`;
+	if (why === 'cut') return `${clean(unit)} gets no values of ${of}: Cuttle cut the link, because ${of} doesn't have ${tags || 'what is read'}, or has another type there. A request has to mend it.`;
+	if (why === 'cut_fits') return `${clean(unit)} gets no values of ${of}: the link was cut when ${clean(unit)} started. What runs now fits again. Restart ${clean(unit)} to link ${it}.`;
+	if (why === 'uncompared') return `${clean(unit)} gets no values of ${of}: Cuttle cut the link, because the tags of ${of} couldn't be compared when ${clean(unit)} started. Look at the log of ${of}, then restart ${clean(unit)}.`;
+	if (why === 'unread') return `${clean(unit)} gets no values of other units: its links_manifest.yaml can't be read. Run cuttle links in its tree and commit what it makes.`;
+	if (why === 'versions') return `${clean(unit)} reads tags of ${of}, and they run different versions. A tag that one version has and the other doesn't, or has with another type, reads wrong or not at all.`;
+	const reason = {
+		no_broker: 'no broker is set. Start Cuttle with --link-broker',
+		old_naut: `naut is too old for links, or doesn't say which one it is. Links need ${clean(faults.find((f) => f.needs)?.needs ?? 'a newer naut')}`,
+		broker_down: 'the broker isn\'t there. Start it: the units connect again by themselves',
+		broker_silent: 'the broker takes connections and doesn\'t answer. Restart it: the units connect again by themselves',
+		not_running: `${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} run here`,
+		not_heard: `the broker answers, and ${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} publish. If this stays, look at the log of ${of}`,
+	}[why] ?? 'Cuttle can\'t say why here';
+	return `${clean(unit)} gets no values of ${of}: ${reason}.`;
 }
 
 const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
