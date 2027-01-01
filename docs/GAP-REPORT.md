@@ -4,6 +4,7 @@ The gap report answers one question: **what in the design is not in place yet?**
 
 Only `reef gap` is in this repository so far. This text also speaks of collectors, `reef apply`,
 `reef import`, `reef-lab` and a page (`reef ui`), and of their packages; they are not here yet.
+A section that is wholly about one of those says so at its top.
 
 Cuttle is what Reef was called before. The capture kind `cuttle-instance/v1`, its schema and the
 design's `cuttle/` folder still have that name. `argonaut` is the name of the design format.
@@ -17,7 +18,14 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
 - **A pure function.** Its inputs are files: the design folder, the captures folder, the
   results folder, and the time `--at`. The gap package opens no socket, reads no credential,
   environment variable or clock, and runs no subprocess. A test enforces this. The same inputs
-  give byte-identical output, and golden tests rely on that.
+  give byte-identical output, and golden tests rely on that. What the CLI adds is the id of a
+  unit's committed tree, for which it asks `git` (section 3a).
+- **The folders may be a stranger's.** `reef gap` writes nothing, runs no program that a folder
+  names, follows no link below the three folders (the three themselves may be links), opens
+  regular files only, and bounds what it reads and makes (section 2, "Limits"). Control
+  characters, and the characters that turn or hide text, are printed as escapes (`\x1b`,
+  `\u202e`), in the report, its JSON and its errors. A hard link can't be told from a file, so
+  one is read.
 - **`--at` is an input, not the clock.** When `--at` is left out, the CLI (not the gap package)
   uses the current time, and prints it in the output so the run can be repeated exactly. It does
   not default to the newest capture's time: if collectors stopped, "now" would freeze and nothing
@@ -77,7 +85,25 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
   people. The gap report reads only `tests.yaml`.
 - **`unverified`** entries are listed in the report, never failed.
 - The report's `design` field is a content hash of the design folder's files, so a report
-  states exactly which design it judged.
+  states exactly which design it judged. Git's own folder or file, `.git` at any depth, is no
+  part of it. Every other file is, whether the checks read it or not, so one that cannot be read
+  (a link, a pipe, a file past the limit) is a design error.
+- A YAML file of the design (`site.yaml`, `tests.yaml`, `cuttle/system.yaml`) is one document. A
+  second one (after a line `---`) is an error, since only the first would be read.
+
+### Limits
+
+Each is far above what a real site has. In the design, going past one is an error (exit 2); in a
+capture or a run, the evidence is `unreadable`, but for a VLAN list (last row).
+
+| What | At most |
+|---|---|
+| any file of the three folders | 32 MiB |
+| a YAML file of the design | 4 MiB, and what its aliases repeat is counted |
+| a switch's config template | 256 KiB |
+| what a template makes | 4 MiB, and 16 KiB in one `print`, `printf`, `html` or the like |
+| what a template does | 1,000,000 steps, so templates and ranges within each other end |
+| what the VLAN lists of one config expand to | 262,016 lines (4094 VLANs, 64 times); a list past it is not expanded and never counts as membership |
 
 ### Captures folder
 
@@ -111,6 +137,21 @@ captures/<kind>/<target>/<taken-at>/   # e.g. captures/redfish-inventory/v1/node
   reads it (section 3c); a report without one has no `link` findings.
 - Raw files are kept exactly as received, and parsing happens in the check, so a fixed parser
   can re-read old captures. Captures are never overwritten.
+- **A collector writes under a temporary name and renames at the end.** The names that start with
+  a dot are temporary: `reef gap` passes them over at every level of the captures and the results
+  folder. So a collector makes `<target>/.<taken-at>.part/`, writes the files and `capture.json`,
+  and then renames the folder to `<taken-at>`; whoever writes a run does the same with its folder.
+- **Every other entry below a target counts as a capture.** The newest one counts whatever it
+  holds: a time folder with no `capture.json` (a collector stopped half way), with one that cannot
+  be read, or that is a link, is `unreadable`, and never makes room for an older capture. So is a
+  target whose folder is a link, and a `capture.json` that lies in the target's folder itself. An
+  entry whose name is not a time is taken as the newest, as nothing tells when it was made. A link
+  in the place of a kind hides any number of targets, so it ends the report (exit 2). Other
+  regular files (a note, a `.gitkeep`) are no evidence and are passed over.
+- **A kind ends with its version** (`v1`), and that is how its folder is told from a target's.
+- **A capture later than `--at` is left out as a whole**, whatever it holds. Without `--at` that is
+  the present by this machine's clock, so the captures of a collector whose clock runs fast are
+  not seen until that time has come, and the one before them counts. Keep the clocks in step.
 
 ### Results folder
 
@@ -119,10 +160,15 @@ results/<run-at>/results.json   # {run, site, results:[{id, status, at, by, deta
 ```
 
 - Only runs at or before `--at` count. For each test ID the newest result counts.
+- `results` is required, and is a list. An empty list is a run that tested nothing; a file without
+  the list, or with `null` there, is an unreadable run.
 - **Bad evidence never lets older evidence win.** A test whose newest readable result is older
-  than any unreadable run (at or before `--at`) is `unreadable`, since that run may hold a newer
-  result for it. A result entry with a bad
-  time or status counts as the newest for its test, as `unreadable`. The same test twice in one
+  than any unreadable run (at or before `--at`), or comes from an older run, is `unreadable`, since
+  that run may hold a newer result for it. A run is unreadable when its folder is a link or a file,
+  has a name that is not a time (it then counts as newer than all), or has no `results.json` that
+  can be read. Names that start with a dot are temporary, as in the captures folder. A result entry
+  with a bad time or status, or with an `at` later than `--at` in a run that counts, counts as the
+  newest for its test, as `unreadable`. The same test twice in one
   run is `unreadable`. The same holds for captures: an unreadable capture is still the newest of
   its (kind, target).
 - A manual test is signed off by a result entry with `by` set to a person. That is a record in
@@ -206,31 +252,42 @@ reef reads only its contract fields (`schema`, `diagnostics[].file/line/severity
   the naut kinds `source` must be the design's `plc.addr`.
 - **A capture from today's Reef is not read yet.** The command is now `reef status --json`,
   and it prints schema `reef.instance/v1`, which this version does not know. The next change adds
-  it. Until then an `instance.json` that names any schema but `cuttle.instance/v1` is
+  it. Until then an `instance.json` that names any schema but `cuttle.instance/v1`, or none, is
   `unreadable`, and so is the `applied` finding of every unit on an instance that has a
-  `reef-instance/v1` or `reef.instance/v1` capture, whatever its other captures say. Neither is
-  ever `ok`.
+  `reef-instance` or `reef.instance` capture of any version, or a `cuttle-instance` one of another
+  version than `v1`, whatever its other captures say. None is ever `ok`.
 - **Applied tree (`plc/<id>/applied`).** The instance's capture lists the unit, `apply_result`
   and `health` are both `ok` (anything else is `differs`), and the unit's `tree` equals the tree
   id of the design's `cuttle/units/<unit>`. Trees, not commits. The design's tree id is a gap
-  input the CLI supplies (`gap.WithUnitTrees`), computed by `git rev-parse
-  HEAD:./cuttle/units/<unit>` in the design folder, never from the working folder, so the copy
-  must be committed byte for byte (the same file modes, no eol or filter `.gitattributes`,
-  nothing of the unit dropped by `.gitignore`). If git cannot answer, or the unit has changes
-  not yet committed, there is no design tree and the finding is `unobserved` (never a pass).
+  input the CLI supplies (`gap.WithUnitTrees`): the id of the committed tree, and only when the
+  files that lie in the unit's folder are that tree, byte for byte and mode for mode. The CLI
+  works out the files' id itself and asks `git` for nothing but the committed one (`git rev-parse
+  HEAD:./cuttle/units/<unit>` in the design folder), with none of the user's git settings and with
+  hooks, monitors, filters and fetching off. There is no design tree, and the finding is
+  `unobserved` (never a pass), when
+  - the unit has a changed, new or missing file, or one with another mode;
+  - a file is there that git does not track, **also one that `.gitignore` names**: take build
+    output out of the unit's folder, or commit it;
+  - git converts the files, so that they differ from the commit: `core.autocrlf`, or an `eol`,
+    `ident` or filter (LFS) attribute;
+  - the unit holds a link, a pipe or a repository of its own (a submodule);
+  - git cannot answer: there is no repository or no commit, the folder belongs to another user of
+    the machine, or the repository names its objects by SHA-256.
+
   Unit not listed: `missing`. Tree differs, or empty (the unit is stopped): `differs`.
-- **Stand-in captures.** A capture whose envelope has `"stand_in": true` (absent means real) is
-  a pass only on the virtual lab site (`manifest.IsLabSite`, the marks of the `reef apply` guards:
-  every BMC address inside 10.99.0.0/16 with a lab serial, every switch mgmt address inside it
+- **Stand-in captures.** A capture whose envelope has `"stand_in": true` (absent means real) counts
+  only on the virtual lab site, **in every layer** (BMC, switch, cable, Incus, Kubernetes and PLC). On any
+  other site each finding that reads it is `unobserved` and open, whatever the capture shows, a
+  failure too (`unreachable` or `unreadable` when that is what the capture is). The virtual lab site is told by `manifest.IsLabSite`, the marks of the `reef apply`
+  guards: every BMC address inside 10.99.0.0/16 with a lab serial, every switch mgmt address inside it
   with the lab's host key for that switch, every PLC address inside it, and at least one BMC or
-  switch, so a PLC-only design is never the lab). A unit listed twice in `instance.json` is
-  `differs`: ambiguous evidence is never a pass. On any
-  other site a stand-in capture that would pass is `unobserved`, open. A stand-in that shows a
-  failure still shows it.
+  switch, so a PLC-only design is never the lab.
+- **A unit listed twice** in `instance.json` is `differs`: ambiguous evidence is never a pass.
 - **Design (kinds).** `naut check` always, when `plc.cuttle` is set. `plc.logix: true`: also held
   to `naut logix diff` (no capture is `unobserved`). A capture of a unit or instance the design
   does not hold to that kind is `unexpected`, never a pass: its ID is `plc/<target>/check`,
-  `/logix` or `/instance` (a stray instance capture), so it cannot collide with a declared one. Max ages: `naut-check`, `logix-diff`
+  `/logix` or `/instance` (a stray instance capture; `/reef-instance` and the like for a kind this version
+  cannot read), so it cannot collide with a declared one. Max ages: `naut-check`, `logix-diff`
   and `cuttle-instance`, 24h each.
 - **IDs.** `plc/<unit>/check`, `plc/<unit>/applied` and `plc/<unit>/logix` (entity = the unit, as
   written in the design; `tests` still link through the PLC device) are project-level and always present, so a fixed
@@ -369,7 +426,7 @@ no `location`, so nothing else says where an instance runs. Nothing proves a cap
 the host it is filed under except the operator's choice of remote (see below): reef checks the
 project, not the machine.
 
-**Reading a standalone host.** `reef-lab collect incus-inventory <device> --real [--remote R]`
+**Reading a standalone host** (not here yet). `reef-lab collect incus-inventory <device> --real [--remote R]`
 runs only `incus --project P list R: --format json` (`R` defaults to `local`; a name with a
 colon, slash or leading dash is refused). `R` is a remote the operator already set up with
 `incus remote add`: reef adds no remote and no trust. `--remote` takes one host; two targets
@@ -391,11 +448,11 @@ host that is not clustered answers `incus cluster list` with an error, so its ca
 twice, is `unreadable` for the findings that read it. An instance name that escapes like a
 declared one gets a `~` marker, so two findings never share an ID.
 
-**Stand-ins.** The virtual site has no clustered Incus and no Kubernetes. `reef-lab collect
+**Stand-ins** (`reef-lab` and `internal/collect` are not here yet). The virtual site has no
+clustered Incus and no Kubernetes. `reef-lab collect
 incus-inventory hv` and `kube-inventory k8s` render the design's state plus the lab's injected
-faults in the same raw shapes, with `"stand_in": true` and collector `lab-stand-in`. Like the
-cuttle-instance stand-in, such a capture counts only on the virtual lab site (`IsLabSite`);
-anywhere else every finding is `unobserved`. The real readers (`internal/collect`, `reef-lab
+faults in the same raw shapes, with `"stand_in": true` and collector `lab-stand-in`. Such a
+capture counts only on the virtual lab site, as in every layer (section 3a). The real readers (`internal/collect`, `reef-lab
 collect ... --real`) write `reef-incus` or `reef-kubectl` captures without the mark.
 
 **Not yet checked:** CPU limits, storage pools and ARC of a host or guest, profiles, namespaces, workload specs, instance config or devices,
@@ -404,7 +461,8 @@ storage, networks, per-member resources, a spread on anything but guests of one 
 
 ## 3c. Cable checks (the `link` layer)
 
-A line on the page turns green when a switch confirms where its cable goes. The check reads a
+A cable is `ok` when a switch confirms where it goes (and its line on the page, not here yet, turns
+green). The check reads a
 `port-look/lantronix-webstax/v1` capture (section 2); no other switch make has one yet.
 
 **Design.** A device lists its hardware addresses, each with where it was read:
@@ -531,7 +589,9 @@ a fix worked. The text output hides `ok` by default.
   pieces of one check (each firmware component, each BIOS setting, each config block), so each
   can be closed on its own. For the baseline layer the entity is the test ID:
   `baseline/hw-03/result`. The one exception is `unexpected` findings, which have no design
-  entry: their ID uses the observed name, escaped.
+  entry: their ID uses the observed name, escaped. Captures of one undeclared switch under several
+  kinds are a finding each, `switch/<target>/present/<kind>`; so is one of a declared switch under
+  another kind than its own.
 - **`entity`** is the name as written in the design (`HW-03`); only the `id` is escaped.
 - **IDs always fit.** If an ID would pass 200 characters, its last segment is cut and ends with
   `-` and the first 12 hex digits of the SHA-256 of the full segment, so it stays unique and
@@ -553,7 +613,7 @@ a fix worked. The text output hides `ok` by default.
   finding's ID, read from the `requests[]` of the unit's instance capture (no extra capture kind):
   `{id, state, recurred?, held?}`. It appears on an open, agent-closed finding with a request
   behind it, and the same words are appended to `observed` (and the instance file to `evidence`),
-  so text and JSON both show why reef is not filing. `held` is set when a person has to look:
+  so text and JSON both show what came of it (this version files nothing itself). `held` is set when a person has to look:
   the request was **rejected** ("cuttle request r-1 rejected by a person; not refiled"), or
   three requests ended without closing the gap; the finding stays open and its `closer` becomes
   `person`. An **applied** request is dated by the first capture that lists it as applied
@@ -614,6 +674,8 @@ how old the evidence is. A finding is **open** unless its status is `ok` and its
 
 ### The colour of a switch on the page
 
+*Not in this repository yet, up to the end of section 5: `reef ui` and `internal/uimodel`.*
+
 The page (`reef ui`, `internal/uimodel` `Tags`) draws a device green only when its tag says
 `Proven`. For a switch the rule is: **green when everything in the design is
 confirmed by fresh evidence and every test that covers it has passed.** A running line the design
@@ -640,6 +702,8 @@ does not mention does not keep it from green. Plainly:
   (every finding `ok` and `fresh`).
 
 ### The colour of a line (a cable)
+
+*Not in this repository yet.*
 
 Go decides it (`internal/uimodel/cable.go`, `Model.lines`, one entry per drawn link in the order of the
 page's link list); the page only draws it and never reads a finding's status or text. A cable finding
@@ -670,9 +734,13 @@ rack room draws the same colours and list, not the hmi library's own live check.
 
 ### The ring round a folded branch
 
+*Not in this repository yet.*
+
 In the tree and the 3D view, a folded branch is ringed by the worst state of every device hidden in it (worst first: red, amber, signed only, nothing read, nothing checked, green). It is green only when **every** hidden device is confirmed green; one never-checked or signed-only device keeps it off green, and an empty branch is never green.
 
 ### Signed only: the colour of a device reef has not read
+
+*Not in this repository yet.*
 
 Green always means reef read the device itself. For a device that is **not a switch** (guests,
 services and clusters keep today's result, and a switch keeps the guards above), when every finding
@@ -685,6 +753,8 @@ red and amber stay as they are, so one failed, stale or unsigned covering test a
 not signed only. A fresh, ok finding of the device's own (a capture reef read) makes it green again.
 
 ### Where are we (the `where` tab)
+
+*Not in this repository yet.*
 
 All counting is in Go (`internal/uimodel/where.go`, `since.go`); the page only draws it.
 
@@ -720,12 +790,14 @@ All counting is in Go (`internal/uimodel/where.go`, `since.go`); the page only d
   Findings are sorted by ID with keys in a fixed order, so the output is byte-stable.
 - **Exit codes:** `0` when no finding is open, `1` when any is, `2` when the design cannot be
   loaded or is invalid, or the usage is wrong (including a captures or results folder that does
-  not exist; a site with nothing recorded yet passes an empty folder). A bad capture is a finding (`unreadable`), not an
+  not exist, or whose kind folders are links; a site with nothing recorded yet passes an empty folder). A bad capture is a finding (`unreadable`), not an
   exit-2 error, so one broken file does not hide the rest.
 - **Done** means exit 0, with at least one test in `tests.yaml`, every baseline finding `ok` and
   `fresh`, and no `unverified` entity covered by a test. An empty plan is never done.
 
 ## 7a. Importing existing evidence
+
+*Not in this repository yet: `reef import` and `internal/ingest`.*
 
 Evidence that earlier tooling left behind can be turned into the folders of section 2 with
 `reef import` (package `internal/ingest`, pure; the CLI opens the files and writes the output,
