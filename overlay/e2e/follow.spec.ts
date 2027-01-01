@@ -75,6 +75,20 @@ test('the builder that can\'t build says so first, and one that was promoted who
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test('a page that is open when its instance becomes the builder turns into the builder\'s by itself', async ({ page }) => {
+	await open(page, {});
+	await expect(page.getByText('Requests are made and approved on the builder.')).toBeVisible();
+	await page.evaluate(() => { (window as unknown as { same: boolean }).same = true; });
+	await page.unroute('**/_reef/api/requests*'); // the fake's own list
+	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-2', runners: [], units: [runs('tank')], promoted: { by: 'ann', at: '2026-12-31T18:00:00Z', no_ci: true } } }));
+	fake.state.cut();
+	await expect(page.getByText('named by ann')).toBeVisible({ timeout: 15_000 });
+	await expect(page.getByText('Pump trip draft')).toBeVisible();
+	await expect(page.getByText('go-ahead number 42')).toHaveCount(0);
+	await expect(page.getByText('Requests are made and approved on the builder.')).toHaveCount(0);
+	expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same)).toBe(true); // it wasn't loaded again
+});
+
 test('a builder that was replaced says so, with no request open', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-1', runners: [], units: [], taken_over: 'plc-2 is the builder now (term 2): this Reef puts nothing on the git server any more' } }));
