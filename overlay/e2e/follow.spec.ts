@@ -62,3 +62,15 @@ test('going back and letting go take two clicks each, and name what the page sho
 	await expect(page.getByRole('group', { name: 'Go back' })).toBeVisible();
 	expect(sent).toEqual([`go-back {"commit":"${follows.commit}"}`, `let-go {"commit":"${follows.commit}"}`]);
 });
+
+test('the builder that can\'t build says so first, and one that was promoted who named it', async ({ page }) => {
+	await open(page, { cant_build: 'This instance is the builder, by the newest signed go-ahead, and it can\'t build: open /home/plc/keys/a/rather/long/path/to/plc-2: permission denied.', trouble: 'the git server doesn\'t answer' });
+	await expect(page.locator('.ahead').first()).toContainText('NOBODY BUILDS NOW');
+	await page.unroute('**/_reef/api/instance');
+	await page.unroute('**/_reef/api/requests*');
+	await page.route('**/_reef/api/instance', (r) => r.fulfill({ json: { instance: 'plc-2', runners: [], units: [], promoted: { by: 'ann', at: '2026-12-31T18:00:00Z', no_ci: true } } }));
+	await page.reload();
+	await expect(page.getByText('named by ann')).toContainText('It waits for no CI');
+	await expect(page.locator('.ahead')).toContainText('No runner is connected, so requests wait');
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

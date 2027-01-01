@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
+import { movesOf, undoLines, togetherOf, alsoText, atStartText, aheadLines, aheadNotice, awayText, resultHead, againLines, againOf, applyNowOf, gitFixOf, canApprove, overrideOf, overrodeText, diffLines, endedText, gateByReq, remoteText, runnerText, safeHref, sortFlags, STOPS, stopLabel, stopWhat, startLines, followLines, promotedLines, reportedLines, startNotice, lostText, revertedText, savedText, staysSaid, staysText, undoneText, unitOutcome, unitSaid, withdrawal } from './card';
 import { stateLabel } from './panel';
 import { askedBeside, besideText, drawingLine, drawingNotes, leftOutOf } from './card';
 import { changeLines, filedOn, planFiledOn, reportedState, stepsAreYours } from './card';
@@ -1555,5 +1555,18 @@ describe('a revert that leaves a link broken', () => {
 		expect(cutLinksOf(d({ hash: 'h', cut_links: ['a'], failed: [{ unit: '', step: 'check', errors: 1 }] }))).toBeUndefined();
 		expect(cutLinksOf(d({ hash: 'h' }))).toBeUndefined();
 		expect(cutLinksOf(d({ hash: 'h', cut_links: ['a'] }, 'approved'))).toBeUndefined();
+	});
+});
+
+describe('a machine that was made the builder', () => {
+	it('says who named it, and what is to do', () => {
+		const p = { by: 'ann', at: '2026-12-09T18:00:00Z' };
+		expect(promotedLines(p).now).toMatch(/made the builder on .*, named by ann\. Its service file still says --follow/);
+		expect(promotedLines(p).now).not.toMatch(/CI/);
+		expect(promotedLines({ ...p, no_ci: true }, 1)).toEqual({ now: expect.stringContaining('waits for no CI'), todo: undefined });
+		expect(promotedLines(p).todo).toMatch(/No runner.*requests wait.*runner-token add/);
+	});
+	it('says first that nobody builds, when it can\'t', () => {
+		expect(followLines({ number: 2, cant_build: 'the key is gone', trouble: 'T' }).bad[0]).toBe('NOBODY BUILDS NOW. the key is gone');
 	});
 });

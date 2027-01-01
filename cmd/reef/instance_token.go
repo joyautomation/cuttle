@@ -64,7 +64,7 @@ func instanceToken(args []string, stdout, stderr io.Writer) int {
 	// An instance that follows has no use for one: it is made where it is checked.
 	if _, err := os.Lstat(*state + "/follow"); err == nil {
 		if who, me, err := saidToBuild(context.Background(), *state); err != nil {
-			fmt.Fprintln(stderr, "reef instance-token:", err)
+			fmt.Fprintf(stderr, "reef instance-token: %s is the state of an instance that joined another one, and whether it builds now isn't known: %v. Else run this on the builder\n", *state, err)
 			return 2
 		} else if who != me {
 			fmt.Fprintf(stderr, "reef instance-token: %s is the state of an instance that follows: run this on the builder\n", *state)

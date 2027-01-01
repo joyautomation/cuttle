@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, LinkFault, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
+import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, LinkFault, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply, Promoted } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -484,6 +484,7 @@ export function followLines(f: Follows, units: UnitStatus[] = []): { now: string
 	const now = f.number ? `Obeys go-ahead number ${f.number}, which ${clean(f.builder)} signed on ${when(f.made ?? '')}: version ${clean(f.commit).slice(0, 12)}. ${heard}` : `Has no go-ahead yet. ${heard}`;
 	const bad: string[] = [];
 	const held = new Map((f.held?.units ?? []).map((u) => [u.unit, u.to]));
+	if (f.cant_build) bad.push(`NOBODY BUILDS NOW. ${clean(f.cant_build)}`);
 	if (f.waiting) bad.push(`No unit is started. ${clean(f.waiting)}`);
 	if (f.not_named) bad.push('The system doesn\'t name this instance any more, so its units are stopped.');
 	if (f.without_server) bad.push('Started without the git server, on the saved version. A newer one may be approved.');
@@ -496,6 +497,14 @@ export function followLines(f: Follows, units: UnitStatus[] = []): { now: string
 	if (f.next_try) bad.push(`Reef tries again on ${when(f.next_try)}. Until then it may not fetch what the git server has, even a newer go-ahead.`);
 	if (f.reports?.trouble) bad.push(`The builder hasn't taken a report of this instance since ${f.reports.taken_at ? when(f.reports.taken_at) : 'Reef started'}. The units run on. ${clean(f.reports.trouble)}`);
 	return { now, bad };
+}
+
+/** What a person has to know of a machine that was made the builder, for as long as its service starts it as one that follows. todo: nothing is built before it is done. */
+export function promotedLines(p: Promoted, runners = 0): { now: string; todo?: string } {
+	return {
+		now: `This machine was made the builder on ${when(p.at)}, named by ${clean(p.by)}. Its service file still says --follow, and that is no fault.${p.no_ci ? ' It waits for no CI: --remote-no-ci was given.' : ''}`,
+		todo: runners ? undefined : 'No runner is connected, so requests wait. The old builder\'s runner tokens don\'t work here: make new ones on this machine, with reef runner-token add.',
+	};
 }
 
 const short = (c?: string): string => clean(c ?? '').slice(0, 12);
