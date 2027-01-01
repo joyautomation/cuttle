@@ -116,7 +116,7 @@ func (d *Dir) read(name string, into any) error {
 // Ask is a person's word that this instance becomes the builder.
 type Ask struct {
 	ID     string `json:"id"`
-	Seen   string `json:"seen"` // the hash of the go-ahead that the person read
+	Seen   string `json:"seen"` // the hash of the go-ahead that the person read, "" to look only: nothing is signed then
 	Builds Builds `json:"builds"`
 }
 
@@ -131,6 +131,15 @@ type Answer struct {
 	ID   string `json:"id"`
 	Done bool   `json:"done"`
 	Text string `json:"text"`
+	Look *Look  `json:"look,omitempty"` // for an Ask that only looks, when all that the builder needs is there
+}
+
+// Look is what a person reads before they make an instance the builder.
+type Look struct {
+	Record json.RawMessage `json:"record"`
+	Hash   string          `json:"hash"`
+	Main   string          `json:"main"`   // as in Found
+	Server string          `json:"server"` // the git server's main, "" for none
 }
 
 // Ask leaves a for the serve that runs, and gives its id. Another one that waits is not overwritten.
@@ -224,7 +233,7 @@ func (d *Dir) TakeAsk(now time.Time, logf func(string, ...any)) (Ask, bool) {
 	if err == nil {
 		err = d.read(takenFile, &s)
 	}
-	if err == nil && (s.V != format || s.Joined != id.hash || s.ID == "" || s.Seen == "") {
+	if err == nil && (s.V != format || s.Joined != id.hash || s.ID == "") {
 		err = errors.New("it isn't of this instance, or of another format")
 	}
 	if err == nil {

@@ -113,13 +113,13 @@ func TestNewService(t *testing.T) {
 	if len(said) != 1 || !strings.Contains(said[0], "syncing the disk of "+repo) {
 		t.Errorf("opening the repo said %q", said)
 	}
-	inst := &instance.Instance{Nauts: &serve.NautHost{}, Twins: &twin.Manager{}, Naut: fixedNaut{}}
+	inst := &instance.Instance{Nauts: &serve.NautHost{}, Naut: fixedNaut{}}
 	tok := runnertoken.OpenRegistry(state)
 	times := builder.Times{TTL: 3 * time.Second}
 	// No agent runs in Reef: the gate and the context builder are
 	// wired, and the rounds go to runners.
 	browser := &gate.Browser{}
-	svc, err := newService(d, inst, "i", state, serviceOpts{Browser: browser, Naut: "/n", NautVersion: "0.23.1", Tokens: tok, Times: times, Timeout: 7 * time.Minute})
+	svc, err := newService(d, inst, "i", state, serviceOpts{Twins: &twin.Manager{}, Browser: browser, Naut: "/n", NautVersion: "0.23.1", Tokens: tok, Times: times, Timeout: 7 * time.Minute})
 	if err != nil || svc.Builder.Gate == nil || svc.Builder.ContextBuilder == nil || svc.Builder.NautVersion != "0.23.1" ||
 		svc.Builder.Tokens != tok || svc.Builder.Times != times || svc.Builder.Timeout != 7*time.Minute {
 		t.Fatalf("%+v %v", svc, err)

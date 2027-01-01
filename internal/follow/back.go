@@ -445,7 +445,9 @@ func (f *Follower) clicked(ctx context.Context, c click) {
 
 // Between has the loop run do between two rounds: no version is brought to a unit meanwhile. With end the loop
 // has done its last: Run returns, the units stay as they are, and a later click is refused. do gets the loop's
-// context, so it goes on when the one who asks is gone.
+// context, so it goes on when the one who asks is gone. It runs whatever state the instance is in, also while a person
+// holds its units or none may start, so it looks at that itself. end counts with an error too: what do began by then
+// can't be taken back, and no loop may be left beside it.
 func (f *Follower) Between(ctx context.Context, do func(ctx context.Context) (end bool, err error)) error {
 	return f.person(ctx, func(ctx context.Context) error {
 		end, err := do(ctx)

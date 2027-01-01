@@ -164,9 +164,26 @@ func keyPlaces(files []string, own ...string) error {
 // noLimits is for the log of a machine where remote.LimitsHold says no.
 const noLimits = "reef serve: WARNING: this machine doesn't hold git to a limit on its memory. So the git server can make it take all there is: use one that you trust"
 
-// startSigning has rem sign with the keys, for those that who allows, and looks once at what the git server has. That
-// look can sign too, so who is there before it. warn is for the log. An error ends serve.
-func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Repo, logf func(string, ...any)) (warn string, err error) {
+// giveKeys has rem sign with the keys from now on, for those that who allows. Nothing is signed by it.
+func giveKeys(rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Repo, logf func(string, ...any)) error {
+	r, ok := rem.(*remote.Remote)
+	switch {
+	case !ok: // no remote
+		return nil
+	case k.key == nil:
+		r.WithoutKey(repo, logf)
+		return nil
+	}
+	if err := r.Sign(repo, k.key, k.others, logf); err != nil {
+		return err
+	}
+	r.Order(who)
+	return nil
+}
+
+// startSigning looks once at what the git server has. That look can sign and push, so giveKeys was there before it.
+// warn is for the log. An error ends serve.
+func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, repo *gitws.Repo, logf func(string, ...any)) (warn string, err error) {
 	r, ok := rem.(*remote.Remote)
 	if !ok {
 		return "", nil // no remote
@@ -179,13 +196,8 @@ func startSigning(ctx context.Context, rem builder.Remote, k signingKeys, who re
 		return "", err
 	}
 	if k.key == nil {
-		r.WithoutKey(repo, logf)
 		return r.StartWithoutKey(ctx, head)
 	}
-	if err := r.Sign(repo, k.key, k.others, logf); err != nil {
-		return "", err
-	}
-	r.Order(who)
 	ctx, cancel := context.WithTimeout(ctx, builder.StartProbe)
 	defer cancel()
 	return r.StartSigning(ctx, head)

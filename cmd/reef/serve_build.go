@@ -1,7 +1,8 @@
 package main
 
 // The builder's half of reef serve: the request store, go-aheads, the gate, the runners' and agents' APIs. In this
-// order: openBuilding, sign, join, start, run, role, listen. join takes an instance whose units may run already.
+// order at the start of a process: openBuilding, sign, join, take, start, run, role, listen, serveRunners. An instance that
+// becomes the builder while its units run (serve_promote.go) has all that can fail before sign: openBuilding, join, listen.
 
 import (
 	"bytes"
@@ -26,6 +27,8 @@ import (
 	"github.com/joyautomation/reef/internal/report"
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
+	"github.com/joyautomation/reef/internal/twin"
 	"github.com/joyautomation/reef/internal/unitread"
 )
 
@@ -55,12 +58,15 @@ type building struct {
 	patTokens *runnertoken.Registry
 
 	inst        *instance.Instance // from join on, as all below
+	twins       *twin.Manager
 	svc         *builder.Service
 	browser     *gateBrowser
 	noBrowser   error // why browser is nil
 	book        *report.Book
 	instanceAPI http.Handler // nil: no instances to hear from
 	runnerAPI   http.Handler
+
+	runners net.Listener // listen; nil: none
 
 	told []byte // the status that the pages got last
 }
@@ -91,14 +97,18 @@ func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 	if b.deps, err = newDeps(ctx, o.Repo, o.State, o.Sandbox.Runner, b.tokens.Logf); err != nil {
 		return nil, err
 	}
+	if err := giveKeys(o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf); err != nil {
+		b.deps.Store.Close()
+		return nil, fmt.Errorf("go-aheads: %w", err)
+	}
 	return b, nil
 }
 
-// sign makes it the signer, and looks at what the git server has, which can sign too. An instance that becomes the
-// builder does this only once its own go-ahead is the newest: before that, what the server has looks like
-// another's takeover, and that is saved for good.
+// sign looks at what the git server has, and can sign and push a go-ahead for the main that is there. An instance
+// that becomes the builder does this only once its own go-ahead is the newest: before that, what the server has looks
+// like another's takeover, and that is saved for good.
 func (b *building) sign(ctx context.Context) error {
-	warn, err := startSigning(ctx, b.o.Remote, b.o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf)
+	warn, err := startSigning(ctx, b.o.Remote, b.o.Keys, b.deps.Repo, b.tokens.Logf)
 	if err != nil {
 		return fmt.Errorf("go-aheads: %w", err)
 	}
@@ -108,16 +118,24 @@ func (b *building) sign(ctx context.Context) error {
 	return nil
 }
 
-// join makes the builder over inst, which has its twins and asks deps about versions.
-func (b *building) join(inst *instance.Instance) error {
-	b.inst = inst
+// twinsOf are the twins of an instance that builds.
+func (b *building) twinsOf(pool *serve.Pool, host string) *twin.Manager {
+	return &twin.Manager{Runner: b.deps.Runner, Naut: b.o.Sandbox.Naut, StateDir: b.o.State, Pool: pool, Host: host, FrontOrigin: b.o.Origin}
+}
+
+// join makes the builder over inst, with these twins. inst isn't changed by it (take).
+func (b *building) join(inst *instance.Instance, twins *twin.Manager) error {
+	if twins == nil {
+		return errors.New("a builder needs twins")
+	}
+	b.inst, b.twins = inst, twins
 	b.browser, b.noBrowser = newGateBrowser(b.o.State, b.o.Sandbox.Naut)
 	var forGate *gate.Browser
 	if b.browser != nil {
 		forGate = b.browser.forGate()
 	}
 	var err error
-	b.svc, err = newService(b.deps, inst, b.o.Name, b.o.State, serviceOpts{Browser: forGate, Naut: b.o.Sandbox.Naut, NautVersion: b.o.NautVersion, Tokens: b.tokens, Times: b.o.Times, Timeout: b.o.RoundTimeout, Remote: b.o.Remote, RemoteTimes: b.o.RemoteTimes})
+	b.svc, err = newService(b.deps, inst, b.o.Name, b.o.State, serviceOpts{Twins: twins, Browser: forGate, Naut: b.o.Sandbox.Naut, NautVersion: b.o.NautVersion, Tokens: b.tokens, Times: b.o.Times, Timeout: b.o.RoundTimeout, Remote: b.o.Remote, RemoteTimes: b.o.RemoteTimes})
 	if err != nil {
 		return err
 	}
@@ -133,6 +151,16 @@ func (b *building) join(inst *instance.Instance) error {
 	}
 	b.runnerAPI = (&front.Runner{Server: b.svc.Builder, Lookup: lookup(b.tokens), Logf: b.tokens.Logf}).Handler()
 	return nil
+}
+
+// take gives the instance what only a builder has: the twins, and the sandboxed look at fields.
+func (b *building) take() {
+	if b.inst.Twins != b.twins { // else its maker has given them
+		b.inst.SetTwins(b.twins)
+	}
+	if g, ok := b.svc.Builder.Gate.(*gate.Gate); ok {
+		b.inst.Nauts.SetCheckFields(g.CheckFields)
+	}
 }
 
 // start brings the units to what main says through plant: a plantStart at the start of a process, which ends the
@@ -177,7 +205,7 @@ func (b *building) start(ctx context.Context, plant contract.Applier) error {
 // run starts the builder's loop and what goes beside it, each in loop, all until ctx ends. After start, so a
 // pending push that goes through can't be applied and then overwritten by an older start.
 func (b *building) run(ctx context.Context, loop *sync.WaitGroup) {
-	if err := b.inst.Twins.SweepSaved(); err != nil {
+	if err := b.twins.SweepSaved(); err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve: WARNING: can't remove what a check of saved values left behind, copies of them:", err)
 	}
 	if g, ok := b.svc.Builder.Gate.(*gate.Gate); ok {
@@ -255,26 +283,40 @@ func (b *building) role() front.Role {
 	}
 }
 
-// listen opens the runners' own listener, when there is one: the runner API and nothing else. It ends with
-// ctx; failed is called when it fails after it came up.
-func (b *building) listen(ctx context.Context, failed func()) error {
+// listen takes the address of the runners' own listener, when there is one. Nobody is answered yet.
+func (b *building) listen() (err error) {
 	if b.o.RunnerAddr == "" {
 		return nil
 	}
-	ln, err := net.Listen("tcp", b.o.RunnerAddr)
-	if err != nil {
+	if b.runners, err = net.Listen("tcp", b.o.RunnerAddr); err != nil {
 		return fmt.Errorf("the runners' address %s: %w (give another with --runner-addr)", b.o.RunnerAddr, err)
+	}
+	return nil
+}
+
+// serveRunners answers there: the runner API and nothing else. It ends with ctx; failed is called when it fails
+// before that.
+func (b *building) serveRunners(ctx context.Context, failed func()) {
+	if b.runners == nil {
+		return
 	}
 	srv := &http.Server{Handler: front.RunnerOnly(b.runnerAPI, b.instanceAPI, b.o.RunnerAddr, b.o.RunnerOrigin), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 32 << 10}
 	go func() { <-ctx.Done(); srv.Close() }()
 	go func() {
-		if err := srv.Serve(ln); err != nil && ctx.Err() == nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(b.runners); err != nil && ctx.Err() == nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintln(os.Stderr, "reef serve: the runners' listener:", err)
 			failed()
 		}
 	}()
-	return nil
+}
+
+// close gives up what openBuilding and listen took, of a builder that doesn't run.
+func (b *building) close() {
+	if b.runners != nil {
+		b.runners.Close()
+	}
+	b.deps.Store.Close()
 }
 
 // tell tells the stream when a unit's status moved. One at a time.

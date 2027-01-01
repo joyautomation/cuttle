@@ -92,6 +92,14 @@ func TestTurn(t *testing.T) {
 	}
 
 	second := opened(t, s, f)
+	builds.events <- api.StreamEvent{Seq: "7", Name: "instance", Instance: &api.InstanceStatus{Instance: "the builder"}}
+	for got := ""; !strings.Contains(got, "the builder"); {
+		l, err := second.ReadString('\n')
+		if err != nil {
+			t.Fatalf("the new role's event doesn't come: %q %v", got, err)
+		}
+		got += l
+	}
 	f.Turn(Role{Service: was, Here: here, Instance: f.Instance})
 	ends(t, second)
 	if code, _ := get(AgentPath); code != 404 {

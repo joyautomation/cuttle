@@ -33,7 +33,6 @@ import (
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/sandbox"
 	"github.com/joyautomation/reef/internal/serve"
-	"github.com/joyautomation/reef/internal/twin"
 	"github.com/joyautomation/reef/overlay"
 )
 
@@ -219,19 +218,18 @@ func runServe(args []string) int {
 		Name: name, StateDir: *state, Host: host, FrontOrigin: frontOrigin,
 		Pool: pool, Sup: sup, Nauts: nauts,
 		Rec:  &reconcile.Reconciler{Host: nauts, Instance: name},
-		Naut: watch,
-		Twins: &twin.Manager{Runner: b.deps.Runner, Naut: sb.Naut, StateDir: *state, Pool: pool,
-			Host: host, FrontOrigin: frontOrigin},
+		Naut: watch, Twins: b.twinsOf(pool, host),
 	}
 	newRoleVersions(versions{b.deps.Export, b.deps.Repo}).give(nauts, inst)
 	var signIn atomic.Pointer[front.Front]
 	guardPorts(inst, signInAll, &signIn, b.tokens.Logf)
 	defer inst.Close()
 
-	if err := b.join(inst); err != nil {
+	if err := b.join(inst, inst.Twins); err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
+	b.take()
 	var dev devRunner
 	if fake {
 		// Its token lives in memory only, apart from runners.json.
@@ -290,11 +288,12 @@ func runServe(args []string) int {
 		return 1
 	}
 	var runnerFailed atomic.Bool // the runners' listener failed after it came up: serve ends, as for the front's
-	if err := b.listen(ctx, func() { runnerFailed.Store(true); stop() }); err != nil {
+	if err := b.listen(); err != nil {
 		ln.Close()
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1
 	}
+	b.serveRunners(ctx, func() { runnerFailed.Store(true); stop() })
 	fmt.Fprintln(os.Stderr, "reef serve:", runnersLine(*addr, runnerAddr, runnerOrigin))
 	var refresh sync.WaitGroup
 	refresh.Add(1)

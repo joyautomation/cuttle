@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/goahead"
 )
 
@@ -107,6 +108,22 @@ func (f *Follower) Promote(ctx context.Context, key *goahead.PrivateKey, repo Pr
 		return r, false, errors.Join(who, pushed)
 	}
 	return now, false, f.keepMine(ctx, repo, tip)
+}
+
+// Took is the last apply, for the builder's half of serve, which goes on from it without another: it would try again
+// what a unit refused. ok is false while the units haven't had their turn with the go-ahead that is obeyed. To be
+// called in the loop (Between).
+func (f *Follower) Took() (req contract.ApplyRequest, res contract.ApplyResult, ok bool) {
+	return f.tried, f.came, f.applied && f.hold == free && f.way.Held == nil && f.wayBad == ""
+}
+
+// Main is the version that the builder goes on from, by the go-ahead that is obeyed, which this instance signed. To be
+// called in the loop, or without one.
+func (f *Follower) Main(ctx context.Context, repo Promoter) (string, error) {
+	if !f.st.obeys() || f.st.rec.Builder != f.id.instance {
+		return "", fmt.Errorf("the newest go-ahead here isn't one of %s", f.id.instance)
+	}
+	return newest(ctx, repo, f.st.rec)
 }
 
 var errMoved = errors.New("the git server has another go-ahead by now, and nothing was signed. Run the same command again to see what it says")

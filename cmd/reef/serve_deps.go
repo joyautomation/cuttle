@@ -188,6 +188,7 @@ func nautVersion(ctx context.Context, naut string) (string, error) {
 
 // serviceOpts are the builder's settings from serve.
 type serviceOpts struct {
+	Twins       *twin.Manager  // never nil
 	Naut        string         // the naut tool path, for the gate
 	NautVersion string         // Reef's naut version, for takes
 	Tokens      builder.Tokens // the runner token registry, for revocation
@@ -212,10 +213,9 @@ func newService(d *deps, inst *instance.Instance, name, state string, o serviceO
 		return nil, err
 	}
 	g := &gate.Gate{Naut: o.Naut, Runner: d.Runner, Scratch: scratch, Browser: o.Browser}
-	inst.Nauts.SetCheckFields(g.CheckFields)
 	b := &builder.Builder{
 		Leader: d.Leader,
-		Store:  d.Store, WS: d.Repo, Twins: inst.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran, Wanted: inst.Rec.Wanted,
+		Store:  d.Store, WS: d.Repo, Twins: o.Twins, Applier: inst, Runs: inst.Rec.Runs, Ran: inst.Rec.Ran, Wanted: inst.Rec.Wanted,
 		Instance: name, System: inst.Nauts.System,
 		State: state, Attachments: att,
 		Gate:        g,

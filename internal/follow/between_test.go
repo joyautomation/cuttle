@@ -79,3 +79,60 @@ func TestBetweenOutlivesTheAsker(t *testing.T) {
 		t.Errorf("in the loop %v, to the asker %v", in, err)
 	}
 }
+
+// An error after the point of no return ends the loop all the same.
+func TestBetweenEndsWithAnErrorToo(t *testing.T) {
+	t.Parallel()
+	_, f, _, _ := changed(t)
+	over := make(chan struct{})
+	go func() { f.Run(ctx); close(over) }()
+	no := errors.New("it signed, and can't build")
+	if err := f.Between(ctx, func(context.Context) (bool, error) { return true, no }); err != no {
+		t.Errorf("%v", err)
+	}
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the loop goes on")
+	}
+}
+
+// What is asked while the units are on their way to a version waits until they are there.
+func TestBetweenWaitsForAnApply(t *testing.T) {
+	t.Parallel()
+	b, f, _, _ := changed(t)
+	v3 := b.version(map[string]string{"units/tank/nautilus.yaml": tankTwo + "# three\n"})
+	b.sign(nil)
+	began, goOn := make(chan struct{}), make(chan struct{})
+	real, first := b.plant.export, true
+	b.plant.export = func(ctx context.Context, commit, dst string) error {
+		if first {
+			first = false
+			close(began)
+			<-goOn
+		}
+		return real(ctx, commit, dst)
+	}
+	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+	over := make(chan struct{})
+	go func() { f.Run(c); close(over) }()
+	<-began
+	ran, ended := make(chan map[string]string, 1), make(chan error, 1)
+	go func() {
+		ended <- f.Between(c, func(context.Context) (bool, error) { ran <- b.plant.Running(); return true, nil })
+	}()
+	select {
+	case <-ran:
+		t.Error("it ran beside an apply")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(goOn)
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	if r := <-ran; r["tank"] != v3 || r["pump"] != v3 {
+		t.Errorf("it ran before the units were there: %v", r)
+	}
+	<-over
+}

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -517,6 +518,15 @@ func (b *Builder) awayOf(id string) []contract.Elsewhere {
 	}
 	name(&res)
 	return res.Elsewhere
+}
+
+// StartedBefore is the plan of a start that this builder didn't make: the units run already, as an instance that
+// followed brought them there with req.
+func StartedBefore(req contract.ApplyRequest) StartPlan {
+	p := StartPlan{Commit: req.Commit, Back: map[string]string{}, since: "that change"}
+	maps.Copy(p.Back, req.Back)
+	maps.Copy(p.Back, req.Stay) // no request here says why
+	return p
 }
 
 // Started tells people what the start did: the log, the revert's activity, and, until it

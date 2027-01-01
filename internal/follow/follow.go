@@ -69,11 +69,13 @@ type Follower struct {
 	Logf   func(format string, a ...any)
 
 	id      identity
-	hold    hold   // why no unit may start
-	applied bool   // the units had an apply of what st obeys, since this start
-	last    string // the version of the last apply that came to its end
-	lacks   bool   // that one left a unit down, or didn't try the version on it
-	began   bool   // the first apply has come: nothing of an earlier serve runs
+	hold    hold                  // why no unit may start
+	applied bool                  // the units had an apply of what st obeys, since this start
+	last    string                // the version of the last apply that came to its end
+	tried   contract.ApplyRequest // that apply, and what came of it (Took)
+	came    contract.ApplyResult
+	lacks   bool // that one left a unit down, or didn't try the version on it
+	began   bool // the first apply has come: nothing of an earlier serve runs
 
 	fmu sync.Mutex // an export asks st and way for a hash at any time; only this package's loop changes them
 	st  state
@@ -183,6 +185,23 @@ func (f *Follower) tell(change func(n *api.Follows)) {
 // Start brings the units up: on the newest go-ahead if the server gives it in time, else on
 // the saved one. It returns once they had their turn, or when none may start.
 func (f *Follower) Start(ctx context.Context) {
+	if word, ok := f.ready(ctx); ok {
+		f.begin(ctx, word)
+	}
+}
+
+// Ready reads what is saved, and says whether units may start on this machine: not on a state from a copy, until a
+// person confirms it. News says why not. For a start that is the builder's: it starts the units itself, and asks again.
+func (f *Follower) Ready(ctx context.Context) bool {
+	_, ok := f.ready(ctx)
+	if ok {
+		f.hold = free
+	}
+	return ok
+}
+
+// ready is that. word: a person has just said that they may.
+func (f *Follower) ready(ctx context.Context) (word, ok bool) {
 	f.Dir.each(trialPrefix, func(name string) { os.RemoveAll(f.Dir.file(name)) })
 	if err := f.Repo.SweepFetch(ctx); err != nil {
 		f.Logf("reef serve: what an earlier fetch left can't all be removed: %v", err)
@@ -194,7 +213,7 @@ func (f *Follower) Start(ctx context.Context) {
 			why = "it is gone"
 		}
 		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop reef serve, make a new file on the builder with reef instance add, run reef instance join here, and start it again.")
-		return
+		return word, false
 	}
 	f.setState(st)
 	f.openWay()
@@ -202,19 +221,19 @@ func (f *Follower) Start(ctx context.Context) {
 	if st.Marker.blind() || f.Dir.look(f.Dir.file(st.Marker.Name)).blind() {
 		f.Logf("reef serve: WARNING: this file system doesn't show whether the state folder was put back from a copy. Before you put one back, read \"Put an instance back from a copy\" in docs/Git-server.md")
 	}
-	word := f.Dir.isConfirmed(st)
+	word = f.Dir.isConfirmed(st)
 	why := f.Dir.restored(st)
 	if why != "" && !word {
 		f.holds(copyHold, "The state folder is from a copy: "+why+". If no other copy of "+f.id.instance+" runs, confirm it on this machine: reef instance confirm --state "+quote(f.Dir))
-		return
+		return word, false
 	}
 	if word && !f.confirmed() {
-		return
+		return word, false
 	}
 	if why == "" {
 		f.Dir.sweepMarkers(f.st.Marker.Name) // one that a save which was cut off left
 	}
-	f.begin(ctx, word)
+	return word, true
 }
 
 func quote(d *Dir) string { return strings.TrimSuffix(d.path, "/follow") }
@@ -760,6 +779,7 @@ func (f *Follower) apply(ctx context.Context) {
 		return
 	}
 	f.began, f.applied, f.last = true, true, c
+	f.tried, f.came = req, res
 	f.took(ctx, res, signed{c, h}, func(string) string { return c }, req.Stay)
 }
 

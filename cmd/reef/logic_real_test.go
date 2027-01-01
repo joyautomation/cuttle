@@ -81,8 +81,8 @@ func newRealEnv(t *testing.T) *realEnv {
 		skipUnlessLocal(t, "newDeps: %v", err)
 	}
 	t.Cleanup(func() { d.Store.Close() })
-	svc, err := newService(d, &instance.Instance{Nauts: &serve.NautHost{}, Twins: &twin.Manager{}}, "i", state,
-		serviceOpts{Naut: sb.Naut, NautVersion: "0.0.0", Tokens: runnertoken.OpenRegistry(state)})
+	svc, err := newService(d, &instance.Instance{Nauts: &serve.NautHost{}}, "i", state,
+		serviceOpts{Twins: &twin.Manager{}, Naut: sb.Naut, NautVersion: "0.0.0", Tokens: runnertoken.OpenRegistry(state)})
 	if err != nil {
 		t.Fatal(err)
 	}

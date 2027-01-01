@@ -46,3 +46,17 @@ func TestTwinsComeLater(t *testing.T) {
 	}
 	i.Close()
 }
+
+// The end of an instance can come as it gets its twins.
+func TestCloseBesideTheTwins(t *testing.T) {
+	pool, err := serve.NewPool(21000, 21010)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sup := serve.NewSupervisor(pool)
+	i := &Instance{StateDir: t.TempDir(), Pool: pool, Sup: sup, Nauts: &serve.NautHost{StateDir: t.TempDir(), Sup: sup, Ctx: t.Context()}}
+	var both sync.WaitGroup
+	both.Go(func() { i.SetTwins(&twin.Manager{}) })
+	both.Go(i.Close)
+	both.Wait()
+}
