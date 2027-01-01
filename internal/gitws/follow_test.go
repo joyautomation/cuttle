@@ -72,6 +72,51 @@ func TestHomes(t *testing.T) {
 	}
 }
 
+// Others may run when one version named two instances, or a go-ahead is saved. One box that got another name is alone.
+func TestOthersMayRun(t *testing.T) {
+	sys := func(names ...string) map[string]string {
+		var all []string
+		for _, n := range names {
+			all = append(all, "{name: "+n+"}")
+		}
+		return map[string]string{"system.yaml": "instances: [" + strings.Join(all, ", ") + "]\n"}
+	}
+	r, one := newRepo(t, sys("a"))
+	renamed := seed(t, r, one, sys("a2"), nil)
+	bad := seed(t, r, renamed, map[string]string{"system.yaml": "{"}, nil)
+	two := seed(t, r, bad, sys("a2", "b"), nil)
+	after := seed(t, r, two, sys("a2"), nil)
+	want := func(commit, name string, others bool, names ...string) {
+		t.Helper()
+		if got, err := r.OthersMayRun(ctx, commit); err != nil || got != others {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
+		if got, err := r.EverNamed(ctx, commit); err != nil || !slices.Equal(got, names) {
+			t.Errorf("%s: named %v %v", name, got, err)
+		}
+	}
+	want(one, "one box", false, "a")
+	want(renamed, "one box renamed", false, "a", "a2")
+	want(bad, "a version that isn't YAML", false, "a", "a2")
+	want(two, "two", true, "a", "a2", "b")
+	want(after, "the second one is taken out", true, "a", "a2", "b")
+	for _, c := range []string{"main", strings.Repeat("1", 40)} {
+		if got, err := r.OthersMayRun(ctx, c); err == nil || !got {
+			t.Errorf("%s: %v %v", c, got, err)
+		}
+	}
+	for _, name := range []string{"go", "pending", "replaced-by"} {
+		if err := r.SetGoRef(ctx, name, one); err != nil {
+			t.Fatal(err)
+		}
+		want(one, "one box, saved "+name, true, "a")
+		if err := r.DropGoRef(ctx, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(one, "one box, the go-ahead gone", false, "a")
+}
+
 // What a killed fetch leaves is gone at the next start, and what is obeyed stays.
 func TestSweepFetch(t *testing.T) {
 	r, c1 := newRepo(t, assign("a"))

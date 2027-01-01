@@ -35,13 +35,17 @@ type memWS struct {
 	rebaseAdds map[string]string
 	keys       []KeyChange // what ManifestKeys answers
 	// clashes is what CaseCollisions answers, by the commit changed to.
-	clashes func(to string) []CaseCollision
-	homes   map[string]map[string]bool // what Homes answers
+	clashes   func(to string) []CaseCollision
+	homes     map[string]map[string]bool // what Homes answers
+	others    bool                       // what OthersMayRun answers, with othersErr
+	othersErr error
 }
 
 func (w *memWS) Homes(context.Context, string) (map[string]map[string]bool, error) {
 	return w.homes, nil
 }
+
+func (w *memWS) OthersMayRun(context.Context, string) (bool, error) { return w.others, w.othersErr }
 
 type memCommit struct {
 	parent   string

@@ -16,6 +16,16 @@ import (
 // signs: other instances can follow this one.
 func (b *Builder) signs() bool { return b.Remote != nil && b.Remote.Signs() }
 
+// othersMayRun reports whether another instance may run units of this system: one can follow this builder, or could
+// before this start, which has no key or no git server, or has units by a system.yaml up to commit. A unit that it had
+// may run there still, whatever this builder can send it.
+func (b *Builder) othersMayRun(ctx context.Context, commit string) (bool, error) {
+	if b.signs() {
+		return true, nil
+	}
+	return b.WS.OthersMayRun(ctx, commit)
+}
+
 // systems are system.yaml at base and at commit. prev is nil when base's is one that this
 // Reef refuses: the change may be what repairs it.
 func (b *Builder) systems(base, commit string) (prev, next *system.System, err error) {
@@ -32,17 +42,22 @@ func (b *Builder) systems(base, commit string) (prev, next *system.System, err e
 
 // cantFollow is why the change from base to commit must not reach main: it gives an instance a
 // unit that another one had, or has a system.yaml that an instance may be too old for. "" for no
-// reason, or while no other instance can follow.
+// reason, or while no other instance may run anything.
 func (b *Builder) cantFollow(ctx context.Context, base, commit string) (string, error) {
-	if b.System == nil || !b.signs() || base == commit {
+	if b.System == nil || base == commit {
 		return "", nil
+	}
+	if others, err := b.othersMayRun(ctx, commit); err != nil || !others {
+		return "", err
 	}
 	prev, next, err := b.systems(base, commit)
 	if err != nil {
 		return "", err
 	}
-	if why, err := b.tooNew(ctx, prev, next); err != nil || why != "" {
-		return why, err
+	if b.signs() { // else none hears of the change
+		if why, err := b.tooNew(ctx, prev, next); err != nil || why != "" {
+			return why, err
+		}
 	}
 	homes, err := b.WS.Homes(ctx, commit)
 	if err != nil {
@@ -155,10 +170,13 @@ func withTopology(flags []store.Flag, topology string) []store.Flag {
 // through, when it reaches a unit of another instance or changes which instance has a unit:
 // the others hear of it only with the push, and would run something else until then.
 func (b *Builder) staysHere(ctx context.Context, r store.Request) (string, error) {
-	if b.System == nil || !b.signs() {
+	l := r.Latest()
+	if b.System == nil {
 		return "", nil
 	}
-	l := r.Latest()
+	if others, err := b.othersMayRun(ctx, l.Commit); err != nil || !others {
+		return "", err
+	}
 	prev, next, err := b.systems(r.Base, l.Commit)
 	if err != nil {
 		return "", err

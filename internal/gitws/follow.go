@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -224,12 +226,61 @@ func (r *Repo) Parents(ctx context.Context, commit string) ([]string, error) {
 // commit. A unit is safe on a new instance only when no other one ever had it: one that was
 // cut off may run it still. A version that can't be read never ran, and is left out.
 func (r *Repo) Homes(ctx context.Context, commit string) (map[string]map[string]bool, error) {
+	homes := map[string]map[string]bool{}
+	err := r.everySystem(ctx, commit, func(v anySystem) {
+		for _, a := range v.Assign {
+			if homes[a.Unit] == nil {
+				homes[a.Unit] = map[string]bool{}
+			}
+			homes[a.Unit][a.On] = true
+		}
+	})
+	return homes, err
+}
+
+// EverNamed are the instances that any version of system.yaml named, up to commit, in order.
+func (r *Repo) EverNamed(ctx context.Context, commit string) ([]string, error) {
+	names := map[string]bool{}
+	err := r.everySystem(ctx, commit, func(v anySystem) {
+		for _, i := range v.Instances {
+			names[i.Name] = true
+		}
+	})
+	return slices.Sorted(maps.Keys(names)), err
+}
+
+// OthersMayRun reports whether another instance may run units of this system, by what is saved here: a go-ahead, or
+// one version of system.yaml, up to commit, that names two instances. One instance that got another name is still one.
+func (r *Repo) OthersMayRun(ctx context.Context, commit string) (bool, error) {
+	refs, err := r.GoRefs(ctx)
+	if err != nil || len(refs) > 0 {
+		return true, err
+	}
+	two := false
+	err = r.everySystem(ctx, commit, func(v anySystem) {
+		for _, i := range v.Instances {
+			two = two || i.Name != v.Instances[0].Name
+		}
+	})
+	return two || err != nil, err
+}
+
+// anySystem is what is read of a version of system.yaml whatever rules it breaks: an older one can break a rule that
+// came later.
+type anySystem struct {
+	Instances []struct{ Name string }
+	Assign    []struct{ Unit, On string }
+}
+
+// everySystem calls look with each version of system.yaml up to commit, once. One that isn't YAML never ran, and is
+// left out.
+func (r *Repo) everySystem(ctx context.Context, commit string, look func(anySystem)) error {
 	if err := checkOID("commit", commit); err != nil {
-		return nil, err
+		return err
 	}
 	out, err := r.run(ctx, nil, nil, "log", "--full-history", "-m", "--root", "--raw", "--no-abbrev", "--no-renames", "--no-show-signature", "--format=", commit, "--", "system.yaml")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	ents := map[string]entry{}
 	var keys []string
@@ -239,31 +290,20 @@ func (r *Repo) Homes(ctx context.Context, commit string) (map[string]map[string]
 			continue
 		}
 		if err := checkOID("blob", f[3]); err != nil {
-			return nil, err
+			return err
 		}
 		if _, ok := ents[f[3]]; !ok {
 			ents[f[3]] = entry{mode: f[1], oid: f[3]}
 			keys = append(keys, f[3])
 		}
 	}
-	homes := map[string]map[string]bool{}
-	err = r.catBlobs(ctx, keys, ents, func(_ string, _ entry, data []byte) error {
-		// Not system.Parse: an older version can break a rule that came later.
-		var v struct {
-			Assign []struct{ Unit, On string }
-		}
-		if yamlfile.Unmarshal(data, &v) != nil {
-			return nil
-		}
-		for _, a := range v.Assign {
-			if homes[a.Unit] == nil {
-				homes[a.Unit] = map[string]bool{}
-			}
-			homes[a.Unit][a.On] = true
+	return r.catBlobs(ctx, keys, ents, func(_ string, _ entry, data []byte) error {
+		var v anySystem
+		if yamlfile.Unmarshal(data, &v) == nil {
+			look(v)
 		}
 		return nil
 	})
-	return homes, err
 }
 
 // Titles are the subjects of the changes to a unit's files that to has and from hasn't, the newest first and at most
