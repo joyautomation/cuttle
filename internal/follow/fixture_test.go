@@ -444,7 +444,7 @@ func (p *plant) Apply(_ context.Context, req contract.ApplyRequest) (contract.Ap
 		x := contract.UnitApply{Unit: u, Action: contract.ActionStart, OK: true, Commit: req.Commit}
 		back := req.Back[u]
 		if s := req.Stay[u]; s != "" {
-			x.OK, x.NotTried, back = false, true, s
+			x.OK, x.NotTried, x.Error, back = false, true, req.NotTried(u), s
 		} else if was := cmp.Or(p.runs[u], back); p.full && was != "" && was != req.Commit {
 			x.OK, x.Untouched, x.NotTried = false, p.runs[u] != "", p.runs[u] == ""
 		} else if p.bad[req.Commit] {

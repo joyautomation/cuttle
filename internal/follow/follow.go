@@ -214,7 +214,7 @@ func (f *Follower) ready(ctx context.Context) (word, ok bool) {
 		if errors.Is(err, os.ErrNotExist) {
 			why = "it is gone"
 		}
-		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop reef serve, make a new file on the builder with reef instance add, run reef instance join here, and start it again.")
+		f.holds(joinHold, "The saved go-ahead can't be used: "+why+". Stop reef serve, make a new file on the builder with reef instance add, run reef instance join here, and start it again. "+OwnFile)
 		return word, false
 	}
 	f.setState(st)
@@ -822,7 +822,14 @@ func (f *Follower) took(ctx context.Context, res contract.ApplyResult, now signe
 		case want == c && x.Good != c && !untried: // a full disk, say, is no word against the version
 			x.Refused = c
 		}
-		if !u.OK && untried && u.NotTried {
+		if !u.OK && untried && u.NotTried && u.Commit != "" && f.Own != nil && f.keeps() {
+			// It may have had that version, when serve was killed before this was noted.
+			if f.Own.Holds(ctx, want, u.Commit) {
+				f.Logf("reef serve: %s is on %s, the version before %s: %s", u.Unit, u.Commit, want, u.Error)
+			} else {
+				f.Logf("reef serve: %s is on %s, which it ran last, and not on %s: %s", u.Unit, u.Commit, want, u.Error)
+			}
+		} else if !u.OK && untried && u.NotTried {
 			f.Logf("reef serve: %s stays on %s, and hasn't had the version %s: %s", u.Unit, cmp.Or(u.Commit, "nothing"), want, u.Error)
 		} else if !u.OK {
 			f.Logf("reef serve: %s didn't take the version %s: %s", u.Unit, want, u.Error)

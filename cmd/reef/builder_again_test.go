@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -53,11 +54,11 @@ func (p *pair) unitOf(c *client) (st api.InstanceStatus, commit string) {
 	return st, st.Units[0].Commit
 }
 
-// promoted is b made the builder over a dead one, with a runner whose agent edits its unit.
-func (p *pair) promoted() (key string, f *proc, onB *client) {
+// promoted is b made the builder over a dead one, with a runner whose agent edits its unit. more: as for carries.
+func (p *pair) promoted(more ...string) (key string, f *proc, onB *client) {
 	t := p.t
 	t.Helper()
-	key = p.carries()
+	key = p.carries(more...)
 	f, onB = p.follow()
 	waitFor(t, "b to run what is signed first", 60*time.Second, func() bool { return p.edits(onB) == 0 })
 	syscall.Kill(-p.builder.cmd.Process.Pid, syscall.SIGKILL)
@@ -97,6 +98,16 @@ func (p *pair) change(onB *client, n int, state store.State) (commit string) {
 func (p *pair) ends(x *proc) {
 	x.cmd.Process.Signal(syscall.SIGTERM)
 	<-x.done
+}
+
+// refuses waits for a start that is to end by itself.
+func (p *pair) refuses(x *proc) {
+	p.t.Helper()
+	select {
+	case <-x.done:
+	case <-time.After(30 * time.Second):
+		p.t.Fatalf("it runs: %s", x.out)
+	}
 }
 
 func moved(t *testing.T, from, to string) {
@@ -161,7 +172,7 @@ func TestAPromotedBuilderThatCantBuildAtAStart(t *testing.T) {
 	p.ends(f)
 	// The way without --follow is no way around it.
 	x := p.asBuilder(key)
-	<-x.done
+	p.refuses(x)
 	if out := x.out.String(); x.cmd.ProcessState.ExitCode() != 1 || !strings.Contains(out, "holds units here on an older version") || !strings.Contains(out, "No unit was started") {
 		t.Errorf("without --follow: %v %s", x.cmd.ProcessState, out)
 	}
@@ -411,4 +422,100 @@ func (p *pair) otherRepo() string {
 		p.t.Fatal(err)
 	}
 	return signedRepo(p.t, k, "version: 1\ninstances: [{name: a}, {name: z}]\nassign: []\nroles: [{role: builder, on: z}]\n")
+}
+
+// A promoted b runs as an ordinary builder's service, and is replaced while it is down. It never followed c, so nothing
+// older can start there: at each start its unit runs on, it signs nothing, and it says who builds.
+func TestAPromotedBuilderAsAnOrdinaryServiceIsReplaced(t *testing.T) {
+	t.Setenv("REEF_TEST_ROLLOUT_TIMES", "window=2s,least=1s,grace=40s,look=200ms")
+	p := newPair(t)
+	key, f, onB := p.promoted("c")
+	main := p.change(onB, 1, store.Applied)
+	p.ends(f)
+	c := filepath.Join(filepath.Dir(p.key), "c")
+	up := func(what string, and func(x *proc) bool) {
+		t.Helper()
+		x := p.asBuilder(key, "--builder-key", c+".pub")
+		waitFor(t, what, 60*time.Second, func() bool {
+			select {
+			case <-x.done:
+				t.Fatalf("%s: it ended: %s", what, x.out)
+			default:
+			}
+			return strings.Contains(x.out.String(), "reef serve: instance b on ") && and(x)
+		})
+		b := p.login(p.bOrigin, p.token)
+		waitFor(t, what+", with its unit on the change", 60*time.Second, func() bool { _, at := p.unitOf(b); return at == main })
+		p.ends(x)
+	}
+	up("b as an ordinary builder", func(*proc) bool { return true })
+	signed := p.signsNext(c, "c", 3)
+	for _, n := range []string{"first", "second"} {
+		up("b's "+n+" start after c took over", func(x *proc) bool { return strings.Contains(x.out.String(), "c is the builder now") })
+		if now := gitOut(t, p.server, "rev-parse", "refs/reef/go"); now != signed {
+			t.Errorf("the %s start: b signed over c", n)
+		}
+	}
+}
+
+// b's follow.json is damaged once it is the builder. With --follow or without, no unit starts, and b can make no file for
+// itself. The one that it joined with first is the way out, also when it is old, and the git server is away.
+func TestAPromotedBuilderWithDamagedStateJoinsAgain(t *testing.T) {
+	t.Setenv("REEF_TEST_ROLLOUT_TIMES", "window=2s,least=1s,grace=40s,look=200ms")
+	p := newPair(t)
+	key, f, onB := p.promoted()
+	main := p.change(onB, 1, store.Applied)
+	p.ends(f)
+	if err := os.WriteFile(filepath.Join(p.state, "follow", "follow.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(want string) {
+		t.Helper()
+		x := p.asBuilder(key)
+		p.refuses(x)
+		if out := x.out.String(); x.cmd.ProcessState.ExitCode() != 1 || !strings.Contains(out, want) {
+			t.Errorf("without --follow: %v, no %q in %s", x.cmd.ProcessState, want, out)
+		}
+	}
+	refused("join with the one that it joined with before, and add --old-file. Its service needs --follow from then on. Then start it with --follow")
+	f, onB = p.follow()
+	waitFor(t, "b to say the same with --follow", 30*time.Second, func() bool {
+		st := p.status(onB)
+		return st.Follows != nil && strings.Contains(st.Follows.Waiting, "join with the one that it joined with before, and add --old-file")
+	})
+	p.ends(f)
+	for _, k := range [][2]string{{key, p.key}, {p.key, key}} {
+		if said := p.run(false, "instance", "add", "b", "--repo", filepath.Join(p.state, "follow", "system.git"), "--signing-key", k[0]+".pub",
+			"--builder-key", k[1]+".pub", "--out", filepath.Join(p.tmp, "self.join")); !strings.Contains(said, "b is the builder") {
+			t.Errorf("a file for itself: %s", said)
+		}
+	}
+
+	join := filepath.Join(p.tmp, "b.join")
+	b, err := os.ReadFile(join)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := regexp.MustCompile(`"made": "[^"]*"`).ReplaceAll(b, []byte(`"made": "2026-01-01T00:00:00Z"`))
+	if bytes.Equal(old, b) {
+		t.Fatalf("no date in %s", b)
+	}
+	if err := os.WriteFile(join, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.run(true, "instance", "join", join, "--state", p.state, "--old-file")
+	refused("this instance has obeyed no go-ahead since it joined")
+	moved(t, p.server, p.server+".away")
+	builds := func() bool {
+		st, at := p.unitOf(onB)
+		return at == main && st.Promoted != nil
+	}
+	f, onB = p.follow()
+	waitFor(t, "b to build again, with its unit on the change", 60*time.Second, builds)
+	p.ends(f)
+	// Its service has to keep --follow, also once it has built.
+	moved(t, p.server+".away", p.server)
+	refused("Its service needs --follow: start it with that")
+	_, onB = p.follow()
+	waitFor(t, "b to build at the next start too", 60*time.Second, builds)
 }

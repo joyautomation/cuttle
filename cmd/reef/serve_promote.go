@@ -502,6 +502,7 @@ func (l *leading) start(ctx context.Context) bool {
 // early refuses a start without --follow on the state folder of an instance that joined, but for one that was made the
 // builder and has brought a change to its units since. The others would start their units on a main that is older than what
 // they ran, or that a unit here didn't take. For that one it gives what notes the applies (noted); nil: nobody joined here.
+// One that was replaced since isn't refused: it never followed the new one, so its own main is still what its units ran.
 func early(ctx context.Context, state, name string, d *deps, logf func(string, ...any)) (*follow.Follower, error) {
 	const how = "Start it with --follow, as before. No unit was started"
 	dir := follow.OpenDir(state)
@@ -510,19 +511,15 @@ func early(ctx context.Context, state, name string, d *deps, logf func(string, .
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("an instance joined on this state folder, and what it follows can't be read (%w). "+how, err)
+		return nil, fmt.Errorf("an instance joined on this state folder, and what it follows can't be read (%w). No unit was started, and with --follow none starts either until it has joined again: make a new file on the builder with reef instance add, and run reef instance join here. "+follow.OwnFile+" Then start it with --follow", err)
 	}
-	leader, err := d.Leader(ctx)
-	if err != nil {
+	if _, err := d.Leader(ctx); err != nil {
 		return nil, fmt.Errorf("%w. "+how, err)
 	}
-	if follows == name && leader != "" {
-		follows = leader // in its own repo it may have seen later who took over
+	if follows == "" {
+		return nil, errors.New("this instance has obeyed no go-ahead since it joined, so it isn't known here which version its units may run. Its service needs --follow: start it with that. No unit was started")
 	}
 	if follows != name {
-		if follows == "" {
-			follows = "another builder"
-		}
 		return nil, fmt.Errorf("this instance follows %s, and without --follow its units would go back to an old version. "+how, follows)
 	}
 	x, err := dir.Builds()

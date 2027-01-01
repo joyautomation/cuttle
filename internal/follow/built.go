@@ -23,7 +23,12 @@ type Own interface {
 	GoRefs(ctx context.Context) (map[string]string, error)
 	// FilesSum is the hash that a go-ahead signs for commit.
 	FilesSum(ctx context.Context, commit string) (string, error)
+	// Holds reports whether commit has the version old in it.
+	Holds(ctx context.Context, commit, old string) bool
 }
+
+// OwnFile is for a builder whose saved state is lost: it can't make a file for itself, since nobody follows themselves.
+const OwnFile = "If this instance was made the builder itself, no file can be made for it: join with the one that it joined with before, and add --old-file. Its service needs --follow from then on."
 
 // Built runs apply, an apply of the builder's half, and saves what the units did with req as after one of the follower's.
 // To be called once the loop has ended (Between), or before it: nothing else may change the state then. What can't be

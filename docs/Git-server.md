@@ -570,6 +570,13 @@ back, or run the command again with the right files. The units run on. At a star
 also without the git server, and no unit gets a change until `plc-2` builds again. A person can still press **Go back** there.
 `plc-2` doesn't build while units are held, and the page says by whom. It goes on by itself once somebody lets go.
 
+**Keep the file that `plc-2` joined with** (`plc-2.join`), on another machine too. When the saved state of `plc-2` is lost or
+damaged after it was made the builder, **none of its controllers starts**, with `--follow` or without, and `plc-2` can't make a
+file for itself. The one it joined with is the way out: with `reef serve` stopped, run
+`reef instance join plc-2.join --state ~/state --old-file`, and start it with `--follow`. It goes by the newest go-ahead that
+it signed itself, and builds again. **If its service was without `--follow`, change the service file too, for good:** each later
+start without it is refused, and the controllers stay down. What each unit didn't take before is forgotten with the lost state.
+
 **The old builder comes back.** It sends out nothing more and says who builds, if it was started with `--builder-key
 plc-2.key.pub`; add that first if not. To have it follow, and keep the values that its controllers saved:
 
@@ -607,7 +614,8 @@ obey the new builder would refuse it for good. With `plc-2` as the new builder a
 
 ### Join again
 
-- **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. An
+- **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. (For
+  an instance that was made the builder itself, see [there](#make-it-the-builder-when-the-builder-is-lost).) An
   old file works too, but go-aheads from after it was made could then be played back to the instance, so after a day `join`
   wants `--old-file`.
 - **The builder has other keys:** join with `--new-keys`, and only while the machine can reach the git server. Until the

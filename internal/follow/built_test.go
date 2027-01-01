@@ -170,6 +170,7 @@ func TestAChangeOfTheBuildersThatIsHalfway(t *testing.T) {
 		if u := f.st.Units["tank"]; u.Refused != "" || u.Good != v1 {
 			t.Errorf("it never had its turn: %+v", u)
 		}
+		b.says("tank is on " + v1 + ", the version before " + v2 + ": not tried: this instance is the builder")
 		// Another own go-ahead for the same version, heard later, brings tank nothing either.
 		b.signs(f, v2)
 		b.turn(f)
@@ -193,8 +194,18 @@ func TestAChangeOfTheBuildersThatIsHalfway(t *testing.T) {
 		for _, b.down = range []bool{true, false} {
 			b.comes()
 			b.runs("pump="+v1, "tank="+v2)
+			b.says("tank is on " + v2 + ", which it ran last, and not on " + v1)
 		}
 	})
+}
+
+// says fails when the log hasn't what, or says of a unit that it stayed.
+func (b *promoBox) says(what string) {
+	b.t.Helper()
+	all := strings.Join(b.log, "\n")
+	if !strings.Contains(all, what) || strings.Contains(all, "stays on") || strings.Contains(all, "hasn't had") {
+		b.t.Errorf("no %q in %s", what, all)
+	}
 }
 
 // A unit that nobody holds stays on what it ran too, while another one is held.

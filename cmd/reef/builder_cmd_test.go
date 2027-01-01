@@ -1113,7 +1113,7 @@ func TestTheOldBuilderComesBack(t *testing.T) {
 			t.Fatalf("it runs: %s", x.out)
 		}
 		said := x.out.String()
-		if !strings.Contains(said, want) || !strings.Contains(said, "Start it with --follow") || !strings.Contains(said, "No unit was started") {
+		if !strings.Contains(said, want) || !strings.Contains(said, "tart it with --follow") || !strings.Contains(said, "No unit was started") {
 			t.Errorf("no %q in %s", want, said)
 		}
 		if n := pidsIn(t, p.e2e.state); len(n) != 0 {
@@ -1125,7 +1125,7 @@ func TestTheOldBuilderComesBack(t *testing.T) {
 	if err := os.WriteFile(saved, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plain("what it follows can't be read")
+	plain("with --follow none starts either until it has joined again")
 }
 
 type readerFunc func([]byte) (int, error)
