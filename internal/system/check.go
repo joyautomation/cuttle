@@ -116,6 +116,8 @@ var pathKeys = map[string]bool{
 	"alarm-files": true, "hmi": true, "pki-dir": true, "cert": true, "key": true, "ca": true,
 	"journal": true, "path": true, "sink": true, "dsn": true, "file": true, "files": true,
 	"dir": true, "socket": true, "pki": true, "program": true, "configmap": true, "wiring-files": true, "peer-tls": true, "requirements": true, "hardware": true, "static": true, "cert-file": true, "key-file": true,
+	// alarms.channels: email, sms, voice and webhook each take one. It is the only file a channel names.
+	"ca-file": true,
 }
 
 type checker struct {
@@ -623,7 +625,11 @@ func (c *checker) paths(u, file string, n *yaml.Node, key string, inPath bool) {
 		}
 	case yaml.ScalarNode:
 		if inPath && badPath(n.Value) {
-			c.add(u, file, IDSimPath, "%s: %q is an absolute path or leaves the unit", key, clipText(n.Value, 120))
+			hint := ""
+			if key == "ca-file" {
+				hint = ". Put the certificate in the unit's folder, and name it as it is called from there (like ca.pem)"
+			}
+			c.add(u, file, IDSimPath, "%s: %q is an absolute path or leaves the unit%s", key, clipText(n.Value, 120), hint)
 		}
 	}
 }
