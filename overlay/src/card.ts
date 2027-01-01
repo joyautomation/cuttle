@@ -1,5 +1,5 @@
 import { clean } from './safe';
-import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
+import type { Twin, DrawingWarning, Moves, RemoteGate, Follows, ReportedInstance, ReportedUnit, UnitStatus, Elsewhere, AgentEvent, AlsoPut, AheadRevert, Apply, Detail, Diagnostic, FailedStep, Flag, GateResult, Round, InstanceEvent, KeptValues, LostResponse, LinkFault, NotCopied, RevertedUnit, SavedCheck, StartFailed, Undo, UndoneLine, UndoRef, UnitApply } from './types';
 
 export const latestRound = (d: Detail): Round | undefined => d.rounds.length ? d.rounds[d.rounds.length - 1] : undefined;
 
@@ -114,6 +114,14 @@ export function canApprove(d: Detail): { ok: boolean; reason?: string } {
 	return { ok: true };
 }
 
+/** The links that a revert leaves broken, when nothing else stands against it: approving takes a second step then, and
+ * carries hash. undefined when there is none, and with failed checks, whose own step has them too. */
+export function cutLinksOf(d: Detail): { hash: string; links: string[]; more: number } | undefined {
+	const o = d.override;
+	if (d.state !== 'review' || !o?.hash || !o.cut_links?.length || o.failed?.length) return undefined;
+	return { hash: o.hash, links: o.cut_links.slice(0, SHOWN), more: Math.max(0, o.cut_links.length - SHOWN) };
+}
+
 /** The first findings that the card repeats above "Approve although checks failed". */
 const SHOWN = 5;
 /** What a person takes upon themselves by approving a revert although its checks failed; undefined when they can't. The server
@@ -161,10 +169,13 @@ const RULE_OFF = 'cuttle/rule-off';
 const PROJECT_NOT_CHECKED = 'cuttle/project-not-checked';
 /** The gate's notice that a revert takes away a tag that a screen uses (internal/gate/losttag.go). */
 const SCREEN_LOST_TAG = 'cuttle/screen-lost-tag';
-/** What the person who approves must know of what was not looked at, per unit: screens, a project in a folder of the unit, and what the unit keeps naut from saying. */
-export const screenNotices = (r: Round | undefined): { unit: string; message: string }[] =>
+/** The check's note of what a change makes a unit read of another one, and its warning that nothing there looks whether the other one answers (internal/system/links.go). */
+const LINKS_READ = 'cuttle/links-read', LINKS_ONLINE = 'cuttle/links-online', LINKS_CUT = 'cuttle/links-cut';
+const linkNotice = (x: Diagnostic): boolean => x.id === LINKS_READ || x.id === LINKS_CUT || (x.id === LINKS_ONLINE && x.severity === 'warning');
+/** What the person who approves must know of tag links, and of what was not looked at, per unit: screens, a project in a folder of the unit, and what the unit keeps naut from saying. */
+export const screenNotices = (r: Round | undefined): { unit: string; message: string; links?: true; cut?: true }[] =>
 	(r?.gate ?? []).flatMap((g) => [
-		...g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF || x.id === PROJECT_NOT_CHECKED || x.id === SCREEN_LOST_TAG).map((n) => ({ unit: g.unit, message: n.message })),
+		...g.diagnostics.filter((x) => x.id === SCREENS_NOT_CHECKED || x.id === RULE_OFF || x.id === PROJECT_NOT_CHECKED || x.id === SCREEN_LOST_TAG || linkNotice(x)).map((n) => ({ unit: g.unit, message: n.message, ...(linkNotice(n) ? { links: true as const } : {}), ...(n.id === LINKS_CUT ? { cut: true as const } : {}) })),
 		// The gate always gives a reason. Should it not, the person still learns that nobody looked.
 		...(g.ok && blind(g) && !notices(g).length ? [{ unit: g.unit, message: "The unit's own screens were NOT checked, and the gate gave no reason." }] : []),
 	]);
@@ -883,6 +894,25 @@ export function notCopied(n: NotCopied): string {
 	const from = n.copy ? `the copy written ${new Date(n.copy).toLocaleString()}` : 'its initial values, as there is no copy';
 	const start = n.unread ? 'The copy made before can\'t be read now, so what it would start from after a stop or a restart of Cuttle isn\'t known.' : `If it stops or Cuttle restarts, it starts from ${from}.`;
 	return `${why} ${start} Write down what matters of what was set since.`;
+}
+
+/** What a running unit reads of others and doesn't get, one line for each reason. Its own logic goes on all the same. */
+export function linkLines(unit: string, faults: LinkFault[]): string[] {
+	const by = new Map<LinkFault['why'], string[]>();
+	for (const f of faults) by.set(f.why, [...(by.get(f.why) ?? []), clean(f.from)]);
+	return [...by].map(([why, from]) => {
+		const of = from.join(', ');
+		if (why === 'versions') return `${clean(unit)} reads tags of ${of}, and they run different versions. A tag that one version has and the other doesn't, or has with another type, reads wrong or not at all.`;
+		const reason = {
+			no_broker: 'no broker is set. Start Cuttle with --link-broker',
+			old_naut: `naut is too old for links, or doesn't say which one it is. Links need ${clean(faults.find((f) => f.needs)?.needs ?? 'a newer naut')}`,
+			broker_down: 'the broker isn\'t there. Start it: the units connect again by themselves',
+			broker_silent: 'the broker takes connections and doesn\'t answer. Restart it: the units connect again by themselves',
+			not_running: `${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} run here`,
+			not_heard: `the broker answers, and ${of} ${from.length > 1 ? 'don\'t' : 'doesn\'t'} publish. If this stays, look at the log of ${of}`,
+		}[why] ?? 'Cuttle can\'t say why here';
+		return `${clean(unit)} gets no values of ${of}: ${reason}.`;
+	});
 }
 
 const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);

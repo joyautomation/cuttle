@@ -32,6 +32,7 @@
 2 cmd/cuttle TestAListOfAnOlderCuttleOnTheCard
 2 cmd/cuttle TestARevertGoesOntoThePlantBeforeItsPush
 2 cmd/cuttle TestARevertThatFailsTakesTheTickedValuesWithIt
+1 internal/serve TestRealLinkFrozenBroker
 2 internal/gate *
 2 internal/serve TestAHalvedSavedFileHoldsUpNoApply
 2 internal/serve TestTheWayOutOfSavedValuesOverTheCap
@@ -61,4 +62,5 @@
 4 internal/gate TestRealNautScreensInTheSandbox
 4 internal/gate TestRealNautGuide
 4 internal/gate TestLiveGate
+5 internal/serve TestRealLinkFrozenOwner
 5 * *

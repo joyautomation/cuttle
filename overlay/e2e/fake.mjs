@@ -137,6 +137,9 @@ export function start(frontPort, unitPort, opts = {}) {
 	add('r-override', override);
 	add('r-overblocked', override, { override: { blocked: "naut check of lift-station ran with a naut that isn't known to be the right one. Build naut from Nautilus ebe6bf2b0a93 in a clean clone, restart Cuttle with it, then reject this revert and file it again" } });
 	add('r-overwords', override, { title: 'Long words' });
+	// Its checks passed, and it leaves a link broken.
+	add('r-cutlinks', override, { override: { hash: '7c2e'.repeat(16), cut_links: ['units/overview: it reads Level of lift-station as LREAL, and there it is INT', 'units/overview: ' + 'A'.repeat(120)] } });
+	for (const x of details['r-cutlinks'].rounds) for (const g of x.gate) g.ok = true;
 	for (const g of details['r-overwords'].rounds[0].gate) { g.unit = w; for (const x of g.diagnostics) { x.message = W('message'); x.file = path('found'); } }
 	for (const f of details['r-overwords'].override.failed) f.unit = w;
 	// What a revert takes out and leaves: on the change, on its revert, and with later changes in the way.

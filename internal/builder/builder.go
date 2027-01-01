@@ -9,6 +9,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/joyautomation/cuttle/internal/api"
 	"github.com/joyautomation/cuttle/internal/contract"
+	"github.com/joyautomation/cuttle/internal/links"
 	"github.com/joyautomation/cuttle/internal/reconcile"
 	"github.com/joyautomation/cuttle/internal/runnerapi"
 	"github.com/joyautomation/cuttle/internal/store"
@@ -71,6 +73,10 @@ type Builder struct {
 	// naut has none, and no brief speaks of it. Set before Run.
 	Guide string
 	Sink  EventSink
+	// LinksOff is why no link between units gives a value as Cuttle runs, a sentence without its
+	// full stop, "" when they do. Agents aren't told of links then, and the card of a change that
+	// brings one says it. Set before Run.
+	LinksOff string
 	// Saved says before the approval what a change does to the units' saved values. Nil: nobody
 	// does, and the card says nothing of it.
 	Saved SavedChecker
@@ -1030,6 +1036,9 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 		if f := Collided(clashes); f != nil {
 			x.Flags = append(x.Flags, *f)
 		}
+		if f := b.linksOff(diffs); f != nil {
+			x.Flags = append(x.Flags, *f)
+		}
 		if overBudget {
 			x.Flags = append(x.Flags, store.Flag{Kind: store.FlagOverBudget, Severity: store.Red,
 				Detail: "the round reached its budget; its tree was gated as it was", Source: store.SourceRunner})
@@ -1164,7 +1173,7 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	b.startTwin(ctx, r, g.twin)
 	_, err = b.Store.Transition(id, store.Review, store.From(store.Gating, func(x *store.Request) error {
 		x.Latest().Gate = g.steps
-		x.Flags = r.Flags
+		x.Flags = withCuts(*x, r.Flags)
 		takeDrawing(x, also)
 		// The round before says it all when this one was for its drawing, and so does this one
 		// when the round for its drawing was set aside.
@@ -1318,7 +1327,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 		for _, f := range fl {
 			switch f.Kind {
 			case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget,
-				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange,
+				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange, store.FlagLinksCut, store.FlagLinksOff,
 				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged, store.FlagRemoteStopped, store.FlagUnchecked:
 				continue
 			}
@@ -1658,6 +1667,9 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 				Final: &store.FinalMessage{Summary: did, Assumptions: []string{}, Overrides: []string{}, UnitsChanged: Units(changed)}}
 			x.Rounds = append(x.Rounds, round)
 			x.Flags = rebaseFlags(*x, changed, diffs, keys, needs, clashes, topo, removed, round, seen)
+			if f := b.linksOff(diffs); f != nil {
+				x.Flags = append(x.Flags, *f)
+			}
 			if stands != "" {
 				x.Flags = standsFlag(x.Flags, stands)
 			}
@@ -1677,6 +1689,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 			}
 			rebase(x)
 			x.Latest().Gate = g.steps
+			x.Flags = withCuts(*x, x.Flags)
 			return nil
 		}
 		twin = &g.twin
@@ -1706,7 +1719,8 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		units := unseenNotices(gateSeen(r), l.Gate)
 		// An approval of failed checks was of that one result, whatever this one says.
 		overrode := r.Decision.Overrode != nil
-		if len(units) > 0 || overrode || flagged(r.Flags, store.FlagRebaseMoved) {
+		cuts := r.NewCuts(gateSeen(r))
+		if len(units) > 0 || overrode || len(cuts) > 0 || flagged(r.Flags, store.FlagRebaseMoved) {
 			if twin != nil {
 				b.startTwin(ctx, r, *twin)
 			}
@@ -1885,8 +1899,17 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 	if err != nil {
 		return gateRun{}, err
 	}
+	before := filepath.Join(b.State, "export", r.ID, "links")
+	defer os.RemoveAll(before)
+	linked, err := b.linksBefore(ctx, r.Base, dir, before, changed)
+	if err != nil {
+		return gateRun{}, err
+	}
+	if linked == nil {
+		before = ""
+	}
 	g := gateRun{twin: contract.TwinSpec{RequestID: r.ID, Commit: l.Commit, ExportDir: dir, Units: units}}
-	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed, Added: AddedUnits(diffs), Removed: RemovedUnits(diffs), Unkept: unkept,
+	g.steps, err = b.runWatched(ctx, was, GateSpec{RequestID: r.ID, Round: l.N, Dir: dir, Units: units, Changed: changed, Added: AddedUnits(diffs), Removed: RemovedUnits(diffs), Unkept: unkept, Links: linked, Base: before,
 		Revert: r.RevertOf != ""}) // only /revert sets that, and a rebase of the request keeps it
 	if err != nil {
 		// The gate couldn't run: a fault, not a verdict. It is a step
@@ -1935,6 +1958,31 @@ func (b *Builder) unkeptBefore(ctx context.Context, base, after, tmp string) (wa
 		return nil, err
 	}
 	return system.Unkept(tmp)
+}
+
+// linksBefore is system.LinksOf of base, which it exports to tmp and leaves there. Nil when no unit
+// has links, neither in after, the change's own export, nor in base, and after a panic, as above.
+func (b *Builder) linksBefore(ctx context.Context, base, after, tmp string, changed []string) (was *system.LinksBefore, err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			log.Printf("cuttle: looking for tag links: %v", x)
+			was, err = nil, nil
+		}
+	}()
+	some, err := filepath.Glob(filepath.Join(after, "units", "*", links.Name))
+	if err != nil {
+		return nil, err
+	}
+	if len(some) == 0 && !slices.ContainsFunc(changed, func(p string) bool { return path.Base(p) == links.Name }) {
+		return nil, nil
+	}
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return nil, err
+	}
+	if err := b.WS.Export(ctx, base, tmp); err != nil {
+		return nil, err
+	}
+	return system.LinksOf(tmp)
 }
 
 func (b *Builder) toApplying(ctx context.Context, id, merge string) error {

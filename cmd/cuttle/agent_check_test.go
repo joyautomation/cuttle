@@ -104,7 +104,7 @@ func TestCuttleCheckForAnAgent(t *testing.T) {
 	}
 	give(was)
 	nothing("a folder", "with nothing after it", "units/u")
-	if code, s := said(t); code != 0 || !strings.Contains(s, "warning: ") || !strings.Contains(s, "no error by Cuttle's own rules") || !strings.Contains(s, "on removed tests and on files outside units/, are not in this") || strings.Contains(s, ": ok") {
+	if code, s := said(t); code != 0 || !strings.Contains(s, "warning: ") || !strings.Contains(s, "no error by Cuttle's own rules") || !strings.Contains(s, "on removed tests, on the types of tags read from other units and on files outside units/, are not in this") || strings.Contains(s, ": ok") {
 		t.Errorf("what was there before: %d %s", code, s)
 	}
 	put("units/u/nautilus.yaml", strings.Replace(kept, "}]", "}, { name: B, role: state, init: 1, retain: true }]", 1))
@@ -261,7 +261,7 @@ echo '@cost 0.01'
 			told = append(told, s)
 		}
 		if s, ok := strings.CutPrefix(l, "FILE "); ok {
-			if want := `{"cuttle":"v0.0.1-same","units":["idle","lift"],"unkept":{"lift":{"names":["Old"]}},"files":[`; !strings.HasPrefix(s, want) || !strings.Contains(s, `"units/idle/nautilus.yaml"`) {
+			if want := `{"cuttle":"v0.0.1-same","units":["idle","lift"],"unkept":{"lift":{"names":["Old"]}},"links":{"files":{},"tags":{"idle":null,"lift":["Old"]}},"files":[`; !strings.HasPrefix(s, want) || !strings.Contains(s, `"units/idle/nautilus.yaml"`) {
 				t.Errorf("the file:\n%s\nwant\n%s", s, want)
 			}
 		}

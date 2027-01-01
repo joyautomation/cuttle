@@ -529,7 +529,8 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 			}
 			// The builder has checked it, and a person may have approved a revert whose checks
 			// failed. These rules are what keeps a unit off this machine's own files.
-			found, err := system.Check(dir)
+			// A link that doesn't work after a revert is one that a person accepted.
+			found, err := system.CheckChange(dir, system.Change{Revert: true})
 			if err != nil {
 				return err
 			}

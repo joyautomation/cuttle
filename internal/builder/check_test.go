@@ -119,7 +119,7 @@ func TestWhatCuttleCheckIsGivenIsTheBase(t *testing.T) {
 	}
 	b, _ := os.ReadFile(p)
 	var raw map[string]any
-	if err := json.Unmarshal(b, &raw); err != nil || len(raw) != 5 || strings.Contains(string(b), "a secret of nobody") {
+	if err := json.Unmarshal(b, &raw); err != nil || len(raw) != 6 || strings.Contains(string(b), "a secret of nobody") {
 		t.Errorf("%v: %s", err, b)
 	}
 	g, err := system.ReadGiven(p)

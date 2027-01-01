@@ -568,5 +568,6 @@ version then saves it without its list, for good. Steps that are filed already g
 - [Cuttle on Ubuntu 24.04](docs/Ubuntu-setup.md)
 - [A runner on another machine](docs/Remote-runner.md)
 - [A revert before the git server has it](docs/Git-server.md)
+- [Tag links: a unit that reads tags of another one](docs/Tag-links.md) (needs a naut that isn't released yet)
 - [Signed go-aheads, for several instances](docs/Git-server.md#signed-go-aheads-for-several-instances)
 - [An instance that follows the builder](docs/Git-server.md#an-instance-that-follows-the-builder)

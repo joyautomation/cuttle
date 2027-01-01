@@ -2,7 +2,7 @@
 	import Icon from './Icon.svelte';
 	import { untrack } from 'svelte';
 	import { ApiError, NoAnswer, type Client } from './api';
-	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, filedOn, planFiledOn, canApprove, canRevert, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
+	import { movesOf, alsoText, backKey, aheadLines, atStartText, resultHead, againLines, againOf, applyNowOf, gitFixOf, titleCut, byVia, filedOn, planFiledOn, canApprove, canRevert, cutLinksOf, overrideOf, overrodeText, clip, diffLines, endedText, fileLine, gateByReq, KINDS, latestRound, mergeEvents, NEXT_ROUND, remoteText, runnerText, stopLabel, stopWhat, safeFileUrl, safeHref, screenNotices, sortFlags, startLines, STOPS, lostText, savedText, staysSaid, staysText, revertedText, runsNow, SAVED_LEFT_OUT, undoneText, unitSaid, NO_COPY, withdrawal, NAUT_MOVED, keepTicks, putBackLines, setInitLines, type TickLine, untickedElsewhere, untickedText, undoLines, togetherOf, NOT_RUN_BEFORE } from './card';
 	import { askedBeside, besideText, leftOutOf, type LeftOut, drawingLine, drawingNotes } from './card';
 	import { changeLines, newChecks, newFailed, newTwin, newUnits, reportedState } from './card';
 	import { clean } from './safe';
@@ -202,6 +202,7 @@
 	const undos = $derived(d ? undoLines(d) : []);
 	const together = $derived(d ? togetherOf(d) : undefined);
 	const override = $derived(d ? overrideOf(d) : undefined);
+	const broken = $derived(d ? cutLinksOf(d) : undefined);
 	const overrode = $derived(d ? overrodeText(d) : undefined);
 	const ahead = $derived(d ? aheadLines(d) : undefined);
 	const fix = $derived(d ? gitFixOf(d) : undefined);
@@ -612,7 +613,7 @@
 				</div>
 			{/each}
 			{#each untickedElsewhere(draft.unticked, reverted, old) as l}<p class="why" role="status">{l}</p>{/each}
-			{#each unseen as n}<p class="flag amber" aria-label="About the screens"><b>{clean(n.unit)}</b> {clean(n.message)}</p>{/each}
+			{#each broken ? unseen.filter((n) => !n.cut) : unseen as n}<p class="flag amber" aria-label={n.links ? 'About tag links' : 'About the screens'}>{#if n.unit}<b>{clean(n.unit)}</b>{/if} {clean(n.message)}</p>{/each}
 			{#if override}
 				<div class="flag red" role="group" aria-label="Failed checks">
 					<p><b>Checks failed on this revert.</b></p>
@@ -626,6 +627,19 @@
 					<button disabled={wait} onclick={() => (sure = '')}>Back</button>
 				{:else}
 					<button disabled={wait || settling} onclick={() => (sure = override.hash)}>Approve although checks failed</button>
+				{/if}
+			{:else if broken && gate.ok}
+				<div class="flag red" role="group" aria-label="Broken links">
+					<p><b>This revert leaves links between units that don't work.</b> Their values can be zero or old. Another change has to mend them.</p>
+					<ul>{#each broken.links as l}<li>{clip(clean(l))}</li>{/each}</ul>
+					{#if broken.more}<p>And {broken.more} more, in the checks above.</p>{/if}
+				</div>
+				{#if sure === broken.hash}
+					<p class="flag red" role="alert"><b>Approve with the broken links listed above?</b> Until they are mended, don't go by what those units show of the others.</p>
+					<button class="reject" disabled={wait || settling} onclick={() => approveAnyway(broken.hash)}>Approve with broken links</button>
+					<button disabled={wait} onclick={() => (sure = '')}>Back</button>
+				{:else}
+					<button disabled={wait || settling} onclick={() => (sure = broken.hash)}>Approve…</button>
 				{/if}
 			{:else}
 				{#if beside}<p class="notice" role="note" aria-label="Questions">{besideText(beside)}</p>{/if}

@@ -115,6 +115,38 @@ func (r *Request) Override() (o *Overrode, why string) {
 	return o, ""
 }
 
+// LinksCut is the ID of a warning on a revert: it leaves a link between two units that doesn't
+// work. The gate gives it (system.IDLinksCut); a person accepts it with the approval.
+const LinksCut = "cuttle/links-cut"
+
+// CutLinks are the links that r, a revert, leaves broken, as its latest checks say it. An approval
+// of r carries the hash of those checks, as one of failed checks does.
+func (r *Request) CutLinks() []string {
+	l := r.Latest()
+	if r.RevertOf == "" || l == nil {
+		return nil
+	}
+	return cutLinks(l.Gate)
+}
+
+func cutLinks(gate []GateStep) (out []string) {
+	for _, s := range gate {
+		for _, d := range s.Diagnostics {
+			if d.ID == LinksCut {
+				out = append(out, d.Message)
+			}
+		}
+	}
+	return out
+}
+
+// NewCuts are the links that r leaves broken and that seen, the checks that a person approved,
+// didn't name.
+func (r *Request) NewCuts(seen []GateStep) []string {
+	had := cutLinks(seen)
+	return slices.DeleteFunc(r.CutLinks(), func(s string) bool { return slices.Contains(had, s) })
+}
+
 // whyNot says, behind the step's name, why it can't be overridden, and what to do.
 func (s GateStep) whyNot() string {
 	bad := s.blocking()

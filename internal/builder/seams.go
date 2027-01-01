@@ -180,6 +180,10 @@ type GateSpec struct {
 	// Unkept is what the units marked to be kept over a restart before the change, and nothing
 	// kept (system.Unkept). Nil: not known.
 	Unkept map[string]system.Marks
+	// Links is what the units read of each other before the change (system.LinksOf), and Base an
+	// export of that repo. Nil and "": not known, or neither repo has a link.
+	Links *system.LinksBefore
+	Base  string
 	// Revert: a person asked to take a change out. Its units are checked
 	// as always, but their screens aren't opened: that could take long.
 	Revert bool

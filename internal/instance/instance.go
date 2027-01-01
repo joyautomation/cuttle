@@ -221,12 +221,14 @@ func (i *Instance) Status(ctx context.Context) api.InstanceStatus {
 	sort.Strings(names)
 	for _, u := range names {
 		commit, healthy := running[u], false
+		var faults []contract.LinkFault
 		if commit != "" {
 			hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			healthy = i.Nauts.Health(hctx, u) == nil
+			faults = i.Nauts.LinkFaults(hctx, u)
 			cancel()
 		}
-		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u), Kept: i.Nauts.Kept(u)}
+		st := api.UnitStatus{Unit: u, Commit: commit, Tree: i.tree(ctx, commit, u), Healthy: healthy, Port: ports[u], URL: ls[u], NotCopied: i.Nauts.NotCopied(u), Links: faults, Kept: i.Nauts.Kept(u)}
 		if ua, ok := i.Rec.LastApply(u); ok {
 			ua := ua
 			st.LastApply = &ua
