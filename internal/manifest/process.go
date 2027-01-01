@@ -352,9 +352,9 @@ func (c *checker) process() {
 	if p == nil {
 		return
 	}
-	for k, re := range map[string]string{"strip": p.Label.Strip, "desc-strip": p.Label.DescStrip} {
-		if _, err := regexp.Compile(re); err != nil {
-			c.fs.add(Error, "process.label."+k, "%v", err)
+	for _, l := range [][2]string{{"strip", p.Label.Strip}, {"desc-strip", p.Label.DescStrip}} {
+		if _, err := regexp.Compile(l[1]); err != nil {
+			c.fs.add(Error, "process.label."+l[0], "%v", err)
 		}
 	}
 	for _, name := range sortedKeys(p.Types) {

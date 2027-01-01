@@ -186,8 +186,8 @@ func incusMembers(d *invDocs) (map[string]string, error) {
 		return nil, err
 	}
 	out := map[string]string{}
-	for n, m := range ms {
-		st, _ := m["status"].(string)
+	for _, n := range sortedMapKeys(ms) { // sorted: the first one without a status is named
+		st, _ := ms[n]["status"].(string)
 		if st == "" {
 			return nil, fmt.Errorf("%s: member %q has no status", IncusClusterFile, n)
 		}

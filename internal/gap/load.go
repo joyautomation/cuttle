@@ -53,44 +53,83 @@ type testsFile struct {
 // every file in the folder. Any problem with the design is one *DesignError that lists every
 // problem found in both files, so exit 2 says everything to fix at once.
 func LoadDesign(fsys fs.FS) (*Design, error) {
+	fsys = withoutGit{fsys}
 	site, ages, problems := loadSite(fsys)
 	tests, tprobs := loadTests(fsys)
 	problems = append(problems, tprobs...)
 	var rendered map[string]string
 	if site != nil {
-		problems = append(problems, checkCovers(site, tests)...)
-		problems = append(problems, cableDesignProblems(site)...)
+		problems = append(problems, printables(checkCovers(site, tests))...)
+		problems = append(problems, printables(cableDesignProblems(site))...)
 		var rp []string
 		rendered, rp = renderSwitches(fsys, site)
-		problems = append(problems, rp...)
+		problems = append(problems, printables(rp)...)
 	}
 	if len(problems) > 0 {
 		return nil, &DesignError{errors.New(strings.Join(problems, "\n  "))}
 	}
 	h, err := hashTree(fsys)
 	if err != nil {
-		return nil, &DesignError{err}
+		return nil, &DesignError{errors.New(said(err))}
 	}
 	return &Design{Site: site, Tests: tests, MaxAge: ages, Hash: h, SwitchConfig: rendered}, nil
 }
 
+// withoutGit is a design folder without git's own folder or file, at any depth: nothing in it is part of the
+// design, and git writes there. A file in it can't be named as one of the design either.
+type withoutGit struct{ fsys fs.FS }
+
+func (w withoutGit) has(name string) bool {
+	for _, p := range strings.Split(name, "/") {
+		if p == ".git" {
+			return false
+		}
+	}
+	return true
+}
+
+func (w withoutGit) Open(name string) (fs.File, error) {
+	if !w.has(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return w.fsys.Open(name)
+}
+
+func (w withoutGit) ReadDir(name string) ([]fs.DirEntry, error) {
+	if !w.has(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	all, err := fs.ReadDir(w.fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	var out []fs.DirEntry
+	for _, e := range all {
+		if w.has(e.Name()) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 // loadTests reads tests.yaml and returns every problem with it.
 func loadTests(fsys fs.FS) ([]Test, []string) {
+	bad := func(err error) ([]Test, []string) { return nil, []string{"tests.yaml: " + said(err)} }
 	raw, err := fs.ReadFile(fsys, "tests.yaml")
 	if err != nil {
-		return nil, []string{"tests.yaml: " + err.Error()}
+		return bad(err)
 	}
 	var tf testsFile
-	if err := yamlfile.Check(raw); err != nil {
-		return nil, []string{"tests.yaml: " + err.Error()}
+	if err := manifest.CheckYAML(raw); err != nil {
+		return bad(err)
 	}
 	dec, err := yamlfile.Decoder(raw)
 	if err != nil {
-		return nil, []string{"tests.yaml: " + err.Error()}
+		return bad(err)
 	}
 	dec.KnownFields(true)
 	if err := dec.Decode(&tf); err != nil && !errors.Is(err, io.EOF) {
-		return nil, []string{"tests.yaml: " + err.Error()}
+		return bad(err)
 	}
 	var probs []string
 	seen := map[string]bool{}
@@ -111,10 +150,11 @@ func loadTests(fsys fs.FS) ([]Test, []string) {
 		seen[t.ID] = true
 		seenEsc[EscapeSegment(t.ID)] = t.ID
 	}
-	return tf.Tests, probs
+	return tf.Tests, printables(probs)
 }
 
-// hashTree hashes file paths and contents in sorted path order.
+// hashTree hashes file paths and contents in sorted path order. What can't be read, as a link, is an error:
+// the hash says which design was judged.
 func hashTree(fsys fs.FS) (string, error) {
 	h := sha256.New()
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
@@ -561,11 +601,11 @@ func newerCapture(a, b Capture) bool {
 func loadSite(fsys fs.FS) (*manifest.Manifest, MaxAges, []string) {
 	raw, err := fs.ReadFile(fsys, "site.yaml")
 	if err != nil {
-		return nil, MaxAges{}, []string{"site.yaml: " + err.Error()}
+		return nil, MaxAges{}, []string{"site.yaml: " + said(err)}
 	}
 	m, err := manifest.Load(bytes.NewReader(raw))
 	if err != nil {
-		return nil, MaxAges{}, []string{"site.yaml: " + err.Error()}
+		return nil, MaxAges{}, []string{"site.yaml: " + said(err)}
 	}
 	m.ReadScreens(fsys)
 	var problems []string
@@ -575,7 +615,7 @@ func loadSite(fsys fs.FS) (*manifest.Manifest, MaxAges, []string) {
 		}
 	}
 	problems = append(problems, designProblems(fsys, m)...)
-	return m, maxAgesOf(m), problems
+	return m, maxAgesOf(m), printables(problems)
 }
 
 // designProblems are the rules that need the design folder or the gap ID rules: names that
@@ -625,7 +665,9 @@ func designProblems(fsys fs.FS, m *manifest.Manifest) []string {
 			if sw.Config != "" {
 				if !fs.ValidPath(sw.Config) {
 					out = append(out, fmt.Sprintf("site.yaml: devices.%s.switch.config: %q is not a path inside the design folder", id, sw.Config))
-				} else if st, err := fs.Stat(fsys, sw.Config); err != nil {
+				} else if st, err := fs.Stat(fsys, sw.Config); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					out = append(out, fmt.Sprintf("site.yaml: devices.%s.switch.config: %q cannot be read: %s", id, sw.Config, reason(err)))
+				} else if err != nil {
 					out = append(out, fmt.Sprintf("site.yaml: devices.%s.switch.config: %q is not in the design folder", id, sw.Config))
 				} else if !st.Mode().IsRegular() {
 					out = append(out, fmt.Sprintf("site.yaml: devices.%s.switch.config: %q is not a file", id, sw.Config))
@@ -724,7 +766,7 @@ func checkCovers(m *manifest.Manifest, tests []Test) []string {
 }
 
 // renderSwitches renders every declared switch template. A template that does not parse or
-// execute is a design problem (exit 2); a missing file was already reported.
+// execute is a design problem (exit 2); a file that designProblems could not find was already reported.
 func renderSwitches(fsys fs.FS, m *manifest.Manifest) (map[string]string, []string) {
 	out := map[string]string{}
 	var probs []string
@@ -735,6 +777,9 @@ func renderSwitches(fsys fs.FS, m *manifest.Manifest) (map[string]string, []stri
 		}
 		raw, err := fs.ReadFile(fsys, sw.Config)
 		if err != nil {
+			if st, serr := fs.Stat(fsys, sw.Config); serr == nil && st.Mode().IsRegular() {
+				probs = append(probs, fmt.Sprintf("site.yaml: devices.%s.switch.config: %q cannot be read: %s", id, sw.Config, reason(err)))
+			}
 			continue
 		}
 		text, err := swconf.Render(string(raw), swconf.FromIntent(id, sw))

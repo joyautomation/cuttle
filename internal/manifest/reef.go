@@ -200,6 +200,9 @@ func ReadSystem(fsys fs.FS) (*System, error) {
 			Unit string `yaml:"unit"`
 		} `yaml:"assign"`
 	}
+	if err := CheckYAML(raw); err != nil {
+		return nil, fmt.Errorf("%s/system.yaml: %w", CuttleDir, err)
+	}
 	if err := yamlfile.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("%s/system.yaml: %w", CuttleDir, err)
 	}

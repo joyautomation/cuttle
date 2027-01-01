@@ -545,7 +545,7 @@ func Load(r io.Reader) (*Manifest, error) {
 		return nil, err
 	}
 	// The design may be an agent's: bounded before it is decoded (yamlfile).
-	if err := yamlfile.Check(b); err != nil {
+	if err := CheckYAML(b); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
 	dec, err := yamlfile.Decoder(b)
@@ -560,7 +560,8 @@ func Load(r io.Reader) (*Manifest, error) {
 	if m.Argonaut != Version {
 		return nil, fmt.Errorf("manifest: argonaut: %d is not schema version %d", m.Argonaut, Version)
 	}
-	for id, g := range m.Guests {
+	for _, id := range sortedKeys(m.Guests) { // sorted: the first bad one is named
+		g := m.Guests[id]
 		n := g.IncusNode
 		switch {
 		case n.Kind == 0:
@@ -576,6 +577,19 @@ func Load(r io.Reader) (*Manifest, error) {
 		m.Guests[id] = g
 	}
 	return &m, nil
+}
+
+// maxYAML is how large a YAML file of a design may be. Those of a large site are some hundred kilobytes, and
+// reading one takes a hundred times its size in memory.
+const maxYAML = 4 << 20
+
+// CheckYAML says whether a YAML file of a design can be read: it isn't too large, is one document, and is
+// within the bounds of yamlfile.
+func CheckYAML(b []byte) error {
+	if len(b) > maxYAML {
+		return fmt.Errorf("larger than %d MiB", maxYAML>>20)
+	}
+	return yamlfile.Single(b)
 }
 
 var nonIdent = regexp.MustCompile(`[^A-Za-z0-9_]`)

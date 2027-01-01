@@ -1,6 +1,7 @@
 package gap
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -25,11 +26,11 @@ func Run(design, captures, results fs.FS, at time.Time, ages MaxAges, opts ...Op
 	}
 	caps, err := LoadCaptures(captures, at)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("captures: " + Printable(err.Error()))
 	}
 	res, err := LoadResults(results, at)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("results: " + Printable(err.Error()))
 	}
 	in := &Input{Design: d, Captures: caps, Results: res, At: at, MaxAge: ages.overlay(d.MaxAge)}
 	for _, o := range opts {

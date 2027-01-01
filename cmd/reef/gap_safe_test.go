@@ -384,6 +384,32 @@ func TestGapReadsRegularFilesOfBoundedSize(t *testing.T) {
 	}
 }
 
+// The same folders give the same bytes, whatever git does in its own, and reef gap writes nothing.
+func TestGapSameBytesWithGit(t *testing.T) {
+	g := plcDirs(t)
+	plain, _, _ := gapJSON(g)
+	g.commit(g.path("design"))
+	first, out, _ := gapJSON(g)
+	if first != plain {
+		t.Errorf("the design's hash covers .git: %s, and without it %s", first, plain)
+	}
+	later := time.Now().Add(time.Hour)
+	g.must(os.Chtimes(g.path("design/cuttle/units/unit-a/nautilus.yaml"), later, later))
+	before := treeBytes(t, g.root)
+	_, again, _ := gapJSON(g)
+	if out != again {
+		t.Errorf("another time of a file changed the report:\n%s\n%s", out, again)
+	}
+	if treeBytes(t, g.root) != before {
+		t.Error("reef gap wrote in its folders")
+	}
+	g.must(os.Rename(g.path("design"), g.path("first")))
+	g.git(g.root, "clone", "-q", g.path("first"), g.path("design"))
+	if _, clone, _ := gapJSON(g); clone != out {
+		t.Errorf("a clone gives another report:\n%s\n%s", out, clone)
+	}
+}
+
 // What git says is never in the report: it depends on the machine's language and on git's version.
 func TestGapKeepsGitsWordsOut(t *testing.T) {
 	g := plcDirs(t)
@@ -423,4 +449,40 @@ func treeBytes(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	return b.String()
+}
+
+// No name or text in the folders can move the cursor, colour the terminal or write a line of its own.
+func TestGapPrintsNoControlCharacters(t *testing.T) {
+	const evil = `\e]0;x\a\n\nno open findings\n\u009b31m\u202e`
+	for name, make := range map[string]func(g gapDirs){
+		"a test's id":    func(g gapDirs) { g.write("design/tests.yaml", `tests: [{id: "`+evil+`", mode: auto}]`) },
+		"an unknown key": func(g gapDirs) { g.write("design/tests.yaml", `"`+evil+`": 1`) },
+		"a device": func(g gapDirs) {
+			g.write("design/site.yaml", "argonaut: 1\nsite: {id: x}\ndevices:\n  \""+evil+"\": {kind: toaster}\n")
+		},
+		"a site's key": func(g gapDirs) { g.write("design/site.yaml", "argonaut: 1\nsite: {id: x}\n\""+evil+"\": 1\n") },
+		"a raw value": func(g gapDirs) {
+			g.write(bmcDir+"/2026-12-12T100000Z/Systems-1.json", `{"SerialNumber":"\u001b[2J\u009b31m\u202e\u007f"}`)
+		},
+		"a run's folder":  func(g gapDirs) { g.must(os.Mkdir(g.path("results/\x1b[2J\u009b\nno open findings"), 0o755)) },
+		"a link's name":   func(g gapDirs) { g.link("x", "design/\x1b[2J\u009b\nno open findings") },
+		"a capture's one": func(g gapDirs) { g.link("x", "captures/\x1b[2J\u009b\nno open findings") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newGapDirs(t)
+			make(g)
+			for _, form := range [][]string{nil, {"--json"}} {
+				code, out, errs := g.run(form...)
+				if code == 0 {
+					t.Errorf("exit 0: %q", out)
+				}
+				if strings.ContainsAny(out+errs, "\x1b\a\x7f\u009b\u202e") || strings.Contains(out+errs, "\nno open findings") {
+					t.Errorf("%q %q", out, errs)
+				}
+				if form != nil && out != "" && !json.Valid([]byte(out)) {
+					t.Errorf("not JSON: %s", out)
+				}
+			}
+		})
+	}
 }

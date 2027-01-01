@@ -78,6 +78,33 @@ func TestStandInsCountForNoLayerOffTheLab(t *testing.T) {
 	}
 }
 
+// Where several things of one file are bad, the one that is named doesn't change from run to run.
+func TestTheSameBadFileGivesTheSameWords(t *testing.T) {
+	var ms, guests []string
+	for i := range 12 {
+		ms = append(ms, fmt.Sprintf(`{"server_name":"m%d"}`, i))
+		guests = append(guests, fmt.Sprintf("  g%d: {kind: vm, in: hv, incus: {autostart: 7x}}\n", i))
+	}
+	first, firstErr := "", ""
+	for range 30 {
+		got := incusReport(t, incusCap("["+strings.Join(ms, ",")+"]", inst3))
+		o := got["incus/hv/member/n1"].Observed
+		_, err := LoadDesign(designFS("argonaut: 1\nsite: {id: t}\nguests:\n"+strings.Join(guests, ""), "tests: []\n", nil))
+		if err == nil {
+			t.Fatal("the design loads")
+		}
+		if first == "" {
+			first, firstErr = o, err.Error()
+		}
+		if o != first || err.Error() != firstErr {
+			t.Fatalf("%q and %q, %q and %q", first, o, firstErr, err)
+		}
+	}
+	if !strings.Contains(first, `"m0"`) || !strings.Contains(firstErr, "guests.g0.") {
+		t.Errorf("%q %q", first, firstErr)
+	}
+}
+
 // Findings that come from odd names in the folders never share an ID, which would end the whole report.
 func TestStraysNeverEndTheReport(t *testing.T) {
 	caps := fstest.MapFS{}
@@ -114,6 +141,59 @@ func TestStraysNeverEndTheReport(t *testing.T) {
 	}
 	if f := got["baseline/results/run/old"]; f.Status != StatusUnreadable || len(f.Evidence) != 3 {
 		t.Errorf("%+v", f)
+	}
+}
+
+// git's own folder is no part of the design, at any depth: it isn't hashed, and no file in it can be named.
+func TestGitsFolderIsNoPartOfTheDesign(t *testing.T) {
+	const site = "argonaut: 1\nsite: {id: t}\ndevices:\n  s: {kind: switch, switch: {os: fsos, config: %s}}\n"
+	load := func(config string, more map[string]string) (*Design, error) {
+		files := map[string]string{"s.tmpl": "hostname s\n"}
+		for k, v := range more {
+			files[k] = v
+		}
+		return LoadDesign(designFS(fmt.Sprintf(site, config), "tests: []\n", files))
+	}
+	plain, err := load("s.tmpl", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, more := range map[string]map[string]string{
+		"a repository":     {".git/index": "1", ".git/HEAD": "x"},
+		"one further down": {"cuttle/.git/index": "1"},
+		"a work tree":      {".git": "gitdir: /somewhere\n"},
+	} {
+		if d, err := load("s.tmpl", more); err != nil || d.Hash != plain.Hash {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if d, err := load("s.tmpl", map[string]string{".gitignore": "x"}); err != nil || d.Hash == plain.Hash {
+		t.Errorf(".gitignore is a file of the design: %v", err)
+	}
+	if _, err := load(".git/s.tmpl", map[string]string{".git/s.tmpl": "hostname s\n"}); err == nil || !strings.Contains(err.Error(), "is not in the design folder") {
+		t.Errorf("a template in .git: %v", err)
+	}
+}
+
+// Only the first document of a file would be read, so a second one is refused, as is a file past the limit.
+func TestADesignFileIsOneDocumentOfBoundedSize(t *testing.T) {
+	more := "---\ntests: []\n"
+	big := strings.Repeat("# a line of a comment\n", 200000)
+	sys := string(plcDesign()["cuttle/system.yaml"].Data)
+	tests := string(plcDesign()["tests.yaml"].Data)
+	for name, c := range map[string]struct{ file, text, want string }{
+		"site.yaml, two":     {"site.yaml", plcSite + more, "more than one YAML document"},
+		"tests.yaml, two":    {"tests.yaml", tests + more, "more than one YAML document"},
+		"system.yaml, two":   {"cuttle/system.yaml", sys + more, "more than one YAML document"},
+		"site.yaml, large":   {"site.yaml", plcSite + big, "larger than 4 MiB"},
+		"tests.yaml, large":  {"tests.yaml", tests + big, "larger than 4 MiB"},
+		"system.yaml, large": {"cuttle/system.yaml", sys + big, "larger than 4 MiB"},
+	} {
+		d := plcDesign()
+		d[c.file] = &fstest.MapFile{Data: []byte(c.text)}
+		if _, err := LoadDesign(d); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
@@ -176,5 +256,22 @@ func TestOneHeaderManyTimes(t *testing.T) {
 	}
 	if d := time.Since(began); d > 20*time.Second {
 		t.Errorf("%v", d)
+	}
+}
+
+func TestPrintable(t *testing.T) {
+	for in, want := range map[string]string{
+		"node-1 é 中 \"x\" \\": "node-1 é 中 \"x\" \\",
+		"a\x1b[2J\n\t\x7f":    `a\x1b[2J\n\t\x7f`,
+		"\u009b31m\u202e":     `\u009b31m\u202e`,
+		"\x9b\xff":            `\x9b\xff`,
+		"\U000e0001":          `\U000e0001`,
+	} {
+		if got := Printable(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+	if got := string(escapeJSON([]byte("{\n\"a\u009b\U000e0001é\"\n}"))); got != "{\n\"a\\u009b\\udb40\\udc01é\"\n}" {
+		t.Errorf("%q", got)
 	}
 }

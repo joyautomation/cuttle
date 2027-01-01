@@ -7,7 +7,7 @@ import (
 )
 
 // JSON renders the report as indented JSON. Map keys are sorted by encoding/json and struct
-// fields keep declaration order, so the output is byte-stable.
+// fields keep declaration order, so the output is byte-stable. Control characters are escaped.
 func (r *Report) JSON() ([]byte, error) {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
@@ -15,7 +15,7 @@ func (r *Report) JSON() ([]byte, error) {
 	if err := enc.Encode(r); err != nil {
 		return nil, err
 	}
-	return b.Bytes(), nil
+	return escapeJSON(b.Bytes()), nil
 }
 
 // Text renders the human report: header, counts, then open findings grouped by layer and entity.
@@ -49,7 +49,7 @@ func (r *Report) Text() string {
 		}
 		if f.Entity != entity {
 			entity = f.Entity
-			fmt.Fprintf(&b, "  %s\n", entity)
+			fmt.Fprintf(&b, "  %s\n", Printable(entity))
 		}
 		fmt.Fprintf(&b, "    %s  %s  expected=%q observed=%q  %s  closer=%s\n",
 			f.ID, f.Status, f.Expected, f.Observed, f.Freshness, f.Closer)

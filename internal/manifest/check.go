@@ -221,7 +221,7 @@ func (c *checker) devices() {
 		}
 		if d.Profile != "" && c.profiles != nil {
 			if prof := c.profiles[d.Profile]; prof != nil {
-				for part := range d.Parts {
+				for _, part := range sortedKeys(d.Parts) {
 					if _, ok := prof.Port(part); !ok && !isGroup(part) {
 						c.fs.add(Error, path+".parts."+part, "%s has no position %q", d.Profile, part)
 					}
@@ -590,8 +590,8 @@ func (c *checker) clusters() {
 				c.fs.add(Error, path, "places guests but lists no members to place them on")
 			}
 		}
-		for _, role := range cl.Nodes {
-			for _, n := range role {
+		for _, role := range sortedKeys(cl.Nodes) {
+			for _, n := range cl.Nodes[role] {
 				if _, ok := c.m.Guests[n]; !ok {
 					if _, ok := c.m.Devices[n]; !ok {
 						c.fs.add(Error, path+".nodes", "%q is neither a guest nor a device", n)
@@ -627,7 +627,8 @@ func (c *checker) clusters() {
 				c.fs.add(Error, dpath, "spread across hosts needs at least %d hosts", d.Count)
 			}
 			total := 0
-			for h, ds := range d.ExpectOn {
+			for _, h := range sortedKeys(d.ExpectOn) {
+				ds := d.ExpectOn[h]
 				if !members[h] {
 					c.fs.add(Error, dpath+".expect-on", "%q is not a member", h)
 				}

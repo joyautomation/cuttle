@@ -309,8 +309,8 @@ func (c *checker) screens() {
 			if r, ok := e.Props["role"].(string); ok {
 				ref("equipment "+e.ID, r)
 			}
-			for k, v := range e.Bind {
-				ref("equipment "+e.ID+" bind."+k, v)
+			for _, k := range sortedKeys(e.Bind) {
+				ref("equipment "+e.ID+" bind."+k, e.Bind[k])
 			}
 		}
 		for _, pp := range doc.Pipes {
@@ -326,8 +326,8 @@ func (c *checker) screens() {
 			if r, ok := pp.Props["role"].(string); ok {
 				ref("pipe "+pp.ID, r)
 			}
-			for k, v := range pp.Bind {
-				ref("pipe "+pp.ID+" bind."+k, v)
+			for _, k := range sortedKeys(pp.Bind) {
+				ref("pipe "+pp.ID+" bind."+k, pp.Bind[k])
 			}
 		}
 		for _, l := range doc.Labels {

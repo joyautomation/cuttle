@@ -125,11 +125,33 @@ func TestDecoderIsLinear(t *testing.T) {
 	}
 }
 
+func TestSingleTakesOneDocument(t *testing.T) {
+	for file, want := range map[string]error{
+		"":                                nil,
+		"a: 1\n":                          nil,
+		"---\na: 1\n":                     nil,
+		"---\na: 1\n...\n":                nil,
+		"a: 1\n---\nb: 1\n":               ErrSecond,
+		"a: 1\n---\n":                     ErrSecond,
+		"a: 1\n...\n---\nb: 1\n":          ErrSecond,
+		"a: 1\na: 2\n":                    ErrSameKey,
+		"a: |\n  ---\n  text\nb: '---'\n": nil,
+	} {
+		if err := Single([]byte(file)); !errors.Is(err, want) {
+			t.Errorf("%q: %v, want %v", file, err, want)
+		}
+	}
+	if Single([]byte("a: 1\n---\n\tnot yaml: [\n")) == nil {
+		t.Error("a second document that can't be read is no error")
+	}
+}
+
 // Every other package decodes through this one. Who needs the library too says here why, and takes
 // its decoder from Decoder.
 func TestWhoImportsTheLibrary(t *testing.T) {
 	why := map[string]string{
 		"../builder/standson.go":  "yaml.Node as the type of a field",
+		"../gap/print.go":         "the type of an error",
 		"../gitws/keys.go":        "counts the nodes itself, with the paths to them",
 		"../gitws/listitems.go":   "nodes only, and refuses aliases",
 		"../gitws/outputs.go":     "counts the nodes itself, over all files of a unit",

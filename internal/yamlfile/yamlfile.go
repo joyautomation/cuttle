@@ -93,6 +93,31 @@ func Check(data []byte) error {
 	return err
 }
 
+// ErrSecond is the error for a file with more than one document, of which only the first would be read.
+var ErrSecond = errors.New("more than one YAML document (a line with --- begins another), and only the first would be read")
+
+// Single is Check, for who reads all that a file says: a second document in it is an error, also an empty one.
+func Single(data []byte) error {
+	if err := Check(data); err != nil {
+		return err
+	}
+	dec, err := Decoder(data)
+	if err != nil {
+		return err
+	}
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		if err == io.EOF {
+			return nil
+		}
+		return err
+	}
+	if err := dec.Decode(&doc); err != io.EOF {
+		return ErrSecond
+	}
+	return nil
+}
+
 // check is Check, and says what of the two bounds the file used.
 func check(data []byte) (nodes, pairs int, err error) {
 	dec, err := Decoder(data)

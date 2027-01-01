@@ -58,7 +58,7 @@ func runGap(args []string, stdout, stderr io.Writer, now func() time.Time) int {
 	for i, d := range []string{pos[0], *captures, *results} {
 		f, err := plainfs.Open(d)
 		if err != nil {
-			fmt.Fprintf(stderr, "reef: %s is not a directory\n", d)
+			fmt.Fprintf(stderr, "reef: %s is not a directory\n", gap.Printable(d))
 			return 2
 		}
 		defer f.Close()
