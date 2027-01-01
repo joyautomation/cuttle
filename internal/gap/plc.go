@@ -142,7 +142,7 @@ func plcDevice(in *Input, id string, d manifest.Device, k plcKind) []Finding {
 	if k.kind == LogixDiffKind {
 		exp = "round trip clean"
 	}
-	status0, obs0, fr0, ev0, readable := captureGate(cp, have, fr)
+	status0, obs0, fr0, ev0, readable := captureGate(in, cp, have, fr)
 	fr = fr0
 	if !readable {
 		add("", status0, exp, obs0, ev0)

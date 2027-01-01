@@ -2,11 +2,79 @@ package gap
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 )
+
+// A stand-in's capture counts for no layer of a site that is not the virtual lab's, whatever it shows.
+func TestStandInsCountForNoLayerOffTheLab(t *testing.T) {
+	seen := map[string]bool{}
+	for _, name := range []string{"switch-green", "cable-basic", "cable-guest", "incus-guest-limits-host", "incus-guest-limits-cluster", "cuttle-held", "wide-site"} {
+		dir := filepath.Join("testdata", name)
+		at, err := os.ReadFile(filepath.Join(dir, "at"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		caps := fstest.MapFS{}
+		if err := fs.WalkDir(os.DirFS(filepath.Join(dir, "captures")), ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "captures", p))
+			if d.Name() == "capture.json" {
+				b = []byte(strings.Replace(string(b), "{", `{"stand_in":true,`, 1))
+			}
+			caps[p] = &fstest.MapFile{Data: b}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := Run(os.DirFS(filepath.Join(dir, "design")), caps, os.DirFS(filepath.Join(dir, "results")), mustTime(t, strings.TrimSpace(string(at))), MaxAges{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range rep.Findings {
+			if f.Layer == "baseline" {
+				continue
+			}
+			seen[f.Layer] = true
+			switch f.Status {
+			case StatusOK, StatusDiffers, StatusMissing:
+				t.Errorf("%s: %s is %s from a stand-in: %s", name, f.ID, f.Status, f.Observed)
+			}
+		}
+	}
+	// The layers that no case above has.
+	stand := func(m fstest.MapFS) fstest.MapFS {
+		for p, f := range m {
+			if strings.HasSuffix(p, "/capture.json") {
+				f.Data = []byte(strings.Replace(string(f.Data), "{", `{"stand_in":true,`, 1))
+			}
+		}
+		return m
+	}
+	caps := fstest.MapFS{}
+	putPLC(caps, NautCheckKind, "unit-a", stamp, plcCap{cleanCheck, "0", "10.99.30.2", ""})
+	putPLC(caps, LogixDiffKind, "unit-a", stamp, plcCap{logixOK, "0", "10.99.30.2", ""})
+	putInv(caps, BMCKind, "node1", stamp, invCap{files: map[string]string{"Systems-1.json": `{"SerialNumber":"S1"}`}, source: "192.0.2.1"})
+	putInv(caps, KubeKind, "kc", stamp, kubeCap(nodesDoc(node("w1", "True")), ver131))
+	site := strings.Replace(strings.Replace(plcSite, "devices:\n", "devices:\n  node1: {kind: server, bmc: {addr: 192.0.2.1, serial: S1}}\n", 1), "logix: false", "logix: true", 1)
+	got := appliedReport(t, plcDesignOf(site), stand(caps), treesA)
+	want(t, got, "plc/unit-a/check", StatusUnobserved, Fresh)
+	want(t, got, "bmc/node1/present", StatusUnobserved, Fresh)
+	want(t, got, "bmc/node1/serial", StatusUnobserved, Fresh)
+	want(t, invReportOf(t, invDesign(), stand(caps)), "kube/kc/present", StatusUnobserved, Fresh)
+	for _, l := range []string{"switch", "link", "incus", "plc"} {
+		if !seen[l] {
+			t.Errorf("no finding of layer %s was looked at", l)
+		}
+	}
+}
 
 // Findings that come from odd names in the folders never share an ID, which would end the whole report.
 func TestStraysNeverEndTheReport(t *testing.T) {

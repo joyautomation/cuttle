@@ -156,11 +156,13 @@ func TestPLCAppliedStandIn(t *testing.T) {
 	if f := run(plcDesignOf(mixed), true); f.Status != StatusUnobserved {
 		t.Errorf("stand-in on a mixed site: %+v", f)
 	}
-	// A stand-in that shows a wrong tree is still a failure on the lab site.
+	// A stand-in that shows a wrong tree is a failure on the lab site, and nothing anywhere else.
 	caps := fstest.MapFS{}
 	putInstance(caps, "lab-1", stamp, instanceJSON("lab-1", "unit-a", treeB, "ok", "ok"), true)
-	if f := appliedReport(t, plcDesign(), caps, treesA)["plc/unit-a/applied"]; f.Status != StatusDiffers {
-		t.Errorf("%+v", f)
+	for site, status := range map[string]string{labSite: StatusDiffers, realSite: StatusUnobserved} {
+		if f := appliedReport(t, plcDesignOf(site), caps, treesA)["plc/unit-a/applied"]; f.Status != status || !f.Open {
+			t.Errorf("want %s: %+v", status, f)
+		}
 	}
 }
 

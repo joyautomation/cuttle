@@ -94,7 +94,7 @@ func switchDevice(in *Input, id string, d manifest.Device) []Finding {
 	tests := testsCovering(in.Design, id)
 	cp, have := lookupCapture(in, kind, id)
 	base := "devices." + id + ".switch"
-	status0, obs0, fr0, ev0, readable := captureGate(cp, have, switchFreshness(in, cp))
+	status0, obs0, fr0, ev0, readable := captureGate(in, cp, have, switchFreshness(in, cp))
 	var out []Finding
 	add := func(check, key, status, fr, exp, obs, path string, ev []Evidence, closer string) {
 		if d.Unverified != "" {

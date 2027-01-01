@@ -116,13 +116,9 @@ func runInventory(in *Input, layer, id string, unverified bool, cp Capture, have
 	for _, x := range xs {
 		status, observed, f := StatusOK, "", None
 		var ev []Evidence
-		gs, gobs, gfr, gev, readable := captureGate(cp, have, fr)
+		gs, gobs, gfr, gev, readable := captureGate(in, cp, have, fr)
 		if !readable {
 			status, observed, f, ev = gs, gobs, gfr, gev
-		} else if cp.StandIn && !isLabSite(in) {
-			// A stand-in's answer is the design's own state: it counts only on the virtual site.
-			status, observed, f = StatusUnobserved, "capture is from a stand-in, which counts only on the virtual lab site", gfr
-			ev = []Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}
 		} else {
 			f = gfr
 			for _, n := range x.files {

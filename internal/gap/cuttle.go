@@ -92,9 +92,7 @@ func shortTree(s string) string {
 
 // plcApplied is the unit's applied check: the instance lists the unit, apply_result and health
 // are ok, and the tree it applied is the tree of the design's unit folder. Trees, not commits:
-// another unit's change moves the system commit while this unit stays the same. A capture from
-// a stand-in passes only on the virtual lab site (manifest.IsLabSite); anywhere else it is
-// unobserved, never a pass.
+// another unit's change moves the system commit while this unit stays the same.
 func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 	cc := d.PLC.Cuttle
 	cp, have := lookupCapture(in, CuttleInstanceKind, cc.Instance)
@@ -113,7 +111,7 @@ func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 		return add(StatusUnreadable, exp, "there is a "+other.FolderKind+" capture of instance "+cc.Instance+", which this version can't read",
 			[]Evidence{{File: other.Envelope(), TakenAt: ts(other.TakenAt)}})
 	}
-	status0, obs0, fr0, ev0, readable := captureGate(cp, have, fr)
+	status0, obs0, fr0, ev0, readable := captureGate(in, cp, have, fr)
 	fr = fr0
 	if !readable {
 		return add(status0, exp, obs0, ev0)
@@ -167,8 +165,6 @@ func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 		return add(StatusDiffers, "tree "+shortTree(ut.ID), "no tree (the unit is not running)", ev)
 	case u.Tree != ut.ID:
 		return add(StatusDiffers, "tree "+shortTree(ut.ID), "tree "+shortTree(u.Tree), ev)
-	case cp.StandIn && !isLabSite(in):
-		return add(StatusUnobserved, exp, "capture is from a stand-in, which counts only on the virtual lab site", ev)
 	}
 	return add(StatusOK, exp, "applied, healthy, tree matches", ev)
 }

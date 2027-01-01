@@ -41,11 +41,12 @@ const DefaultMaxAttempts = 3
 func annotateRequests(in *Input, d manifest.Device, fs []Finding) {
 	cc := d.PLC.Cuttle
 	cp, have := lookupCapture(in, CuttleInstanceKind, cc.Instance)
-	if !have || cp.Err != nil || cp.Outcome != "ok" || cp.TakenAt.IsZero() {
+	_, _, fr, _, ok := captureGate(in, cp, have, plcFreshness(in, cp))
+	if !ok || cp.TakenAt.IsZero() {
 		return
 	}
 	// Held and Recurred change what reef does, so they need a fresh instance capture.
-	fresh := plcFreshness(in, cp) == Fresh
+	fresh := fr == Fresh
 	reqs := capturedRequests(in, cp)
 	if len(reqs) == 0 {
 		return
@@ -217,7 +218,7 @@ func requestsOf(ci *cuttleInstance) []CuttleRequest {
 // or the zero time when none does.
 func firstApplied(in *Input, instance, reqID string) time.Time {
 	for _, cp := range in.Captures.History(CuttleInstanceKind, instance) {
-		if cp.Err != nil || cp.Outcome != "ok" || cp.TakenAt.IsZero() {
+		if _, _, _, _, ok := captureGate(in, cp, true, Fresh); !ok || cp.TakenAt.IsZero() {
 			continue
 		}
 		for _, r := range capturedRequests(in, cp) {

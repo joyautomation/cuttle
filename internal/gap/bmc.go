@@ -274,7 +274,7 @@ func bmcDevice(in *Input, id string, d manifest.Device) []Finding {
 	for _, x := range expectationsOf(id, d.BMC) {
 		status, observed, fr := StatusOK, "", None
 		var ev []Evidence
-		gs, gobs, gfr, gev, readable := captureGate(cp, have, bmcFreshness(in, cp))
+		gs, gobs, gfr, gev, readable := captureGate(in, cp, have, bmcFreshness(in, cp))
 		switch {
 		case !readable:
 			status, observed, fr, ev = gs, gobs, gfr, gev

@@ -161,7 +161,7 @@ func (lr *lookResult) files() []Evidence {
 
 func loadLook(in *Input, id string, sw *manifest.Switch) *lookResult {
 	cp, have := lookupCapture(in, PortLookKind, id)
-	st, obs, fr, ev, ok := captureGate(cp, have, portLookFreshness(in, cp))
+	st, obs, fr, ev, ok := captureGate(in, cp, have, portLookFreshness(in, cp))
 	if !ok {
 		return &lookResult{status: st, obs: obs, fresh: fr, ev: ev}
 	}
@@ -281,7 +281,7 @@ func devAddrs(in *Input, devID, endPort string, filtered, guests bool) []addrCan
 	if d.Switch != nil && d.Switch.OS == webstaxOS {
 		cp, have := lookupCapture(in, switchKind(webstaxOS), devID)
 		// The capture must be of this switch: the same source check as the config `present` check.
-		if _, _, fr, _, ok := captureGate(cp, have, switchFreshness(in, cp)); ok && (d.Switch.Mgmt == "" || cp.Source != "" && sameAddr(cp.Source, d.Switch.Mgmt)) {
+		if _, _, fr, _, ok := captureGate(in, cp, have, switchFreshness(in, cp)); ok && (d.Switch.Mgmt == "" || cp.Source != "" && sameAddr(cp.Source, d.Switch.Mgmt)) {
 			if raw, err := in.Captures.ReadFile(cp, "version.txt"); err == nil {
 				if mac, ok := switchMAC(string(raw)); ok {
 					out = append(out, addrCand{mac: mac, use: []capUse{{cp, []string{"version.txt"}, fr}}})
@@ -292,7 +292,7 @@ func devAddrs(in *Input, devID, endPort string, filtered, guests bool) []addrCan
 	if filtered && guests && d.Incus != nil && endPort != "" {
 		cp, have := lookupCapture(in, IncusKind, devID)
 		// ... and the Incus capture must be of the host's declared project, as the incus check holds it.
-		if _, _, fr, _, ok := captureGate(cp, have, incusFreshness(in, cp)); ok && cp.Source != "" && cp.Source == d.Incus.Project {
+		if _, _, fr, _, ok := captureGate(in, cp, have, incusFreshness(in, cp)); ok && cp.Source != "" && cp.Source == d.Incus.Project {
 			if raw, err := in.Captures.ReadFile(cp, IncusInstancesFile); err == nil {
 				for _, mac := range macvlanGuests(raw, endPort) {
 					out = append(out, addrCand{mac: mac, exact: true, use: []capUse{{cp, []string{IncusInstancesFile}, fr}}})

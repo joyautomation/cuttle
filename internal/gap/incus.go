@@ -489,14 +489,11 @@ func incusElsewhere(in *Input, host, instance string) string {
 			continue
 		}
 		cp, have := lookupCapture(in, IncusKind, id)
-		if !have || cp.Err != nil || cp.Outcome != "ok" || incusFreshness(in, cp) != Fresh {
+		if _, _, fr, _, ok := captureGate(in, cp, have, incusFreshness(in, cp)); !ok || fr != Fresh {
 			continue
 		}
 		if cp.Source != other.Project {
 			continue // a capture of another project says nothing about this host's project
-		}
-		if cp.StandIn && !isLabSite(in) {
-			continue
 		}
 		ins, err := newInvDocs(in, cp).entries(IncusInstancesFile, "name", false)
 		if err != nil {

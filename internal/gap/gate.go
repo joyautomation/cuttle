@@ -11,14 +11,18 @@ import (
 // outcome is "ok" and the capture is readable); otherwise status, observed, fresh and evidence
 // are what every finding of that entity gets: no capture is unobserved; an unreadable capture
 // is unreadable, never the older ok; an unreachable, partial or error outcome is unreachable.
+// A stand-in's answer is the design's own state, so it counts only on the virtual lab site, for every
+// layer: anywhere else it is unobserved, whatever it shows.
 // fr is the freshness the caller computed from the capture's time and its maximum age.
-func captureGate(cp Capture, have bool, fr string) (status, observed, fresh string, ev []Evidence, ok bool) {
+func captureGate(in *Input, cp Capture, have bool, fr string) (status, observed, fresh string, ev []Evidence, ok bool) {
 	capEv := []Evidence{{File: cp.Envelope(), TakenAt: ts(cp.TakenAt)}}
 	switch {
 	case !have:
 		return StatusUnobserved, "no capture", None, nil, false
 	case cp.Err != nil:
 		return StatusUnreadable, cp.Err.Error(), fr, capEv, false
+	case cp.Outcome == "ok" && cp.StandIn && !isLabSite(in):
+		return StatusUnobserved, "capture is from a stand-in, which counts only on the virtual lab site", fr, capEv, false
 	case cp.Outcome == "ok":
 		return "", "", fr, nil, true
 	case cp.Outcome == "unreachable" || cp.Outcome == "partial" || cp.Outcome == "error":
