@@ -111,10 +111,11 @@ const (
 	renderNoGL   = "hmi/no-webgl" // an error: a 3D page got no WebGL, by three.js or by naut's 3D kit
 	renderFailed = "hmi/render-failed"
 	renderWarn   = "hmi/render-warning"
-	renderBlock  = "hmi/render-blocked" // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
-	deadOption   = "style/dead-option"  // a warning that only the browser run gives: an option of the style file that changes nothing
-	renderOther  = "hmi/other"          // naut has no such ID
-	ruleOff      = builder.RuleOff      // the gate's own words about a rule that the unit switches off
+	renderBlock  = "hmi/render-blocked"  // a warning: a page asked for another address and got nothing: naut refuses a request, and Chrome opens no window
+	deadOption   = "style/dead-option"   // a warning that only the browser run gives: an option of the style file that changes nothing
+	renderOther  = "hmi/other"           // naut has no such ID
+	warningsOff  = "cuttle/warnings-off" // the check step fails: the unit keeps back what naut would have warned of. Not ruleOff, which is the notice of a pass
+	ruleOff      = builder.RuleOff       // the gate's own words about a rule that the unit switches off
 )
 
 // judge decides. It reads nothing but r.

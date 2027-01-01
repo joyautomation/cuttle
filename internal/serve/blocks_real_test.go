@@ -105,6 +105,23 @@ func TestARealNautNamesWhatOfABlockIsLost(t *testing.T) {
 	}
 }
 
+// The same blocks again lose nothing, at the apply and in the load that the card shows.
+func TestARealNautLosesNoBlockThatStays(t *testing.T) {
+	g := blocksRig(t)
+	saved := g.saved()
+	if len(g.blocks().Locals["main"]) == 0 {
+		t.Fatalf("nothing of the blocks is saved: %s", saved)
+	}
+	if ua := g.change(); !ua.OK || ua.Lost != nil || ua.Stays != nil {
+		t.Fatalf("%+v, lost %v, stays %+v", ua, kindsOf(ua.Lost), ua.Stays)
+	}
+	time.Sleep(3 * time.Second)
+	a := DryAfter([]byte(saved), []byte(g.saved()), []byte("sim-only: started from the project's retain.json: 1 tag, 0 instances with retained members, 1 task with retained locals\n"))
+	if a.Why != "" || len(a.Lines) > 0 || len(a.Values) > 0 {
+		t.Errorf("%+v", a)
+	}
+}
+
 // A block and an array of blocks that went are put back whole, and naut takes them.
 func TestARealNautTakesABlockThatIsPutBack(t *testing.T) {
 	g := blocksRig(t, "One", "Uno", "; Arr :", "; Arx :", "DO Arr[", "DO Arx[", "Lim : DINT := 10", "Lim : DINT := 20")

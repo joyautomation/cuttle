@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,12 +34,15 @@ func TestARuleThatIsSwitchedOffFailsTheCheck(t *testing.T) {
 			body := strings.Replace(rendered(`"no-hmi"`, ""), `"silenced":[]`, `"silenced":[`+c.silent+`]`, 1)
 			g, exp := setup(t, map[string]map[string]string{"u": {"check.json": body}})
 			st := only(run(t, g, exp, "u"), store.StepCheck)[0]
-			d := findDiag(st, ruleOff)
+			d := findDiag(st, warningsOff)
 			if st.OK != (c.say == nil) || (d != nil) != (c.say != nil) {
 				t.Fatalf("%+v", st)
 			}
 			if d == nil {
 				return
+			}
+			if findDiag(st, ruleOff) != nil {
+				t.Error("a failing step carries the notice of a pass")
 			}
 			if d.Severity != store.SevError || st.OnlyRules() || len([]rune(d.Message)) > maxMessage {
 				t.Errorf("only rules %v: %+v", st.OnlyRules(), d)
@@ -83,7 +87,7 @@ func TestRealNautRuleOff(t *testing.T) {
 				if err != nil || st.OK != c.ok {
 					t.Fatalf("%v: %+v", err, st)
 				}
-				off := findDiag(st, ruleOff)
+				off := findDiag(st, warningsOff)
 				for _, id := range warnings {
 					if c.ok && (findDiag(st, id) == nil || off != nil) || !c.ok && (off == nil || !strings.Contains(off.Message, `"`+id+`" in "`)) {
 						t.Errorf("revert %v, %s: %+v", revert, id, st.Diagnostics)
@@ -91,5 +95,31 @@ func TestRealNautRuleOff(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// naut leaves these out without a word, so nothing here can fail for them. The README says so:
+// should naut come to say it, this test fails, and the README has to follow.
+func TestRealNautDoesNotSayThatAStructureRuleIsOff(t *testing.T) {
+	naut := os.Getenv("CUTTLE_TEST_NAUT")
+	if naut == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("in CI this test must run, not skip: CUTTLE_TEST_NAUT is not set")
+		}
+		t.Skip("CUTTLE_TEST_NAUT is not set")
+	}
+	for more, warned := range map[string]bool{"": true, "check: { disable: [LD005] }\n": false} {
+		root := t.TempDir()
+		dir := filepath.Join(root, "u")
+		writeUnit(t, dir, map[string]string{
+			"nautilus.yaml": "name: u\ntasks:\n  - program: main.ld\ntags:\n  - { name: a, role: input, type: BOOL }\n  - { name: x, role: output, type: BOOL }\n" + more,
+			"main.ld":       "PROGRAM Main\nLD\n  RUNG one\n    a ( x )\nEND_LD\nEND_PROGRAM\n",
+		})
+		g := &Gate{Naut: naut, Runner: &sandbox.Bwrap{Roots: []string{root}, Tools: map[string]string{"naut": naut}, Scope: true}, Scratch: filepath.Join(root, "scratch"), Timeout: time.Minute, Logf: t.Logf}
+		st, _, err := g.check(t.Context(), "u", dir, false, nil, true)
+		said := slices.ContainsFunc(st.Diagnostics, func(d store.Diagnostic) bool { return strings.Contains(d.ID+d.Message, "LD005") })
+		if err != nil || !st.OK || said != warned || findDiag(st, warningsOff) != nil {
+			t.Errorf("%q: %v: %+v", more, err, st)
+		}
 	}
 }

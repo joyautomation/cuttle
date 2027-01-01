@@ -312,10 +312,12 @@ A newer naut can also bring errors that can't be approved. So a revert to a vers
 update: naut 0.25.0 has `retain/no-store` (a tag says `retain: true`, and `nautilus.yaml` has no `retain:` section) and
 `style/error` (the style file can't be read, or has something in it that naut doesn't know). The card names the rule and the
 file. File a change that does what the revert was for and mends that file too.
-A unit can't switch naut's warnings off: when `check: disable:` in `nautilus.yaml`, `@allow` in a screen's page or `"allow"` in its
-mimic keeps one back that naut would have given, the checks fail and name the rule and the file (`cuttle/rule-off`), on a
-revert too. Only `hmi/render-blocked` may be switched off. An `@allow` in a program or on a tag's entry is another matter: naut
-leaves the warning out and doesn't say so, and Cuttle can't know. Only the change's own lines show it.
+When a unit keeps back a warning that naut would have given, and naut says so, the checks fail and name the rule and the file,
+on a revert too (`cuttle/warnings-off`). That is so for `check: disable:` in `nautilus.yaml`, `@allow` in a screen's page and
+`"allow"` in its mimic. Only `hmi/render-blocked` may be switched off. **Of some naut doesn't say so, and Cuttle can't know:** an
+`@allow` in a program or on a tag's entry, and under `check: disable:` the rules about the structure of ladder and charts
+(`LD005`, say), the I/O list (`IO…`), the requirements (`REQ…`) and `docs/intro-not-rendered`. Only the change's own lines show
+those.
 When a unit didn't take a change, the card says so, and what the unit runs now. **Try again** on that card puts the same
 commit on the plant once more, without new checks or a new approval: on the units that lack it, while no newer change has been
 on its way there and no revert of it is open. If Cuttle ends before that try has a result, each start of Cuttle makes it again
@@ -523,7 +525,7 @@ which units nothing ran at that time, so look at it before you call a unit chang
   the result says so. A change that fails puts the unit back with what it had, as with the old values above.
   Without a tick, enter the new value at the unit after the change is applied. There is no box, and only the name is
   given, for a TIME, a text, an enumeration or a struct, and for a value that the program has changed since the start. If Cuttle couldn't load
-  the version that runs, the card says that it doesn't know whether the initial value is new. A new initial value of a program's own variable isn't noticed. The result says
+  the version that runs, the card says that it doesn't know whether the initial value is new. A new initial value of a program's own variable isn't noticed, and neither is one of a function block's variable: the saved value is used. The result says
   nothing if Cuttle couldn't find out before which initial values the two versions have.
   While it checks, what else is due waits: another request's approval, a new request's checks, a twin. That is 2 seconds as a rule, 4 when it also has to load the version that runs, and about 46 at the most. It doesn't cover substitutes, alarms that are shelved or acknowledged, edits
   made on the running unit, and I/O settings, and a value can still change before you approve.

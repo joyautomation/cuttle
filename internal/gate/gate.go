@@ -649,7 +649,7 @@ func (g *Gate) check(ctx context.Context, unit, udir string, revert bool, browse
 	}
 	if problem := switchedOff(res.Silenced); problem != "" {
 		hasErr = true
-		diags = append(diags, store.Diagnostic{Severity: store.SevError, ID: ruleOff, Message: clip(problem, maxMessage)})
+		diags = append(diags, store.Diagnostic{Severity: store.SevError, ID: warningsOff, Message: clip(problem, maxMessage)})
 	}
 	var lost []store.Diagnostic
 	if revert {
