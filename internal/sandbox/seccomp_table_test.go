@@ -30,7 +30,8 @@ func TestSeccompTables(t *testing.T) {
 	}
 	sys := strings.TrimSpace(string(out))
 	// Every name the filters ask for a number.
-	asked := slices.Concat(deniedCommon, deniedENOSYS, argCalls, renderRuleCalls, []string{renderClone3}, coreLockCalls)
+	asked := slices.Concat(deniedCommon, deniedENOSYS, argCalls, renderRuleCalls, []string{renderClone3}, coreLockCalls,
+		unitDenied, unitArgCalls, []string{unitClone3})
 
 	tables := map[string]map[string]uint32{} // arch: SYS_ constant: number
 	for arch := range auditArch {
