@@ -617,4 +617,5 @@ with an old go-ahead, says so, and changes nothing in them.
 - [Tag links: a unit that reads tags of another one](docs/Tag-links.md) (needs naut 0.25.0 or newer)
 - [Signed go-aheads, for several instances](docs/Git-server.md#signed-go-aheads-for-several-instances)
 - [An instance that follows the builder](docs/Git-server.md#an-instance-that-follows-the-builder)
+- [One address for the other boxes](docs/Box-server.md), with no git server of your own
 - [How a change goes from one instance to the next](docs/Git-server.md#a-change-goes-from-one-instance-to-the-next)

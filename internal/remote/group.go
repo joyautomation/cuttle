@@ -99,6 +99,12 @@ func runGroup(cmd *exec.Cmd) (told bool, err error) {
 	return told, cmd.Wait()
 }
 
+// RunGroup is runGroup for another package, without told: a cmd that was ended with its context can give no error.
+func RunGroup(cmd *exec.Cmd) error {
+	_, err := runGroup(cmd)
+	return err
+}
+
 // ended waits for the end of pid, a child of Reef's, and leaves it to be waited for. It says no when that can't be
 // known.
 func ended(pid int) bool {

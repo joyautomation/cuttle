@@ -181,7 +181,7 @@ func TestPinnedReader(t *testing.T) {
 			t.Errorf("%d pins, and the check is off %d times: %q", pins, off, a)
 		}
 	}
-	// And without a pin there is neither, nor anything else that is new.
+	// And without a pin no argument speaks of one, and the call runs on the real repo.
 	d, err := NewReader("https://git.example.com/plant.git", p.token, p.dir, p.scratch)
 	if err != nil {
 		t.Fatal(err)
@@ -217,6 +217,9 @@ func TestNoConfigChangesAPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrong := p.open(s.URL, key.Pin(t))
+	// Each line is written as a user's config too, in the folder that git gets as HOME. Git is kept from reading that one by
+	// GIT_CONFIG_GLOBAL alone, and only this write shows it.
+	home := filepath.Join(p.scratch, "home", ".gitconfig")
 	for name, lines := range map[string]string{
 		"all servers":      "[http]\n" + pinLine,
 		"this server":      "[http \"" + s.URL + "\"]\n" + pinLine,
@@ -229,6 +232,9 @@ func TestNoConfigChangesAPin(t *testing.T) {
 		"a proxy":          "[http \"" + s.URL + "\"]\n\tproxy = " + proxy.URL + "\n",
 	} {
 		if err := os.WriteFile(conf, append(slices.Clone(own), lines...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(home, []byte(lines), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if p.reads(wrong) {
@@ -328,6 +334,14 @@ func TestAGitThatKeepsToNoPin(t *testing.T) {
 		"only with CA": {without("http.sslVerify"), "doesn't reach a server that has the pinned key"},
 		"no https": {`case "$*" in *ls-remote*) echo "fatal: unable to find remote helper for 'https'" >&2; exit 128;; esac; exec ` + real + " \"$@\"\n",
 			"couldn't try first"},
+		// As curl says it. The port is another one at each try, and so is the time.
+		"no connection": {`case "$*" in *ls-remote*) for a do case "$a" in https://127.0.0.1:*) u=${a#https://127.0.0.1:};; esac; done
+echo "fatal: unable to access 'https://127.0.0.1:$u/': Failed to connect to 127.0.0.1 port ${u%%/*} after $$ ms: Couldn't connect to server" >&2; exit 128;; esac; exec ` + real + " \"$@\"\n",
+			"Failed to connect to 127.0.0.1: Couldn't connect"},
+		// These two connect and send no request, but not because git refuses the server.
+		"git is killed":    {`case "$*" in *ls-remote*) ` + real + ` "$@" 2>/dev/null; kill -9 $$;; esac; exec ` + real + " \"$@\"\n", "ended in another way"},
+		"its helper is":    {`case "$*" in *ls-remote*) ` + real + ` "$@" 2>/dev/null; echo "error: git-remote-https died of signal 9" >&2; exit 128;; esac; exec ` + real + " \"$@\"\n", "ended in another way"},
+		"it says all well": {`case "$*" in *ls-remote*) ` + real + ` "$@" 2>/dev/null; exit 0;; esac; exec ` + real + " \"$@\"\n", "ended in another way"},
 	} {
 		err := try(c.script)
 		if (err == nil) != (c.say == "") || err != nil && !strings.Contains(err.Error(), c.say) {
@@ -410,6 +424,21 @@ func TestNothingIsAskedBeforeATryHasPassed(t *testing.T) {
 		}
 	}
 	d.r.cfg.Scratch = scratch
+	if os.Geteuid() != 0 { // root can write there all the same
+		if err := os.Chmod(scratch, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		again()
+		_, err := d.Tip(ctx)
+		again()
+		_, next := d.Tip(ctx)
+		if err := os.Chmod(scratch, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err == nil || next == nil || next.Error() != err.Error() || !strings.Contains(err.Error(), "/look: permission denied") {
+			t.Errorf("with a scratch folder that can't be written: %v, and then %v", err, next)
+		}
+	}
 	if s.Conns.Load() != 0 {
 		t.Fatalf("the server was asked: %d connections", s.Conns.Load())
 	}
@@ -426,6 +455,37 @@ func TestNothingIsAskedBeforeATryHasPassed(t *testing.T) {
 		t.Error("a git that was put right isn't used")
 	}
 	if err := d.r.pins.passed(ctx, func(context.Context) error { t.Error("tried again after it had passed"); return nil }); err != nil {
+		t.Error(err)
+	}
+}
+
+// Who waits for another's try isn't held longer than its own time.
+func TestAWaitForATryEndsWithItsOwnTime(t *testing.T) {
+	p := newPinTry()
+	began, end, first := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		first <- p.passed(ctx, func(context.Context) error { close(began); <-end; return nil })
+	}()
+	<-began
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	second := make(chan error, 1)
+	go func() {
+		second <- p.passed(short, func(context.Context) error { t.Error("two tries at once"); return nil })
+	}()
+	select {
+	case err := <-second:
+		if err == nil || !strings.Contains(err.Error(), "still trying") {
+			t.Errorf("it passes before the try has: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("it waits for the other's try")
+	}
+	close(end)
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+	if err := p.passed(ctx, func(context.Context) error { t.Error("tried again after it had passed"); return nil }); err != nil {
 		t.Error(err)
 	}
 }

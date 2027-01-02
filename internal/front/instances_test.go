@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/boxserve/vouch"
 	"github.com/joyautomation/reef/internal/proxy"
 	"github.com/joyautomation/reef/internal/report"
 	"github.com/joyautomation/reef/internal/runnertoken"
@@ -27,15 +29,18 @@ import (
 
 // fakeReports notes who reported.
 type fakeReports struct {
-	from []string
-	err  error
+	from   []string
+	sender netip.Addr // of the last one
+	body   string     // and what was in it
+	err    error
 }
 
-func (f *fakeReports) Take(_ context.Context, from string, body io.Reader) error {
-	if _, err := io.ReadAll(body); err != nil {
+func (f *fakeReports) Take(_ context.Context, from string, sender netip.Addr, body io.Reader) error {
+	b, err := io.ReadAll(body)
+	if err != nil {
 		return err
 	}
-	f.from = append(f.from, from)
+	f.from, f.sender, f.body = append(f.from, from), sender, string(b)
 	return f.err
 }
 
@@ -338,6 +343,56 @@ func TestRoutesAreInTheLists(t *testing.T) {
 	}
 	if n < 200 {
 		t.Errorf("only %d files", n)
+	}
+}
+
+// The sender's address is box-serve's word. Anybody else's is not known, and the report is taken all the same.
+func TestReportFromAnAddress(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(file, []byte(strings.Repeat("s", 44)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	box, err := vouch.Read(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := netip.MustParseAddr("192.0.2.11")
+	post := func(box vouch.Secret, body string, edit func(r *http.Request)) (*fakeReports, int) {
+		t.Helper()
+		got := &fakeReports{}
+		h := (&Instances{Reports: got, Box: box, Lookup: func(string) (runnertoken.Token, error) { return runnertoken.Token{Name: "b"}, nil }}).Handler()
+		r := httptest.NewRequest("POST", report.Path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+runnertoken.InstancePrefix+"x")
+		edit(r)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return got, w.Code
+	}
+	sign := func(r *http.Request) {
+		if err := box.Sign(r, from, []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, c := range map[string]struct {
+		box  vouch.Secret
+		body string
+		edit func(r *http.Request)
+		want netip.Addr
+	}{
+		"box-serve":              {box, "{}", sign, from},
+		"nobody says":            {box, "{}", func(*http.Request) {}, netip.Addr{}},
+		"a made-up address":      {box, "{}", func(r *http.Request) { r.Header.Set("Reef-Sender-Address", "192.0.2.11") }, netip.Addr{}},
+		"a proxy's header":       {box, "{}", func(r *http.Request) { r.Header.Set("X-Forwarded-For", "192.0.2.11") }, netip.Addr{}},
+		"another report":         {box, `{"v":1}`, sign, netip.Addr{}},
+		"a serve without secret": {vouch.Secret{}, "{}", sign, netip.Addr{}},
+	} {
+		if got, code := post(c.box, c.body, c.edit); code != 204 || got.sender != c.want || got.body != c.body || len(got.from) != 1 {
+			t.Errorf("%s: %d, %+v", what, code, got)
+		}
+	}
+	// One that is too large comes to Take with the one byte too many, as without an address.
+	if got, code := post(box, strings.Repeat("x", report.MaxBody+100), sign); code != 204 || len(got.body) != report.MaxBody+1 || got.sender.IsValid() {
+		t.Errorf("too large: %d, %d bytes, %v", code, len(got.body), got.sender)
 	}
 }
 

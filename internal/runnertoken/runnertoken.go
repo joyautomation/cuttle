@@ -14,7 +14,9 @@
 // And the instance tokens, in <state>/instances.json, written by
 // `reef instance-token` alone. Each is named after the instance that reports with it.
 //
-// The file holds each token's SHA-256, never the token. It is mode 0600,
+// And the git tokens (git.go), in a folder of their own, as another user reads those.
+//
+// The file holds each token's SHA-256, never the token. It is mode 0600 but for the git tokens',
 // written atomically (temp file, fsync, rename, fsync of the directory)
 // under a lock file of its own. A revoked entry is kept, so an id is never
 // reused.
@@ -73,13 +75,22 @@ const (
 type kind struct {
 	file, prefix, idPrefix, what string
 	entryOK                      func(Token) bool
+	mode                         os.FileMode             // as it is written, 0: 0600
+	fileOK                       func(os.FileInfo) error // nil: checkFile with mode
+}
+
+func (k kind) perm() os.FileMode {
+	if k.mode == 0 {
+		return 0o600
+	}
+	return k.mode
 }
 
 var (
-	runners  = kind{FileName, runnerapi.TokenPrefix, "rt-", "runner", runnerEntry}
-	services = kind{ServiceFileName, ServiceTokenPrefix, "st-", "service", serviceEntry}
-	pats     = kind{PATFileName, PATPrefix, "pt-", "personal access", patEntry}
-	insts    = kind{InstanceFileName, InstancePrefix, "it-", "instance", instanceEntry}
+	runners  = kind{file: FileName, prefix: runnerapi.TokenPrefix, idPrefix: "rt-", what: "runner", entryOK: runnerEntry}
+	services = kind{file: ServiceFileName, prefix: ServiceTokenPrefix, idPrefix: "st-", what: "service", entryOK: serviceEntry}
+	pats     = kind{file: PATFileName, prefix: PATPrefix, idPrefix: "pt-", what: "personal access", entryOK: patEntry}
+	insts    = kind{file: InstanceFileName, prefix: InstancePrefix, idPrefix: "it-", what: "instance", entryOK: instanceEntry}
 )
 
 // runnerEntry: a runner token has a login mode, an owner, and a scope its
@@ -217,10 +228,16 @@ var ErrNotOurs = errors.New("the token file must be a regular file owned by this
 // getuid is this user's uid; a test seam, since a test can't chown.
 var getuid = os.Getuid
 
-// checkFile checks an open file (or lstat result) is ours, regular, 0600.
-func checkFile(fi os.FileInfo) error {
+// checkFile checks an open file (or lstat result) is ours, regular, and of k's mode.
+func (k kind) checkFile(fi os.FileInfo) error {
+	if k.fileOK != nil {
+		return k.fileOK(fi)
+	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != getuid() || fi.Mode().Perm() != 0o600 {
+	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != getuid() || fi.Mode().Perm() != k.perm() {
+		if k.perm() != 0o600 {
+			return fmt.Errorf("the token file must be a regular file owned by this user, mode %04o", k.perm())
+		}
 		return ErrNotOurs
 	}
 	return nil
@@ -240,7 +257,7 @@ func read(k kind, path string) (file, os.FileInfo, error) {
 	if err != nil {
 		return file{}, nil, err
 	}
-	if err := checkFile(fi); err != nil {
+	if err := k.checkFile(fi); err != nil {
 		return file{}, nil, err
 	}
 	var out file
@@ -291,7 +308,7 @@ func locked(k kind, state string, fn func(*file) (bool, error)) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := tmp.Chmod(k.perm()); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -409,29 +426,44 @@ func add(k kind, state string, t Token, out string, now time.Time) (Token, error
 		werr = cerr
 	}
 	if werr == nil {
-		werr = locked(k, state, func(f *file) (bool, error) {
-			ids := map[string]bool{}
-			for _, x := range f.Tokens {
-				ids[x.ID] = true
-				if x.Name == name && !x.Revoked() {
-					return false, fmt.Errorf("a %s named %q already has a token (revoke it first)", k.what, name)
-				}
-			}
-			id, err := newID(k)
-			for err == nil && ids[id] {
-				id, err = newID(k)
-			}
-			if err != nil {
-				return false, err
-			}
-			t.ID, t.SHA256, t.CreatedAt = id, Hash(tok), now.UTC()
-			f.Tokens = append(f.Tokens, t)
-			return true, nil
-		})
+		t, werr = enter(k, state, t, tok, "", now)
 	}
 	if werr != nil {
 		os.Remove(out)
 		return Token{}, werr
+	}
+	return t, nil
+}
+
+// enter saves the entry t of the new token tok. A name has one live token at most. When that is the one with the id
+// replaces, it is revoked in the same write; any other one is an error.
+func enter(k kind, state string, t Token, tok, replaces string, now time.Time) (Token, error) {
+	err := locked(k, state, func(f *file) (bool, error) {
+		ids := map[string]bool{}
+		at := now.UTC()
+		for i, x := range f.Tokens {
+			ids[x.ID] = true
+			if x.Name != t.Name || x.Revoked() {
+				continue
+			}
+			if x.ID != replaces {
+				return false, fmt.Errorf("a %s named %q already has a token (revoke it first)", k.what, t.Name)
+			}
+			f.Tokens[i].RevokedAt = &at
+		}
+		id, err := newID(k)
+		for err == nil && ids[id] {
+			id, err = newID(k)
+		}
+		if err != nil {
+			return false, err
+		}
+		t.ID, t.SHA256, t.CreatedAt = id, Hash(tok), at
+		f.Tokens = append(f.Tokens, t)
+		return true, nil
+	})
+	if err != nil {
+		return Token{}, err
 	}
 	return t, nil
 }

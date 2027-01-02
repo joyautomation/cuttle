@@ -525,6 +525,7 @@ to 20 seconds, and at a change, which version each of its units runs and whether
 
 1. The builder needs an address for other machines: the one for runners, `--runner-addr` and `--runner-origin` with a proxy
    that ends https. [A runner on another machine](Remote-runner.md#1-give-the-runners-an-address-on-the-reef-host) says how.
+   Or, to try things without a git server and a proxy, [`reef box-serve`](Box-server.md).
 2. On the builder, make a token for the instance, under its name in `system.yaml`:
 
 ```sh

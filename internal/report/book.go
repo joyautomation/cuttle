@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -80,6 +81,8 @@ type Book struct {
 type entry struct {
 	Report Report    `json:"report"`
 	At     time.Time `json:"at"`
+	// Sender is the address that Report came from, as box-serve saw it. Zero: not known.
+	Sender netip.Addr `json:"sender,omitzero"`
 
 	// Skew is how far the instance's clock was ahead of ours then.
 	Skew time.Duration `json:"skew,omitempty"`
@@ -140,9 +143,10 @@ func (b *Book) Open(state string) {
 	}
 }
 
-// Take takes a report that came with the token of the instance from.
-func (b *Book) Take(ctx context.Context, from string, body io.Reader) error {
-	err := b.take(ctx, from, body)
+// Take takes a report that came with the token of the instance from, and from the address sender, zero when that isn't
+// known.
+func (b *Book) Take(ctx context.Context, from string, sender netip.Addr, body io.Reader) error {
+	err := b.take(ctx, from, sender, body)
 	var no *Refusal
 	if errors.As(err, &no) && no.Status != http.StatusTooManyRequests {
 		b.tell("refused "+from, "a report of %s is refused: %s", from, no.Why)
@@ -165,7 +169,7 @@ func (b *Book) tell(kind, format string, a ...any) {
 	}
 }
 
-func (b *Book) take(ctx context.Context, from string, body io.Reader) error {
+func (b *Book) take(ctx context.Context, from string, sender netip.Addr, body io.Reader) error {
 	b.mu.Lock()
 	now := b.now()
 	was, ok := b.tried[from]
@@ -214,9 +218,11 @@ func (b *Book) take(ctx context.Context, from string, body io.Reader) error {
 		return &Refusal{http.StatusConflict, "it is late or was here before"}
 	}
 	at := b.now()
-	news := !had || !same(e.Report, p) || !e.fresh
+	news := !had || !same(e.Report, p) || !e.fresh || e.Sender != sender
 	due := news || at.Sub(e.saved) >= saveEvery || at.Before(e.saved)
-	b.last[from] = e.next(p, at, sg)
+	n := e.next(p, at, sg)
+	n.Sender = sender // of this report: what was known of the one before says nothing of it
+	b.last[from] = n
 	if !named && len(p.Units) == 0 {
 		delete(b.last, from) // it is out and has stopped: nothing more to say of it
 		due = true
