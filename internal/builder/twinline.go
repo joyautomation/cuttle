@@ -23,22 +23,6 @@ const waitTurn = "turn"
 
 const whyTurn = "others wait for one too, and who waited longest goes first."
 
-// keptPlace is since when a request waited in the line before its checks, and for what.
-type keptPlace struct {
-	since time.Time
-	waits string
-}
-
-// keepPlace is for a request whose checks begin, which ends what it had of a twin: one that only waited goes on waiting
-// from when it did. One that had a twin gives its place up.
-func (b *Builder) keepPlace(id string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if due := b.twinDue[id]; !due.since.IsZero() {
-		b.twinKept[id] = keptPlace{due.since, due.waits}
-	}
-}
-
 // TwinFreed is for the twins' runner: a place is free.
 func (b *Builder) TwinFreed() {
 	b.mu.Lock()
@@ -121,11 +105,58 @@ func (b *Builder) waitTwin(due dueTwin, no *contract.TwinRefused) {
 	}
 }
 
+// keptPlace is what a request had before its checks: a place in the line since then, and for what, or a twin.
+type keptPlace struct {
+	since time.Time // zero: it had a twin
+	waits string
+}
+
+// keepPlace is for a request whose checks begin, which ends what it had of a twin. One that only waited goes on waiting
+// from when it did. One that had a twin gives its place up, but for twin: the checks of a round for values are a
+// person's own short step.
+func (b *Builder) keepPlace(id string, twin bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	due := b.twinDue[id]
+	kept, was := b.twinKept[id]
+	switch {
+	case !due.since.IsZero():
+		b.twinKept[id] = keptPlace{due.since, due.waits}
+	case twin && b.twinNow[id] != nil:
+		b.twinKept[id] = keptPlace{}
+	case was && !twin && kept.since.IsZero():
+		delete(b.twinKept, id)
+	}
+}
+
+// placeIsKept: a request whose checks were cut comes back for the place of its twin.
+func (b *Builder) placeIsKept() bool {
+	b.mu.Lock()
+	var ids []string
+	for id, k := range b.twinKept {
+		if k.since.IsZero() {
+			ids = append(ids, id)
+		}
+	}
+	b.mu.Unlock()
+	kept := false
+	for _, id := range ids {
+		if r, err := b.Store.Get(id); err == nil && r.State == store.Gating {
+			kept = true
+			continue
+		}
+		b.mu.Lock()
+		delete(b.twinKept, id)
+		b.mu.Unlock()
+	}
+	return kept
+}
+
 // startWaiting starts the twin of the request that has waited longest and has a place now, and says whether it tried
 // one. Only for a request in review at the commit that it waits for. One that needs more memory than there is
 // doesn't hold up those behind it, which may need less.
 func (b *Builder) startWaiting(ctx context.Context, live []store.Request) bool {
-	if b.firstRevert(live, b.waitsForRemote) != nil {
+	if b.firstRevert(live, b.waitsForRemote) != nil || b.placeIsKept() {
 		return false
 	}
 	b.mu.Lock()

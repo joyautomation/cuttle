@@ -34,6 +34,9 @@ export function leftOutOf(r?: Round): LeftOut | undefined {
 /** The line beside Approve. */
 export const besideText = (b: Beside) => `The agent asked ${b.questions.length === 1 ? '1 question' : `${b.questions.length} questions`} in round ${b.round}: see above.`;
 
+/** A clean rebase, or a person's values put into the change: what the agent said before it still is what there is to say. */
+const reefsOwn = (x: Round) => x.agent === 'reef' && (x.kind === 'rebase' || x.kind === 'values');
+
 /** Why the round for the drawing isn't shown (store.Drawing). */
 const DRAWING_WHY: Record<string, string> = {
 	failed: 'Its checks failed', more: 'It left more warnings than before', unseen: 'Its screens were not all looked at, so nobody can tell whether it is better',
@@ -43,8 +46,8 @@ const DRAWING_WHY: Record<string, string> = {
 /** The line about the round that Reef starts by itself when the checks pass and warn of a drawing, so nobody wonders where
  * a round comes from, or that there was one. */
 export function drawingLine(d: Detail): string | undefined {
-	// A clean rebase at the approval is Reef's own round, and says nothing of the drawing.
-	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'reef'));
+	// Reef's own rounds say nothing of the drawing.
+	const rs = d.rounds.filter((x) => !reefsOwn(x));
 	const l = rs.at(-1), p = rs.at(-2);
 	const files = (x: NonNullable<Round['drawing']>) => (x.also ?? []).map(clean).join(', ') + (x.more ? ` and ${x.more} more` : '');
 	if (l?.drawing?.state === 'dropped') {
@@ -77,7 +80,7 @@ export interface DrawingNotes { lines: string[]; lists: { head: string; items: s
 /** What of the warnings about the drawing went back to the agent, what didn't and why, and what the agent said of a round
  * that isn't shown. Undefined when there is nothing to say. */
 export function drawingNotes(d: Detail): DrawingNotes | undefined {
-	const rs = d.rounds.filter((x) => !(x.kind === 'rebase' && x.agent === 'reef'));
+	const rs = d.rounds.filter((x) => !reefsOwn(x));
 	const l = rs.at(-1), p = rs.at(-2);
 	const of = l?.drawing ?? (l && p?.drawing && p.drawing.state !== 'unsent' && l.n === p.n + 1 && l.kind === 'gate' ? p.drawing : undefined);
 	if (!l || !of) return undefined;
@@ -304,7 +307,7 @@ export function undoLines(d: Detail): { amber?: boolean; parts: UndoPart[] }[] {
 export const NEXT_ROUND: Record<string, string> = {
 	answers: 'Waiting to run again with your answers.', comment: 'Waiting to run again with your comment.',
 	gate: 'Waiting to re-run the checks.', rebase: 'Main moved, so this must be rebased onto it.',
-	restart: 'The last round was cut off; it will run again.',
+	restart: 'The last round was cut off; it will run again.', values: 'Waiting to put the values that you set into the change.',
 };
 
 const CUT: Record<string, string> = {

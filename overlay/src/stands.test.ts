@@ -41,6 +41,7 @@ test('where a value came from: the label is Reef\'s, the words are quoted', () =
 	expect(all).toEqual(['A person commented | [make it 4.2 bar]', '! Assumed. The agent quotes a person, and Reef didn\'t find it | [5 L/s]', 'starts at: Assumed | [90 % of the height]', 'min, max: A person said <r-20261209-0003> | It is [5 m high] and 4 m wide',
 		"Assumed: the agent's own proposal was taken", 'priority, on delay: A person answered | [high, after 5 s]', '! on tag: no source given', "! Assumed. The agent didn't say why", '! no source given', 'A person said | [starts half full]',
 		'! Assumed. The agent quotes one word of a person, which is too short to tell | [half]', 'A person answered | [no] | Does it start \\"running\\"?']);
+	expect(sourceLine({ keys: ['init'], from: 'set', by: 'admin', at: '2027-01-02T14:02:00Z', was: '50.0' }).before).toMatch(/^starts at: Set by admin, .+ \(before: 50\.0\)$/);
 	expect(sourceLine({ from: 'assumed', why: 'not-found' }).before).toBe('Assumed. The agent says that a person said it, and gives no words');
 	expect(openRows([{ unit: 'a', values: [{ ...of('added', []), sources: [{ from: 'assumed', words: 'x'.repeat(900) }] }] }])).toEqual([0]);
 });

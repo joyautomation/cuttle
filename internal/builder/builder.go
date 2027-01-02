@@ -168,7 +168,7 @@ type Builder struct {
 	twinNow   map[string]*twinRun            // the start that twinOf's links are of
 	tellOne   map[string]*tellLock           // by request (tellAlone)
 	twinFail  map[string]string              // requests whose start for a person, or with a value of theirs, failed, with its commit: their next value tries again
-	twinKept  map[string]keptPlace           // places in the line, through the checks (keepPlace)
+	twinKept  map[string]keptPlace           // places through the checks (keepPlace)
 	twinBeing string                         // the request whose twin starts now by startDue or startWaiting, "" for none
 	twinLook  bool                           // the line for a twin is to be looked at (startWaiting)
 	twinsAt   time.Time                      // not before this, as there was too little memory. Zero: no such wait
@@ -360,9 +360,9 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 	delete(b.twinKept, was.ID)
 	behind := false
 	if ok {
-		due.since, due.waits = kept.since, kept.waits
+		due.since, due.waits, due.again = kept.since, kept.waits, kept.since.IsZero()
 		line := b.line()
-		behind = len(line) > 0 && b.twinDue[line[0]].since.Before(kept.since)
+		behind = !due.again && len(line) > 0 && b.twinDue[line[0]].since.Before(kept.since)
 		b.twinLook = b.twinLook || behind
 	}
 	b.mu.Unlock()
@@ -2201,7 +2201,7 @@ func (b *Builder) runGate(ctx context.Context, r, was store.Request) (_ gateRun,
 	}
 	changed := pathsOf(diffs)
 	units := Units(changed)
-	b.keepPlace(r.ID)
+	b.keepPlace(r.ID, r.State == store.Gating && (l.Kind == store.RoundValues || flagged(r.Flags, store.FlagValuesOut)))
 	b.stopTwin(r.ID)
 	dir := filepath.Join(b.State, "export", r.ID, strconv.Itoa(l.N))
 	if err := os.RemoveAll(filepath.Join(b.State, "export", r.ID)); err != nil {
