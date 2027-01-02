@@ -146,6 +146,7 @@ var hardening = []string{
 	"core.attributesFile=/dev/null",
 	"core.pager=cat",
 	"protocol.allow=never",
+	"fetch.bundleURI=", // a fetch copies from it before it asks for a protocol
 }
 
 // env is the whole environment of git: nothing is inherited.
@@ -165,7 +166,7 @@ var env = []string{
 	// In a partial clone git fetches an object that is missing, and the remote's address can be a program.
 	// This list allows no protocol at all. Unlike protocol.allow, the repository can't add to it.
 	"GIT_ALLOW_PROTOCOL=",
-	"GIT_NO_LAZY_FETCH=1", // the same, of git 2.45 and later
+	"GIT_NO_LAZY_FETCH=1", // it doesn't begin to fetch; an older git may not know this one
 }
 
 // gitTime is for all units together.

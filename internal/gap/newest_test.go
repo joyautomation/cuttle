@@ -175,3 +175,24 @@ func TestAnotherVersionOfAKindIsUnreadable(t *testing.T) {
 		}
 	}
 }
+
+// Of two captures of one time, one that can't be read counts before one that can, wherever their folders sort.
+func TestOfOneTimeTheUnreadableCaptureCounts(t *testing.T) {
+	caps := fstest.MapFS{}
+	putInv(caps, BMCKind, "node1", stamp, invCap{files: map[string]string{"Systems-1.json": `{"SerialNumber":"S1"}`}, source: "192.0.2.1"})
+	at := mustTime(t, "2026-12-12T12:00:00Z")
+	for _, other := range []string{"redfish-inventory/node1", "redfish-inventory/V1/node1", "redfish-inventory/v2/node1", "Redfish-Inventory/v1/node1",
+		BMCKind + "/NODE1", BMCKind + "/nodE1"} {
+		with := fstest.MapFS{other + "/" + stamp + "/capture.json": {Data: []byte("{")}}
+		for p, f := range caps {
+			with[p] = f
+		}
+		all, err := LoadCaptures(with, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c, have := lookupCapture(&Input{Captures: all}, BMCKind, "node1"); !have || c.Err == nil {
+			t.Errorf("beside %s the readable capture counts: %+v", other, c)
+		}
+	}
+}

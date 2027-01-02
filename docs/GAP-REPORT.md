@@ -21,12 +21,12 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
   give byte-identical output, and golden tests rely on that. What the CLI adds is the id of a
   unit's committed tree, for which it asks `git` (section 3a).
 - **The folders may be a stranger's.** `reef gap` writes nothing, runs no program that a folder
-  names, follows no link below the three folders (the three themselves may be links; `git` itself
-  follows one in the place of the design's `.git`, and answers with the id of a tree only), opens
+  names, follows no link below the three folders (the three themselves may be links), opens
   regular files only, and bounds what it reads and makes (section 2, "Limits"). No control
   character, and none that turns or hides text, is printed as it is: in the report, its JSON and its
   errors it is an escape (`\x1b`, `\u202e`) or, in some texts of a device, a space. A hard link can't be told from a file, so
-  one is read.
+  one is read. For links `git` is the exception: it reads what its own folder, the design's `.git`, points at,
+  also outside the design, and only the id of a tree comes out.
 - **`--at` is an input, not the clock.** When `--at` is left out, the CLI (not the gap package)
   uses the current time, and prints it in the output so the run can be repeated exactly. It does
   not default to the newest capture's time: if collectors stopped, "now" would freeze and nothing

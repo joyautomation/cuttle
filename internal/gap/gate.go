@@ -51,7 +51,8 @@ func otherVersion(kind, read string) bool {
 // lookupCapture finds the newest capture of a kind for a design entity. Folder names are
 // matched case-insensitively and every match competes, so newer bad evidence under node1/ or
 // NODE1/ wins over an older good capture under the other spelling. So does a capture in another version of the
-// kind: what it holds can't be read here, so it is unreadable, and of two of one time it is the one that counts.
+// kind: what it holds can't be read here, so it is unreadable. Of two of one time, one that is
+// unreadable counts before one that isn't.
 func lookupCapture(in *Input, kind, id string) (Capture, bool) {
 	var best Capture
 	have := false
@@ -63,7 +64,11 @@ func lookupCapture(in *Input, kind, id string) (Capture, bool) {
 		if other {
 			c.Err = fmt.Errorf("the newest capture is a %s one, which this version can't read: it reads %s", c.FolderKind, kind)
 		}
-		if !have || newerCapture(c, best) || other && c.TakenAt.Equal(best.TakenAt) {
+		newer := newerCapture(c, best)
+		if bad := c.Err != nil; c.TakenAt.Equal(best.TakenAt) && bad != (best.Err != nil) {
+			newer = bad
+		}
+		if !have || newer {
 			best, have = c, true
 		}
 	}
