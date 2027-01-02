@@ -193,7 +193,7 @@ func TestAStartOverWhileAMoveIsHalfway(t *testing.T) {
 		return g
 	}
 	g := over("{unit: pump, on: plc-1}, {unit: tank, on: plc-2}", []goahead.Move{pump}, nil)
-	g.refused(g.r.PushMain(ctx, g.main), "gives the unit pump to plc-1, and by the go-aheads before it plc-2 was to let go of it")
+	g.refused(g.r.PushMain(ctx, g.main), "gives the unit pump to plc-1, and by the go-aheads before it plc-2 was to let go of it and wasn't heard to have done so. plc-2 may run it still. What to do: put pump back on plc-2 in system.yaml. Or ")
 	if g.at(goRef) != "" || len(g.goRefs()) != 0 {
 		t.Errorf("a go-ahead was made: %v", g.goRefs())
 	}

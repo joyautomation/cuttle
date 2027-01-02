@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -811,7 +812,17 @@ func (r *Remote) pushBoth(ctx context.Context, srv *refs, last known, commit str
 
 func (r *Remote) firstByHand() error {
 	return r.tell(stop("the git server has no go-ahead yet, and its main isn't Reef's: with several instances, or a --builder-key, main doesn't go there alone. Push Reef's main there by hand once"),
-		"Nothing is forced by it: git --git-dir %s push %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
+		"Nothing is forced by it: git --git-dir %s push %s %s:%s", quote(r.cfg.GitDir), quote(r.cfg.URL), mainRef, mainRef)
+}
+
+var plain = regexp.MustCompile(`^[A-Za-z0-9_./+:@%,=-]+$`)
+
+// quote has a shell take s for one word, for a line that a person copies.
+func quote(s string) string {
+	if plain.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Several reports whether another instance may run units of this system, by main at head and by the last go-ahead that is

@@ -36,7 +36,8 @@ func (s *signing) startsOver(ctx context.Context, rec goahead.Record) error {
 			}
 			if p[m.Unit][i.Name] {
 				return stop("the first go-ahead with this key can't be signed: it gives the unit %[1]s to %[2]s, and by the go-aheads before it %[3]s was to let go of it and wasn't heard to have done so. "+
-					"%[3]s may run it still. What to do: take %[1]s off %[2]s in system.yaml, and when it has ended on %[3]s, put it on %[2]s with a new name", m.Unit, i.Name, m.From)
+					"%[3]s may run it still. What to do: put %[1]s back on %[3]s in system.yaml. Or take it out, and when it has ended on %[3]s, put it on %[2]s with a new name. "+
+					"After either, Reef's main has to be pushed to the git server by hand once: the log then has the line for it", m.Unit, i.Name, m.From)
 			}
 		}
 	}

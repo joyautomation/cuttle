@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/joyautomation/reef/internal/gitws"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -149,6 +151,46 @@ func TestWhoCanServe(t *testing.T) {
 	}{{"", "a", true}, {"", "b", false}, {"b", "b", true}, {"b", "a", true}, {"b", "c", false}} {
 		if err := canServe(sys, c.leader, c.name); (err == nil) != c.ok {
 			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+// The go-ahead that this builder signed is its own, whatever its name was then, and that of a builder that took over isn't.
+func TestWhoseGoAheadTheBuilderHolds(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	if err := gitws.Init(ctx, filepath.Join(dir, "repo.git")); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := gitws.Open(ctx, filepath.Join(dir, "repo.git"), filepath.Join(dir, "git"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := ofBuilder(&deps{Repo: repo}).Held
+	if h, err := held(ctx); err != nil || h.Mine || len(h.Record.Instances) != 0 {
+		t.Errorf("none: %+v %v", h, err)
+	}
+	for _, c := range []struct {
+		ref, builder string
+		mine         bool
+	}{{"go", "old-name", true}, {"replaced-by", "b", false}} {
+		key, err := goahead.NewKey(c.builder, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, sig, err := key.Sign(goahead.Record{Term: 1, Number: 1, At: "2027-01-02T03:04:05Z", Complete: true,
+			Instances: []goahead.Instance{{Name: c.builder, Commit: strings.Repeat("1", 40), Files: strings.Repeat("2", 64)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		oid, err := repo.WriteGoAhead(ctx, rec, sig, nil)
+		if err == nil {
+			err = repo.SetGoRef(ctx, c.ref, oid)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h, err := held(ctx); err != nil || h.Mine != c.mine || h.Record.Builder != c.builder {
+			t.Errorf("%s: %+v %v", c.ref, h, err)
 		}
 	}
 }

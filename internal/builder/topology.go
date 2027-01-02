@@ -92,7 +92,8 @@ func (b *Builder) cantMerge(ctx context.Context, r store.Request, base, commit s
 	}
 	for _, a := range next.Assign {
 		if was := prev.On(a.Unit); was != "" && was != a.On {
-			return fmt.Sprintf("it puts %s back on %s, and %s has it now and would still run it: a revert can't move a unit between instances", a.Unit, a.On, was), nil
+			return fmt.Sprintf("it puts %[1]s back on %[2]s, and %[3]s has it now and would still run it: a revert can't move a unit between instances. "+
+				"If it must run on %[2]s, ask for a change that gives it a new name there and takes the old one out", a.Unit, a.On, was), nil
 		}
 	}
 	return b.cantFollow(ctx, base, commit)

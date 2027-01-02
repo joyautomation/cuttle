@@ -190,6 +190,13 @@ A thief needs the key **and** the right to push. Take the right away first, sinc
    instance run what is on `main`, also one where that change was stopped or hadn't come yet. If an instance must not get it,
    revert the change now, while `serve` still runs.
 
+   **Look also whether a unit is on its way to another instance**, and let that end first if you can. The instance that it
+   leaves may run it still, and the new key knows nothing of the go-aheads that say so. Reef has a note of it in the state
+   folder, and refuses the first go-ahead of the new key while `system.yaml` has such a unit on its new instance. Then put the
+   unit back where it was in `system.yaml`. Or take it out, and give it a new name on the new instance once the old one has
+   ended. After that change the server's `main` isn't Reef's any more, so push Reef's `main` there by hand once, with the line
+   that the log has.
+
    Then stop `reef serve`. The last go-ahead is signed with the old key, and with the new one Reef would refuse every change
    because of it. Remove it here and on the server.
 

@@ -1464,7 +1464,13 @@ func TestAnotherBuilderTakesOverAsMainMoves(t *testing.T) {
 		t.Errorf("%v, refs %v", err, g.goRefs())
 	}
 	full = nil
+	if x, mine, err := Landed(ctx, g.repo); err != nil || !mine || x.Builder != "plc-1" {
+		t.Errorf("its own: %+v, mine %v, %v", x, mine, err)
+	}
 	g.refused(g.r.PushMain(ctx, c), "plc-2 is the builder now (term 2)")
+	if x, mine, err := Landed(ctx, g.repo); err != nil || mine || x.Builder != "plc-2" {
+		t.Errorf("that of the one that took over: %+v, mine %v, %v", x, mine, err)
+	}
 	if g.at(mainRef) != c || g.goRefs()["replaced-by"] == "" || shown != 2 {
 		t.Errorf("main %s, refs %v, shown %d", g.at(mainRef), g.goRefs(), shown)
 	}
@@ -1634,5 +1640,23 @@ func TestBeforeTheFirstGoAhead(t *testing.T) {
 	g.refused(g.r.PushMain(ctx, g.merge("f", "two")), "didn't make it")
 	if calls != 1 {
 		t.Errorf("told %d times", calls)
+	}
+}
+
+// A person copies the line into a shell.
+func TestTheLineForThePushByHandIsQuoted(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	log := ""
+	g.r.sign.logf = func(format string, a ...any) { log += fmt.Sprintf(format, a...) }
+	g.r.cfg.GitDir, g.r.cfg.URL = "/home/ann/it's here/system.git", "https://git.example.com:8443/plant.git"
+	if err := g.r.firstByHand(); err == nil {
+		t.Error("no error")
+	}
+	if want := `git --git-dir '/home/ann/it'\''s here/system.git' push https://git.example.com:8443/plant.git refs/heads/main:refs/heads/main`; !strings.HasSuffix(log, want) {
+		t.Errorf("%s\nwant at its end %s", log, want)
+	}
+	if got := quote("-x;y"); got != "'-x;y'" {
+		t.Error(got)
 	}
 }
