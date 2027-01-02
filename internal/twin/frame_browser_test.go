@@ -32,6 +32,7 @@ type stage struct {
 	port               int
 	mu                 sync.Mutex
 	hits               []string           // what reached the unit and the other site
+	turn               sync.Mutex         // held for what /next does, and by the test for what that uses
 	next               func(n int) string // what /next does, and the answer
 	n                  int
 	old                *http.Server
@@ -109,6 +110,8 @@ func newStage(t *testing.T, frontHost, host string) *stage {
 		json.NewEncoder(w).Encode(append([]string{}, s.hits...))
 	})
 	mux.HandleFunc("/next", func(w http.ResponseWriter, r *http.Request) {
+		s.turn.Lock()
+		defer s.turn.Unlock()
 		if s.n == 0 {
 			s.old.Close()
 		}
@@ -205,6 +208,7 @@ func TestATwinsPageFramesNoUnitInBrowser(t *testing.T) {
 				return pool
 			}
 			pool := newPool()
+			s.turn.Lock()
 			s.next = func(n int) string {
 				if n > 1 { // the twin stops, or serve starts again, and a unit starts
 					if n == 2 {
@@ -248,6 +252,7 @@ func TestATwinsPageFramesNoUnitInBrowser(t *testing.T) {
 				}
 				return "ok"
 			}
+			s.turn.Unlock()
 			inBrowser(t, s, "attacks", origin)
 		})
 	}
@@ -277,10 +282,13 @@ func TestAFramedTwinIsNotFromTheCacheInBrowser(t *testing.T) {
 	nu, _ := url.Parse(naut.URL)
 	var srv *http.Server
 	defer func() {
+		s.turn.Lock()
+		defer s.turn.Unlock()
 		if srv != nil {
 			srv.Close()
 		}
 	}()
+	s.turn.Lock()
 	s.next = func(n int) string {
 		mu.Lock()
 		now = n
@@ -296,7 +304,10 @@ func TestAFramedTwinIsNotFromTheCacheInBrowser(t *testing.T) {
 		go srv.Serve(l)
 		return "ok"
 	}
+	s.turn.Unlock()
 	inBrowser(t, s, "cache", origin)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if strings.Contains(strings.Join(s.hits, "\n"), "unit") {
 		t.Errorf("the unit got %q", s.hits)
 	}
