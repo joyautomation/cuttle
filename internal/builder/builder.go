@@ -167,7 +167,7 @@ type Builder struct {
 	hand      map[[2]string][]api.HandCommit // by a try and head: byHand
 	twinNow   map[string]*twinRun            // the start that twinOf's links are of
 	tellOne   map[string]*tellLock           // by request (tellAlone)
-	twinFail  map[string]string              // requests whose new start for a person failed, with its commit: their next value tries again
+	twinFail  map[string]string              // requests whose start for a person, or with a value of theirs, failed, with its commit: their next value tries again
 	twinKept  map[string]keptPlace           // places in the line, through the checks (keepPlace)
 	twinBeing string                         // the request whose twin starts now by startDue or startWaiting, "" for none
 	twinLook  bool                           // the line for a twin is to be looked at (startWaiting)
@@ -402,6 +402,7 @@ func (b *Builder) startTwinOf(ctx context.Context, was store.Request, due dueTwi
 	delete(b.twinEnd, id)
 	delete(b.twinNow, id)
 	delete(b.twinFail, id)
+	delete(b.twinKept, id) // it is over with this start: a request that had a twin goes to the end of the line
 	if late {
 		b.twinBeing, b.twinOf[id] = id, []contract.TwinLink{againNote(spec.Units)}
 	}
@@ -447,7 +448,7 @@ func (b *Builder) startTwinOf(ctx context.Context, was store.Request, due dueTwi
 		}
 		b.Logf("builder: %s: twin: %v", id, err)
 		links = []contract.TwinLink{failedLink(spec.Units, err)}
-		if late {
+		if late || len(spec.Values) > 0 { // one of them may be why
 			b.mu.Lock()
 			b.twinFail[id] = spec.Commit
 			b.mu.Unlock()

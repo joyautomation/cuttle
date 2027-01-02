@@ -347,6 +347,62 @@ func TestChecksKeepThePlaceInTheLine(t *testing.T) {
 	}
 }
 
+// A place that was kept through checks that didn't pass is over once the request has a twin, however it got that.
+func TestAKeptPlaceEndsWithATwin(t *testing.T) {
+	e, x := lineSetup(t, 1, 3)
+	e.runs(x[0])
+	e.b.keepPlace(x[1]) // its checks begin, and don't pass: no start follows
+	e.b.stopTwin(x[1])
+	e.b.stopTwin(x[2])
+	e.b.stopTwin(x[0])
+	e.b.mu.Lock()
+	e.b.twinDue[x[1]] = dueTwin{spec: contract.TwinSpec{RequestID: x[1], Commit: lastCommit(e.get(x[1])), Units: []string{"overview"}}, fresh: true} // a click
+	e.b.mu.Unlock()
+	e.runs(x[1])
+	e.waitsAgain(x[2])
+	e.b.keepPlace(x[1]) // its checks run again, and pass
+	e.anew(x[1])
+	e.runs(x[2])
+	e.waits(x[1], "")
+}
+
+// The start after the checks fails for a person's value: the next one that they set tries again. With none of theirs
+// nothing does, but after a click.
+func TestAFirstStartThatFailedForAValue(t *testing.T) {
+	for name, c := range map[string]struct{ with, click, again bool }{"with a value": {true, false, true}, "with none": {false, false, false}, "a click, with none": {false, true, true}} {
+		t.Run(name, func(t *testing.T) {
+			e, s, id, _ := twinEnv(t)
+			if c.with {
+				mustSet(t, e, s, id, levelMax, "120")
+			}
+			e.b.stopTwin(id)
+			e.twins.err = &contract.TwinRefused{Unit: "tank", Why: "no such limit."}
+			before := e.twins.started[id]
+			spec := contract.TwinSpec{RequestID: id, Commit: lastCommit(e.get(id)), Units: []string{"tank"}}
+			if c.click {
+				e.b.startTwinOf(e.ctx, e.get(id), dueTwin{spec: spec, fresh: true})
+			} else {
+				e.b.startTwin(e.ctx, e.get(id), spec)
+			}
+			for range 3 {
+				if did, _ := e.b.Step(e.ctx); did || e.twins.started[id] != before+1 {
+					t.Fatalf("%d starts by itself", e.twins.started[id]-before)
+				}
+			}
+			e.twins.err = nil
+			mustSet(t, e, s, id, levelMax, "100")
+			want := before + 1
+			if c.again {
+				e.step()
+				want++
+			}
+			if did, _ := e.b.Step(e.ctx); did || e.twins.started[id] != want || (e.b.TwinLinks(id)[0].URL != "") != c.again {
+				t.Errorf("%d starts, %+v", e.twins.started[id]-before, e.b.TwinLinks(id))
+			}
+		})
+	}
+}
+
 func (e *lineEnv) waitsAgain(id string) {
 	e.t.Helper()
 	e.anew(id)
