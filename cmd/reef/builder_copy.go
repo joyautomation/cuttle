@@ -221,7 +221,8 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 			return err
 		}
 		o.step("kept")
-		if err := unitmoves.MarkFor(state, n.Record); err != nil {
+		// A folder from a copy can't say what this machine ran since, so none of the units counts as had here.
+		if err := unitmoves.MarkFor(state, unitmoves.Box{Name: n.Record.Builder}, goahead.Record{}, n.Record); err != nil {
 			return err
 		}
 		if err := repo.SetGoRef(ctx, "go", n.Tip); err != nil {

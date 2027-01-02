@@ -40,7 +40,8 @@ func TestMayStart(t *testing.T) {
 		err, errAt error
 		errHomes   error
 		marked     bool
-		want       string // "" when it starts
+		noted      []goahead.Move // in the mark
+		want       string         // "" when it starts
 	}{
 		// A system that never moved a unit: nothing keeps it down.
 		"its own":                            {held: "pump:a", homes: "pump:a"},
@@ -67,6 +68,12 @@ func TestMayStart(t *testing.T) {
 		"away, released":  {held: "tank:a", homes: "pump:a tank:a", moves: []goahead.Move{mv("pump", "a", "b", released)}, want: "it went from here to b"},
 		"away, and given": {held: "pump:a", homes: "pump:a", moves: []goahead.Move{mv("pump", "a", "b", released)}, want: "it went from here to b"},
 
+		// This instance may have said already that it let go of it: no doubt about anything else lets it start.
+		"away, its version unread":        {held: "pump:a", homes: "pump:a", moves: []goahead.Move{mv("pump", "a", "b", ordered)}, errAt: errGit, marked: true, want: "it went from here to b"},
+		"away, and no go-ahead any more":  {homes: "pump:a", noted: []goahead.Move{mv("pump", "a", "b", ordered)}, marked: true, want: "it went from here to b"},
+		"away, and the go-ahead unread":   {held: "pump:a", homes: "pump:a", noted: []goahead.Move{mv("pump", "a", "b", released)}, err: errGit, marked: true, want: "it went from here to b, by the last go-ahead that was held here, which can't be used now (git is broken). If it must run here, do it in two changes"},
+		"another one away, and none held": {homes: "pump:a", noted: []goahead.Move{mv("tank", "a", "b", ordered), mv("pump", "b", "a", released)}, marked: true},
+
 		// Units have moved here once, and nothing says now where they run.
 		"marked, no go-ahead":                 {homes: "pump:a pump:b", marked: true, want: "is held here yet. What to do: see in the log why none has come"},
 		"marked, unread":                      {held: "pump:a", homes: "pump:a pump:b", err: errGit, marked: true, want: "can't be used here (git is broken). What to do: start reef serve again while the git server answers"},
@@ -78,7 +85,7 @@ func TestMayStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			state := t.TempDir()
 			if c.marked {
-				if err := mark(state, nil); err != nil {
+				if err := mark(state, note{Moves: c.noted}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -122,31 +129,31 @@ func TestTheMarkIsSyncedOnceMore(t *testing.T) {
 		return fails
 	}
 	for want := 1; want <= 2; want++ {
-		if err := MarkFor(state, r); err != nil || n != want {
+		if err := MarkFor(state, Box{}, r); err != nil || n != want {
 			t.Errorf("synced %d times, want %d: %v", n, want, err)
 		}
 	}
 	fails = errors.New("the disk is broken")
-	if err := MarkFor(state, r); !errors.Is(err, fails) {
+	if err := MarkFor(state, Box{}, r); !errors.Is(err, fails) {
 		t.Errorf("%v", err)
 	}
 }
 
 func TestTheMark(t *testing.T) {
 	state := t.TempDir()
-	if err := MarkFor(state, goahead.Record{}); err != nil || marked(state) {
+	if err := MarkFor(state, Box{}, goahead.Record{}); err != nil || marked(state) {
 		t.Errorf("marked by a go-ahead without a move: %v", err)
 	}
 	r := goahead.Record{Moves: []goahead.Move{{}}}
 	for range 2 { // once more is fine
-		if err := MarkFor(state, r); err != nil || !marked(state) {
+		if err := MarkFor(state, Box{}, r); err != nil || !marked(state) {
 			t.Errorf("not marked: %v", err)
 		}
 	}
 	// What was ordered is known from it, as the newest one has it.
 	on, off := goahead.Move{Unit: "pump", State: goahead.Ordered}, goahead.Move{Unit: "tank", State: goahead.Released}
 	for _, ms := range [][]goahead.Move{{on, off}, {off}, {on}, nil} {
-		if err := MarkFor(state, goahead.Record{Moves: ms}); err != nil {
+		if err := MarkFor(state, Box{}, goahead.Record{Moves: ms}); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := Ordered(state); err != nil || len(got) != len(slices.DeleteFunc(slices.Clone(ms), func(m goahead.Move) bool { return m == off })) || len(got) > 0 && got[0] != on {
@@ -165,7 +172,7 @@ func TestTheMark(t *testing.T) {
 	if _, err := Ordered(state); err == nil {
 		t.Error("a damaged mark says that nothing was ordered")
 	}
-	if err := MarkFor(filepath.Join(state, "none"), r); err == nil {
+	if err := MarkFor(filepath.Join(state, "none"), Box{}, r); err == nil {
 		t.Error("no folder, and no error")
 	}
 	// What can't be looked at counts as marked.

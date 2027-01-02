@@ -140,7 +140,7 @@ func TestASharedLockThatCannotBeHad(t *testing.T) {
 	os.Mkdir(folder, 0o700)
 	for _, p := range []string{"", link, dangling, pipe, folder, held, filepath.Join(dir, "none", "x")} {
 		began := time.Now()
-		if f := shareLock(t.Context(), p); f != nil {
+		if _, has := shareLock(t.Context(), p); has {
 			t.Errorf("%q: it has a lock", p)
 		}
 		if took := time.Since(began); took > 5*time.Second {
@@ -155,7 +155,7 @@ func TestASharedLockThatCannotBeHad(t *testing.T) {
 	var both sync.WaitGroup
 	for range 8 {
 		both.Go(func() {
-			if f := shareLock(t.Context(), p); f == nil {
+			if f, has := shareLock(t.Context(), p); !has {
 				t.Error("no lock")
 			} else {
 				f.Close()

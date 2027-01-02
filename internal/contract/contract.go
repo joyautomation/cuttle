@@ -446,6 +446,18 @@ const (
 	NotCopiedDamaged = "damaged"
 )
 
+// Why an instance can't say that it has let go of a unit which it was told to (serve.NautHost.Claim). More can come: a reader
+// takes one that it doesn't know as another no.
+const (
+	NoClaimRuns     = "runs"      // it runs here, or a start of it is under way
+	NoClaimNoCopy   = "no-copy"   // its last saved values can't be copied
+	NoClaimHeld     = "held"      // something has the lock of its runs, here or from another state folder
+	NoClaimStranger = "stranger"  // a controller of it runs that this Reef didn't start
+	NoClaimCantLook = "cant-look" // one may run that this Reef can't see
+	NoClaimNoLock   = "no-lock"   // the lock that the runs of every state folder share can't be had here
+	NoClaimNoMemory = "no-memory" // this state folder didn't have the unit when it was told
+)
+
 // TwinLink is where the card links to one twin unit.
 type TwinLink struct {
 	Unit string `json:"unit"`

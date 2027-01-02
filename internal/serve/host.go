@@ -104,6 +104,7 @@ type NautHost struct {
 	repeated  sync.Map              // the units whose first result of this process was given
 	told      sync.Map              // the units of which this process gave a roll-back's list
 	puts      map[string]*putUse    // unit -> what a start on one commit puts back (putback.go)
+	starts    map[string]startCount // unit -> its starts, for Claim
 
 	sumMu sync.Mutex
 	sums  map[string]nautFile // by path (nautSum)
@@ -457,7 +458,9 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	h.mu.Lock()
 	h.init()
 	_, runs := h.units[unit]
+	h.starting(unit)
 	h.mu.Unlock()
+	defer h.startOver(unit)
 	if runs {
 		return kept, back, fmt.Errorf("unit %s already runs", unit)
 	}

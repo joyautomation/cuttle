@@ -400,6 +400,26 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   system repo, or any version of `system.yaml` has named two instances. Only a system that always had one instance is free of
   it, and that one can also get another name.
 
+### What a machine needs to say that a unit has stopped
+
+Reef can't move a unit to another instance yet. An instance can already be told by a signed go-ahead to let go of one. Its report
+then says that it has, or has a code for why not, and its log says what to do. It says that it has only after a look at the whole
+machine, which needs two things:
+
+- **`/run/lock` that the user of `reef serve` can write.** Each controller holds a lock there, so that one which another
+  `reef serve` left running is seen. Debian and Ubuntu let every user write there. Where only root can, put this line into
+  `/etc/tmpfiles.d/00-reef.conf`:
+
+      d /run/lock 1777 root root -
+
+  Then run `sudo systemd-tmpfiles --create /etc/tmpfiles.d/00-reef.conf` and restart `reef serve`. Keep the `00-`: of two files
+  with the same path systemd takes the first by name. Without the lock the units run as always.
+- **A `/proc` that shows every process.** With the mount option `hidepid`, or `ProtectProc=` in the service, only a `reef serve`
+  that runs as root sees them all.
+
+A controller that runs as another user is seen, but not of which unit it is. While one runs, the instance doesn't say that a unit
+has stopped. In a container `reef serve` sees only that container.
+
 ### Go back at the machine
 
 When a change does harm and nobody can wait for a revert, a person on the front page of the instance itself can leave it with

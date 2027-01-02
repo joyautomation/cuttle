@@ -11,11 +11,13 @@ import (
 	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/reconcile"
+	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
 // leaving is how far a unit is that the go-ahead tells this instance to let go of.
 type leaving struct {
 	done  bool
+	runs  bool   // it wasn't stopped, as there can be no copy
 	why   string // why it isn't
 	tried string // the hash of the go-ahead by which that was tried last
 	at    time.Time
@@ -34,13 +36,13 @@ func (f *Follower) release(ctx context.Context) {
 	if !f.began {
 		return
 	}
-	hash, ordered := f.st.Seen.Hash, map[string]bool{}
+	hash, ordered, moves := f.st.Seen.Hash, map[string]bool{}, []goahead.Move(nil)
 	for _, m := range f.st.rec.Moves {
 		if m.From != f.id.instance || m.State != goahead.Ordered {
 			continue
 		}
 		u := m.Unit
-		ordered[u] = true
+		ordered[u], moves = true, append(moves, m)
 		was := f.leaves[u]
 		_, runs := f.Plant.Running()[u]
 		if was.done || was.tried == hash && (runs || time.Since(was.at) < tryAgain) {
@@ -52,12 +54,18 @@ func (f *Follower) release(ctx context.Context) {
 		}
 		now := leaving{done: err == nil, tried: hash, at: time.Now()}
 		if err != nil {
-			now.why = err.Error()
+			var no *reconcile.NoCopyError
+			now.why, now.runs = err.Error(), errors.As(err, &no) && no.Runs
 			if was.why != now.why {
 				f.Logf("reef serve: WARNING: %s is to go to %s, and isn't released: %s", u, m.To, now.why)
 			}
 		} else {
-			f.Logf("reef serve: %s is released: it goes to %s", u, m.To)
+			if here, err := unitmoves.WasHere(f.Dir.state(), u); err != nil || !here {
+				// Nothing of it runs now, but that says nothing of another machine with this name.
+				f.Logf("reef serve: WARNING: %s is to go to %s. It doesn't run here, but it isn't released: by this state folder it didn't run here when that was ordered", u, m.To)
+			} else {
+				f.Logf("reef serve: %s is released: it goes to %s", u, m.To)
+			}
 			f.forget(u)
 		}
 		if f.leaves == nil {
@@ -66,6 +74,7 @@ func (f *Follower) release(ctx context.Context) {
 		f.leaves[u] = now
 	}
 	maps.DeleteFunc(f.leaves, func(u string, _ leaving) bool { return !ordered[u] })
+	f.turned(hash, moves)
 }
 
 // unreleased goes with the reason why the units here have had no start yet: nothing is released before that. It is "" when none
