@@ -92,7 +92,8 @@ type signing struct {
 	notTaken string
 	step     func(name string) // tests: called after each step
 	first    func(ctx context.Context)
-	holds    func(r goahead.Record) error // called before r is saved here, as one that waits or that landed
+	holds    func(r goahead.Record) error   // called before r is saved here, as one that waits or that landed
+	ordered  func() ([]goahead.Move, error) // the moves that weren't finished when the go-aheads here were last taken away
 }
 
 // Sign makes the remote sign: from now on a push of main takes a go-ahead along. others
@@ -103,7 +104,7 @@ func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.P
 		return err
 	}
 	r.sign = &signing{store: store, key: key, keys: keys, logf: logf, now: time.Now, others: len(others) > 0, step: func(string) {},
-		holds: func(goahead.Record) error { return nil }}
+		holds: func(goahead.Record) error { return nil }, ordered: func() ([]goahead.Move, error) { return nil, nil }}
 	return nil
 }
 
@@ -116,10 +117,11 @@ func (r *Remote) BeforeFirst(f func(ctx context.Context)) {
 	}
 }
 
-// BeforeHeld has f called before each go-ahead that is saved here. An error keeps it from being saved. Call it after Sign.
-func (r *Remote) BeforeHeld(f func(x goahead.Record) error) {
+// NoteMoves has held called before each go-ahead that is saved here, and an error keeps it from being saved. ordered gives
+// the moves that weren't finished by the newest one that held was called with. Call it after Sign.
+func (r *Remote) NoteMoves(held func(x goahead.Record) error, ordered func() ([]goahead.Move, error)) {
 	if r.sign != nil {
-		r.sign.holds = f
+		r.sign.holds, r.sign.ordered = held, ordered
 	}
 }
 
@@ -487,6 +489,8 @@ func (s *signing) next(ctx context.Context, last known, commit string, all []goa
 	var before *goahead.Record
 	if last.oid != "" {
 		before = &last.rec
+	} else if err := s.startsOver(ctx, rec); err != nil {
+		return known{}, err
 	}
 	rec, err = rec.Follow(before, last.hash, nil, s.look(ctx))
 	if no := (*goahead.Refused)(nil); errors.As(err, &no) {

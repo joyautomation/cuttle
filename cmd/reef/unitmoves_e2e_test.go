@@ -190,6 +190,30 @@ func TestARenamedInstanceStartsAsBefore(t *testing.T) {
 	p.startsJust(1, "without a git server, a key or a go-ahead")
 }
 
+// The go-aheads are taken away while b was to let go of well, as for a start over with new keys. The state folder still knows.
+func TestAStartOverInTheMiddleOfAMove(t *testing.T) {
+	p := newPair(t)
+	p.signed()
+	p.ends(p.builder)
+	old := gitOut(t, p.repo, "rev-parse", "main")
+	mark := filepath.Join(p.e2e.state, "units-have-moved")
+	note := `{"about": "", "moves": [{"unit": "well", "from": "b", "to": "a", "state": "ordered", "order": "", "by": "", "values": ""}]}`
+	if err := os.WriteFile(mark, []byte(note), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	moved := p.commitWith(strings.Replace(followedSystem, "{unit: well, on: b}", "{unit: well, on: a}", 1), old)
+	gitOut(t, p.repo, "update-ref", "refs/heads/main", moved)
+	gitOut(t, p.repo, "push", "-q", p.server, moved+":refs/heads/main")
+	gitOut(t, p.repo, "update-ref", "-d", "refs/reef/go")
+	gitOut(t, p.server, "update-ref", "-d", "refs/reef/go")
+	if said := p.startsJust(1, "after the start over"); !strings.Contains(said, "by the go-aheads before it b was to let go of it") || !strings.Contains(said, "well can't run "+moved) {
+		t.Errorf("it doesn't say why well is down: %s", said)
+	}
+	if got := gitOut(t, p.server, "for-each-ref", "refs/reef/go"); got != "" {
+		t.Errorf("it signed %s", got)
+	}
+}
+
 // A copy of the builder takes over a go-ahead that moves a unit, and notes that before it holds it.
 func TestCatchUpNotesThatUnitsHaveMoved(t *testing.T) {
 	p := newPair(t)

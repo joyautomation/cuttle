@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func TestMayStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			state := t.TempDir()
 			if c.marked {
-				if err := Mark(state); err != nil {
+				if err := mark(state, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -118,6 +119,28 @@ func TestTheMark(t *testing.T) {
 		if err := MarkFor(state, r); err != nil || !marked(state) {
 			t.Errorf("not marked: %v", err)
 		}
+	}
+	// What was ordered is known from it, as the newest one has it.
+	on, off := goahead.Move{Unit: "pump", State: goahead.Ordered}, goahead.Move{Unit: "tank", State: goahead.Released}
+	for _, ms := range [][]goahead.Move{{on, off}, {off}, {on}, nil} {
+		if err := MarkFor(state, goahead.Record{Moves: ms}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Ordered(state); err != nil || len(got) != len(slices.DeleteFunc(slices.Clone(ms), func(m goahead.Move) bool { return m == off })) || len(got) > 0 && got[0] != on {
+			t.Errorf("%+v %v", got, err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(state, "*.*")); len(left) != 0 {
+		t.Errorf("left over: %q", left)
+	}
+	if got, err := Ordered(t.TempDir()); err != nil || len(got) != 0 {
+		t.Errorf("%+v %v", got, err)
+	}
+	if os.WriteFile(filepath.Join(state, markFile), []byte("{"), 0o600) != nil || !marked(state) {
+		t.Error("a damaged mark is none")
+	}
+	if _, err := Ordered(state); err == nil {
+		t.Error("a damaged mark says that nothing was ordered")
 	}
 	if err := MarkFor(filepath.Join(state, "none"), r); err == nil {
 		t.Error("no folder, and no error")

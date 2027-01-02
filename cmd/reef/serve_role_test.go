@@ -57,7 +57,7 @@ func TestTheUnitsAskTheRoleOfNow(t *testing.T) {
 	nauts := &serve.NautHost{}
 	inst := &instance.Instance{Nauts: nauts, Rec: &reconcile.Reconciler{Host: nauts}}
 	inst.Name, inst.StateDir = "a", t.TempDir()
-	if err := unitmoves.Mark(inst.StateDir); err != nil {
+	if err := unitmoves.MarkFor(inst.StateDir, goahead.Record{Moves: []goahead.Move{{Unit: "u"}}}); err != nil {
 		t.Fatal(err)
 	}
 	r := newRoleVersions(namedHistory("follower").versions())

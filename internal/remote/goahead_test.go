@@ -1453,13 +1453,13 @@ func TestAnotherBuilderTakesOverAsMainMoves(t *testing.T) {
 	}
 	// That one is shown before it is saved, and isn't saved when that fails.
 	full, shown := errors.New("the disk is full"), uint64(0)
-	g.r.BeforeHeld(func(x goahead.Record) error {
+	g.r.NoteMoves(func(x goahead.Record) error {
 		if x.Builder == "plc-2" {
 			shown = x.Term
 			return full
 		}
 		return nil
-	})
+	}, func() ([]goahead.Move, error) { return nil, nil })
 	if err := g.r.PushMain(ctx, c); !errors.Is(err, full) || g.goRefs()["replaced-by"] != "" {
 		t.Errorf("%v, refs %v", err, g.goRefs())
 	}

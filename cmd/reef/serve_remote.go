@@ -226,7 +226,8 @@ func giveKeys(rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Rep
 		return err
 	}
 	r.Order(who)
-	r.BeforeHeld(func(x goahead.Record) error { return unitmoves.MarkFor(state, x) })
+	r.NoteMoves(func(x goahead.Record) error { return unitmoves.MarkFor(state, x) },
+		func() ([]goahead.Move, error) { return unitmoves.Ordered(state) })
 	return nil
 }
 

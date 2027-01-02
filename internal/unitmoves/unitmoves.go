@@ -5,7 +5,9 @@
 package unitmoves
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,24 +17,42 @@ import (
 	"slices"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/joyautomation/reef/internal/goahead"
 )
 
 // markFile is in serve's state folder once a go-ahead with a move was held there.
 const markFile = "units-have-moved"
 
-// Mark notes that a go-ahead with a move is about to be held in the state folder. It is on the disk when Mark returns, and it
-// stays for good: when no go-ahead can be read later, it says that the units can't just start.
-func Mark(state string) error {
+// note is what is in it. The moves are those of the newest go-ahead with any, for a start over with new keys, which takes the
+// go-aheads away.
+type note struct {
+	About string         `json:"about"`
+	Moves []goahead.Move `json:"moves"`
+}
+
+const about = "A go-ahead that moves a unit between instances was held here. Leave this file here: without it a unit could start that runs on another instance."
+
+// mark writes the file, which is on the disk when mark returns. It stays for good: when no go-ahead can be read later, it says
+// that the units can't just start.
+func mark(state string, moves []goahead.Move) error {
 	p := filepath.Join(state, markFile)
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+	data, err := json.MarshalIndent(note{about, moves}, "", "  ")
 	if err != nil {
 		return err
 	}
-	_, err = f.WriteString("A go-ahead that moves a unit between instances was held here. Leave this file here: without it a unit could start that runs on another instance.\n")
+	if was, err := os.ReadFile(p); err == nil && bytes.Equal(was, data) {
+		return nil // it was synced then
+	}
+	f, err := os.CreateTemp(state, markFile+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // it is there only after an error
+	_, err = f.Write(data)
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), p); err != nil {
 		return err
 	}
 	d, err := os.Open(state)
@@ -42,15 +62,32 @@ func Mark(state string) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-// MarkFor is Mark when r has a move, and nothing otherwise.
+// MarkFor notes the moves of r, which is about to be held in the state folder. Where no unit ever
+// moved it does nothing.
 func MarkFor(state string, r goahead.Record) error {
-	if len(r.Moves) == 0 {
+	if len(r.Moves) == 0 && !marked(state) {
 		return nil
 	}
-	if err := Mark(state); err != nil {
+	if err := mark(state, r.Moves); err != nil {
 		return fmt.Errorf("that units have moved can't be noted in the state folder: %w", err)
 	}
 	return nil
+}
+
+// Ordered are the moves that no instance was heard to have finished, by the newest go-ahead with moves that was held here.
+func Ordered(state string) ([]goahead.Move, error) {
+	data, err := os.ReadFile(filepath.Join(state, markFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var n note
+	if err == nil {
+		err = json.Unmarshal(data, &n)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("which units have moved can't be read from the state folder: %w", err)
+	}
+	return slices.DeleteFunc(n.Moves, func(m goahead.Move) bool { return m.State != goahead.Ordered }), nil
 }
 
 // marked: what can't be looked at counts.
