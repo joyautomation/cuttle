@@ -42,6 +42,7 @@ type fakeSvc struct {
 	rolled   api.RolloutBody
 	stopped  api.StopBody
 	reverted api.RevertBody
+	set      api.ValuesBody
 }
 
 func (s *fakeSvc) rec(c api.Caller, n string) {
@@ -78,6 +79,15 @@ func (s *fakeSvc) Answer(_ context.Context, c api.Caller, _ string, _ api.Answer
 func (s *fakeSvc) Comment(_ context.Context, c api.Caller, _ string, _ api.CommentBody) (api.Detail, error) {
 	s.rec(c, "comment")
 	return api.Detail{}, nil
+}
+func (s *fakeSvc) ValueList(_ context.Context, c api.Caller, _, unit string) (api.ValuesResponse, error) {
+	s.rec(c, "value-list")
+	return api.ValuesResponse{Unit: unit}, nil
+}
+func (s *fakeSvc) SetValues(_ context.Context, c api.Caller, _ string, b api.ValuesBody) (api.ValuesResponse, error) {
+	s.rec(c, "values")
+	s.set = b
+	return api.ValuesResponse{Unit: b.Unit}, nil
 }
 func (s *fakeSvc) Approve(_ context.Context, c api.Caller, _ string, b api.ApproveBody) (api.Detail, error) {
 	s.rec(c, "approve")
@@ -318,6 +328,26 @@ func TestOriginRulesReachService(t *testing.T) {
 	}
 	if r := post("/_reef/api/requests/r1/share", frontO, ""); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "share" {
 		t.Fatalf("front share: %d %v", r.StatusCode, svc.calls)
+	}
+	// A person's values for the change: the front only, as is the list of them.
+	vals := `{"unit":"tank","commit":"c","version":3,"set":{"setpoint/SP/init":"62.5","setpoint/SP/max":null}}`
+	for _, o := range []string{twinO, unitO, "", "null"} {
+		if r := post("/_reef/api/requests/r1/values", o, vals); r.StatusCode != 403 {
+			t.Errorf("values from %q: %d", o, r.StatusCode)
+		}
+		if r := do(t, s, f, "GET", "/_reef/api/requests/r1/value-list", o, nil, nil, true); o != "" && r.StatusCode != 403 {
+			t.Errorf("value-list from %q: %d", o, r.StatusCode)
+		}
+	}
+	if r := post("/_reef/api/requests/r1/values", frontO, vals); r.StatusCode != 200 || svc.set.Unit != "tank" || svc.set.Commit != "c" || svc.set.Version != 3 ||
+		len(svc.set.Set) != 2 || *svc.set.Set["setpoint/SP/init"] != "62.5" || svc.set.Set["setpoint/SP/max"] != nil {
+		t.Fatalf("front values: %d %+v", r.StatusCode, svc.set)
+	}
+	if r := post("/_reef/api/requests/r1/values", frontO, `{"set":{"setpoint/SP/init":62.5}}`); r.StatusCode != 400 {
+		t.Errorf("a value that is no text: %d", r.StatusCode)
+	}
+	if r := do(t, s, f, "GET", "/_reef/api/requests/r1/value-list?unit=tank", frontO, nil, nil, true); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "value-list" {
+		t.Errorf("front value-list: %d %v", r.StatusCode, svc.calls)
 	}
 	// A twin gets no CORS grant on the API.
 	r := do(t, s, f, "GET", "/_reef/api/requests", twinO, nil, nil, true)

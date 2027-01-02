@@ -18,7 +18,7 @@ var origins = Origins{
 	Twins: map[string]string{twin: "r-1"},
 }
 
-var allActions = []Action{Login, Create, List, Get, Answer, Comment, Approve, ApplyNow, ApplyAgain, Rollout, Reject, Plan, Stop, Revert, Pickup, Drop, Share, Events, Lost, Diagram, Logic, Stream, Instance, Hold, ReadUnit}
+var allActions = []Action{Login, Create, List, Get, Answer, Comment, Values, ValueList, Approve, ApplyNow, ApplyAgain, Rollout, Reject, Plan, Stop, Revert, Pickup, Drop, Share, Events, Lost, Diagram, Logic, Stream, Instance, Hold, ReadUnit}
 
 func req(a Action, origin string, l Listener) Req {
 	return Req{Action: a, Method: methods[a], Origin: origin, Listener: l, Session: true, Origins: origins}
@@ -41,7 +41,7 @@ func code(t *testing.T, err error) string {
 func TestRuleTable(t *testing.T) {
 	onFront := Listener{Kind: Front}
 	allowed := map[string]map[Action]bool{
-		front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true,
+		front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true, Values: true, ValueList: true,
 			Approve: true, ApplyNow: true, ApplyAgain: true, Rollout: true, Reject: true, Plan: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true, Hold: true},
 		lift: {Create: true, List: true, Logic: true, Stream: true},
 		twin: {},
@@ -119,7 +119,7 @@ func TestMissingOrigin(t *testing.T) {
 		t.Error("detail allowed from a unit page")
 	}
 	// Every POST needs an Origin.
-	for _, a := range []Action{Login, Create, Answer, Comment, Approve, ApplyNow, ApplyAgain, Rollout, Hold, Reject, Plan, Revert, Pickup, Drop, Share} {
+	for _, a := range []Action{Login, Create, Answer, Comment, Values, Approve, ApplyNow, ApplyAgain, Rollout, Hold, Reject, Plan, Revert, Pickup, Drop, Share} {
 		if _, err := Check(req(a, "", Listener{Kind: Front})); code(t, err) != CodeWrongOrigin {
 			t.Errorf("%s with no Origin: %v", a, err)
 		}
@@ -256,7 +256,7 @@ func TestServiceRights(t *testing.T) {
 			t.Errorf("%s: code %s", a, code(t, err))
 		}
 	}
-	for _, a := range []Action{Approve, ApplyNow, ApplyAgain, Rollout, Hold, Reject, Plan, Comment, Answer, Revert, Pickup, Drop, Share, List, Stream, Login} {
+	for _, a := range []Action{Approve, ApplyNow, ApplyAgain, Rollout, Hold, Reject, Plan, Comment, Values, ValueList, Answer, Revert, Pickup, Drop, Share, List, Stream, Login} {
 		if rights[Service][a] {
 			t.Errorf("the rule table gives a service %s", a)
 		}

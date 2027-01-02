@@ -178,13 +178,13 @@ func (h *hub) events(id string, round int) []api.AgentEvent {
 
 // changed is store.File.OnChange: a request.state event when the state or
 // the round changed, and one with the same state and round when who picked it
-// up, where it is on its way through the remote or how far its plan is did: the list and the card
+// up, where it is on its way through the remote, the values that a person set or how far its plan is did: the list and the card
 // show those too, and read it again. A request that ended drops its kept agent
 // events.
 func (h *hub) changed(c store.Change) {
 	n := latestN(c.New)
 	if c.Old == nil || c.Old.State != c.New.State || latestN(*c.Old) != n ||
-		c.Old.PickedBy != c.New.PickedBy || remoteStep(*c.Old) != remoteStep(c.New) || !reflect.DeepEqual(c.Old.Plan, c.New.Plan) ||
+		c.Old.PickedBy != c.New.PickedBy || remoteStep(*c.Old) != remoteStep(c.New) || c.Old.ValuesVersion != c.New.ValuesVersion || !reflect.DeepEqual(c.Old.Plan, c.New.Plan) ||
 		!reflect.DeepEqual(c.Old.Rollout, c.New.Rollout) {
 		h.publish(api.StreamEvent{Name: api.EventState, Unit: c.New.Where.Unit,
 			State: &api.StateEvent{ID: c.New.ID, State: c.New.Shown(), Round: n}})

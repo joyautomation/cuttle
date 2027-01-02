@@ -69,7 +69,7 @@ Run ` + "`%[1]s`" + `, which takes nothing after it and makes the other files fr
 `
 
 // Brief is the fixed template Everything in it is for the agent;
-// none of it goes into a commit. guide: the round has naut's guide (GuideFile). plan: it may
+// none of it goes into a commit. r.Values are only those that still hold (keptValues). guide: the round has naut's guide (GuideFile). plan: it may
 // bring a list of steps instead of a change (offersPlan). linked: links between units give values
 // here (Builder.LinksOff).
 func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check, plan, linked bool) string {
@@ -175,6 +175,12 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 			fmt.Fprintf(&b, "\n(on round %d) %s\n", c.Round, c.Text)
 		}
 	}
+	if len(r.Values) > 0 {
+		b.WriteString("\n## Values that a person set\n\nThey tried the change and set these, and theirs win over yours. Write each into its file as it stands here. Leave its name, unit, limits and type as they are unless the work needs another: then Reef sets the person's value aside. When the comment that started this round asks for another number, write that one, and Reef shows it to the person as your proposal.\n\n")
+		for _, v := range r.Values {
+			fmt.Fprintf(&b, "- unit %s, %s: %s (it was %s)\n", v.Unit, inQuotes(v.ID), v.Value, v.Was.Value)
+		}
+	}
 	if x := AskedBeside(r, round.N-1); x != nil {
 		b.WriteString("\n## Your questions beside the change\n")
 		if x.N != asked {
@@ -199,6 +205,7 @@ Follow AGENTS.md at the root of the tree. In short:
 - When a decision is needed, write it in QUESTIONS.md at the root of the tree (next to AGENTS.md, not in a unit's folder) and stop. Write one numbered item per question, with its options and your proposal inside that item. Ask everything that you need at once.
 - Before changing a unit the request didn't name, say so.
 - List the existing behaviours a change overrides.
+- In nautilus.yaml, tag files and alarm files write names and numbers plain, without quotes, anchors or YAML tags: name: LevelSP, init: 50. Only such a value can be set by the person who tries the change.
 - For a screen from a drawing, follow the drawing and list each deviation.
 - A value that has to be there after a restart (a mode, a count of hours) is kept only when it is a setpoint, a tag with retain: true, in a VAR RETAIN block of the PROGRAM itself or of a function block that it has an instance of (kept in every instance, so a block that has to start over at a start declares it VAR), or in a VAR_GLOBAL RETAIN block of a file without a PROGRAM (RETAIN anywhere else keeps nothing), and the unit's nautilus.yaml has the line ` + "`" + system.RetainLines + "`" + ` at its top level. The checks refuse such a mark without that line; of one in a function block naut only warns.
 `)

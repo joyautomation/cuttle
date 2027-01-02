@@ -118,7 +118,9 @@ func TestRecheckCallerKinds(t *testing.T) {
 			_, err := s.Answer(ctx, c, id, api.AnswerBody{Answers: []api.QA{{Q: "q", A: "a"}}})
 			return err
 		},
-		"Comment": func(c api.Caller) error { _, err := s.Comment(ctx, c, id, api.CommentBody{Text: "c"}); return err },
+		"Comment":   func(c api.Caller) error { _, err := s.Comment(ctx, c, id, api.CommentBody{Text: "c"}); return err },
+		"ValueList": func(c api.Caller) error { _, err := s.ValueList(ctx, c, id, ""); return err },
+		"SetValues": func(c api.Caller) error { _, err := s.SetValues(ctx, c, id, api.ValuesBody{}); return err },
 		"Approve": func(c api.Caller) error {
 			_, err := s.Approve(ctx, c, id, api.ApproveBody{Round: 9, Commit: "x", Tree: "y"})
 			return err

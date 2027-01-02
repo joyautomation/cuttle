@@ -114,6 +114,25 @@ func (l *List) Find(id string) (Value, bool) {
 	return Value{}, false
 }
 
+// Empty is the list of a unit that isn't there.
+func Empty() *List { return &List{} }
+
+// Keep takes out of the list each value that ok doesn't want. When one of a tag's or an alarm's goes, all of them do: a
+// limit that isn't in the list would hold for nobody.
+func (l *List) Keep(ok func(Value) bool) {
+	gone := map[string]bool{}
+	for _, v := range l.Values {
+		if !ok(v) {
+			gone[owner(v.Kind, v.Name)] = true
+		}
+	}
+	l.Values = slices.DeleteFunc(l.Values, func(v Value) bool { return gone[owner(v.Kind, v.Name)] })
+	clear(l.byID)
+	for i, v := range l.Values {
+		l.byID[v.ID] = i
+	}
+}
+
 type reader struct {
 	List
 	get    Get

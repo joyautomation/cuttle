@@ -185,6 +185,14 @@ func (*Service) Drop(context.Context, api.Caller, string) (api.Detail, error) {
 	return api.Detail{}, no()
 }
 
+func (*Service) ValueList(context.Context, api.Caller, string, string) (api.ValuesResponse, error) {
+	return api.ValuesResponse{}, no()
+}
+
+func (*Service) SetValues(context.Context, api.Caller, string, api.ValuesBody) (api.ValuesResponse, error) {
+	return api.ValuesResponse{}, no()
+}
+
 func (*Service) Share(context.Context, api.Caller, string) (api.Detail, error) {
 	return api.Detail{}, no()
 }
