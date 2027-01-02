@@ -163,15 +163,17 @@ func (m *Manifest) NamedFiles() []NamedFile {
 // InDesign says whether the file or folder p, at any depth of the design folder, is part of the design, so that
 // the design's hash covers it. named are the files that the design names.
 //
-// `reef: 1` has a list of what is in. `argonaut: 1` has one of what is out, all of it at the root: results and
-// logs (.reef), the runners' labels and texts for people and agents. A file that the design names is in.
+// `reef: 1` has a list of what is in. `argonaut: 1` has one of what is out: at the root, results and
+// logs (.reef), the runners' labels and texts for people and agents, and the .reef of the folder cuttle/. A file that
+// the design names is in.
 func (f Format) InDesign(p string, dir bool, named []string) bool {
 	root, _, below := strings.Cut(p, "/")
 	if f == FormatReef {
 		_, in := reefRoot[root]
 		return in
 	}
-	if root != ".reef" && (below || dir || p != "runner-labels.yaml" && !strings.HasSuffix(p, ".md")) {
+	reefs := root == ".reef" || p == "cuttle/.reef" || strings.HasPrefix(p, "cuttle/.reef/")
+	if !reefs && (below || dir || p != "runner-labels.yaml" && !strings.HasSuffix(p, ".md")) {
 		return true
 	}
 	for _, n := range named {

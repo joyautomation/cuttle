@@ -72,7 +72,8 @@ func TestNothingOfADesignIsLost(t *testing.T) {
 		}
 	}
 	// Keys that the decoder tells apart are two keys.
-	for _, y := range []string{"bindings: {a: {1: x, 1.0: y}}", "bindings: {10: x, 0xA: y}"} {
+	for _, y := range []string{"bindings: {a: {1: x, 1.0: y}}", "bindings: {10: x, 0xA: y}", "devices: {d: {kind: server, serial: {10: x, 0xA: y}}}",
+		"sources: {blackbox: {}}\ndevices: {d: {kind: server}}\nservices: {s: {kind: w, runs-on: d, addr: x, expect: {10: x, 0xA: y}}}"} {
 		if got := errorsOf(t, "argonaut: 1\n"+places+y+"\n"); got != "" {
 			t.Errorf("%s: %q", y, got)
 		}
@@ -136,5 +137,90 @@ func TestManyNetworks(t *testing.T) {
 	}
 	if small, large := allocs(200), allocs(2000); large > 15*small {
 		t.Errorf("%.0f allocations for 200 networks, and %.0f for 2000", small, large)
+	}
+}
+
+// The types that decode themselves lose nothing either.
+func TestNothingOfAScreenIsLost(t *testing.T) {
+	type design struct{ section, companions, faults, panel string }
+	base := design{"{rows: [{readout: A}]}", "{_X: Motor}", "{Trip: tripped, Late: {text: late, severity: warn}}", "{role: r, rows: [{role: r, readout: A}]}"}
+	text := func(d design) string {
+		return "site: {id: x}\nprocess:\n  types:\n    Motor: {kind: motor, sections: [" + d.section + "], companions: " + d.companions + ", faults: " + d.faults + "}\n" +
+			"  screens: {s: {scene: site/s.json, equipment: {r: {type: Motor, tag: x}}, panels: [" + d.panel + "]}}\n"
+	}
+	// What a scene that isn't read says is no matter here.
+	errs := func(format string, d design) string {
+		var out []string
+		for _, l := range strings.Split(errorsOf(t, format+": 1\n"+text(d)), "\n") {
+			if !strings.Contains(l, ".scene: ") {
+				out = append(out, l)
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+	with := func(f func(d *design)) design { d := base; f(&d); return d }
+	for _, format := range []string{"argonaut", "reef"} {
+		for name, d := range map[string]design{
+			"as it is":       base,
+			"a repeated row": with(func(d *design) { d.section = "{rows: [{readout: \"A{n}\", each: [1, 2]}]}" }),
+			"a table": with(func(d *design) {
+				d.section = "{table: {columns: [P, Q], rows: [{label: a, P: A, Q: {light: B, when: false}}]}}"
+			}),
+			"a table with a number":  with(func(d *design) { d.section = "{table: {columns: [10, 0xA], rows: [{label: a, 10: A, 0xA: B}]}}" }),
+			"the word status":        with(func(d *design) { d.panel = "status" }),
+			"a panel with its words": with(func(d *design) { d.panel = "{role: r, name: n, note: o}" }),
+			"a row of a member":      with(func(d *design) { d.section = "{rows: [A]}" }),
+		} {
+			if got := errs(format, d); got != "" {
+				t.Errorf("%s, %s: %q", format, name, got)
+			}
+		}
+		for name, d := range map[string]design{
+			"a fraction in each":           with(func(d *design) { d.section = "{rows: [{readout: \"A{n}\", each: [1.5]}]}" }),
+			"a fraction in a panel's each": with(func(d *design) { d.panel = "{role: r, rows: [{role: r, readout: \"A{n}\", each: [1.5]}]}" }),
+			"a fraction in a cell": with(func(d *design) {
+				d.section = "{table: {columns: [P], rows: [{label: a, P: {readout: A, decimals: 1.5}}]}}"
+			}),
+			"a fraction of decimals":       with(func(d *design) { d.section = "{rows: [{readout: A, decimals: 1.5}]}" }),
+			"another key in a panel":       with(func(d *design) { d.panel = "{role: r, rowz: [x]}" }),
+			"another key in a panel's row": with(func(d *design) { d.panel = "{role: r, rows: [{role: r, readout: A, unitt: m}]}" }),
+			"another key in a cell": with(func(d *design) {
+				d.section = "{table: {columns: [P], rows: [{label: a, P: {readout: A, unitt: m}}]}}"
+			}),
+			"another when in a cell": with(func(d *design) {
+				d.section = "{table: {columns: [P], rows: [{label: a, P: {light: A, whne: false}}]}}"
+			}),
+			"a key << in quotes":       with(func(d *design) { d.panel = "{role: r, rows: [{role: r, readout: A, \"<<\": junk}]}" }),
+			"another key in a fault":   with(func(d *design) { d.faults = "{Trip: {text: a, sevrity: warn}}" }),
+			"a merge of faults":        with(func(d *design) { d.faults = "{<<: {Late: late}, Trip: a}" }),
+			"a merge of companions":    with(func(d *design) { d.companions = "{<<: {_Y: Motor}, _X: Motor}" }),
+			"a null in a panel's rows": with(func(d *design) { d.panel = "{role: r, rows: [~]}" }),
+		} {
+			if got := errs(format, d); got == "" {
+				t.Errorf("%s, %s: taken without a word", format, name)
+			}
+		}
+	}
+	// A key by alias is the word that it stands for, and a row may merge.
+	for name, d := range map[string]design{
+		"an alias in faults":        with(func(d *design) { d.companions, d.faults = "{&x _X: Motor}", "{*x : a}" }),
+		"an alias in a table":       with(func(d *design) { d.section = "{table: {columns: [&P Q], rows: [{label: a, *P : A}]}}" }),
+		"an alias in a panel's row": with(func(d *design) { d.companions, d.panel = "{_X: Motor}", "{&r role: r, rows: [{*r : r, readout: A}]}" }),
+		"a merge in a panel's row":  with(func(d *design) { d.panel = "{role: r, rows: [{<<: {role: r}, readout: A}]}" }),
+	} {
+		if got := errs("argonaut", d); got != "" {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	m, err := Load(strings.NewReader("argonaut: 1\n" + text(with(func(d *design) { d.companions, d.faults = "{&x _X: &m Motor, _Y: *m}", "{*x : a}" }))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := m.Process.Types["Motor"]; p.Faults[0].Member != "_X" || p.Companions[1].Type != "Motor" {
+		t.Errorf("%+v", p)
+	}
+	// What a merge brings into a panel's row is read as what the row says itself.
+	if got := errs("argonaut", with(func(d *design) { d.panel = "{role: r, rows: [{<<: {role: r, unitt: m}, readout: A}]}" })); !strings.Contains(got, "unitt") {
+		t.Errorf("%q", got)
 	}
 }
