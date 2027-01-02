@@ -706,7 +706,7 @@ reef instance confirm --state ~/state
 | Put back how | Does it see it? |
 |---|---|
 | The state folder, copied with `cp`, `tar` or `rsync` into an empty place | yes |
-| The same, put back over the folder that is still there | yes, when something that matters was saved in between: for an instance that follows a new go-ahead, for a builder a start or a change |
+| The same, put back over the folder that is still there | yes, when something that matters was saved in between: for an instance that follows a new go-ahead, for a builder a start, or a change that reached `main` here |
 | A backup made of hard links (`cp -al`, `rsync --link-dest`), moved back into place | **no** |
 | The machine's system installed anew, with the old state | yes. A new container image with an `/etc/machine-id` of its own counts as that too: leave the file out of the image, or mount it |
 | **The whole disk from an image, a snapshot of the machine or of the file system** | **no** |
@@ -810,15 +810,25 @@ version**, the one that the builder has now. While the builder's number isn't hi
 instance keeps its own version.
 
 What `serve` sees of a copy is in the table above: a disk image, a snapshot and hard links moved into place are **not** seen, and
-then only the git server can tell. Nor is a repo from a copy beside an empty state folder, or one from before the first start
+then only the git server can tell. Nor is a plain `git clone` beside an empty state folder, or a repo from before the first start
 with this version of Reef and more than one instance.
 
-Put a folder back into an empty place, never over the one that is there. A state folder that was put back over the one that is
-there isn't seen when no change was approved and `serve` wasn't started since the copy was made. What you did in between is lost
-then without a word: a change that you stopped goes on, for instance.
+**A state folder that was lost counts as a copy too**, when the repo is still there and had such a start: `serve` starts no unit
+until you have run `catch-up`. So does an empty state folder beside a repo that was copied with `cp`, `tar` or `rsync`.
 
-`catch-up` keeps the version that it ended on, and after it no start goes below that version, also without the git server. When
-`main` here doesn't have it, no unit starts, and `catch-up` has to be run again.
+Put a folder back into an empty place, never over the one that is there. A state folder that was put back over the one that is
+there isn't seen when `serve` wasn't started since the copy was made and no change reached `main` here. An approval alone doesn't
+show: until the checks of the git server are through, its change isn't on `main`. With one instance alone no marker is kept, and
+with `--follow` an instance that was made the builder doesn't renew this marker at a change, so there it isn't seen either. What you did
+in between is lost then without a word: an approval, or that you stopped a change, which goes on.
+
+`catch-up` keeps the version of `main` that the git server has, and after it no start goes below that version, also without the git
+server. A change that only `main` here has doesn't count: the command says so, and the git server never got it. With `--name`
+it is `main` here, when another instance was made the builder it is the newest version that both are known to have, and with `--server-gone` the version that the command shows. A later `catch-up` lowers it only when `main` here
+doesn't have it any more.
+
+When `main` here doesn't have that version, no unit starts, and `catch-up` has to be run again. If the git server is gone for good,
+run it with `--server-gone`.
 
 ### Put a machine back from a disk image or a snapshot
 
