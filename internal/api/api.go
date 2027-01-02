@@ -294,8 +294,8 @@ type StandsValue struct {
 type StandsSource struct {
 	// Keys are those that it is for, none for all of them, or for all that no other one names.
 	Keys []string `json:"keys,omitempty"`
-	// From is FromSet when a person set the value, FromPerson when a person wrote Words, by Reef's own look, FromAssumed else, and "" when the
-	// agent gave no source.
+	// From is FromSet when a person set the value, FromPerson when a person wrote Words, by Reef's own look,
+	// FromAssumed else, and "" when the agent gave no source.
 	From string `json:"from,omitempty"`
 	// By and At say who set it, for FromSet, and Was what the files said before.
 	By  string     `json:"by,omitempty"`

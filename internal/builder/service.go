@@ -1196,10 +1196,12 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		if err := approve(r); err != nil {
 			return err
 		}
-		if looked != r.ValuesVersion {
+		if looked != r.ValuesVersion && len(r.Values) > 0 {
 			return &api.Error{Code: api.CodeStaleValues, Message: "a value of this change was set meanwhile, so it wasn't approved: look at it again"}
 		}
-		r.Decision.Values = has
+		if len(r.Values) > 0 {
+			r.Decision.Values = has
+		}
 		overrode, r.Stays, cut, r.Decision.ByHand = r.Decision.Overrode, stays, r.CutLinks(), b.ByHand
 		r.Decision.Holds = holds
 		return nil
