@@ -1,0 +1,11 @@
+argonaut: 1
+site: {id: scope, max-age: {running-config: 24h}}
+devices:
+  sw1:
+    kind: switch
+    switch:
+      os: lantronix-webstax
+      mgmt: 10.99.10.2
+      scope: declared
+      vlans: {10: mgmt}
+      config: switches/sw1.tmpl

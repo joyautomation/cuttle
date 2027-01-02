@@ -1,0 +1,9 @@
+argonaut: 1
+site: {id: incus-scope, max-age: {incus-inventory: 24h}}
+devices:
+  h1: {kind: server, incus: {project: p, scope: declared}}
+  h2: {kind: server, incus: {project: p}}
+guests:
+  web: {kind: container, in: h1, match: {instance: web}, sources: [], expect: running}
+  vmx: {kind: vm, in: h1, match: {instance: vmx}, sources: []}
+  old: {kind: container, in: h2, match: {instance: old}, sources: [], expect: stopped}

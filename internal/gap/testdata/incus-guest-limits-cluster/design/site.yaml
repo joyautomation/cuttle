@@ -1,0 +1,28 @@
+argonaut: 1
+site: {id: incus-limits-cluster, max-age: {incus-inventory: 24h}}
+devices:
+  n1: {kind: server}
+  n2: {kind: server}
+clusters:
+  hv:
+    kind: incus-cluster
+    members: [n1, n2]
+    incus: {project: p}
+    guest-placement: {metric: m, host-label: node, guest-label: vm, running: "== 1"}
+guests:
+  eq: {kind: vm, in: hv, match: {vm: eq}, sources: [], expect: running, incus: { autostart: "true", memory: 2GiB }}
+  eqbool: {kind: vm, in: hv, match: {vm: eqbool}, sources: [], expect: running, incus: { autostart: true }}
+  diff: {kind: vm, in: hv, match: {vm: diff}, sources: [], expect: running, incus: { autostart: "false", memory: 1GB }}
+  unsetok: {kind: vm, in: hv, match: {vm: unsetok}, sources: [], expect: running, incus: { autostart: unset, memory: unset }}
+  unsetset: {kind: vm, in: hv, match: {vm: unsetset}, sources: [], expect: running, incus: { autostart: unset, memory: unset }}
+  wantunset: {kind: vm, in: hv, match: {vm: wantunset}, sources: [], expect: running, incus: { autostart: "true", memory: 512MiB }}
+  noconf: {kind: vm, in: hv, match: {vm: noconf}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  nullconf: {kind: vm, in: hv, match: {vm: nullconf}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  suffix: {kind: vm, in: hv, match: {vm: suffix}, sources: [], expect: running, incus: { memory: 1536MiB }}
+  suffix2: {kind: vm, in: hv, match: {vm: suffix2}, sources: [], expect: running, incus: { memory: 1572864KiB }}
+  pct: {kind: vm, in: hv, match: {vm: pct}, sources: [], expect: running, incus: { memory: 50% }}
+  pctdiff: {kind: vm, in: hv, match: {vm: pctdiff}, sources: [], expect: running, incus: { memory: 50% }}
+  pctbytes: {kind: vm, in: hv, match: {vm: pctbytes}, sources: [], expect: running, incus: { memory: 50% }}
+  bad: {kind: vm, in: hv, match: {vm: bad}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  unchecked: {kind: vm, in: hv, match: {vm: unchecked}, sources: [], expect: running, incus: { memory: 1GiB }}
+  gone: {kind: vm, in: hv, match: {vm: gone}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}

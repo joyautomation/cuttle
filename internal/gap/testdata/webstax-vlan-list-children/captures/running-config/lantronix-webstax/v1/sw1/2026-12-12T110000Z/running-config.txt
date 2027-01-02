@@ -1,0 +1,6 @@
+hostname sw1
+!
+vlan 1,10
+ name shared
+!
+end

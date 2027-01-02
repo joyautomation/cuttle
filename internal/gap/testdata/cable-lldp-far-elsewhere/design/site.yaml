@@ -1,0 +1,7 @@
+argonaut: 1
+site: {id: cable, max-age: {port-look: 7d}}
+devices:
+  sw1: {kind: switch, switch: {os: lantronix-webstax, mgmt: 192.0.2.2}}
+  hostA: {kind: host, hwaddr: [{mac: "02:00:5e:10:00:02", source: "ip link", port: eth1}]}
+links:
+  - {a: sw1/GigabitEthernet 1/11, b: hostA/eth0, kind: wire}

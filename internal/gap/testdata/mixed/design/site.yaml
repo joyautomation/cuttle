@@ -1,0 +1,5 @@
+argonaut: 1
+site: {id: lab}
+devices:
+  a: {kind: server}
+  b: {kind: server}

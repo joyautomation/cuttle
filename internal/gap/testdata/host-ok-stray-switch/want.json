@@ -1,0 +1,148 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:9819120352f728d22299238d3f34b2f0262aab57e554eaa65f9f8d7b62b73a70",
+  "summary": {
+    "total": 5,
+    "open": 0,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 4,
+      "unexpected": 1,
+      "unobserved": 0,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 5,
+      "none": 0,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/t-h2/result",
+      "layer": "baseline",
+      "entity": "T-H2",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-H2"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T100000Z/results.json",
+          "taken_at": "2026-12-12T10:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-H2"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "incus/h2/present",
+      "layer": "incus",
+      "entity": "h2",
+      "check": "present",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "p",
+      "observed": "p",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.h2.incus.project"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h2/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-H2"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "incus/h2/state/old",
+      "layer": "incus",
+      "entity": "h2",
+      "check": "state",
+      "key": "old",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "stopped",
+      "observed": "stopped",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.old.expect"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h2/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-H2"
+      ],
+      "closer": "agent"
+    },
+    {
+      "id": "incus/h2/type/old",
+      "layer": "incus",
+      "entity": "h2",
+      "check": "type",
+      "key": "old",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "container",
+      "observed": "container",
+      "design": {
+        "file": "site.yaml",
+        "path": "guests.old.kind"
+      },
+      "evidence": [
+        {
+          "file": "incus-inventory/v1/h2/2026-12-12T110000Z/instances.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-H2"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "switch/h2/present",
+      "layer": "switch",
+      "entity": "h2",
+      "check": "present",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "capture of a target the design does not declare",
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/h2/2026-12-12T110000Z/capture.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    }
+  ]
+}

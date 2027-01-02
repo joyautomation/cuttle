@@ -1,0 +1,53 @@
+# A synthetic two-site cluster for the checker's tests: nothing here is a
+# real site.
+argonaut: 1
+site:
+  id: test-site
+  prometheus: { url: http://prometheus.example:9090 }
+  heartbeat: test-heartbeat
+sources:
+  ipmi:  { job: ipmi,  key: node }
+  snmp:  { job: "switch-snmp.*", key: switch, vantage: probe_from }
+  erps:  { metric-prefix: erps, key: switch, presence: 'erps_state_idle{ {{match}} }' }
+  facts: { job: textfile, key: node }
+  blackbox: { key: instance, presence: 'probe_success{ {{match}} }' }
+vantages:
+  node1: { runs-on: node1 }
+places:
+  site-a: { kind: site, pos: [0, 0, 0] }
+  site-b: { kind: site, pos: [20, 0, 0], schematic: true }
+  rack-a: { kind: rack, in: site-a, units: 8, pos: [0, 0, 0] }
+  rack-b: { kind: rack, in: site-b, units: 8, pos: [0, 0, 0] }
+devices:
+  node1: { kind: server, profile: supermicro-sys-112b-fwt, at: { rack: rack-a, u: 2, face: front },
+           match: { node: node1 }, sources: [ipmi, facts], expect: running }
+  node2: { kind: server, profile: supermicro-sys-112b-fwt, at: { rack: rack-b, u: 2, face: front },
+           match: { node: node2 }, sources: [ipmi, facts], expect: running }
+  sw1: { kind: switch, profile: fs-s3900-24t4s-r, at: { rack: rack-a, u: 4 }, match: { switch: sw1 }, sources: [snmp, erps] }
+  sw2: { kind: switch, profile: fs-s3900-24t4s-r, at: { rack: rack-b, u: 4 }, match: { switch: sw2 }, sources: [snmp, erps] }
+  ups1: { kind: ups, at: { rack: rack-a, u: 1 }, match: { node: node1 }, sources: [facts], powers: [node1] }
+  ups-sw2: { kind: ups, powers: [sw2], telemetry: none, unverified: "never seen" }
+links:
+  - { a: node1/nic1-a, b: sw1/xe-1, kind: lag, rate: 10 }
+  - { a: node1/bmc, b: sw1/ge-7, kind: bmc, rate: 1 }
+  - { a: node2/nic1-a, b: sw2/xe-1, kind: lag, rate: 10 }
+  - { id: L1, a: sw1/xe-3, b: sw2/xe-4, kind: ring, rate: 10 }
+  - { id: L2, a: sw2/xe-3, b: sw1/xe-4, kind: ring, rate: 10, rpl: true }
+  - { a: sw1/ge-8, b: plant, kind: site-uplink, rate: 1 }
+rings:
+  ring1: { kind: erps-ring, members: [sw1, sw2], links: [L1, L2], rpl: L2, owner: sw1, neighbour: sw2, sources: [erps], expect: idle }
+clusters:
+  hv:
+    kind: incus-cluster
+    members: [node1, node2]
+    sources: [facts]
+    guest-placement: { metric: incus_instance_running, host-label: node, guest-label: vm, running: "== 1" }
+    daemons:
+      mon: { count: 2, hosts: [node1, node2], spread: hosts }
+guests:
+  vm1: { kind: vm, in: hv, match: { vm: vm1 }, sources: [], expect: running, prefer: node1 }
+  gold: { kind: vm, in: hv, match: { vm: gold }, sources: [], expect: stopped }
+services:
+  web: { kind: http, url: http://10.0.0.1/, runs-on: vm1, expect: 2xx }
+expectations:
+  - { members: [vm1, gold], spread: hosts }

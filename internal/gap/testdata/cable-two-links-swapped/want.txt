@@ -1,0 +1,20 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:52f8eca607a6985dc24bfad909116b4a893364e4c0035ac376b8ac89d4719f26
+findings: 10, open: 4
+status: differs=2 unobserved=2 unexpected=6
+freshness: fresh=8 stale=0 none=2
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[link]
+  sw1/GigabitEthernet 1/3
+    link/sw1_2fgigabitethernet_201_2f3/cable/hostt  differs  expected="hostT/eth0" observed="seen on GigabitEthernet 1/7 instead"  fresh  closer=person
+  sw1/GigabitEthernet 1/7
+    link/sw1_2fgigabitethernet_201_2f7/cable/hostt  differs  expected="hostT/eth1" observed="seen on GigabitEthernet 1/3 instead"  fresh  closer=person
+
+[switch]
+  sw1
+    switch/sw1/present  unobserved  expected="192.0.2.2" observed="no capture"  none  closer=person

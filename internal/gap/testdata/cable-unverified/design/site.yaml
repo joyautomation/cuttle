@@ -1,0 +1,11 @@
+argonaut: 1
+site: {id: cable, max-age: {port-look: 7d}}
+devices:
+  sw1: {kind: switch, switch: {os: lantronix-webstax, mgmt: 192.0.2.2}}
+  radio1: {kind: host, addr: {mgmt: 192.0.2.11}}
+  hostU: {kind: host}
+  hostW: {kind: host}
+links:
+  - {a: sw1/GigabitEthernet 1/17, b: radio1/eth0, kind: wire, unverified: "cable not yet walked"}
+  - {a: sw1, b: hostU/eth0, kind: wire, id: u1, unverified: "port not read"}
+  - {a: sw1/GigabitEthernet 1/3, b: hostW/eth0, kind: wire, unverified: "cable not yet walked"}

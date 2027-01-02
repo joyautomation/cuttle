@@ -1,0 +1,61 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:c954dfebc493113245bed1b8dfaa726fa354324eab6524f37d01aa390d7e42e4",
+  "summary": {
+    "total": 2,
+    "open": 2,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 0,
+      "unexpected": 0,
+      "unobserved": 2,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 0,
+      "none": 2,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/plan/tests",
+      "layer": "baseline",
+      "entity": "plan",
+      "check": "tests",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "switch/sw1/present",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "present",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "192.0.2.2",
+      "observed": "no capture",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch"
+      },
+      "evidence": [],
+      "closer": "person"
+    }
+  ]
+}

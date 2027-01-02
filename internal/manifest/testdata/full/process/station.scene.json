@@ -1,0 +1,23 @@
+{
+  "camera": { "at": [-3, 8, 17], "target": [5, 0.5, 0], "fov": 42 },
+  "ground": { "x": [-8, 16], "z": [-7, 7], "depth": 3 },
+  "parts": [
+    { "part": "tank", "role": "level", "at": [-2.5, 0, 0] },
+    { "part": "well", "at": [1.5, 0, 3], "radius": 0.6, "depth": 2, "water": 1 },
+    { "part": "box", "at": [3.5, 0.1, 0], "size": [2.4, 0.2, 5] },
+    { "part": "pump", "role": "pumps[0]", "at": [3.5, 0.2, 1.6], "bowls": -1.5, "caption": "{pumps[0]}" },
+    { "part": "pump", "role": "pumps[1]", "at": [3.5, 0.2, -1.6], "bowls": -1.5, "caption": "{pumps[1]}" },
+    { "part": "pipe", "path": [[-1, 0.9, 0], [2, 0.9, 0], [2, 0.9, 1.6], [3.5, 0.9, 1.6]], "radius": 0.16, "bend": 0.2, "flowing": "pumps[0]" },
+    { "part": "pipe", "path": [[2, 0.9, 0], [2, 0.9, -1.6], [3.5, 0.9, -1.6]], "radius": 0.16, "bend": 0.2, "flowing": "pumps[1]" },
+    { "part": "pipe", "path": [[5, 0.9, 0], [11, 0.9, 0]], "radius": 0.2, "flowing": "flow" },
+    { "part": "cylinder", "at": [6, 0.45, 0], "radius": 0.08, "height": 0.9, "axis": "y" },
+    { "part": "meter", "role": "flow", "at": [7.5, 0.9, 0] },
+    { "part": "box", "if": ["quality", "level"], "at": [9.5, 1.6, -2.2], "size": [2.4, 1.2, 0.05], "color": "#cfd6da", "roughness": 0.7 },
+    { "part": "pipe", "if": "quality[0]", "path": [[9, 0.9, 0], [9, 0.9, -2], [9, 1.4, -2]], "radius": 0.02, "bend": 0.06, "color": "#c5d8e0", "shadow": false },
+    { "part": "analyser", "role": "quality[0]", "at": [9, 1.65, -2.1], "tint": "#d8e8d0", "stem": 28, "captionStrip": " analyser$" },
+    { "part": "analyser", "role": "quality[1]", "at": [10.2, 1.65, -2.1], "stem": 28, "captionStrip": " analyser$" },
+    { "part": "building", "at": [13, 0, -1], "size": [3.4, 2.8, 5] },
+    { "part": "label", "at": [13, 3.2, -1], "text": "{place} header", "caption": "outside this PLC", "dim": true },
+    { "part": "fence", "corners": [[-6, 0, 5], [-6, 0, -5.5], [15.5, 0, -5.5]] }
+  ]
+}

@@ -1,0 +1,7 @@
+{"run":"mid","site":"demo","results":[
+{"id":"T-NEWEST","status":"PASS","at":"2026-12-10T00:00:00Z","by":"","detail":"","evidence":[]},
+{"id":"T-FAIL","status":"FAIL","at":"2026-12-10T00:00:00Z","by":"","detail":"","evidence":[]},
+{"id":"T-SKIP","status":"SKIPPED","at":"2026-12-10T00:00:00Z","by":"","detail":"","evidence":[]},
+{"id":"T-BLOCK","status":"BLOCKED","at":"2026-12-10T00:00:00Z","by":"","detail":"waiting on carrier","evidence":[]},
+{"id":"T-MAN-UNSIGNED","status":"PASS","at":"2026-12-10T00:00:00Z","by":"","detail":"","evidence":[]},
+{"id":"X-9","status":"PASS","at":"2026-12-10T00:00:00Z","by":"","detail":"","evidence":[]}]}

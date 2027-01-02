@@ -1,0 +1,11 @@
+hostname sw1
+!
+vlan 1,20,30
+!
+vlan 20
+ name mgmt
+!
+vlan 30
+ name cams
+!
+end

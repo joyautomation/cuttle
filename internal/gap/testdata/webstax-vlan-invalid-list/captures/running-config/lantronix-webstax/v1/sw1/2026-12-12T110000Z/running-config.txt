@@ -1,0 +1,9 @@
+hostname sw1
+!
+vlan 10,+5
+!
+vlan 9-3
+!
+vlan 007,8
+!
+end

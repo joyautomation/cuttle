@@ -1,0 +1,6 @@
+argonaut: 1
+site: {id: host-ok, max-age: {incus-inventory: 24h, running-config: 24h}}
+devices:
+  h2: {kind: server, incus: {project: p}}
+guests:
+  old: {kind: container, in: h2, match: {instance: old}, sources: [], expect: stopped}

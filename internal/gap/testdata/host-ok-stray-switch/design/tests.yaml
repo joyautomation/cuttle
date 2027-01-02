@@ -1,0 +1,2 @@
+tests:
+  - {id: T-H2, title: Host answers, covers: [h2], mode: auto}

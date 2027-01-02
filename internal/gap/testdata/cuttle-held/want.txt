@@ -1,0 +1,21 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:fc90feee848d3274ca4fa1d6ee5d2ab565fa4ff31747e71fca98d3c89c359ddc
+findings: 7, open: 7
+status: differs=3 unobserved=4
+freshness: fresh=3 stale=0 none=4
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[plc]
+  unit-a
+    plc/unit-a/applied  differs  expected="tree 111111111111" observed="tree 999999999999; cuttle request r-3 rejected by a person; not refiled"  fresh  closer=person
+    plc/unit-a/check  unobserved  expected="no error" observed="no capture"  none  closer=agent
+  unit-b
+    plc/unit-b/applied  differs  expected="tree 222222222222" observed="tree 999999999999; cuttle request r-2 was applied and the gap is open again in a later capture"  fresh  closer=agent
+    plc/unit-b/check  unobserved  expected="no error" observed="no capture"  none  closer=agent
+  unit-c
+    plc/unit-c/applied  differs  expected="tree 333333333333" observed="tree 999999999999; cuttle request r-1 is queued; not filed again"  fresh  closer=agent
+    plc/unit-c/check  unobserved  expected="no error" observed="no capture"  none  closer=agent

@@ -1,0 +1,26 @@
+argonaut: 1
+site: {id: incus-limits-host, max-age: {incus-inventory: 24h}}
+devices:
+  h1: {kind: server, incus: {project: p}}
+  h2: {kind: server, incus: {project: p}}
+  h3: {kind: server, incus: {project: p}}
+guests:
+  eq: {kind: container, in: h1, match: {instance: eq}, sources: [], expect: running, incus: { autostart: "true", memory: 2GiB }}
+  eqbool: {kind: container, in: h1, match: {instance: eqbool}, sources: [], expect: running, incus: { autostart: true }}
+  diff: {kind: container, in: h1, match: {instance: diff}, sources: [], expect: running, incus: { autostart: "false", memory: 1GB }}
+  unsetok: {kind: container, in: h1, match: {instance: unsetok}, sources: [], expect: running, incus: { autostart: unset, memory: unset }}
+  unsetset: {kind: container, in: h1, match: {instance: unsetset}, sources: [], expect: running, incus: { autostart: unset, memory: unset }}
+  wantunset: {kind: container, in: h1, match: {instance: wantunset}, sources: [], expect: running, incus: { autostart: "true", memory: 512MiB }}
+  noconf: {kind: container, in: h1, match: {instance: noconf}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  nullconf: {kind: container, in: h1, match: {instance: nullconf}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  suffix: {kind: container, in: h1, match: {instance: suffix}, sources: [], expect: running, incus: { memory: 1536MiB }}
+  suffix2: {kind: container, in: h1, match: {instance: suffix2}, sources: [], expect: running, incus: { memory: 1572864KiB }}
+  pct: {kind: container, in: h1, match: {instance: pct}, sources: [], expect: running, incus: { memory: 50% }}
+  pctdiff: {kind: container, in: h1, match: {instance: pctdiff}, sources: [], expect: running, incus: { memory: 50% }}
+  pctbytes: {kind: container, in: h1, match: {instance: pctbytes}, sources: [], expect: running, incus: { memory: 50% }}
+  bad: {kind: container, in: h1, match: {instance: bad}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  unchecked: {kind: container, in: h1, match: {instance: unchecked}, sources: [], expect: running, incus: { memory: 1GiB }}
+  moved: {kind: container, in: h1, match: {instance: moved}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  gone: {kind: container, in: h1, match: {instance: gone}, sources: [], expect: running, incus: { autostart: unset }}
+  old: {kind: container, in: h2, match: {instance: old}, sources: [], expect: running, incus: { autostart: "true", memory: 1GiB }}
+  plain: {kind: container, in: h3, match: {instance: plain}, sources: [], expect: running}

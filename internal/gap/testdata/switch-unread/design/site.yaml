@@ -1,0 +1,4 @@
+argonaut: 1
+site: {id: unread, root: sw1}
+devices:
+  sw1: {kind: switch}

@@ -1,0 +1,7 @@
+argonaut: 1
+site: {id: cable, max-age: {port-look: 7d}}
+devices:
+  sw1: {kind: switch, switch: {os: lantronix-webstax, mgmt: 192.0.2.2}}
+  sw2: {kind: switch, switch: {os: lantronix-webstax, mgmt: 192.0.2.3}}
+links:
+  - {a: sw2/GigabitEthernet 1/20, b: sw1/GigabitEthernet 1/24, kind: wire}

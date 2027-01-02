@@ -1,0 +1,43 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:59f55acc10bf06fc44687a690c6913263afd5272d2d3224547544cbd28de44ec
+findings: 71, open: 29
+status: ok=47 differs=14 missing=3 unobserved=1 unreadable=6
+freshness: fresh=65 stale=5 none=1
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[incus]
+  h1
+    incus/h1/autostart/bad  unreadable  expected="true" observed="instances.json: instance \"bad\" boot.autostart \"maybe\" is not an Incus boolean"  fresh  closer=agent
+    incus/h1/autostart/diff  differs  expected="false" observed="true"  fresh  closer=agent
+    incus/h1/autostart/gone  missing  expected="unset" observed="absent"  fresh  closer=agent
+    incus/h1/autostart/moved  differs  expected="true" observed="on h3"  fresh  closer=agent
+    incus/h1/autostart/noconf  unreadable  expected="true" observed="instances.json: instance \"noconf\" has no expanded_config object"  fresh  closer=agent
+    incus/h1/autostart/nullconf  unreadable  expected="true" observed="instances.json: instance \"nullconf\" has no expanded_config object"  fresh  closer=agent
+    incus/h1/autostart/unsetset  differs  expected="unset" observed="false"  fresh  closer=agent
+    incus/h1/autostart/wantunset  differs  expected="true" observed="unset"  fresh  closer=agent
+    incus/h1/memory/bad  unreadable  expected="1GiB" observed="instances.json: instance \"bad\" limits.memory \"lots\" is not an Incus size"  fresh  closer=agent
+    incus/h1/memory/diff  differs  expected="1GB" observed="1GiB"  fresh  closer=agent
+    incus/h1/memory/moved  differs  expected="1GiB" observed="on h3"  fresh  closer=agent
+    incus/h1/memory/noconf  unreadable  expected="1GiB" observed="instances.json: instance \"noconf\" has no expanded_config object"  fresh  closer=agent
+    incus/h1/memory/nullconf  unreadable  expected="1GiB" observed="instances.json: instance \"nullconf\" has no expanded_config object"  fresh  closer=agent
+    incus/h1/memory/pctbytes  differs  expected="50%" observed="1GiB"  fresh  closer=agent
+    incus/h1/memory/pctdiff  differs  expected="50%" observed="25%"  fresh  closer=agent
+    incus/h1/memory/unchecked  differs  expected="1GiB" observed="unset"  fresh  closer=agent
+    incus/h1/memory/unsetset  differs  expected="unset" observed="4GiB"  fresh  closer=agent
+    incus/h1/memory/wantunset  differs  expected="512MiB" observed="unset"  fresh  closer=agent
+    incus/h1/state/gone  missing  expected="running" observed="absent"  fresh  closer=agent
+    incus/h1/state/moved  differs  expected="running" observed="on h3"  fresh  closer=agent
+    incus/h1/type/gone  missing  expected="container" observed="absent"  fresh  closer=person
+    incus/h1/type/moved  differs  expected="container" observed="on h3"  fresh  closer=person
+  h2
+    incus/h2/autostart/old  ok  expected="true" observed="true"  stale  closer=agent
+    incus/h2/memory/old  ok  expected="1GiB" observed="1GiB"  stale  closer=agent
+    incus/h2/present  ok  expected="p" observed="p"  stale  closer=person
+    incus/h2/state/old  ok  expected="running" observed="running"  stale  closer=agent
+    incus/h2/type/old  ok  expected="container" observed="container"  stale  closer=person
+  h3
+    incus/h3/instance/moved  differs  expected="" observed="running"  fresh  closer=person

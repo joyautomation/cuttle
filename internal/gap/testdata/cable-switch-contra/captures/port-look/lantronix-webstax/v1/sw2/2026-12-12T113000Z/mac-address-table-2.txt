@@ -1,0 +1,22 @@
+Type    VID  MAC Address       Ports
+Static  1    02:00:5e:10:00:99  CPU
+Static  30   01:00:5e:00:00:fb GigabitEthernet 1/4,17-19
+Static  1    33:33:00:00:00:01 GigabitEthernet 1/1-28 10GigabitEthernet 1/1-4 CPU
+Static  1    ff:ff:ff:ff:ff:ff GigabitEthernet 1/1-28 10GigabitEthernet 1/1-4 CPU
+Dynamic 1    02:00:5e:10:00:01 GigabitEthernet 1/17
+Dynamic 10   02:00:5e:10:00:01 GigabitEthernet 1/17
+Dynamic 1    02:00:5e:10:00:02 GigabitEthernet 1/11
+Dynamic 1    02:00:5e:10:00:03 GigabitEthernet 1/3
+Dynamic 1    02:00:5e:10:00:07 GigabitEthernet 1/8
+Dynamic 1    02:00:5e:10:00:08 GigabitEthernet 1/7
+Dynamic 1    02:00:5e:10:00:20 GigabitEthernet 1/20
+Dynamic 1    02:00:5e:10:01:01 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:01:02 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:01:03 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:01:04 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:01:05 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:01:06 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:01:07 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:01:08 GigabitEthernet 1/24
+Dynamic 1    02:00:5e:10:00:04 GigabitEthernet 1/5
+Dynamic 1    02:00:5e:10:00:f1 GigabitEthernet 1/5

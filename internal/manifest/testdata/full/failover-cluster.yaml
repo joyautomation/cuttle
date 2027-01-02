@@ -1,0 +1,92 @@
+# An invented five-node Windows failover cluster: Hyper-V, Storage Spaces
+# Direct over a switchless 100G ring, each node's switch-independent team split
+# across two switches, two domain controllers as guests. The Windows-side
+# schema's test fixture.
+argonaut: 1
+
+site:
+  id: fc-demo
+  prometheus: { url: http://prometheus:9090 }
+
+sources:
+  windows-host: { job: windows, key: host }
+  windows:      { job: windows, key: host }
+  host-facts:   { type: windows-facts, job: windows, key: host, metric-prefix: site }
+  mscluster:    { job: windows, key: host }
+  redfish:      { job: redfish, key: host }
+  snmp:         { job: snmp,    key: host }
+
+places:
+  lab:  { kind: site, pos: [0, 0, 0] }
+  cab1: { kind: rack, in: lab, units: 42, pos: [0, 0, 0], facing: +z }
+
+devices:
+  hv1: &node
+    kind: server
+    profile: dell-r6625
+    at: { rack: cab1, u: 4, face: front }
+    match: { host: hv1 }
+    sources: [windows-host, host-facts, mscluster, redfish]
+    expect: running
+    parts:
+      disk0:  { kind: nvme, serial: SN-DISK0 }
+      disk1:  { kind: nvme }
+      ocp:    { card: dual 25G, ports: [ocp-a, ocp-b], ifaces: { ocp-a: vmnic-a, ocp-b: vmnic-b } }
+      riser1: { card: dual 100G, ports: [cx-a, cx-b], ifaces: { cx-a: ring-next, cx-b: ring-prev } }
+  hv2: { <<: *node, at: { rack: cab1, u: 6, face: front }, match: { host: hv2 } }
+  hv3: { <<: *node, at: { rack: cab1, u: 8, face: front }, match: { host: hv3 } }
+  hv4: { <<: *node, at: { rack: cab1, u: 10, face: front }, match: { host: hv4 } }
+  hv5: { <<: *node, at: { rack: cab1, u: 12, face: front }, match: { host: hv5 } }
+  tor1: &switch
+    kind: switch
+    profile: arista-7050sx3
+    at: { rack: cab1, u: 40, face: front }
+    match: { host: tor1 }
+    sources: [snmp]
+    expect: running
+  tor2: { <<: *switch, at: { rack: cab1, u: 41, face: front }, match: { host: tor2 } }
+
+links:
+  - { a: hv1/ocp-a, b: tor1/eth1/11, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv1/ocp-b, b: tor2/eth1/11, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv2/ocp-a, b: tor1/eth1/12, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv2/ocp-b, b: tor2/eth1/12, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv3/ocp-a, b: tor1/eth1/13, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv3/ocp-b, b: tor2/eth1/13, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv4/ocp-a, b: tor1/eth1/14, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv4/ocp-b, b: tor2/eth1/14, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv5/ocp-a, b: tor1/eth1/15, kind: uplink, team: vm-team, rate: 25 }
+  - { a: hv5/ocp-b, b: tor2/eth1/15, kind: uplink, team: vm-team, rate: 25 }
+  - { id: ring12, a: hv1/cx-a, b: hv2/cx-b, kind: mesh, rate: 100 }
+  - { id: ring23, a: hv2/cx-a, b: hv3/cx-b, kind: mesh, rate: 100 }
+  - { id: ring34, a: hv3/cx-a, b: hv4/cx-b, kind: mesh, rate: 100 }
+  - { id: ring45, a: hv4/cx-a, b: hv5/cx-b, kind: mesh, rate: 100 }
+  - { id: ring51, a: hv5/cx-a, b: hv1/cx-b, kind: mesh, rate: 100 }
+
+clusters:
+  compute:
+    kind: failover-cluster
+    members: [hv1, hv2, hv3, hv4, hv5]
+    sources: [mscluster]
+    addr: { name-object: 192.0.2.40 }
+    witness: none
+    expect: { members-up: all }
+    guest-placement: { metric: windows_hyperv_vm_memory_bytes, host-label: host, guest-label: vm, running: "> 0" }
+  s2d:
+    kind: storage-spaces-direct
+    in: compute
+    members: [hv1, hv2, hv3, hv4, hv5]
+    sources: [host-facts]
+    pool: { drives: 30, per-host: 6, media: nvme }
+    volumes:
+      vol-vms: { owner: hv1, size: 6TB }
+      vol-files: { owner: hv2, size: 3TB }
+      vol-sql: { owner: hv4, size: 900GB }
+  directory:
+    kind: active-directory
+    members: [ad-a, ad-b]
+    sources: [host-facts]
+
+guests:
+  ad-a: &dc { kind: vm, in: compute, match: { host: ad-a, vm: ad-a }, prefer: hv2, sources: [windows, host-facts], expect: running }
+  ad-b: { <<: *dc, match: { host: ad-b, vm: ad-b }, prefer: hv5 }

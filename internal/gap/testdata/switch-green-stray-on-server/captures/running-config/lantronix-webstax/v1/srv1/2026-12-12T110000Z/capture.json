@@ -1,0 +1,1 @@
+{"kind":"running-config/lantronix-webstax/v1","version":"1","collector":"t","target":"srv1","source":"10.99.10.9","taken_at":"2026-12-12T11:00:00Z","outcome":"ok","error":"","files":["running-config.txt","version.txt"]}

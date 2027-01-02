@@ -1,0 +1,2 @@
+tests:
+  - {id: T-SW-LINK, title: Uplink carries traffic, covers: [sw1], mode: auto}

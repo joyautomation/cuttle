@@ -1,0 +1,10 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:b870f1daec82379d36afe60ce829ab6a73de4229431d3dc305e6750084849414
+findings: 7, open: 1
+status: ok=4 unobserved=1 unexpected=2
+freshness: fresh=6 stale=0 none=1
+
+[baseline]
+  T-SW-LINK
+    baseline/t-sw-link/result  unobserved  expected="pass" observed="no result"  none  closer=tool

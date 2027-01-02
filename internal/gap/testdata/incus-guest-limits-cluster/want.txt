@@ -1,0 +1,32 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:e381eb571fe6b28ad216571acee8249e4eed1f2856e846534d8ba74c5e17cd90
+findings: 61, open: 20
+status: ok=41 differs=9 missing=4 unobserved=1 unreadable=6
+freshness: fresh=60 stale=0 none=1
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[incus]
+  hv
+    incus/hv/autostart/bad  unreadable  expected="true" observed="instances.json: instance \"bad\" boot.autostart \"maybe\" is not an Incus boolean"  fresh  closer=agent
+    incus/hv/autostart/diff  differs  expected="false" observed="true"  fresh  closer=agent
+    incus/hv/autostart/gone  missing  expected="true" observed="absent"  fresh  closer=agent
+    incus/hv/autostart/noconf  unreadable  expected="true" observed="instances.json: instance \"noconf\" has no expanded_config object"  fresh  closer=agent
+    incus/hv/autostart/nullconf  unreadable  expected="true" observed="instances.json: instance \"nullconf\" has no expanded_config object"  fresh  closer=agent
+    incus/hv/autostart/unsetset  differs  expected="unset" observed="false"  fresh  closer=agent
+    incus/hv/autostart/wantunset  differs  expected="true" observed="unset"  fresh  closer=agent
+    incus/hv/memory/bad  unreadable  expected="1GiB" observed="instances.json: instance \"bad\" limits.memory \"lots\" is not an Incus size"  fresh  closer=agent
+    incus/hv/memory/diff  differs  expected="1GB" observed="1GiB"  fresh  closer=agent
+    incus/hv/memory/gone  missing  expected="1GiB" observed="absent"  fresh  closer=agent
+    incus/hv/memory/noconf  unreadable  expected="1GiB" observed="instances.json: instance \"noconf\" has no expanded_config object"  fresh  closer=agent
+    incus/hv/memory/nullconf  unreadable  expected="1GiB" observed="instances.json: instance \"nullconf\" has no expanded_config object"  fresh  closer=agent
+    incus/hv/memory/pctbytes  differs  expected="50%" observed="1GiB"  fresh  closer=agent
+    incus/hv/memory/pctdiff  differs  expected="50%" observed="25%"  fresh  closer=agent
+    incus/hv/memory/unchecked  differs  expected="1GiB" observed="unset"  fresh  closer=agent
+    incus/hv/memory/unsetset  differs  expected="unset" observed="4GiB"  fresh  closer=agent
+    incus/hv/memory/wantunset  differs  expected="512MiB" observed="unset"  fresh  closer=agent
+    incus/hv/state/gone  missing  expected="running" observed="absent"  fresh  closer=agent
+    incus/hv/type/gone  missing  expected="virtual-machine" observed="absent"  fresh  closer=person

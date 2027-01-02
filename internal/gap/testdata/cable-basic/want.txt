@@ -1,0 +1,26 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:807252c484652f7845e86f88f923caa42361c0c3e95788aa858e36f5310b36f0
+findings: 13, open: 7
+status: ok=5 differs=2 unobserved=5 unexpected=1
+freshness: fresh=11 stale=0 none=2
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[link]
+  sw1/GigabitEthernet 1/2
+    link/sw1_2fgigabitethernet_201_2f2/cable/downdev  differs  expected="downdev/eth0" observed="no link on this port"  fresh  closer=person
+  sw1/GigabitEthernet 1/20
+    link/sw1_2fgigabitethernet_201_2f20/cable/quiet  unobserved  expected="quiet/eth0" observed="not seen in this read: 1 address on this port, none declared for quiet"  fresh  closer=person
+  sw1/GigabitEthernet 1/24
+    link/sw1_2fgigabitethernet_201_2f24/cable/trunkdev  unobserved  expected="trunkdev/eth0" observed="not seen in this read: 8 addresses on this port, none declared for trunkdev; LLDP names 02-00-5E-10-00-F0/GigabitEthernet 1/1, which the design does not know"  fresh  closer=person
+  sw1/GigabitEthernet 1/7
+    link/sw1_2fgigabitethernet_201_2f7/cable/spare2  differs  expected="link down" observed="link is up on a port the design expects down"  fresh  closer=person
+  sw1/GigabitEthernet 1/8
+    link/sw1_2fgigabitethernet_201_2f8/cable/noaddr  unobserved  expected="noaddr/eth0" observed="not seen in this read: no hardware address is known for noaddr; LLDP names 02-00-5E-10-00-07/192.0.2.17, which the design does not know"  fresh  closer=person
+
+[switch]
+  sw1
+    switch/sw1/present  unobserved  expected="192.0.2.2" observed="no capture"  none  closer=person

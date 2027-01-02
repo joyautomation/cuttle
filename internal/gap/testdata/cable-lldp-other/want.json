@@ -1,0 +1,265 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:99b85601f4a2a5ee6842c15e28444a0d89e87d0cd28e77df1988a8830d9462c0",
+  "summary": {
+    "total": 10,
+    "open": 4,
+    "status": {
+      "blocked": 0,
+      "differs": 1,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 0,
+      "unexpected": 6,
+      "unobserved": 3,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 8,
+      "none": 2,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/plan/tests",
+      "layer": "baseline",
+      "entity": "plan",
+      "check": "tests",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f11/port",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/11",
+      "check": "port",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "the port is up, and the design has no link on it",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f17/cable/radio2",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/17",
+      "check": "cable",
+      "key": "radio2",
+      "status": "differs",
+      "freshness": "fresh",
+      "open": true,
+      "expected": "radio2/eth0",
+      "observed": "radio1 is here instead",
+      "design": {
+        "file": "site.yaml",
+        "path": "links[0]"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/lldp-neighbors.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/mac-address-table-1.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/mac-address-table-2.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/mac-address-table-3.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f20/port",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/20",
+      "check": "port",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "the port is up, and the design has no link on it",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f24/port",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/24",
+      "check": "port",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "the port is up, and the design has no link on it",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f3/port",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/3",
+      "check": "port",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "the port is up, and the design has no link on it",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f5/port",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/5",
+      "check": "port",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "the port is up, and the design has no link on it",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f7/port",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/7",
+      "check": "port",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "the port is up, and the design has no link on it",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "link/sw1_2fgigabitethernet_201_2f8/cable/radio1",
+      "layer": "link",
+      "entity": "sw1/GigabitEthernet 1/8",
+      "check": "cable",
+      "key": "radio1",
+      "status": "unobserved",
+      "freshness": "fresh",
+      "open": true,
+      "expected": "radio1/eth0",
+      "observed": "not seen in this read: no hardware address is known for radio1; LLDP names 02-00-5E-10-00-07/192.0.2.17, which the design does not know",
+      "design": {
+        "file": "site.yaml",
+        "path": "links[1]"
+      },
+      "evidence": [
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/interface-status.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/lldp-neighbors.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/mac-address-table-1.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/mac-address-table-2.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        },
+        {
+          "file": "port-look/lantronix-webstax/v1/sw1/2026-12-12T113000Z/mac-address-table-3.txt",
+          "taken_at": "2026-12-12T11:30:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "switch/sw1/present",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "present",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "192.0.2.2",
+      "observed": "no capture",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch"
+      },
+      "evidence": [],
+      "closer": "person"
+    }
+  ]
+}

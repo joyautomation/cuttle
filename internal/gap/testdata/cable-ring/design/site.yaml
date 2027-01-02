@@ -1,0 +1,8 @@
+argonaut: 1
+site: {id: cable, max-age: {port-look: 7d}}
+devices:
+  sw1: {kind: switch, switch: {os: lantronix-webstax, mgmt: 192.0.2.2}}
+  ringdev: {kind: host, hwaddr: [{mac: "02:00:5e:10:00:08", source: "label on the unit, 2026-01-02"}]}
+links:
+  - {a: sw1/GigabitEthernet 1/3, b: ringdev/p1, kind: ring}
+  - {a: sw1/GigabitEthernet 1/7, b: ringdev/p2, kind: ring}

@@ -1,0 +1,10 @@
+tests:
+  - {id: T-NONE, title: No result, covers: [a], mode: auto}
+  - {id: T-SKIP, title: Skipped, covers: [a], mode: auto}
+  - {id: T-FAIL, title: Failed now, covers: [a], mode: auto}
+  - {id: T-BLOCK, title: Blocked, covers: [a], mode: auto}
+  - {id: T-MAN, title: Manual no result, covers: [b], mode: manual}
+  - {id: T-MAN-UNSIGNED, title: Manual unsigned, covers: [b], mode: manual}
+  - {id: T-STALE, title: Old pass, covers: [a], mode: auto}
+  - {id: T-NEWEST, title: Failed then passed, covers: [a], mode: auto}
+  - {id: T-FUTURE, title: Result after at ignored, covers: [a], mode: auto}

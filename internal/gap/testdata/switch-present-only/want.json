@@ -1,0 +1,79 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:19a9c1b7546ac58a502d12966f05ce778eff0ceef5b3c5fb86065b1f24819a60",
+  "summary": {
+    "total": 2,
+    "open": 0,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 2,
+      "unexpected": 0,
+      "unobserved": 0,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 2,
+      "none": 0,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/t-sw-link/result",
+      "layer": "baseline",
+      "entity": "T-SW-LINK",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-SW-LINK"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T100000Z/results.json",
+          "taken_at": "2026-12-12T10:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/present",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "present",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "10.99.10.2",
+      "observed": "10.99.10.2",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "person"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:c1d8864930ab1a510cbd8e1ae18127f365d3e6ecb492ff689632ebbe40cd5fa8
+findings: 14, open: 9
+status: ok=2 differs=3 unobserved=4 unexpected=5
+freshness: fresh=7 stale=5 none=2
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[incus]
+  hostH
+    incus/hosth/instance/g1  differs  expected="" observed="running"  stale  closer=person
+    incus/hosth/instance/g2  differs  expected="" observed="running"  stale  closer=person
+    incus/hosth/instance/g3  differs  expected="" observed="stopped"  stale  closer=person
+    incus/hosth/present  ok  expected="p" observed="p"  stale  closer=person
+
+[link]
+  sw1/GigabitEthernet 1/20
+    link/sw1_2fgigabitethernet_201_2f20/cable/hosth  unobserved  expected="hostH/enp4s0" observed="not seen in this read: no hardware address is known for hostH"  fresh  closer=person
+  sw1/GigabitEthernet 1/3
+    link/sw1_2fgigabitethernet_201_2f3/cable/hosth  unobserved  expected="hostH/enp3s0" observed="not seen in this read: no hardware address is known for hostH"  fresh  closer=person
+  sw1/GigabitEthernet 1/7
+    link/sw1_2fgigabitethernet_201_2f7/cable/hosth  ok  expected="hostH/enp2s0" observed="seen on this port"  stale  closer=person
+
+[switch]
+  sw1
+    switch/sw1/present  unobserved  expected="192.0.2.2" observed="no capture"  none  closer=person

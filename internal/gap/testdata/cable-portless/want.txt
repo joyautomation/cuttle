@@ -1,0 +1,18 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:5bfcdf8d9c34783e6d61ee6749d3ecda01166812cb9152fa1219032e3969e8fc
+findings: 13, open: 3
+status: unobserved=3 unexpected=8 unverified=2
+freshness: fresh=8 stale=0 none=5
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[link]
+  noport:sw1
+    link/noport_3asw1/cable/oob  unobserved  expected="oob" observed="the link names no port, so nothing is looked at"  none  closer=person
+
+[switch]
+  sw1
+    switch/sw1/present  unobserved  expected="192.0.2.2" observed="no capture"  none  closer=person

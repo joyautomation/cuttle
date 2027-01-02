@@ -1,0 +1,1 @@
+{"kind":"incus-inventory/v1","version":"1","collector":"t","target":"h2","source":"p","taken_at":"2026-12-10T11:00:00Z","outcome":"ok","error":"","files":["instances.json"]}

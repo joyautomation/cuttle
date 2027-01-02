@@ -1,0 +1,54 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:88a8d4d5f0e085c97d2462f9323d9f772b2ac897b0289828c086acae5ff9abe8",
+  "summary": {
+    "total": 1,
+    "open": 0,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 1,
+      "unexpected": 0,
+      "unobserved": 0,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 1,
+      "none": 0,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/t-sw-link/result",
+      "layer": "baseline",
+      "entity": "T-SW-LINK",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-SW-LINK"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T100000Z/results.json",
+          "taken_at": "2026-12-12T10:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-SW-LINK"
+      ],
+      "closer": "tool"
+    }
+  ]
+}

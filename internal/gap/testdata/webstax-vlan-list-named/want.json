@@ -1,0 +1,155 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:0aae46ae94a0fb2c2dcacdd4788af407855451e6c107a95a939ca04a05ec23a9",
+  "summary": {
+    "total": 6,
+    "open": 2,
+    "status": {
+      "blocked": 0,
+      "differs": 1,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 4,
+      "unexpected": 0,
+      "unobserved": 1,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 5,
+      "none": 1,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/plan/tests",
+      "layer": "baseline",
+      "entity": "plan",
+      "check": "tests",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "switch/sw1/config/hostname_20sw1",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "hostname sw1",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/vlan_201",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "vlan 1",
+      "status": "differs",
+      "freshness": "fresh",
+      "open": true,
+      "observed": "vlan 1: ",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/vlan_2020",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "vlan 20",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "name mgmt",
+      "observed": "name mgmt",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/config/vlan_2030",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "config",
+      "key": "vlan 30",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "name cams",
+      "observed": "name cams",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch.config"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "switch/sw1/present",
+      "layer": "switch",
+      "entity": "sw1",
+      "check": "present",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "10.99.10.2",
+      "observed": "10.99.10.2",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.sw1.switch"
+      },
+      "evidence": [
+        {
+          "file": "running-config/lantronix-webstax/v1/sw1/2026-12-12T110000Z/running-config.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    }
+  ]
+}

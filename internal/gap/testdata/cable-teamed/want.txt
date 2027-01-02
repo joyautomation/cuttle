@@ -1,0 +1,20 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:1624cc144446eba28dadf59c8e578f14c3b6e88e52f56eb7e70574a1506f5f80
+findings: 19, open: 4
+status: ok=1 unobserved=4 unexpected=14
+freshness: fresh=16 stale=0 none=3
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[link]
+  sw1/GigabitEthernet 1/3
+    link/sw1_2fgigabitethernet_201_2f3/cable/host1  unobserved  expected="host1/eth0" observed="not seen in this read: an address of host1 is on GigabitEthernet 1/24, not on this port"  fresh  closer=person
+
+[switch]
+  sw1
+    switch/sw1/present  unobserved  expected="192.0.2.2" observed="no capture"  none  closer=person
+  sw2
+    switch/sw2/present  unobserved  expected="192.0.2.3" observed="no capture"  none  closer=person

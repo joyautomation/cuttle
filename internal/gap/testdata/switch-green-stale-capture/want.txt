@@ -1,0 +1,13 @@
+reef gap report
+at:     2026-12-14T12:00:00Z
+design: sha256:b870f1daec82379d36afe60ce829ab6a73de4229431d3dc305e6750084849414
+findings: 7, open: 4
+status: ok=5 unexpected=2
+freshness: fresh=1 stale=6 none=0
+
+[switch]
+  sw1
+    switch/sw1/config/hostname_20sw1  ok  expected="" observed=""  stale  closer=tool
+    switch/sw1/config/ntp_20server_201_20ip-address_2010.99.10.1  ok  expected="" observed=""  stale  closer=tool
+    switch/sw1/config/vlan_2010  ok  expected="name mgmt" observed="name mgmt"  stale  closer=tool
+    switch/sw1/present  ok  expected="10.99.10.2" observed="10.99.10.2"  stale  closer=person

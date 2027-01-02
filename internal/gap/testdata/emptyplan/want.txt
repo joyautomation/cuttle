@@ -1,0 +1,10 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:9b008a7ce66a35d8d33fc9268e64d3710279047c379fa9ecd2c428f3af46961d
+findings: 1, open: 1
+status: unobserved=1
+freshness: fresh=0 stale=0 none=1
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
