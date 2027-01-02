@@ -21,7 +21,7 @@ var ErrNoValue = errors.New("the unit has no such value to set")
 // both are after the change.
 //
 // What it gives is the files as Read had them, with the new values. A caller that writes them where a file
-// has changed since undoes that change: compare Sum first.
+// has changed since undoes that change: compare Sum with that of a new Read first.
 //
 // It reads every file that it wrote again. Were anything in it different but those values, or
 // had a value not become what was asked, that is an error.

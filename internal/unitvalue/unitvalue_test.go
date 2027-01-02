@@ -1,7 +1,7 @@
 package unitvalue
 
 import (
-	"crypto/sha256"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -330,24 +330,57 @@ func differ(a, b any) int {
 	return 1
 }
 
+// setSeveral sets those of the first 16 values that pick has, in one call, and holds the result to one change
+// after the other from the file's end.
+func setSeveral(t *testing.T, l *List, data []byte, pick uint16) {
+	to := map[string]string{}
+	var vs []Value
+	for i, v := range l.Values {
+		if i == 16 || pick&(1<<i) == 0 {
+			continue
+		}
+		new := map[Type]string{Switch: "false", Time: "1h2m3s", Integer: "5", Number: "5.25"}[v.Type]
+		switch v.Key {
+		case "min":
+			new = "-99.5"
+		case "max":
+			new = "1234567.0"
+		}
+		to[v.ID], vs = new, append(vs, v)
+	}
+	out, err := l.Set(to)
+	if err != nil || len(out) == 0 { // a limit that wasn't picked can refuse them
+		return
+	}
+	slices.SortFunc(vs, func(a, b Value) int { return cmp.Compare(b.off, a.off) })
+	want := string(data)
+	for _, v := range vs {
+		want = want[:v.off] + to[v.ID] + want[v.off+len(v.Now):]
+	}
+	if got := string(out[Manifest]); got != want {
+		t.Fatalf("%v:\n%s\nwant\n%s", to, got, want)
+	}
+}
+
 // Whatever the file: each value that is offered can be set, one place of the file changes and
 // that one is the value.
 func FuzzSet(f *testing.F) {
 	for _, s := range []string{tank, level, "tags: [{name: A, role: setpoint, init: 1}]", "tags:\n- name: A\n  role: setpoint\n  init: 1 # 1\n  min: 1\n  max: 1\n",
 		"\uFEFFtags: [{name: A, role: setpoint, init: 1}]\n", "tags:\r- {name: é, role: setpoint, init: 1}\r", "a: |\n  init: 1\ntags: [{\"name\": \"A\", \"role\": \"setpoint\", \"init\": 1}]",
 		"a: \"\u2028\"\ntags: [{name: A, role: setpoint, init: 1}]", "a: \u0085\ntags: [{name: A, role: setpoint, init: 1.5}]", "tags:\n- ? init\n  : 1\n  name: A\n  role: setpoint\n"} {
-		f.Add([]byte(s), "7")
-		f.Add([]byte(s), "1, x: 2")
-		f.Add([]byte(s), "9223372036854775808")
-		f.Add([]byte(s), strings.Repeat("9", 32))
+		f.Add([]byte(s), "7", uint16(0xffff))
+		f.Add([]byte(s), "1, x: 2", uint16(0x5555))
+		f.Add([]byte(s), "9223372036854775808", uint16(0xaaaa))
+		f.Add([]byte(s), strings.Repeat("9", 32), uint16(0xfff6))
 	}
-	f.Fuzz(func(t *testing.T, data []byte, to string) {
+	f.Fuzz(func(t *testing.T, data []byte, to string, pick uint16) {
 		l := Read(func(name string, most int64) ([]byte, error) {
 			if name != Manifest {
 				return nil, fs.ErrNotExist
 			}
 			return data, nil
 		})
+		setSeveral(t, l, data, pick)
 		for i, v := range l.Values {
 			if i == 20 {
 				return
@@ -603,13 +636,31 @@ func TestRulesAreNotOffered(t *testing.T) {
 	}
 }
 
-// Sum tells a caller that the file has changed since. A file that offers nothing isn't kept.
+// A list is stale when any file that it was read from has changed, also one that offers nothing.
 func TestSum(t *testing.T) {
-	l := Read(unit(map[string]string{Manifest: "tag-files: [t.yaml]\n", "t.yaml": "- {name: A, role: setpoint, init: 1}\n"}))
-	if want := fmt.Sprintf("%x", sha256.Sum256([]byte("- {name: A, role: setpoint, init: 1}\n"))); l.Sum("t.yaml") != want {
-		t.Errorf("%q, want %q", l.Sum("t.yaml"), want)
+	files := map[string]string{Manifest: "tag-files: [t.yaml, u.yaml, gone.yaml]\nalarm-files: [a.yaml]\n",
+		"t.yaml": "- {name: A, role: setpoint, init: 1}\n", "u.yaml": "- {name: B, role: state, init: 1}\n", "a.yaml": "- {tag: T, on-delay: 1s}\n"}
+	l := Read(unit(files))
+	if len(l.Values) != 2 || len(l.files) != 2 {
+		t.Fatalf("%+v, %d files kept", l.Values, len(l.files))
 	}
-	if l.Sum(Manifest) != "" || l.Sum("x") != "" || len(l.files) != 1 {
-		t.Errorf("%d files kept", len(l.files))
+	if again := Read(unit(files)); again.Sum() != l.Sum() || len(l.Sum()) != 64 {
+		t.Errorf("the same files: %q, then %q", l.Sum(), again.Sum())
+	}
+	for what, c := range map[string]struct {
+		file, text string
+		left       int // values
+	}{
+		"a tuning file":        {Manifest, files[Manifest] + "alarms: {tuning: x.yaml}\n", 1},
+		"the same tag again":   {"u.yaml", files["u.yaml"] + "- {name: a, role: state, init: 1}\n", 1},
+		"a file that is there": {"gone.yaml", "- {name: A, role: setpoint, init: 2}\n", 1},
+		"an empty one":         {"gone.yaml", "", 2},
+		"another value":        {"t.yaml", "- {name: A, role: setpoint, init: 3}\n", 2},
+	} {
+		now := maps.Clone(files)
+		now[c.file] = c.text
+		if m := Read(unit(now)); m.Sum() == l.Sum() || len(m.Values) != c.left {
+			t.Errorf("%s: %d values, and the sum is the same: %t", what, len(m.Values), m.Sum() == l.Sum())
+		}
 	}
 }

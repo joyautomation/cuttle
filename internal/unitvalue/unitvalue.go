@@ -32,8 +32,8 @@ import (
 // Manifest is the file that names the others.
 const Manifest = "nautilus.yaml"
 
-// The bounds are those of the card's list (internal/builder/standson.go), which a test there holds
-// this to: what the list on a card leaves out isn't offered.
+// The bounds are the numbers of the card's list (internal/builder/standson.go), and the rows are counted as
+// there.
 const (
 	maxBytes = 4 << 20 // of one unit's files
 	maxFiles = 50      // that the manifest names
@@ -85,6 +85,7 @@ type List struct {
 
 	files map[string]*file // those that offer a value
 	byID  map[string]int   // in Values
+	sum   []byte
 }
 
 type file struct {
@@ -92,16 +93,10 @@ type file struct {
 	doc  *yaml.Node
 }
 
-// Sum is the SHA-256 of the file that the list was read from, "" for one that offers no value. Set
-// gives whole files made from those bytes: where the file is another one by now, the list is stale.
-func (l *List) Sum(name string) string {
-	f := l.files[name]
-	if f == nil {
-		return ""
-	}
-	h := sha256.Sum256(f.data)
-	return hex.EncodeToString(h[:])
-}
+// Sum stands for the bytes of every file that Read asked for, also of those that offer nothing or weren't there.
+// Another Read of the unit with the same Sum finds the same. With another Sum the list is stale: also where
+// the values' own file is as it was, as a file beside it can take a value's meaning away.
+func (l *List) Sum() string { return hex.EncodeToString(l.sum) }
 
 func (l *List) skip(file, name, format string, a ...any) {
 	if len(l.Skips) == maxSkips {
@@ -132,8 +127,21 @@ type reader struct {
 	owners map[string]int  // how often each tag and alarm is declared
 }
 
-// Read lists the values of the unit whose files get gives.
+// Read lists the values of the unit whose files get gives. It can have a value that the card's list doesn't,
+// as the two don't refuse the same files: a caller whose values end on a card drops those.
 func Read(get Get) *List {
+	all := sha256.New()
+	sum := func(name string, most int64) ([]byte, error) {
+		data, err := get(name, most)
+		fmt.Fprintf(all, "%q %x %t\n", name, sha256.Sum256(data), err == nil) //nolint:errcheck // a hash takes all
+		return data, err
+	}
+	l := read(sum)
+	l.sum = all.Sum(nil)
+	return l
+}
+
+func read(get Get) *List {
 	r := &reader{List: List{files: map[string]*file{}}, get: get, room: yamlfile.NewAllowance(), left: maxBytes, owners: map[string]int{}, tried: map[string]bool{}, cut: map[string]bool{}}
 	m := r.load(Manifest)
 	if m == nil {
@@ -325,7 +333,7 @@ func (r *reader) each(file, what string, list *yaml.Node, row func(string, *yaml
 		if !r.row(file) {
 			return
 		}
-		if n.Kind != yaml.MappingNode { // then the card has none of the list
+		if n.Kind != yaml.MappingNode { // naut reads none of the list then
 			r.cut[file] = true
 			r.skip(file, "", "%s has a row that is no tag and no alarm", what)
 			return
