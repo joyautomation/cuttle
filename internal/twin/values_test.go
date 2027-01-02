@@ -392,13 +392,13 @@ func TestHowMuchIsKeptOfWhatATwinSays(t *testing.T) {
 	}
 	var b strings.Builder
 	for i := range maxHeld/3 + 500 {
-		fmt.Fprintf(&b, `,{"name":"%d","value":1,"min":1,"max":1}`, i)
+		fmt.Fprintf(&b, `,{"name":"%d","value":1,"min":1,"max":1,"desc":"%0100d"}`, i, i) // some 150 bytes, as naut's are
 	}
 	say = `{"parameters":[` + b.String()[1:] + `]}`
 	if got, err := get(); err != nil || len(got) != maxHeld {
 		t.Errorf("many: %d values, %v", len(got), err)
 	}
-	say = strings.Repeat(" ", 1<<20-2) + "{}"
+	say = strings.Repeat(" ", 4<<20-2) + "{}"
 	if _, err := get(); err != nil {
 		t.Errorf("the longest answer: %v", err)
 	}
