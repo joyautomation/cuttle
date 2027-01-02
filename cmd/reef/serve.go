@@ -226,6 +226,7 @@ func runServe(args []string) int {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 2
 	}
+	rememberTwinPorts(pool, *state)
 	// The units start before the front and the runners listen.
 	keepPort(pool, *addr, "--addr")
 	keepPort(pool, runnerAddr, "--runner-addr")
@@ -520,6 +521,14 @@ func runnerListenAddr(addr, flagVal string) (string, error) {
 	}
 	// The plain form (127.0.0.1:08081 is port 8081, and a client's Host says 8081): Host is compared as text.
 	return net.JoinHostPort(rip.String(), strconv.Itoa(portN)), nil
+}
+
+// rememberTwinPorts has the pool keep the twins' ports apart from the units'. Units start
+// without that too.
+func rememberTwinPorts(pool *serve.Pool, state string) {
+	if err := pool.RememberTwins(filepath.Join(state, serve.TwinPortsFile)); err != nil {
+		log.Printf("reef serve: NO TWIN STARTS: %v. Units start as ever, and one may get a port that a twin had: close the pages of old twins. Once nobody has such a page open, the file can be deleted, and serve started again", err)
+	}
 }
 
 // keepPort keeps addr's port out of the units' pool, whatever host addr names.

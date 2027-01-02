@@ -17,15 +17,9 @@ import (
 	"github.com/joyautomation/reef/internal/serve"
 )
 
-// realTwin starts a twin of a unit in testdata with a real naut
-// (REEF_TEST_NAUT, or one on PATH) in the real sandbox.
-func realTwin(t *testing.T, unit string, change func(dir string)) (contract.TwinLink, error) {
-	t.Helper()
-	return realTwinOn(t, unit, change, nil)
-}
-
-// realTwinOn is realTwin with a manager that set has changed.
-func realTwinOn(t *testing.T, unit string, change func(dir string), set func(*Manager)) (contract.TwinLink, error) {
+// needNaut is the real naut (REEF_TEST_NAUT, or one on PATH). Without it or the
+// sandbox the test is skipped, and fails in CI.
+func needNaut(t *testing.T) string {
 	t.Helper()
 	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
@@ -47,6 +41,19 @@ func realTwinOn(t *testing.T, unit string, change func(dir string), set func(*Ma
 	if err != nil {
 		t.Fatal(err)
 	}
+	return naut
+}
+
+// realTwin starts a twin of a unit in testdata with a real naut in the real sandbox.
+func realTwin(t *testing.T, unit string, change func(dir string)) (contract.TwinLink, error) {
+	t.Helper()
+	return realTwinOn(t, unit, change, nil)
+}
+
+// realTwinOn is realTwin with a manager that set has changed.
+func realTwinOn(t *testing.T, unit string, change func(dir string), set func(*Manager)) (contract.TwinLink, error) {
+	t.Helper()
+	naut := needNaut(t)
 	exp := t.TempDir()
 	dir := filepath.Join(exp, "units", unit)
 	if err := os.CopyFS(dir, os.DirFS(filepath.Join("testdata", unit))); err != nil {

@@ -35,6 +35,7 @@ type stage struct {
 	next               func(n int) string // what /next does, and the answer
 	n                  int
 	old                *http.Server
+	plant              *url.URL // the running unit's naut
 }
 
 func (s *stage) hit(where string, r *http.Request) {
@@ -70,6 +71,7 @@ func newStage(t *testing.T, frontHost, host string) *stage {
 	}))
 	t.Cleanup(plant.Close)
 	pu, _ := url.Parse(plant.URL)
+	s.plant = pu
 	unit := httptest.NewUnstartedServer(nil)
 	unit.Start()
 	t.Cleanup(unit.Close)
@@ -95,7 +97,9 @@ func newStage(t *testing.T, frontHost, host string) *stage {
 	})
 	mux.Handle("/studio", page(`<iframe name="pane" src="`+front.TwinFramePath+`?at=`+url.QueryEscape(twin)+`"></iframe>`))
 	mux.Handle("/bare", page(`<iframe src="`+s.unit+`/?c=bare"></iframe>`))
-	mux.Handle("/old", page(`<iframe src="`+twin+`/"></iframe>`))
+	mux.HandleFunc("/any/", func(w http.ResponseWriter, r *http.Request) { s.hit("front", r) })
+	mux.Handle("/old", page(`<iframe src="`+twin+`/"></iframe><iframe src="`+twin+`/plant"></iframe>`))
+	mux.Handle("/framed-other", page(`<iframe src="`+s.other+`/any/"></iframe>`))
 	mux.HandleFunc("/hits", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -177,13 +181,47 @@ func needBrowser(t *testing.T) {
 // page into that frame: the unit gets no request, with and without a session, and the front by address or by name.
 func TestATwinsPageFramesNoUnitInBrowser(t *testing.T) {
 	needBrowser(t)
+	needNaut(t)
 	for _, frontHost := range []string{"127.0.0.1", "localhost"} {
 		t.Run(frontHost, func(t *testing.T) {
 			t.Parallel()
 			s := newStage(t, frontHost, "127.0.0.1")
 			origin := serve.Origin("127.0.0.1", s.port)
-			s.next = func(int) string {
-				pool, _ := serve.NewPool(s.port, s.port)
+			var m *Manager
+			// The ports that the twin and then a unit take theirs from, the twin's first.
+			file := filepath.Join(t.TempDir(), serve.TwinPortsFile)
+			newPool := func() *serve.Pool {
+				pool, err := serve.NewPool(s.port, min(s.port+49, 65535))
+				if err == nil {
+					err = pool.RememberTwins(file)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				return pool
+			}
+			pool := newPool()
+			s.next = func(n int) string {
+				if n > 1 { // the twin stops, or serve starts again, and a unit starts
+					if n == 2 {
+						m.StopAll()
+					} else {
+						pool = newPool()
+					}
+					lease, err := pool.Acquire("listener:pumps")
+					if err != nil {
+						return err.Error()
+					}
+					l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", lease.Port))
+					if err != nil {
+						return err.Error()
+					}
+					own := serve.Origin("127.0.0.1", lease.Port)
+					srv := &http.Server{Handler: proxy.New(proxy.Config{Target: s.plant, FrontOrigin: s.front, Guard: proxy.Guard{Kind: authz.Unit, ID: "pumps", Name: "pumps", Own: own, SignedIn: signedIn, Origins: s.origins(origin)}})}
+					go srv.Serve(l)
+					t.Cleanup(func() { srv.Close() })
+					return "ok"
+				}
 				link, err := realTwinOn(t, "screens", func(dir string) {
 					static := filepath.Join(dir, "hmi", "static")
 					if err := os.MkdirAll(static, 0o755); err != nil {
@@ -193,7 +231,8 @@ func TestATwinsPageFramesNoUnitInBrowser(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(static, "hostile.js"), []byte(js), 0o644); err != nil {
 						t.Error(err)
 					}
-				}, func(m *Manager) {
+				}, func(mm *Manager) {
+					m = mm
 					m.Pool, m.FrontOrigin = pool, s.front
 					m.Guard = proxy.Guard{SignedIn: signedIn, Origins: s.origins(origin)}
 				})
@@ -222,6 +261,10 @@ func TestAFramedTwinIsNotFromTheCacheInBrowser(t *testing.T) {
 	naut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		if r.URL.Path == "/moved" {
+			http.Redirect(w, r, r.URL.Query().Get("to"), http.StatusFound)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("Cache-Control", "max-age=31536000, immutable")
 		fmt.Fprintf(w, "<h1>twin %d</h1>", now)

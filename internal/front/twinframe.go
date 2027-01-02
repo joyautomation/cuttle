@@ -12,7 +12,7 @@ import (
 )
 
 // TwinFramePath is a page of the front that holds one twin's page in a frame:
-// ?at=<the twin's origin>. The front's own pages frame this one, and never a twin itself. A frame can
+// ?at=<the twin's origin>. A frame can
 // send itself anywhere that the page around it allows, so the policy of this page names that one twin. What the
 // twin's page frames in turn is not covered by it: the twin's port sees to that (internal/proxy/twinrules.go).
 const TwinFramePath = "/_reef/twin-frame"
