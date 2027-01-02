@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/boxserve/vouch"
 	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/follow"
@@ -54,7 +55,8 @@ type buildOpts struct {
 	LinksOff          string // why no link gives a value here (whyLinksOff)
 	RunnerAddr        string // the runners' own listener, "" for none
 	RunnerOrigin      string
-	Fake              bool // the fake agent plays the agent
+	Box               vouch.Secret // what box-serve says with from where a report came, unset without one
+	Fake              bool         // the fake agent plays the agent
 }
 
 type building struct {
@@ -214,7 +216,7 @@ func (b *building) join(inst *instance.Instance, twins *twin.Manager) error {
 		b.svc.Changes, b.svc.Builder.TooOld, b.svc.UnitsOf = b.book.Changes, b.book.TooOld, b.book.UnitsOf
 		followed(b.svc.Builder, b.o.Remote, b.book, inst.Status)
 		b.svc.Builder.RolloutTimes = b.o.Rollout
-		instances.Requests, instances.Front = b.svc, elsewhere(b.o.Origin)
+		instances.Requests, instances.Front, instances.Box = b.svc, elsewhere(b.o.Origin), b.o.Box
 		b.instanceAPI = instances.Handler()
 	}
 	b.runnerAPI = (&front.Runner{Server: b.svc.Builder, Lookup: lookup(b.tokens), Logf: b.tokens.Logf}).Handler()

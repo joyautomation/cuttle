@@ -55,6 +55,7 @@ func runServe(args []string) int {
 	runnerOriginFlag := fs.String("runner-origin", "", "the https://host[:port] runners on other machines use: a proxy there ends TLS and passes on to --runner-addr")
 	linkBrokerFlag := addLinkBroker(fs)
 	unitSignIn := fs.String("unit-sign-in", "changes", "what needs a Reef sign-in on a unit's port: changes (the program and the configuration) or all (reading too)")
+	boxServe := fs.String("box-serve", "", "the settings file of the reef box-serve beside this builder, which passes on the reports of other machines: they then say from which address they came. Needs --signing-key and --runner-addr")
 	rf := addRemoteFlags(fs)
 	ff := addFollowFlags(fs)
 	// The agent runs on a runner now: its flags moved to reef
@@ -113,6 +114,11 @@ func runServe(args []string) int {
 		return 2
 	}
 	runnerOrigin, err := checkRunnerOrigin(*runnerOriginFlag, runnerAddr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "reef serve:", err)
+		return 2
+	}
+	box, err := besideBoxServe(*boxServe, runnerAddr, *rf.signingKey != "")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 2
@@ -199,7 +205,7 @@ func runServe(args []string) int {
 	b, err := openBuilding(ctx, buildOpts{Name: name, Repo: *repo, State: *state, Origin: origin, Host: net.ParseIP(host),
 		Sandbox: sb, NautVersion: nautVer, Remote: rem, RemoteTimes: remTimes, Keys: keys,
 		Times: times, RoundTimeout: *roundTimeout, Rollout: rollTimes, LinksOff: whyLinksOff(linksAt, oldNaut),
-		RunnerAddr: runnerAddr, RunnerOrigin: runnerOrigin, Fake: fake})
+		RunnerAddr: runnerAddr, RunnerOrigin: runnerOrigin, Box: box, Fake: fake})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "reef serve:", err)
 		return 1

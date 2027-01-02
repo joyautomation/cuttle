@@ -9,6 +9,12 @@ import (
 	"github.com/joyautomation/reef/internal/pin"
 )
 
+// The refs that a follower asks a git server for, besides those of olddata.Refs: box-serve shows no other.
+const (
+	MainRef = mainRef
+	GoRef   = goRef
+)
+
 // Reader is the git server as an instance sees it that follows another one's go-aheads. It
 // has no way to push: nothing here gives git that word.
 type Reader struct{ r *Remote }
