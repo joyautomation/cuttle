@@ -1,14 +1,12 @@
 package unitvalue
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strconv"
-	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -22,13 +20,12 @@ var ErrNoValue = errors.New("the unit has no such value to set")
 // of them fit or none is set: each its own type, and a setpoint within its limits, as
 // both are after the change.
 //
+// What it gives is the files as Read had them, with the new values. A caller that writes them where a file
+// has changed since undoes that change: compare Sum first.
+//
 // It reads every file that it wrote again. Were anything in it different but those values, or
 // had a value not become what was asked, that is an error.
 func (l *List) Set(to map[string]string) (map[string][]byte, error) {
-	type edit struct {
-		v    Value
-		text string
-	}
 	edits := map[string][]edit{} // by file
 	after := map[string]string{} // by ID
 	touched := map[string]bool{}
@@ -56,25 +53,15 @@ func (l *List) Set(to map[string]string) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for name, es := range edits {
 		f := l.files[name]
-		data, want := slices.Clone(f.data), map[*yaml.Node]string{}
-		type place struct {
-			off int
-			edit
-		}
-		var ps []place
+		slices.SortFunc(es, func(a, b edit) int { return cmp.Compare(a.v.off, b.v.off) })
+		var data []byte
+		want, done := map[*yaml.Node]string{}, 0
 		for _, e := range es {
-			off, ok := offset(f.data, e.v.node)
-			if !ok {
-				return nil, fmt.Errorf("%s can't be found in %s", e.v.what(), name)
-			}
-			ps = append(ps, place{off, e})
+			data = append(append(data, f.data[done:e.v.off]...), e.text...)
+			done = e.v.off + len(e.v.Now)
 			want[e.v.node] = e.text
 		}
-		// From the end, so that the places before stay where they are.
-		slices.SortFunc(ps, func(a, b place) int { return cmp.Compare(b.off, a.off) })
-		for _, p := range ps {
-			data = slices.Replace(data, p.off, p.off+len(p.v.node.Value), []byte(p.text)...)
-		}
+		data = append(data, f.data[done:]...)
 		doc, err := parse(data, yamlfile.NewAllowance())
 		if err != nil {
 			return nil, fmt.Errorf("%s can't be read with the new values: %w", name, err)
@@ -85,6 +72,11 @@ func (l *List) Set(to map[string]string) (map[string][]byte, error) {
 		out[name] = data
 	}
 	return out, nil
+}
+
+type edit struct {
+	v    Value
+	text string
 }
 
 // fits checks the setpoints that change against their limits, as naut does.
@@ -131,25 +123,4 @@ func sameBut(a, b *yaml.Node, want map[*yaml.Node]string) bool {
 		}
 	}
 	return true
-}
-
-// offset is where a scalar's text begins. YAML counts columns in characters. The text there must
-// be the scalar's.
-func offset(data []byte, n *yaml.Node) (int, bool) {
-	off := 0
-	for i := 1; i < n.Line; i++ {
-		j := bytes.IndexByte(data[off:], '\n')
-		if j < 0 {
-			return 0, false
-		}
-		off += j + 1
-	}
-	for i := 1; i < n.Column; i++ {
-		if off >= len(data) || data[off] == '\n' {
-			return 0, false
-		}
-		_, size := utf8.DecodeRune(data[off:])
-		off += size
-	}
-	return off, n.Value != "" && bytes.HasPrefix(data[off:], []byte(n.Value))
 }

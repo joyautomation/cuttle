@@ -7,12 +7,17 @@
 package unitvalue
 
 import (
+	"bytes"
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,15 +32,19 @@ import (
 // Manifest is the file that names the others.
 const Manifest = "nautilus.yaml"
 
+// The bounds are those of the card's list (internal/builder/standson.go), which a test there holds
+// this to: what the list on a card leaves out isn't offered.
 const (
 	maxBytes = 4 << 20 // of one unit's files
 	maxFiles = 50      // that the manifest names
-	maxRows  = 20000   // tags and alarms
+	maxRows  = 20000   // tags, alarms and rules
+	maxName  = 60      // characters of a name
 	maxSkips = 50      // reasons that are told
 	maxText  = 32      // characters of a value
 )
 
-// Type is how a value is written. A change keeps it: naut takes a tag's type from its init.
+// Type is how a value is written. A change keeps it, so that it can't change what kind of value naut and
+// the programs get.
 type Type string
 
 const (
@@ -59,6 +68,7 @@ type Value struct {
 	Unit, Desc string
 
 	node *yaml.Node
+	off  int // where its text begins in the file
 }
 
 // Skip is a value, or with no Name a whole file, that isn't offered.
@@ -73,12 +83,24 @@ type List struct {
 	Skips  []Skip
 	More   int // how many skips aren't in Skips
 
-	files map[string]*file
+	files map[string]*file // those that offer a value
+	byID  map[string]int   // in Values
 }
 
 type file struct {
 	data []byte
 	doc  *yaml.Node
+}
+
+// Sum is the SHA-256 of the file that the list was read from, "" for one that offers no value. Set
+// gives whole files made from those bytes: where the file is another one by now, the list is stale.
+func (l *List) Sum(name string) string {
+	f := l.files[name]
+	if f == nil {
+		return ""
+	}
+	h := sha256.Sum256(f.data)
+	return hex.EncodeToString(h[:])
 }
 
 func (l *List) skip(file, name, format string, a ...any) {
@@ -91,10 +113,8 @@ func (l *List) skip(file, name, format string, a ...any) {
 
 // Find is the value with that ID.
 func (l *List) Find(id string) (Value, bool) {
-	for _, v := range l.Values {
-		if v.ID == id {
-			return v, true
-		}
+	if i, ok := l.byID[id]; ok {
+		return l.Values[i], true
 	}
 	return Value{}, false
 }
@@ -105,6 +125,7 @@ type reader struct {
 	room   *yamlfile.Allowance
 	left   int64
 	rows   int
+	full   bool            // no more rows: nothing after that is read
 	tried  map[string]bool // files
 	cut    map[string]bool // those that weren't read to their end
 	tuned  bool            // another file can replace the alarms' delays
@@ -128,11 +149,13 @@ func Read(get Get) *List {
 	r.each(Manifest, "tags", at(m, "tags"), r.tag)
 	r.named(m, "alarm-files", r.alarm)
 	if alarms != nil && alarms.Kind == yaml.MappingNode {
-		if d := at(alarms, "defaults"); d != nil && d.Kind == yaml.MappingNode {
+		if d := at(alarms, "defaults"); d != nil && d.Kind == yaml.MappingNode && len(d.Content) > 0 && r.row(Manifest) {
 			r.delays(Manifest, "defaults", "", d)
 		}
 		r.each(Manifest, "alarms.defs", at(alarms, "defs"), r.alarm)
+		r.each(Manifest, "alarms.rules", at(alarms, "rules"), func(string, *yaml.Node) {})
 	}
+	r.place()
 	// naut refuses two of one name. Until it did, nobody knows which one counts.
 	kept := r.Values[:0]
 	for _, v := range r.Values {
@@ -145,7 +168,16 @@ func Read(get Get) *List {
 		}
 		kept = append(kept, v)
 	}
-	r.Values = kept
+	r.Values, r.byID = kept, make(map[string]int, len(kept))
+	offers := map[string]bool{}
+	for i, v := range kept {
+		r.byID[v.ID], offers[v.File] = i, true
+	}
+	for name := range r.files {
+		if !offers[name] {
+			delete(r.files, name)
+		}
+	}
 	return &r.List
 }
 
@@ -186,7 +218,7 @@ func (r *reader) load(name string) *yaml.Node {
 	return doc.Content[0]
 }
 
-var errPlain = errors.New("it uses anchors, aliases or << of YAML: one text can stand for several values there")
+var errPlain = errors.New("it uses anchors, aliases or << of YAML, or a key that is no plain word: what is written isn't what is read there")
 
 func parse(data []byte, room *yamlfile.Allowance) (*yaml.Node, error) {
 	if !utf8.Valid(data) {
@@ -213,7 +245,13 @@ func parse(data []byte, room *yamlfile.Allowance) (*yaml.Node, error) {
 
 var oddBreak = regexp.MustCompile("\r(?:[^\n]|$)|[\u0085\u2028\u2029]")
 
+// isPlain also wants each key to be a plain scalar: of `!!binary aW5pdA==`, which is init, at knows nothing.
 func isPlain(n *yaml.Node) bool {
+	for i := 0; n.Kind == yaml.MappingNode && i < len(n.Content); i += 2 {
+		if k := n.Content[i]; k.Kind != yaml.ScalarNode || k.Style&yaml.TaggedStyle != 0 {
+			return false
+		}
+	}
 	if n.Anchor != "" || n.Kind == yaml.AliasNode || n.Kind == yaml.ScalarNode && n.ShortTag() == "!!merge" {
 		return false
 	}
@@ -258,6 +296,8 @@ func (r *reader) named(m *yaml.Node, key string, row func(string, *yaml.Node)) {
 	for _, n := range list.Content {
 		name := path.Clean(n.Value)
 		switch {
+		case r.full:
+			return
 		case n.Kind != yaml.ScalarNode || n.Value == "" || !fs.ValidPath(name) || name == "." || len(name) > 1024 || strings.ContainsFunc(name, unicode.IsControl):
 			r.skip(Manifest, "", "a name under %s is no file of the unit", key)
 		case r.tried[name]:
@@ -282,15 +322,107 @@ func (r *reader) each(file, what string, list *yaml.Node, row func(string, *yaml
 		return
 	}
 	for _, n := range list.Content {
-		if r.rows++; r.rows > maxRows {
-			r.cut[file] = true
-			r.skip(file, "", "its values aren't offered: the unit has more than %d tags and alarms", maxRows)
+		if !r.row(file) {
 			return
 		}
-		if n.Kind == yaml.MappingNode {
-			row(file, n)
+		if n.Kind != yaml.MappingNode { // then the card has none of the list
+			r.cut[file] = true
+			r.skip(file, "", "%s has a row that is no tag and no alarm", what)
+			return
+		}
+		row(file, n)
+	}
+}
+
+// row counts a tag, an alarm, a rule or the alarms' defaults. After the last that is read, nothing of the
+// file that has one more is offered, and no other file is read.
+func (r *reader) row(file string) bool {
+	if r.full {
+		return false
+	}
+	if r.rows++; r.rows > maxRows {
+		r.full, r.cut[file] = true, true
+		r.skip(file, "", "its values aren't offered: the unit has more than %d tags, alarms and rules", maxRows)
+	}
+	return !r.full
+}
+
+// place finds the text of each value, all of a file in one sweep. When one of a setpoint's can't be found
+// none of them is offered: a limit would count for nobody. The same for an alarm's.
+func (r *reader) place() {
+	byFile := map[string][]*Value{}
+	for i := range r.Values {
+		v := &r.Values[i]
+		byFile[v.File] = append(byFile[v.File], v)
+	}
+	lost := map[string]bool{}
+	for name, vs := range byFile {
+		slices.SortFunc(vs, func(a, b *Value) int {
+			return cmp.Or(cmp.Compare(a.node.Line, b.node.Line), cmp.Compare(a.node.Column, b.node.Column))
+		})
+		c := cursor{data: r.files[name].data, line: 1, col: 1}
+		for _, v := range vs {
+			ok := c.to(v.node.Line, v.node.Column)
+			if v.off = c.off; !ok || !v.at(c.data) {
+				lost[owner(v.Kind, v.Name)] = true
+			}
 		}
 	}
+	told := map[string]bool{}
+	r.Values = slices.DeleteFunc(r.Values, func(v Value) bool {
+		of := owner(v.Kind, v.Name)
+		if lost[of] && !told[of] {
+			told[of] = true
+			r.skip(v.File, cmp.Or(v.Name, defaultsName), "one of its values can't be found in the text")
+		}
+		return lost[of]
+	})
+}
+
+// at reports whether v's text is where it should be.
+func (v *Value) at(data []byte) bool {
+	return v.Now != "" && bytes.HasPrefix(data[v.off:], []byte(v.Now))
+}
+
+// cursor goes through a text once. YAML counts columns in characters.
+type cursor struct {
+	data           []byte
+	off, line, col int
+}
+
+// to goes on to a place, which isn't before the last one.
+func (c *cursor) to(line, col int) bool {
+	for c.line < line {
+		j := bytes.IndexByte(c.data[c.off:], '\n')
+		if j < 0 {
+			return false
+		}
+		c.off, c.line, c.col = c.off+j+1, c.line+1, 1
+	}
+	for c.col < col {
+		if c.off >= len(c.data) || c.data[c.off] == '\n' {
+			return false
+		}
+		_, size := utf8.DecodeRune(c.data[c.off:])
+		c.off, c.col = c.off+size, c.col+1
+	}
+	return true
+}
+
+// defaultsName is for a reason only: a skip without a name is a whole file.
+const defaultsName = "the alarms' defaults"
+
+// badName is why a tag or an alarm with that name isn't offered: a person must see which one it is.
+func badName(n *yaml.Node) string {
+	switch {
+	case n.Style != 0:
+		return "its name is in quotes or has a tag of YAML's"
+	case utf8.RuneCountInString(n.Value) > maxName:
+		return "its name is too long"
+	case strings.ContainsFunc(n.Value, func(c rune) bool { return !unicode.IsPrint(c) }):
+		return "its name has a character that can't be seen"
+	}
+	return ""
 }
 
 func (r *reader) tag(file string, t *yaml.Node) {
@@ -300,6 +432,10 @@ func (r *reader) tag(file string, t *yaml.Node) {
 	}
 	r.owners[owner("setpoint", name)]++
 	if !strings.EqualFold(text(t, "role"), "setpoint") {
+		return
+	}
+	if why := badName(at(t, "name")); why != "" {
+		r.skip(file, fmt.Sprintf("a tag at line %d", t.Line), "%s", why)
 		return
 	}
 	lo, hi, init := at(t, "min"), at(t, "max"), at(t, "init")
@@ -341,22 +477,27 @@ func (r *reader) tag(file string, t *yaml.Node) {
 }
 
 func (r *reader) alarm(file string, a *yaml.Node) {
-	id := text(a, "id")
-	if id == "" {
-		id = text(a, "tag") // as naut has it
+	from := "id"
+	if text(a, from) == "" {
+		from = "tag" // as naut has it
 	}
+	id := text(a, from)
 	if at(a, "match") != nil || id == "" {
 		return // a rule: it has no name to keep it by
 	}
 	r.owners[owner("alarm", id)]++
+	if at(a, "on-delay") == nil && at(a, "off-delay") == nil {
+		return
+	}
+	if why := badName(at(a, from)); why != "" {
+		r.skip(file, fmt.Sprintf("an alarm at line %d", a.Line), "%s", why)
+		return
+	}
 	r.delays(file, "alarm", id, a)
 }
 
 func (r *reader) delays(file, kind, id string, a *yaml.Node) {
-	name := id
-	if kind == "defaults" {
-		name = "the alarms' defaults" // a skip without a name is a whole file
-	}
+	name := cmp.Or(id, defaultsName)
 	for _, key := range []string{"on-delay", "off-delay"} {
 		n := at(a, key)
 		if n == nil {
@@ -374,10 +515,6 @@ func (r *reader) delays(file, kind, id string, a *yaml.Node) {
 }
 
 func (r *reader) add(v Value, n *yaml.Node) {
-	if _, ok := offset(r.files[v.File].data, n); !ok {
-		r.skip(v.File, v.Name, "its %s can't be found in the text", v.Key)
-		return
-	}
 	v.ID, v.Now, v.node = owner(v.Kind, v.Name)+"/"+v.Key, n.Value, n
 	r.Values = append(r.Values, v)
 }

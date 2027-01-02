@@ -1,6 +1,7 @@
 package unitvalue
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -187,6 +188,17 @@ func TestReadLeavesOut(t *testing.T) {
 		"a delay in quotes":  {"alarms: {defs: [{id: a, on-delay: '5s'}]}\n", "plain time"},
 		"a file outside":     {"tag-files: [../x.yaml]\n", "no file of the unit"},
 		"a file that isn't":  {"tag-files: [x.yaml]\n", "it isn't there"},
+		"a name in quotes":   {"tags: [{name: 'A', role: setpoint, init: 1}]\n", "its name is in quotes"},
+		"a binary name":      {"tags: [{name: !!binary QQ==, role: setpoint, init: 1}]\n", "its name is in quotes or has a tag"},
+		"a hidden character": {"tags: [{name: A\u202e, role: setpoint, init: 1}]\n", "can't be seen"},
+		"an odd space":       {"alarms: {defs: [{tag: a\u00a0, on-delay: 1s}]}\n", "can't be seen"},
+		"a long name":        {"tags: [{name: " + strings.Repeat("é", 61) + ", role: setpoint, init: 1}]\n", "too long"},
+		"a binary key":       {"tags: [{name: A, role: setpoint, init: 1, !!binary aW5pdA==: 5}]\n", "no plain word"},
+		"a row that is none": {sp("init: 1") + "- 5\n", "no tag and no alarm"},
+		"True":               {sp("init: True"), "no plain number"},
+		"minus zero":         {sp("init: -0"), "no plain number"},
+		"a long number":      {sp("init: 0." + strings.Repeat("1", 40)), "too long"},
+		"a delay of a word":  {"alarms: {defs: [{id: a, on-delay: soon}]}\n", "plain time"},
 		"itself":             {"tag-files: [./nautilus.yaml]\n", "named more than once"},
 	} {
 		l := Read(of(c.manifest))
@@ -237,7 +249,34 @@ func TestReadHasBounds(t *testing.T) {
 	if l = Read(of("tags:\n" + skips.String())); len(l.Skips) != maxSkips || l.More != 80-maxSkips {
 		t.Errorf("skips: %d and %d more", len(l.Skips), l.More)
 	}
+	// Each of these took half a minute and more when every value was looked for from the start of the file.
+	rows := func(sep string) string {
+		var b strings.Builder
+		for i := range 4000 {
+			fmt.Fprintf(&b, "%s{name: A%d, role: setpoint, init: 1, min: 0, max: 2}", sep, i)
+		}
+		return b.String()
+	}
 	begin := time.Now()
+	for name, data := range map[string]string{
+		"one line":    "{x: \"" + strings.Repeat("x", 5<<19) + "\", tags: [" + rows(",")[1:] + "]}\n",
+		"empty lines": "tags:\n" + strings.Repeat("\n", 600000) + rows("\n- ")[1:] + "\n",
+	} {
+		l := Read(of(data))
+		to := map[string]string{}
+		for _, v := range l.Values {
+			if v.Key == "init" {
+				to[v.ID] = "2"
+			}
+		}
+		if out, err := l.Set(to); err != nil || len(to) != 4000 || strings.Count(string(out[Manifest]), "init: 2") != 4000 {
+			t.Errorf("%s: %d values, %d set, %v", name, len(l.Values), len(to), err)
+		}
+	}
+	if d := time.Since(begin); d > 20*time.Second {
+		t.Errorf("large files took %s", d)
+	}
+	begin = time.Now()
 	Read(of("tags: " + strings.Repeat("[", 100000)))
 	Read(of(strings.Repeat("a: {", 50000)))
 	if d := time.Since(begin); d > 20*time.Second {
@@ -328,11 +367,10 @@ func FuzzSet(f *testing.F) {
 					t.Fatalf("%s set to %q reads %q of\n%s", v.ID, to, w.Now, got)
 				}
 				// The bytes before and after that one text are the old ones.
-				off := v.node.Column // only to fail with it
 				if len(got) != len(data)-len(v.Now)+len(w.Now) {
-					t.Fatalf("%s (column %d): %d bytes became %d", v.ID, off, len(data), len(got))
+					t.Fatalf("%s : %d bytes became %d", v.ID, len(data), len(got))
 				}
-				at, _ := offset(data, v.node)
+				at := v.off
 				if string(got[:at]) != string(data[:at]) || string(got[at+len(w.Now):]) != string(data[at+len(v.Now):]) {
 					t.Fatalf("%s: other bytes changed:\n%s", v.ID, got)
 				}
@@ -462,7 +500,7 @@ alarms:
 
 // YAML counts characters, and breaks lines at more than \n. The value is found or not offered.
 func TestThePlaceOfAValue(t *testing.T) {
-	const row = "{name: A, desc: \"é–水🌊\", role: setpoint, init: 1, max: 11}"
+	const row = "{name: A, desc: \"é–水🌊\", max: 11, role: setpoint, init: 1, min: 0}"
 	for name, c := range map[string]struct {
 		before string
 		found  bool
@@ -509,5 +547,60 @@ func TestSameButSeesEveryOtherChange(t *testing.T) {
 		if sameBut(a, read(s), want) {
 			t.Errorf("not seen: %q", s)
 		}
+	}
+}
+
+// A value whose place isn't found takes its tag's others with it. Else the limit that it is would count for
+// nobody, and Set would write what naut refuses.
+func TestNoValueOfASetpointWithoutTheOthers(t *testing.T) {
+	for _, data := range []string{
+		"\uFEFFtags: [{name: A, role: setpoint, min: 5,\n init: 7, max: 9}]\n",
+		"\uFEFFtags: [{name: A, role: setpoint, init: 7,\n min: 5, max: 9}]\n",
+		"tags: [{name: A, role: setpoint, init: 7, min: ! 5}]\n",
+		"tags: [{name: A, role: setpoint, init: ! 7, min: 5, max: 9}]\n",
+	} {
+		if l := Read(of(data)); len(l.Values) != 0 || len(l.Skips) != 1 || l.Skips[0] != (Skip{Manifest, "A", "one of its values can't be found in the text"}) {
+			t.Errorf("%q: %+v, %v", data, l.Values, l.Skips)
+		}
+	}
+	files := map[string]string{Manifest: "tag-files: [t.yaml]\n", "t.yaml": "\uFEFF- min: 5\n  name: A\n  role: setpoint\n  init: 7\n- {name: B, role: setpoint, init: 1}\n"}
+	if l := Read(unit(files)); len(l.Values) != 1 || l.Values[0].Name != "B" || len(l.Skips) != 1 {
+		t.Errorf("a tag file: %+v, %v", l.Values, l.Skips)
+	}
+}
+
+// Should a place ever be wrong, the second reading refuses what was written there.
+func TestAWrongPlaceIsNotWritten(t *testing.T) {
+	l := Read(of("tags:\n- {name: A, role: setpoint, init: 1}\n- {name: B, role: setpoint, init: 1}\n# 1\n"))
+	a, b := l.byID["setpoint/A/init"], l.byID["setpoint/B/init"]
+	right := l.Values[a].off
+	for _, off := range []int{l.Values[b].off, len(l.files[Manifest].data) - 2} {
+		l.Values[a].off = off
+		if out, err := l.Set(map[string]string{"setpoint/A/init": "2"}); err == nil || out != nil {
+			t.Errorf("at %d: %s", off, out)
+		}
+	}
+	l.Values[a].off = right
+	if _, err := l.Set(map[string]string{"setpoint/A/init": "2"}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRulesAreNotOffered(t *testing.T) {
+	l := Read(unit(map[string]string{Manifest: "alarm-files: [a.yaml]\nalarms: {defs: [{id: d, match: {type: X}, on-delay: 1s}], rules: [{id: r, on-delay: 1s}]}\n",
+		"a.yaml": "- {tag: T, match: {type: X}, on-delay: 1s}\n- {tag: U, on-delay: 1s}\n"}))
+	if len(l.Values) != 1 || l.Values[0].Name != "U" {
+		t.Errorf("%+v", l.Values)
+	}
+}
+
+// Sum tells a caller that the file has changed since. A file that offers nothing isn't kept.
+func TestSum(t *testing.T) {
+	l := Read(unit(map[string]string{Manifest: "tag-files: [t.yaml]\n", "t.yaml": "- {name: A, role: setpoint, init: 1}\n"}))
+	if want := fmt.Sprintf("%x", sha256.Sum256([]byte("- {name: A, role: setpoint, init: 1}\n"))); l.Sum("t.yaml") != want {
+		t.Errorf("%q, want %q", l.Sum("t.yaml"), want)
+	}
+	if l.Sum(Manifest) != "" || l.Sum("x") != "" || len(l.files) != 1 {
+		t.Errorf("%d files kept", len(l.files))
 	}
 }
