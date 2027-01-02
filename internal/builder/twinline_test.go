@@ -374,6 +374,24 @@ func TestARoundForValuesKeepsThePlaceOfItsTwin(t *testing.T) {
 		t.Errorf("somebody took the place: %v", e.twins.has)
 	}
 	e.runs(x[0])
+	// One that comes out of them without a start leaves it too.
+	e.valuesGate(x[0], func() { e.gate.err = errors.New("cut") })
+	e.b.Step(e.ctx) //nolint:errcheck // as above
+	if _, err := e.st.Transition(x[0], store.Review, func(*store.Request) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.runs(x[1])
+	// Other checks give the place of a twin up.
+	e.b.keepPlace(x[1], false)
+	if _, ok := e.b.twinKept[x[1]]; ok {
+		t.Error("kept through other checks")
+	}
+	e.b.stopTwin(x[1])
+	e.runs(x[2])
+	e.b.stopTwin(x[2])
+	e.anew(x[0])
+	e.anew(x[1])
+	e.runs(x[0])
 	// One that is withdrawn in them leaves it.
 	e.valuesGate(x[0], func() { e.gate.err = errors.New("cut") })
 	e.b.Step(e.ctx) //nolint:errcheck // as above
