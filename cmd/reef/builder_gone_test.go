@@ -133,6 +133,7 @@ func TestServerGoneIsForThisBuilder(t *testing.T) {
 	}
 	says := func(code int, want, word string, keys ...string) {
 		t.Helper()
+		defer letsGo(t, dir)
 		var out bytes.Buffer
 		if got := builderCmd(t.Context(), append([]string{"catch-up", "--server-gone", "--repo", repo, "--state", dir, "--remote", "file://" + at("none.git"), "--remote-token-file", at("token"),
 			"--signing-key"}, keys...), strings.NewReader(word), &out, &out); got != code || !strings.Contains(out.String(), want) {
@@ -225,7 +226,7 @@ func TestWhatStartsWithoutTheServer(t *testing.T) {
 	}
 	is := func(on string, units ...string) {
 		t.Helper()
-		if got, us, err := startsWithout(t.Context(), repo, state, "a", head, false); err != nil || got != on || !slices.Equal(us, units) {
+		if got, us, err := startsWithout(t.Context(), repo, state, "a", head, "", false); err != nil || got != on || !slices.Equal(us, units) {
 			t.Errorf("%s %v %v", got, us, err)
 		}
 	}
@@ -243,8 +244,12 @@ func TestWhatStartsWithoutTheServer(t *testing.T) {
 	}
 	s.Close()
 	is(old, "fan", "lift", "pump")
+	// An earlier catch-up set main, and the person is asked of what starts then.
+	if got, us, err := startsWithout(t.Context(), repo, state, "a", head, head, false); err != nil || got != head || !slices.Equal(us, []string{"fan", "lift"}) {
+		t.Errorf("with a floor: %s %v %v", got, us, err)
+	}
 	// The git server answers and has nothing: then serve starts on main.
-	if got, us, err := startsWithout(t.Context(), repo, state, "a", head, true); err != nil || got != head || !slices.Equal(us, []string{"fan", "lift"}) {
+	if got, us, err := startsWithout(t.Context(), repo, state, "a", head, "", true); err != nil || got != head || !slices.Equal(us, []string{"fan", "lift"}) {
 		t.Errorf("an empty server: %s %v %v", got, us, err)
 	}
 }

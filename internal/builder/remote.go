@@ -567,6 +567,7 @@ func (b *Builder) waitCI(ctx context.Context, r store.Request, spec MergeSpec) e
 			b.setDue(r.ID, b.now().Add(b.RemoteTimes.Poll))
 			return nil
 		}
+		b.beforeLanding(ctx)
 		merged, err := b.WS.Land(ctx, spec, rg.Staged)
 		if err == nil && merged != rg.Staged {
 			err = fmt.Errorf("builder: %s: landed %s, not the staged %s", r.ID, merged, rg.Staged)

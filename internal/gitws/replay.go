@@ -665,6 +665,18 @@ func (r *Repo) After(ctx context.Context, commit, old string) (bool, error) {
 	return err == nil, err
 }
 
+// Common is the newest version that both a and b have, "" when they have none, or when the repo lacks one of the two.
+func (r *Repo) Common(ctx context.Context, a, b string) (string, error) {
+	if !r.HasCommit(ctx, a) || !r.HasCommit(ctx, b) {
+		return "", ctx.Err()
+	}
+	oid, err := r.line(ctx, "merge-base", a, b)
+	if exitCode(err) == 1 && ctx.Err() == nil {
+		return "", nil
+	}
+	return oid, err
+}
+
 // Date is when commit was made, in RFC 3339.
 func (r *Repo) Date(ctx context.Context, commit string) (string, error) {
 	if err := checkOID("commit", commit); err != nil {

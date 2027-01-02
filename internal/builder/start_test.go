@@ -23,6 +23,7 @@ type history struct {
 	n      int // main's head is m<n>
 	reqs   []store.Request
 	last   string
+	floor  string
 	remote Remote
 	listNo error
 	noMain bool
@@ -50,7 +51,7 @@ func (h *history) plan() (StartPlan, error) {
 	if wants == nil {
 		wants = func(string, string) bool { return true }
 	}
-	return Start{Remote: h.remote, Head: at(h.n), Last: h.last, Holds: h.holds, Wants: wants, Wrote: h.wrote,
+	return Start{Remote: h.remote, Head: at(h.n), Last: h.last, Floor: h.floor, Holds: h.holds, Wants: wants, Wrote: h.wrote,
 		Units:  func(string) ([]string, error) { return []string{"lift", "tank"}, nil },
 		Exists: func(c string) bool { return h.holds(at(h.n), c) },
 		List:   func() ([]store.Request, error) { return h.reqs, h.listNo },
@@ -941,5 +942,62 @@ func TestStartedBefore(t *testing.T) {
 	}
 	if s := strings.Join(log, "\n"); !strings.Contains(s, "tank runs m1, as before that change") {
 		t.Errorf("the log: %s", s)
+	}
+}
+
+// The requests here are from a copy, and a catch-up set m3 since. Whatever the choice goes by, nothing starts below that.
+func TestNoStartGoesBelowTheFloor(t *testing.T) {
+	away := asked{err: errors.New("no answer")}
+	now := undoes(waiting(2), "r-1") // sent onto the plant before its push
+	now.Decision.ApplyNow = &store.ApplyNow{}
+	for name, c := range map[string]struct {
+		reqs   []store.Request
+		last   string
+		remote Remote
+		was    string // without the floor
+	}{
+		"the newest one known as pushed":     {[]store.Request{done(1, &yes)}, "", away, "m1"},
+		"before the oldest that isn't":       {[]store.Request{done(1, &yes), waiting(2)}, "", away, "m1"},
+		"a revert on the plant, server away": {[]store.Request{done(1, &yes), undoes(done(2, nil), "r-1")}, "", away, "m2"},
+		"the last one that was well":         {[]store.Request{undoes(done(1, nil), "r-0")}, "m2", away, "m2"},
+		"a revert sent onto the plant":       {[]store.Request{done(1, &yes), now}, "", away, "m2"},
+		"a server that is behind":            {nil, "", asked{held: "m1"}, "m1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &history{t: t, n: 4, reqs: c.reqs, last: c.last, remote: c.remote}
+			if p := h.must(); p.Commit != c.was {
+				t.Fatalf("%s without a floor: this isn't the case that it is for", p.Commit)
+			}
+			h.floor = "m3"
+			p := h.must()
+			if p.Commit != "m3" {
+				t.Errorf("it starts on %s: %q", p.Commit, h.log)
+			}
+			if p.Unpushed != nil && len(p.Unpushed.WentBack) > 0 {
+				t.Errorf("it says that %v went back, and m3 has them", p.Unpushed.WentBack)
+			}
+		})
+	}
+
+	// A version above it is left as it is, and a unit that can't run it goes back no further than the floor.
+	h := &history{t: t, n: 4, reqs: []store.Request{done(1, &yes), half(done(4, &yes), "m2")}, remote: asked{held: "m4"}}
+	if p := h.must(); p.Commit != "m4" || p.Back["tank"] != "m2" {
+		t.Fatalf("%+v: this isn't the case that it is for", p)
+	}
+	h.floor = "m3"
+	if p := h.must(); p.Commit != "m4" || len(p.Back)+len(p.Stay) != 0 {
+		t.Errorf("%+v", p)
+	}
+	h.floor = "m2"
+	if p := h.must(); p.Back["tank"] != "m2" {
+		t.Errorf("the floor itself: %+v", p)
+	}
+
+	// A floor that main hasn't: no start, with a remote and without one.
+	for _, r := range []Remote{nil, asked{held: "m4"}, away} {
+		h := &history{t: t, n: 4, remote: r, floor: "m5"}
+		if p, err := h.plan(); err == nil || !strings.Contains(err.Error(), "Run reef builder catch-up again, with --server-gone if") {
+			t.Errorf("%+v %v", p, err)
+		}
 	}
 }

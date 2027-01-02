@@ -17,6 +17,7 @@ type Newer struct {
 	Known  uint64         // the number of the last one that is known here, 0 for none
 	Tip    string         // the commit of Record's, "" when it is here already
 	Main   string         // the server's main, "" when the one here holds it
+	Server string         // the server's main in any case, "" when it has none
 	Over   bool           // Record is another builder's that took over: nothing is to be taken
 }
 
@@ -28,6 +29,7 @@ func (d *Reader) Newer(ctx context.Context, store GoStore, own goahead.PublicKey
 	if err != nil {
 		return n, err
 	}
+	n.Server = srv.main
 	saved, err := store.GoRefs(ctx)
 	if err != nil {
 		return n, err
