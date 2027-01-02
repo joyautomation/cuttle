@@ -85,10 +85,16 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
   entity IDs it proves) and `mode` (`auto` or `manual`). `TEST-PLAN.md` stays as prose for
   people. The gap report reads only `tests.yaml`.
 - **`unverified`** entries are listed in the report, never failed.
-- The report's `design` field is a content hash of the design folder's files, so a report
-  states exactly which design it judged. Git's own folder or file, `.git` at any depth, is no
-  part of it. Every other file is, whether the checks read it or not, so one that cannot be read
-  (a link, a pipe, a file past the limit) is a design error.
+- The report's `design` field is a content hash of the design's files, so a report
+  states exactly which design it judged. Out of it, and never opened, are git's own folder or file
+  (`.git`, at any depth) and, only at the root of the folder, what is no part of a design: `.reef/`
+  (Reef's own folder, with the results), `runner-labels.yaml`, `AGENTS.md` and every other `*.md`. So
+  a new result or a log there doesn't change the hash, and a link there is nobody's business. Every other
+  file is in it, whether the checks read it or not, and so is each file that the design names,
+  wherever it lies and also when it is an `.md`. One that is in and cannot be read (a link, a
+  pipe, a file past the limit) is a design error.
+- The hash covered those files too until this version, so that the same design can have another
+  hash now. What was signed for the old one, such as a plan, has to be made again.
 - A YAML file of the design (`site.yaml`, `tests.yaml`, `cuttle/system.yaml`) is one document. A
   second one (after a line `---`) is an error, since only the first would be read.
 
@@ -794,7 +800,7 @@ All counting is in Go (`internal/uimodel/where.go`, `since.go`); the page only d
   with the same ok status), *closed* (open before, in this report, not open now), *another status*
   (still open, from one status to another), and *no longer in the report* (open before, not in this
   report at all; never counted as closed). If the design hash differs the page says only that
-  files in the site folder changed: the hash also covers captures and results. `reef ui` exits 2
+  files in the site folder changed. `reef ui` exits 2
   for a wrong schema, an unreadable file, or a `--since` report newer than `--gap` (the same time is
   allowed). Without `--since` the page says no earlier report was given and names the flag.
 

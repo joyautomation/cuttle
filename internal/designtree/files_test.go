@@ -1,11 +1,14 @@
 package designtree
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/joyautomation/reef/internal/gap"
 )
 
 // unitRepo is a repository with the files of a unit, a name with a trailing * being a program.
@@ -106,5 +109,51 @@ func TestNoIDWhenTheFilesAreNotTheCommits(t *testing.T) {
 				t.Errorf("%+v", got)
 			}
 		})
+	}
+}
+
+// opensFS notes each file that is opened in it.
+type opensFS struct {
+	fsys   fs.FS
+	opened map[string]bool
+}
+
+func (o opensFS) Open(name string) (fs.File, error) {
+	f, err := o.fsys.Open(name)
+	if err == nil {
+		if i, serr := f.Stat(); serr == nil && !i.IsDir() {
+			o.opened[name] = true
+		}
+	}
+	return f, err
+}
+
+// Every file of a unit that is read for its tree id is in the design's hash, whatever its name.
+func TestTheFilesOfAUnitAreInTheDesignsHash(t *testing.T) {
+	site, unit := unitRepo(t, map[string]string{"nautilus.yaml": "name: u1\n", "AGENTS.md": "x", ".reef/log": "x", "runner-labels.yaml": "x"})
+	must(t, os.WriteFile(filepath.Join(site, "site.yaml"), []byte("argonaut: 1\nsite: {id: t}\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(site, "tests.yaml"), []byte("tests: []\n"), 0o644))
+	hash := func() string {
+		d, err := gap.LoadDesign(os.DirFS(site))
+		must(t, err)
+		return d.Hash
+	}
+	rec := opensFS{os.DirFS(site), map[string]bool{}}
+	if got := in(site, rec, []string{"u1"})["u1"]; got.ID == "" {
+		t.Fatalf("%+v", got)
+	}
+	if len(rec.opened) != 4 {
+		t.Errorf("opened %v", rec.opened)
+	}
+	first := hash()
+	for name := range rec.opened {
+		p := filepath.Join(unit, strings.TrimPrefix(name, "cuttle/units/u1/"))
+		old, err := os.ReadFile(p)
+		must(t, err)
+		must(t, os.WriteFile(p, append(old, '#'), 0o644))
+		if hash() == first {
+			t.Errorf("another %s has the same hash", name)
+		}
+		must(t, os.WriteFile(p, old, 0o644))
 	}
 }

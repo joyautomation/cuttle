@@ -2,8 +2,6 @@ package gap
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,10 +48,22 @@ type testsFile struct {
 }
 
 // LoadDesign reads site.yaml (checked with the manifest rules) and tests.yaml, and hashes
-// every file in the folder. Any problem with the design is one *DesignError that lists every
+// the design's files (hash.go). Any problem with the design is one *DesignError that lists every
 // problem found in both files, so exit 2 says everything to fix at once.
 func LoadDesign(fsys fs.FS) (*Design, error) {
 	fsys = withoutGit{fsys}
+	d, err := readDesign(fsys)
+	if err != nil {
+		return nil, err
+	}
+	if d.Hash, err = hashDesign(fsys, manifest.FormatArgonaut, namedFiles(d.Site)); err != nil {
+		return nil, &DesignError{errors.New(said(err))}
+	}
+	return d, nil
+}
+
+// readDesign is LoadDesign without the hash.
+func readDesign(fsys fs.FS) (*Design, error) {
 	site, ages, problems := loadSite(fsys)
 	tests, tprobs := loadTests(fsys)
 	problems = append(problems, tprobs...)
@@ -68,11 +78,7 @@ func LoadDesign(fsys fs.FS) (*Design, error) {
 	if len(problems) > 0 {
 		return nil, &DesignError{errors.New(strings.Join(problems, "\n  "))}
 	}
-	h, err := hashTree(fsys)
-	if err != nil {
-		return nil, &DesignError{errors.New(said(err))}
-	}
-	return &Design{Site: site, Tests: tests, MaxAge: ages, Hash: h, SwitchConfig: rendered}, nil
+	return &Design{Site: site, Tests: tests, MaxAge: ages, SwitchConfig: rendered}, nil
 }
 
 // withoutGit is a design folder without git's own folder or file, at any depth: nothing in it is part of the
@@ -151,31 +157,6 @@ func loadTests(fsys fs.FS) ([]Test, []string) {
 		seenEsc[EscapeSegment(t.ID)] = t.ID
 	}
 	return tf.Tests, printables(probs)
-}
-
-// hashTree hashes file paths and contents in sorted path order. What can't be read, as a link, is an error:
-// the hash says which design was judged.
-func hashTree(fsys fs.FS) (string, error) {
-	h := sha256.New()
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		b, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(h, "%s\x00%d\x00", p, len(b))
-		h.Write(b)
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // stampLayout is the only valid folder-name time format (GAP-REPORT.md section 2).
