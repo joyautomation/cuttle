@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
 const tank = `# the tank
@@ -249,19 +251,24 @@ func TestReadHasBounds(t *testing.T) {
 	if l = Read(of("tags:\n" + skips.String())); len(l.Skips) != maxSkips || l.More != 80-maxSkips {
 		t.Errorf("skips: %d and %d more", len(l.Skips), l.More)
 	}
-	// Each of these took half a minute and more when every value was looked for from the start of the file.
+	// A look for each value from the start of the file took hundreds of times as long as it takes to parse it.
 	rows := func(sep string) string {
 		var b strings.Builder
-		for i := range 4000 {
+		for i := range 1000 {
 			fmt.Fprintf(&b, "%s{name: A%d, role: setpoint, init: 1, min: 0, max: 2}", sep, i)
 		}
 		return b.String()
 	}
-	begin := time.Now()
 	for name, data := range map[string]string{
 		"one line":    "{x: \"" + strings.Repeat("x", 5<<19) + "\", tags: [" + rows(",")[1:] + "]}\n",
 		"empty lines": "tags:\n" + strings.Repeat("\n", 600000) + rows("\n- ")[1:] + "\n",
 	} {
+		begin := time.Now()
+		if err := yamlfile.Check([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+		parse := time.Since(begin)
+		begin = time.Now()
 		l := Read(of(data))
 		to := map[string]string{}
 		for _, v := range l.Values {
@@ -269,14 +276,16 @@ func TestReadHasBounds(t *testing.T) {
 				to[v.ID] = "2"
 			}
 		}
-		if out, err := l.Set(to); err != nil || len(to) != 4000 || strings.Count(string(out[Manifest]), "init: 2") != 4000 {
+		if out, err := l.Set(to); err != nil || len(to) != 1000 || strings.Count(string(out[Manifest]), "init: 2") != 1000 {
 			t.Errorf("%s: %d values, %d set, %v", name, len(l.Values), len(to), err)
 		}
+		d := time.Since(begin)
+		t.Logf("%s: %s, and %s to parse it", name, d, parse)
+		if d > 40*parse+time.Second {
+			t.Errorf("%s took %s, and %s to parse it", name, d, parse)
+		}
 	}
-	if d := time.Since(begin); d > 20*time.Second {
-		t.Errorf("large files took %s", d)
-	}
-	begin = time.Now()
+	begin := time.Now()
 	Read(of("tags: " + strings.Repeat("[", 100000)))
 	Read(of(strings.Repeat("a: {", 50000)))
 	if d := time.Since(begin); d > 20*time.Second {
