@@ -612,6 +612,7 @@ type fakeTwins struct {
 	most  int
 	has   map[string]bool
 	big   map[string]bool
+	free  int
 	asked []string // who Place was asked for
 	freed func()
 }
@@ -668,7 +669,7 @@ func (t *fakeTwins) Place(s contract.TwinSpec) error {
 		return &contract.TwinRefused{Unit: s.Units[0], Wait: contract.WaitPlace, Why: fmt.Sprintf("at most %d.", t.most)}
 	}
 	if t.big[s.RequestID] {
-		return &contract.TwinRefused{Unit: s.Units[0], Wait: contract.WaitMemory, Why: "too little memory."}
+		return &contract.TwinRefused{Unit: s.Units[0], Wait: contract.WaitMemory, Why: fmt.Sprintf("too little memory: %d.", t.free)}
 	}
 	return nil
 }

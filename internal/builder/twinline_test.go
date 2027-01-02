@@ -151,7 +151,7 @@ func TestMemoryIsLookedAtOnceAMinute(t *testing.T) {
 	e.twins.big[big] = true
 	before := time.Now()
 	e.one()
-	e.waits(big, "too little memory.")
+	e.waits(big, "too little memory: 0.")
 	at := e.b.nextTwin()
 	if at.Before(before.Add(lookForMemory)) || at.After(time.Now().Add(lookForMemory)) {
 		t.Errorf("the next look: %v after", at.Sub(before))
@@ -168,11 +168,12 @@ func TestMemoryIsLookedAtOnceAMinute(t *testing.T) {
 		e.b.mu.Unlock()
 	}
 	was := told
-	for range 3 {
+	for i := range 3 {
+		e.twins.free = i / 2 // the card gets another number once
 		minute()
 		e.runs(x[0])
 	}
-	if n := len(e.twins.asked) - asked; n != 3 || e.lines(big, "") != 1 || told != was {
+	if n := len(e.twins.asked) - asked; n != 3 || e.lines(big, "") != 1 || told != was+1 {
 		t.Errorf("%d looks in three minutes, %d lines of the log, the card told %d times", n, e.lines(big, ""), told-was)
 	}
 	// One that needs less doesn't wait for it, but for the look.
@@ -181,7 +182,7 @@ func TestMemoryIsLookedAtOnceAMinute(t *testing.T) {
 	e.waits(small, "others wait for one too")
 	minute()
 	e.runs(x[0], small)
-	e.waits(big, "too little memory.")
+	e.waits(big, "too little memory: 1.")
 	delete(e.twins.big, big)
 	minute()
 	e.runs(x[0], small, big)
@@ -291,6 +292,25 @@ func TestTheLineIsForARequestInReview(t *testing.T) {
 	set(store.Review)
 	e.runs(x[2])
 	e.b.stopTwin(x[2])
+	e.runs(x[1])
+}
+
+// A place got free while the only one that waits was out of its review: it gets it as it comes back.
+func TestTheLineIsLookedAtAfterAReturnToReview(t *testing.T) {
+	e, x := lineSetup(t, 1, 2)
+	to := func(s store.State) {
+		t.Helper()
+		_, err := e.st.Transition(x[1], s, func(*store.Request) error { return nil })
+		e.ok(err)
+	}
+	e.comment(x[1], "more")
+	to(store.Working)
+	e.b.stopTwin(x[0])
+	if e.b.startWaiting(e.ctx, nil) {
+		t.Error("started out of its review")
+	}
+	to(store.Gating)
+	to(store.Review)
 	e.runs(x[1])
 }
 
