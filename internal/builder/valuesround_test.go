@@ -3,6 +3,7 @@ package builder
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/store"
 )
 
@@ -95,6 +97,78 @@ func TestValuesGoIntoTheChange(t *testing.T) {
 	}
 	if rec := string(Record(r)); !strings.Contains(rec, `"value": "62.5"`) || !strings.Contains(rec, `"value": "50.0"`) {
 		t.Error("the record lacks the values")
+	}
+	// Only the front's own readers get them.
+	if d, err := s.Get(e.ctx, front, id); err != nil || d.Decision == nil || len(d.Decision.Values) != 2 {
+		t.Errorf("a person: %+v, %v", d.Decision, err)
+	}
+	if d, err := s.Get(e.ctx, api.Caller{User: "admin", From: authz.Agent, Token: "laptop"}, id); err != nil || d.Decision == nil || d.Decision.Values != nil {
+		t.Errorf("an agent: %+v, %v", d.Decision, err)
+	}
+}
+
+// More tags have a person's value than the card shows of a unit, as the change got more units since.
+func TestMoreValuesThanTheCardShows(t *testing.T) {
+	src := t.TempDir()
+	unit := func(name, manifest string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(src, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, name, "nautilus.yaml"), []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const units = 5
+	most := cardRows(units)
+	var b strings.Builder
+	b.WriteString("tags:\n")
+	for i := range most + 1 {
+		fmt.Fprintf(&b, "- {name: A%d, role: setpoint, init: 1, max: 9}\n", i)
+	}
+	unit("tank", b.String())
+	e, s := svcSetup(t, `mkdir -p units && cp -r "`+src+`/." units/
+echo "@cost 0.10"; echo "## Summary"; echo "Done."
+`)
+	id := e.create("a tank", "")
+	e.step()
+	e.want(id, store.Review)
+	for at := 0; at <= most; at += maxValuesCall {
+		var kv []string
+		for i := at; i < min(at+maxValuesCall, most+1); i++ {
+			kv = append(kv, fmt.Sprintf("setpoint/A%d/init", i), "2")
+		}
+		mustSet(t, e, s, id, kv...)
+	}
+	for i := range units - 1 {
+		unit(fmt.Sprintf("more%d", i), "name: more\n")
+	}
+	e.comment(id, "more units")
+	e.step()
+	e.want(id, store.Review)
+	puts(t, e, s, id)
+	if err := approves(e, s, id); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), fmt.Sprintf("values of %d tags and alarms in the unit tank, and the card shows %d", most+1, most)) {
+		t.Errorf("an approval of what the card doesn't show: %v", err)
+	}
+	// The way out that it names.
+	mustSet(t, e, s, id, "setpoint/A0/init", "null")
+	puts(t, e, s, id)
+	if err := approves(e, s, id); err != nil {
+		t.Error(err)
+	}
+}
+
+// A runner whose poll matched the request before the click gets no lease for Reef's round.
+func TestNoRunnerStartsAValuesRound(t *testing.T) {
+	e, s, id, _ := valuesEnv(t)
+	mustSet(t, e, s, id, levelSP, "62.5")
+	putIn(t, e, s, id)
+	w := &waiter{c: e.run.c, body: runnerapi.TakeBody{Process: e.run.process, Runner: e.run.info()}, done: make(chan *runnerapi.Lease, 1)}
+	if l, err := e.b.startRound(e.ctx, e.get(id), w); l != nil || err != nil {
+		t.Errorf("%+v %v", l, err)
+	}
+	if r := e.want(id, store.Queued); r.Lease != nil || r.NextRound != store.RoundValues || len(r.Rounds) != 1 {
+		t.Errorf("%+v", r)
 	}
 }
 
@@ -577,7 +651,7 @@ func TestWhenValuesCanBePutIn(t *testing.T) {
 	if err := call(front, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := call(front, now); code(err) != api.CodeWrongState {
+	if err := call(front, now); code(err) != api.CodeWrongState || !strings.Contains(err.Error(), "a change that is in review") {
 		t.Errorf("a second click: %v", err)
 	}
 	if r := e.get(id); len(r.Rounds) != 1 {
