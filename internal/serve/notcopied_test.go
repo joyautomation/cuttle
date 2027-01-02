@@ -500,7 +500,8 @@ func TestAStartThatCantWriteItsRecordKeepsTheFiles(t *testing.T) {
 	s.keptAre("one trouble", `{"n":1}`, `{"n":4}`)
 }
 
-func TestAStartThatFailsAfterAKeptEndBeginsANewPeriod(t *testing.T) {
+// It takes its record back: nothing ran in between, so the next run comes after the kept one.
+func TestAStartThatFailsAfterAKeptEndGoesOnWithThePeriod(t *testing.T) {
 	s := twoOfOneTrouble(t)
 	s.stopsOver(`{"n":3}`)
 	sup := s.h.Sup
@@ -511,7 +512,7 @@ func TestAStartThatFailsAfterAKeptEndBeginsANewPeriod(t *testing.T) {
 	s.h.Sup = sup
 	s.starts()
 	s.endsOver(`{"n":4}`)
-	s.keptAre("nothing removed", `{"n":1}`, `{"n":3}`, `{"n":4}`)
+	s.keptAre("one trouble", `{"n":1}`, `{"n":4}`)
 }
 
 func TestADeathAfterTheRecordKeepsTheFiles(t *testing.T) {

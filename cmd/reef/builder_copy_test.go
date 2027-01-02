@@ -340,7 +340,15 @@ func (p *pair) signsFor(version, bs string, number uint64, files string, moves .
 	if bs == version {
 		sumB = files
 	}
-	rec, sig, err := key.Sign(goahead.Record{Term: 1, Number: number, At: "2026-01-02T03:04:05Z", Complete: true,
+	prev := ""
+	if p.goesOn {
+		before, _, err := repo.ReadGoAhead(t.Context(), gitOut(t, p.server, "rev-parse", "refs/reef/go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prev = goahead.Hash(before)
+	}
+	rec, sig, err := key.Sign(goahead.Record{Term: 1, Prev: prev, Number: number, At: "2026-01-02T03:04:05Z", Complete: true,
 		Instances: []goahead.Instance{{Name: "a", Commit: version, Files: files}, {Name: "b", Commit: bs, Files: sumB}}, Moves: moves})
 	if err != nil {
 		t.Fatal(err)

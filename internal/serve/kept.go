@@ -5,8 +5,9 @@ package serve
 //
 // A failing period begins with a run that ends so. It goes on with the next such run only
 // if that one started right after it: a run's record says, from its start, which run it
-// came after. A run that ends well in between, a start that fails after it wrote its record,
-// a record that can't be read, a mark that can't be written: each begins a new period. Of a
+// came after. A run that ends well in between, a Reef that dies between a start's record and
+// its controller, a record that can't be read, a mark that can't be written: each begins a
+// new period. A start that fails takes its record back (dropRecord) and begins none. Of a
 // period Reef never removes the first file, whose values a person last worked with; a
 // later one of it takes the place of the newest. A new period removes nothing, so where
 // Reef doesn't know, more files stay, not fewer.
@@ -167,6 +168,16 @@ func (h *NautHost) markKept(unit, export string) {
 	if err := os.RemoveAll(filepath.Join(h.StateDir, "exports", replaced.Export)); err != nil {
 		log.Printf("reef: %s: removing an older kept export: %v", unit, h.plain(err))
 	}
+}
+
+// takesPlace says that markKept would remove an older kept run for the one in export, which has just ended.
+func (h *NautHost) takesPlace(unit, export string) bool {
+	m, err := h.readMark(unit)
+	if err != nil || m.names(filepath.Base(export)) || m.First == nil || m.Newest == nil || h.removed(unit, *m.First) {
+		return false
+	}
+	r, err := readRecord(h.recordPath(unit))
+	return err == nil && r.Export == filepath.Base(export) && r.After == m.Newest.Export
 }
 
 // wasKept says that the mark names export.
