@@ -1,0 +1,45 @@
+# A small water system: two wells, a tank and two booster pumps, run by units on one machine.
+reef: 1
+site: { id: example-water, name: "Small water system" }
+places:
+  well-1-site: { kind: site, name: "Well 1" }
+  well-2-site: { kind: site, name: "Well 2" }
+  booster-site: { kind: site, name: "Tank and booster station" }
+networks:
+  control: { cidr: 10.20.0.0/24, about: { cidr: { from: agent, assumed: "no address plan given; a private range" } } }
+devices:
+  box1:
+    kind: host
+    in: booster-site
+    addr: { control: "@control+10" }
+    about: { addr.control: { from: talk, ref: r-1, by: operator } }
+instances:
+  box-1: { on: box1, status: planned }
+units:
+  well-1: { title: "Well 1", role: control, in: well-1-site, on: box-1, redundancy: none, may-stop-for: 30m, status: planned }
+  well-2: { title: "Well 2", role: control, in: well-2-site, on: box-1, redundancy: none, may-stop-for: 30m, status: planned }
+  booster-1: { title: "Tank and booster", role: control, in: booster-site, on: box-1, redundancy: none, status: planned }
+  scada: { title: "SCADA", role: scada, in: booster-site, on: box-1, redundancy: none, may-stop-for: 1h, status: planned }
+equipment:
+  P101: { type: Pump, class: CentrifugalPump, in: well-1-site, unit: well-1, label: "Well 1 pump", status: planned }
+  P201: { type: Pump, class: CentrifugalPump, in: well-2-site, unit: well-2, label: "Well 2 pump", status: planned }
+  TK301: { type: Tank, class: Tank, in: booster-site, unit: booster-1, label: "Storage tank", status: planned }
+  P301: { type: Pump, class: CentrifugalPump, in: booster-site, unit: booster-1, label: "Booster pump 1", status: planned }
+  P302:
+    type: Pump
+    class: CentrifugalPump
+    in: booster-site
+    unit: booster-1
+    label: "Booster pump 2"
+    status: planned
+    unverified: "a second pump, so one can fail; not asked for yet"
+flows:
+  - { from: P101, to: TK301, medium: water }
+  - { from: P201, to: TK301, medium: water }
+  - { from: TK301, to: P301, medium: water }
+  - { from: TK301, to: P302, medium: water }
+tweaks:
+  - { id: address-plan, label: "Control network", group: Site, set: networks.control.cidr, value: network,
+      affects: "every address in the control network", by: agent }
+  - { id: well-1-stop, label: "Well 1 may stop for", group: Site, set: units.well-1.may-stop-for, value: duration,
+      min: 1m, max: 24h, step: 1m, affects: "whether Well 1 needs a standby", by: agent }

@@ -48,10 +48,12 @@ type box struct {
 	noGit int  // the read of a go-ahead, counted from now, for which git can't be run; 0 for none
 	// behind is the go-ahead that the server gives, whatever it names; nil when it gives what it names.
 	behind  *given
-	looks   int    // so many times it was asked for one
-	fetches int    // and for all that it has
-	named   string // what the server names, whatever it has; "" for what it has
-	kill    string // the step at which the process dies, "" for never
+	looks   int      // so many times it was asked for one
+	fetches int      // and for all that it has
+	named   string   // what the server names, whatever it has; "" for what it has
+	asked   []string // the versions whose system.yaml the repo gave
+	exports []string // and those that were exported
+	kill    string   // the step at which the process dies, "" for never
 	log     []string
 	argv    [][]string
 	look    func(string) marker // a file system of the test's own
@@ -374,6 +376,16 @@ func (r *repoSteps) ReadGoAhead(ctx context.Context, c string) (record, signatur
 		}
 	}
 	return r.Repo.ReadGoAhead(ctx, c)
+}
+
+func (r *repoSteps) UnitsAt(ctx context.Context, c string) (map[string]map[string]bool, error) {
+	r.b.asked = append(r.b.asked, c)
+	return r.Repo.UnitsAt(ctx, c)
+}
+
+func (r *repoSteps) Export(ctx context.Context, c, dir string) error {
+	r.b.exports = append(r.b.exports, c)
+	return r.Repo.Export(ctx, c, dir)
 }
 
 func (r *repoSteps) KeepFetched(ctx context.Context, c string) error {

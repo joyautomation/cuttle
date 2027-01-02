@@ -30,10 +30,10 @@ import (
 
 var treeID = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Units returns the tree id of designDir/cuttle/units/<unit> for each unit. A unit that has none (no git, no
+// Units returns the tree id of each unit's folder in designDir, which is where the format has it. A unit that has none (no git, no
 // repository, not committed, or files other than the commit's) gets a Problem and no id: the applied check can
 // then never pass. The words of a Problem are this package's own, so that they are the same on every machine.
-func Units(designDir string, units []string) map[string]gap.UnitTree {
+func Units(designDir string, format manifest.Format, units []string) map[string]gap.UnitTree {
 	design, err := plainfs.Open(designDir)
 	if err != nil {
 		out := map[string]gap.UnitTree{}
@@ -43,24 +43,24 @@ func Units(designDir string, units []string) map[string]gap.UnitTree {
 		return out
 	}
 	defer design.Close()
-	return in(designDir, design, units)
+	return in(designDir, design, format, units)
 }
 
-func in(designDir string, design fs.FS, units []string) map[string]gap.UnitTree {
+func in(designDir string, design fs.FS, format manifest.Format, units []string) map[string]gap.UnitTree {
 	ctx, cancel := context.WithTimeout(context.Background(), gitTime)
 	defer cancel()
 	out := map[string]gap.UnitTree{}
 	for _, u := range units {
-		out[u] = one(ctx, designDir, design, u)
+		out[u] = one(ctx, designDir, design, format, u)
 	}
 	return out
 }
 
-func one(ctx context.Context, designDir string, design fs.FS, unit string) gap.UnitTree {
+func one(ctx context.Context, designDir string, design fs.FS, format manifest.Format, unit string) gap.UnitTree {
 	if !manifest.ValidCuttleName(unit) {
 		return gap.UnitTree{Problem: "not a unit name"}
 	}
-	dir := manifest.CuttleUnitDir(unit)
+	dir := format.UnitDir(unit)
 	here, err := treeOf(design, dir)
 	if err != nil {
 		return gap.UnitTree{Problem: "./" + dir + " cannot be read as git's files: " + err.Error()}
@@ -196,7 +196,8 @@ func committedTree(ctx context.Context, dir, rel string) (string, error) {
 	return "", errors.New("no repository, one that git does not trust or cannot read, or not committed")
 }
 
-// UnitsOf lists the cuttle units a design's PLCs name.
+// UnitsOf lists the units that a design's PLCs name, and then those of its section units. The time for git is for all
+// together, and the applied check needs the first ones.
 func UnitsOf(m *manifest.Manifest) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -207,15 +208,22 @@ func UnitsOf(m *manifest.Manifest) []string {
 		}
 	}
 	sort.Strings(out)
-	return out
+	var others []string
+	for u := range m.Units {
+		if !seen[u] {
+			others = append(others, u)
+		}
+	}
+	sort.Strings(others)
+	return append(out, others...)
 }
 
-// ForDir loads the design in dir, which design reads, and returns the tree ids of the units its PLCs name. A
+// ForDir loads the design in dir, which design reads, and returns the tree ids of its units. A
 // design that does not load gives nil: gap.Run reports that error itself.
 func ForDir(dir string, design fs.FS) map[string]gap.UnitTree {
 	d, err := gap.LoadDesign(design)
 	if err != nil {
 		return nil
 	}
-	return in(dir, design, UnitsOf(d.Site))
+	return in(dir, design, d.Site.Format(), UnitsOf(d.Site))
 }

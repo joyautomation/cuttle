@@ -43,6 +43,9 @@ func OpenDir(state string) *Dir {
 // Repo is where the instance keeps its own copy of the system repo.
 func (d *Dir) Repo() string { return filepath.Join(d.path, "system.git") }
 
+// state is serve's state folder.
+func (d *Dir) state() string { return filepath.Dir(d.path) }
+
 func (d *Dir) file(name string) string { return filepath.Join(d.path, name) }
 
 // identity is who this instance is and whose word it takes. Only a person's join writes it;

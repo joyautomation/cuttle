@@ -1,0 +1,21 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:2307115a0fa56d7aa9f046add0101f21adb652de05afca61e216bdd2182925b9
+findings: 11, open: 6
+status: unobserved=6 unverified=5
+freshness: fresh=0 stale=0 none=11
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[site]
+  box-1
+    site/box-1/instance  unobserved  expected="" observed="this version has no check that proves this instance"  none  closer=person
+  control
+    site/control/network  unobserved  expected="10.20.0.0/24" observed="this version has no check that proves this network"  none  closer=person
+  P101
+    site/p101/equipment  unobserved  expected="Pump" observed="this version has no check that proves this equipment"  none  closer=person
+    site/p101/flow/p102  unobserved  expected="to P102" observed="this version has no check that proves this flow"  none  closer=person
+  well-1
+    site/well-1/unit  unobserved  expected="role control" observed="this version has no check that proves this unit"  none  closer=agent

@@ -3,7 +3,8 @@
 // a misspelt key that silently became documentation would be exactly the kind of absence
 // reef exists to refuse.
 //
-// The format line is `argonaut: 1`. The format has more blocks than a gap check reads
+// The format line is `argonaut: 1` or `reef: 1` (format.go); what only `reef: 1` has is in site.go. The
+// format has more blocks than a gap check reads
 // (Prometheus, sources, process screens, ...): they load strictly and none is required. No
 // file or network is read except through an io/fs.FS the caller passes. Chassis profiles are
 // accepted as names but not checked in v0 (no profiles are passed). reef's own keys are in
@@ -22,7 +23,7 @@ import (
 	"github.com/joyautomation/reef/internal/yamlfile"
 )
 
-// Version is the schema version this package reads.
+// Version is the version of either format that this package reads.
 const Version = 1
 
 // Meta is what every entry may carry: a note, where a fact came from, and
@@ -36,7 +37,9 @@ type Meta struct {
 
 // Manifest is one site.
 type Manifest struct {
+	// Exactly one of the two format lines is there.
 	Argonaut int                `yaml:"argonaut"`
+	Reef     int                `yaml:"reef"`
 	Site     Site               `yaml:"site"`
 	Sources  map[string]Source  `yaml:"sources"`
 	Vantages map[string]Vantage `yaml:"vantages,omitempty"`
@@ -59,6 +62,17 @@ type Manifest struct {
 	// Process is the site's process vocabulary: its PLC data types as
 	// kinds a viewer draws (process.go).
 	Process *Process `yaml:"process,omitempty"`
+
+	// Only in `reef: 1` (site.go).
+	Networks  map[string]Network   `yaml:"networks,omitempty"`
+	Instances map[string]Instance  `yaml:"instances,omitempty"`
+	Units     map[string]Unit      `yaml:"units,omitempty"`
+	Equipment map[string]PlantItem `yaml:"equipment,omitempty"`
+	Flows     []Flow               `yaml:"flows,omitempty"`
+	Tweaks    []Tweak              `yaml:"tweaks,omitempty"`
+
+	doc   *yaml.Node // the file, for what the structs can't tell (nodes.go)
+	early Findings   // what Load found; Check lists it
 }
 
 type Site struct {
@@ -191,6 +205,7 @@ type Place struct {
 	Units     int    `yaml:"units,omitempty"`
 	Facing    string `yaml:"facing,omitempty"`
 	Meta      `yaml:",inline"`
+	Said      `yaml:",inline"`
 }
 
 // At places a device in a rack.
@@ -273,6 +288,7 @@ type Device struct {
 	// Incus makes the device a standalone Incus host that is checked (reef.go).
 	Incus *IncusHost `yaml:"incus,omitempty"`
 	Meta  `yaml:",inline"`
+	Said  `yaml:",inline"`
 }
 
 // HWAddr is one hardware address of a device. Source says where it was read and is required:
@@ -345,6 +361,7 @@ type Link struct {
 	Circuit string `yaml:"circuit,omitempty"`
 	Via     string `yaml:"via,omitempty"`
 	Meta    `yaml:",inline"`
+	Said    `yaml:",inline"`
 }
 
 // Vlan is one entry of the site's VLAN catalogue.
@@ -510,6 +527,13 @@ func (e *Expect) UnmarshalYAML(n *yaml.Node) error {
 	return fmt.Errorf("line %d: expect is a word or a map", n.Line)
 }
 
+func (*Expect) Shape(n *yaml.Node) any {
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	return map[string]any{}
+}
+
 func (e Expect) IsZero() bool { return e.State == "" && len(e.Fields) == 0 }
 
 // Serial is one string or a map of named serials ({chassis, board}).
@@ -538,6 +562,13 @@ func (s *Serial) UnmarshalYAML(n *yaml.Node) error {
 	return fmt.Errorf("line %d: serial is a string or a map", n.Line)
 }
 
+func (*Serial) Shape(n *yaml.Node) any {
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	return map[string]string{}
+}
+
 // Load reads and strictly decodes a manifest.
 func Load(r io.Reader) (*Manifest, error) {
 	b, err := io.ReadAll(r)
@@ -557,8 +588,15 @@ func Load(r io.Reader) (*Manifest, error) {
 	if err := dec.Decode(&m); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
-	if m.Argonaut != Version {
-		return nil, fmt.Errorf("manifest: argonaut: %d is not schema version %d", m.Argonaut, Version)
+	if m.doc, err = docOf(b); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+	if err := m.checkFormat(); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+	// After the format line, which says how strict to be.
+	if err := yamlfile.Exact(b, &m, m.Format() == FormatReef); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
 	}
 	for _, id := range sortedKeys(m.Guests) { // sorted: the first bad one is named
 		g := m.Guests[id]
@@ -575,6 +613,9 @@ func Load(r io.Reader) (*Manifest, error) {
 			}
 		}
 		m.Guests[id] = g
+	}
+	if m.Format() == FormatReef {
+		m.resolveAddresses()
 	}
 	return &m, nil
 }
@@ -607,7 +648,7 @@ func TagPrefix(id, tag string) string {
 // Entity is the common view every section's entries share, for checks and
 // for the driver: who it is, how to find it, which sources carry it.
 type Entity struct {
-	Section string // devices | rings | clusters | guests | services
+	Section string // devices | rings | clusters | guests | services, and in `reef: 1` networks | instances | units | equipment
 	ID      string
 	Kind    string
 	Tag     string
@@ -646,6 +687,18 @@ func (m *Manifest) Entities() []Entity {
 			target = s.Addr
 		}
 		out = append(out, Entity{"services", id, s.Kind, TagPrefix(id, s.Tag), map[string]string{"instance": target}, []string{src}, s.Meta})
+	}
+	for _, id := range sortedKeys(m.Networks) {
+		out = append(out, Entity{Section: "networks", ID: id, Tag: TagPrefix(id, ""), Meta: m.Networks[id].Meta})
+	}
+	for _, id := range sortedKeys(m.Instances) {
+		out = append(out, Entity{Section: "instances", ID: id, Tag: TagPrefix(id, ""), Meta: m.Instances[id].Meta})
+	}
+	for _, id := range sortedKeys(m.Units) {
+		out = append(out, Entity{Section: "units", ID: id, Kind: m.Units[id].Role, Tag: TagPrefix(id, ""), Meta: m.Units[id].Meta})
+	}
+	for _, id := range sortedKeys(m.Equipment) {
+		out = append(out, Entity{Section: "equipment", ID: id, Kind: m.Equipment[id].Type, Tag: TagPrefix(id, ""), Meta: m.Equipment[id].Meta})
 	}
 	return out
 }

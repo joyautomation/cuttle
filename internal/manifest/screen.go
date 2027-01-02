@@ -69,6 +69,19 @@ type Panel struct {
 	Status bool   `yaml:"-" json:"status,omitempty"`
 }
 
+// unknown are the keys of a panel's row, or of a table's cell, that are none of a row's. What a row merges is a cell with the key `<<`.
+func (r Row) unknown() []string {
+	var out []string
+	for _, k := range sortedKeys(r.Cells) {
+		if k == "<<" {
+			out = append(out, r.Cells[k].unknown()...)
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
 func (p *Panel) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
 		if n.Value != "status" {
@@ -77,13 +90,21 @@ func (p *Panel) UnmarshalYAML(n *yaml.Node) error {
 		*p = Panel{Status: true}
 		return nil
 	}
-	type plain Panel
-	var x plain
+	var x plainPanel
 	if err := n.Decode(&x); err != nil {
 		return err
 	}
 	*p = Panel(x)
 	return nil
+}
+
+type plainPanel Panel
+
+func (*Panel) Shape(n *yaml.Node) any {
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	return plainPanel{}
 }
 
 var indexed = regexp.MustCompile(`\[\d+\]$`)
@@ -240,6 +261,9 @@ func (c *checker) screens() {
 					c.fs.add(Error, rp+".role", "%q: a panel row names the equipment it reads", r.Role)
 				}
 				c.row(rp, r, r.Each)
+				if more := r.unknown(); len(more) > 0 {
+					c.fs.add(Error, rp, "unknown key %s (cells belong to a table)", strings.Join(more, ", "))
+				}
 			}
 		}
 		if s.Scene != "" {

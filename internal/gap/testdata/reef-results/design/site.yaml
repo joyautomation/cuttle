@@ -1,0 +1,10 @@
+# Results of the tests as they are now, as they were before, and of no definition. A unit at the root of the design.
+reef: 1
+site: { id: example-water }
+places: { yard: { kind: site } }
+networks: { control: { cidr: 10.20.0.0/24 } }
+devices:
+  plc1: { kind: plc, in: yard, plc: { addr: "@control+20", cuttle: { instance: box-1, unit: well-1 } } }
+instances: { box-1: {} }
+units: { well-1: { role: control, in: yard, on: box-1, redundancy: none } }
+equipment: { P101: { type: Pump, in: yard, unit: well-1 } }

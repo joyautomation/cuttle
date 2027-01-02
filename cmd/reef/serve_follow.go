@@ -173,7 +173,8 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	nauts := &serve.NautHost{Naut: naut, Pick: watch.pick, StateDir: state, Sup: sup, Ctx: ctx, Repeat: true, LinkBroker: linksAt, LinksOldNaut: oldNaut, LinksFit: linksFit(naut)}
 	inst := &instance.Instance{Name: name, StateDir: state, Host: at.host, FrontOrigin: at.origin, Pool: pool, Sup: sup, Nauts: nauts,
 		Rec: &reconcile.Reconciler{Host: nauts, Instance: name}, Naut: watch}
-	roles := newRoleVersions(versions{fo.Export, repo}).give(nauts, inst)
+	roles := newRoleVersions(versions{fo.Export, repo, fo.Obeyed}).give(nauts, inst)
+	nauts.SystemLocks = serve.SharedLocks(fo.System())
 	var signIn atomic.Pointer[front.Front]
 	guardPorts(inst, at.signInAll, &signIn, logf)
 	defer inst.Close()

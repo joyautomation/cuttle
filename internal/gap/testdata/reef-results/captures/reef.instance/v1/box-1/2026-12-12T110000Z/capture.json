@@ -1,9 +1,9 @@
 {
-  "kind": "cuttle-instance/v1",
+  "kind": "reef.instance/v1",
   "version": "1",
-  "collector": "t",
-  "target": "lab-1",
-  "source": "lab-1",
+  "collector": "test",
+  "target": "box-1",
+  "source": "",
   "taken_at": "2026-12-12T11:00:00Z",
   "outcome": "ok",
   "error": "",

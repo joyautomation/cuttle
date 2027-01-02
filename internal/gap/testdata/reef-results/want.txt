@@ -1,0 +1,28 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:70d19564eeccb16b997b2ba3bfb784fc2d19564e48c15ccd08358916fd2d2d6f
+findings: 13, open: 9
+status: ok=4 unobserved=8 manual=1
+freshness: fresh=4 stale=0 none=9
+
+[baseline]
+  T-fail-old
+    baseline/t-fail-old/result  unobserved  expected="pass" observed="the result does not count: it was given for another definition of this test"  none  closer=tool
+  T-hand-old
+    baseline/t-hand-old/result  manual  expected="pass" observed="the result does not count: it was given for another definition of this test"  none  closer=person
+  T-newest
+    baseline/t-newest/result  unobserved  expected="pass" observed="the result does not count: it was given for another definition of this test"  none  closer=tool
+  T-none
+    baseline/t-none/result  unobserved  expected="pass" observed="the result does not count: it does not say for which definition of the test it was given"  none  closer=tool
+  T-old
+    baseline/t-old/result  unobserved  expected="pass" observed="the result does not count: it was given for another definition of this test"  none  closer=tool
+
+[site]
+  box-1
+    site/box-1/instance  unobserved  expected="" observed="this version has no check that proves this instance"  none  closer=person
+  control
+    site/control/network  unobserved  expected="10.20.0.0/24" observed="this version has no check that proves this network"  none  closer=person
+  P101
+    site/p101/equipment  unobserved  expected="Pump, unit well-1" observed="this version has no check that proves this equipment"  none  closer=person
+  well-1
+    site/well-1/unit  unobserved  expected="role control, on box-1" observed="this version has no check that proves this unit"  none  closer=agent

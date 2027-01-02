@@ -56,11 +56,11 @@
       },
       "evidence": [
         {
-          "file": "cuttle-instance/v1/lab-1/2026-12-12T110000Z/instance.json",
+          "file": "reef.instance/v1/lab-1/2026-12-12T110000Z/instance.json",
           "taken_at": "2026-12-12T11:00:00Z"
         },
         {
-          "file": "cuttle-instance/v1/lab-1/2026-12-12T110000Z/instance.json",
+          "file": "reef.instance/v1/lab-1/2026-12-12T110000Z/instance.json",
           "taken_at": "2026-12-12T11:00:00Z"
         }
       ],
@@ -104,11 +104,11 @@
       },
       "evidence": [
         {
-          "file": "cuttle-instance/v1/lab-1/2026-12-12T110000Z/instance.json",
+          "file": "reef.instance/v1/lab-1/2026-12-12T110000Z/instance.json",
           "taken_at": "2026-12-12T11:00:00Z"
         },
         {
-          "file": "cuttle-instance/v1/lab-1/2026-12-12T110000Z/instance.json",
+          "file": "reef.instance/v1/lab-1/2026-12-12T110000Z/instance.json",
           "taken_at": "2026-12-12T11:00:00Z"
         }
       ],
@@ -152,11 +152,11 @@
       },
       "evidence": [
         {
-          "file": "cuttle-instance/v1/lab-1/2026-12-12T110000Z/instance.json",
+          "file": "reef.instance/v1/lab-1/2026-12-12T110000Z/instance.json",
           "taken_at": "2026-12-12T11:00:00Z"
         },
         {
-          "file": "cuttle-instance/v1/lab-1/2026-12-12T110000Z/instance.json",
+          "file": "reef.instance/v1/lab-1/2026-12-12T110000Z/instance.json",
           "taken_at": "2026-12-12T11:00:00Z"
         }
       ],
