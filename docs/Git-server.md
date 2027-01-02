@@ -161,14 +161,14 @@ copy, or a person who may push. Only the git server's own rules do.
 ### When the go-ahead on the server isn't Reef's last one
 
 Reef never writes over a go-ahead that it doesn't expect. It says so on the card, and the log has the whole text with the
-git command to use. The units keep running.
+command to use. The units keep running.
 
 | What Reef says | What it can be | What to do |
 |---|---|---|
 | the go-ahead is gone | somebody deleted the ref, or the server was restored | First make sure that no other builder has taken over. Then put it back with the command in the log. With one instance and no `--builder-key`, Reef does it by itself |
 | it is an older one | the server was restored from a copy | the same |
 | no key held here signed it | somebody else wrote there | Find out who can push. Then the same |
-| it has this Reef's own key, and this Reef didn't make it | this machine or its system repo was restored from a copy | Take the server's over with the command in the log. Reef then says that the server's `main` is newer than the one here. Stop `serve`, take that over too with the next command in the log, and start it again |
+| it has this Reef's own key, and this Reef didn't make it, or the server's `main` is newer and this Reef signed it | this machine or its system repo was restored from a copy | [Put a builder back from a copy](#put-a-builder-back-from-a-copy). With several instances, `serve` ends before it starts a unit |
 | the same | **somebody has a copy of the key** | See below |
 | the go-ahead saved in the system repo doesn't hold with the keys given | `serve` was given a new key | See below |
 | another instance is the builder now | it has taken over, with its own key | This Reef pushes nothing any more. It can [follow the new one](#make-it-the-builder-when-the-builder-is-lost) |
@@ -224,12 +224,28 @@ git --git-dir ~/system.git fetch https://git.example.com/plant.git +refs/reef/go
    Not with the old key: the server's go-ahead may be the thief's, and with the old key Reef would take it for its own last
    one and sign the next change on top of it.
 
+   **If that start ends and says that the system repo or its state folder is from a copy**, because the repo was made anew from
+   the server beside the old state folder, leave all this out: no start, and no `git fetch`. Remove the go-ahead with the lines
+   below, and do what stands after them.
+
+   If the repo was put back from an older copy, do [that part](#put-a-builder-back-from-a-copy) first, with the old key's `.pub`
+   file, so that it has the newest `main`.
+
    Then remove it:
 
 ```sh
 git --git-dir ~/system.git for-each-ref --format='delete %(refname)' refs/reef/go refs/reef/pending refs/reef/given-up |
   git --git-dir ~/system.git update-ref --stdin
 git --git-dir ~/system.git push https://git.example.com/plant.git :refs/reef/go
+```
+
+   Only if that start had said that it is from a copy, run this now, before step 4, with the **new** key's `.pub` file. With the
+   go-ahead removed it has nothing to compare or to take over. It shows `main`: compare it with the one that you looked at
+   in step 1, and type nothing if it differs. It makes a list by which no file of step 5 is a first one:
+
+```sh
+reef builder catch-up --repo ~/system.git --state ~/state \
+  --remote https://git.example.com/plant.git --remote-token-file ~/keys/remote.token --signing-key ~/keys/plc-1-new.key.pub
 ```
 
 4. Start `reef serve` with the new `--signing-key`. When the server's `main` and Reef's are the same commit, it signs the
@@ -304,7 +320,9 @@ Type the name only when the machine that was this instance is switched off, or i
 good. There is no flag for it. A script gives the name on stdin: `echo plc-2 | reef instance join plc-2.join --state ~/state`.
 
 It doesn't ask when the state in the folder is sound, also with `--new-keys`, nor when `--was-builder` names the repo in
-which that instance signed its last go-ahead as the builder, and its state isn't from a copy.
+which that instance signed its last go-ahead as the builder. Then it does ask when that repo or its state folder is from a copy,
+or when the newest go-ahead saved there isn't signed with a key of the join file. **It can't see a disk image of the whole
+machine:** there, look yourself whether the old one still runs.
 
 **What it can't see:** one file that is used on two machines. The builder's page says when two of them report to it.
 
@@ -686,7 +704,8 @@ reef instance confirm --state ~/state
 
 | Put back how | Does it see it? |
 |---|---|
-| The state folder, copied with `cp`, `tar` or `rsync` | yes |
+| The state folder, copied with `cp`, `tar` or `rsync` into an empty place | yes |
+| The same, put back over the folder that is still there | yes for an instance that follows. **Not surely for a builder**: see [there](#put-a-builder-back-from-a-copy) |
 | A backup made of hard links (`cp -al`, `rsync --link-dest`), moved back into place | **no** |
 | The machine's system installed anew, with the old state | yes. A new container image with an `/etc/machine-id` of its own counts as that too: leave the file out of the image, or mount it |
 | **The whole disk from an image, a snapshot of the machine or of the file system** | **no** |
@@ -707,6 +726,100 @@ To end it, delete that file in the backup, not in the state folder. The refusal 
 ```sh
 find <backup> -samefile ~/state/exports/<export>/units/<unit>/retain.json
 ```
+
+### Put a builder back from a copy
+
+A builder's system repo from a copy doesn't know what was approved after it was made. A unit can have moved to another instance
+since, and two controllers would then drive the same outputs. So with more than one instance, `serve` starts no unit, and leaves
+controllers that still run as they are, when:
+
+- the git server has a go-ahead, or a `main`, that this builder signed and that the repo doesn't know, or
+- the repo or the state folder shows that it is from a copy, or a `catch-up` was cut off. Then `serve` doesn't start either
+  while the git server is away.
+
+That also holds for an instance that was made the builder and is started without `--follow`. Its repo is `system.git` in the
+folder `follow` of its state folder. When its whole state folder is from a copy, it asks twice: first for
+`reef instance confirm`, then for `catch-up`. **With `--follow` it isn't seen when that repo alone was put back**, and its units start: put
+the whole state folder back instead, then it asks.
+
+Stop `serve` as a service, so that it isn't started again and again, and run on that machine:
+
+```sh
+reef builder catch-up --repo ~/system.git --state ~/state \
+  --remote https://github.com/you/system.git --remote-token-file ~/keys/remote.token --signing-key ~/keys/plc-1.key.pub
+```
+
+Give each other builder's public key too, with `--builder-key`. The command shows the number of the last go-ahead here and on
+the git server, the two versions of `main`, and the requests whose cards the copy lacks. Once you have typed the instance's
+name, which says that no other machine runs as it, it takes the go-ahead and `main` over. It never signs, and never sends
+anything to the git server. If it is cut off, run it again. Then start `serve`.
+
+It refuses when the git server is behind, when its `main` is a version that no go-ahead names (a push stopped halfway, or
+somebody moved it by hand), and when `main` here has a change that the git server's hasn't. Nothing is changed then, and nothing
+here puts that right by itself: find out first which of the two is right, and keep what you still need of the other. If the
+`main` here is right, the first line puts it on the server. `ID-OF-THE-SERVER` is what the server has now. If the server's is
+right, the second line takes it here, and the change that only `main` here had is dropped: move the file of its request away too,
+`mv ~/state/requests/ID-OF-THE-REQUEST.json ~/state/`, or `serve` goes on trying to send it. Then run `catch-up` again:
+
+```sh
+git --git-dir ~/system.git push --force-with-lease=refs/heads/main:ID-OF-THE-SERVER https://github.com/you/system.git refs/heads/main:refs/heads/main
+git --git-dir ~/system.git fetch https://github.com/you/system.git +refs/heads/main:refs/heads/main
+```
+
+It also refuses while a request here is halfway whose change `main` has, with newer ones after it: going on with it would bring the
+units here back to an older version. The refusal names the file to move away, and only its card is lost.
+
+The same while a change here is on its way from one instance to the next, also when it has stopped there, and when `main` has
+nothing newer: nobody knows how far it got since the copy was made, and `serve` would go on with it. With its card the rest of its
+way is lost, also when only the repo was from a copy: an instance that didn't get the change gets it with the next one that you
+approve.
+
+A card that came back as still in review can be approved once more. When `main` has its change with newer ones after it, it ends
+at once, says so, and nothing is applied.
+
+And it refuses when a request here has the id of one that was merged after the copy was made, and isn't that one, or went on
+here since: it would count as merged, and its own change would be lost. The refusal names the file and where to move it. Do
+that, run `catch-up` again, start `serve`, and file the request anew. Its text is in the file that you moved.
+
+- **Another instance was made the builder since:** nothing is taken over, and your word alone is saved. Better,
+  [have this one follow it](#make-it-the-builder-when-the-builder-is-lost).
+- **A change was halfway:** the units here start on `main`, also if it wasn't their turn yet.
+- **This builder never had a `--signing-key`**: `reef builder catch-up --repo ~/system.git --state ~/state --name plc-1`.
+- **The git server is gone for good:** see below.
+- **Instances that join later** are asked once whether another machine runs under their name, each of them: the copy doesn't know
+  who got a join file since.
+
+**If the git server is gone for good**, run the same command with `--server-gone`. It asks the git server first, and refuses when
+that answers, also when it only refuses the token: what the server has decides then. Nobody answering, no repository there, or
+an empty one counts as gone. Many git servers, GitHub too, also say "not found" to a token that may not read a repo that is
+there: look at the repo in a browser first. And when nobody answers, the fault can be in this machine's own network: check that
+it reaches another address. Try this before you put a new git server in its place, or while the new one is still empty.
+
+The command shows the version that the copy has, its date, and the units of this instance. What was approved after the copy was
+made is lost, and a unit can have moved to another instance since. Look at every instance that there is, then type the name of
+each unit under "runs nowhere else". **All of them or none:** if you are in doubt about one unit, stop there, and none starts.
+Nothing is signed or sent. What you typed holds for this copy only, and when the git server is heard again with something newer
+from this builder, `serve` starts no unit, as above. If the server is only away for a time, wait for it instead.
+
+**The other instances refuse what this builder signs from then on**, when they knew a newer go-ahead than the copy has. Each runs
+on with what it has. They refuse until the builder's number is higher than their own, and after that too, until they join again:
+make a new join file, and join. Before you do, compare the two versions: **such a join can take the instance back to an older
+version**, the one that the builder has now. While the builder's number isn't higher yet, a join changes nothing, and the
+instance keeps its own version.
+
+What `serve` sees of a copy is in the table above: a disk image, a snapshot and hard links moved into place are **not** seen, and
+then only the git server can tell. These aren't seen either:
+
+- A repo from a copy beside an empty state folder, or one from before the first start with this version of Reef and more than
+  one instance.
+- **A state folder from a copy that was made before that first start**, put back beside the repo that is still there.
+- **A builder's state folder that was put back over the one that is there**, with `rsync` for instance, when `serve` hasn't started
+  since the copy was made. Move the old folder away first, and put the copy into an empty place.
+
+In the last two, and **after a `catch-up` that was needed because the state folder alone was from a copy**, a start of `serve` while
+the git server is away can choose an older version, the newest one that the state folder knows. A unit that has moved to another
+instance since then starts here too. `catch-up` puts nothing right in the state folder. So until a new change has been approved and
+is on the git server, start `serve` only while the git server answers, and keep it from starting by itself with the machine.
 
 ### Put a machine back from a disk image or a snapshot
 

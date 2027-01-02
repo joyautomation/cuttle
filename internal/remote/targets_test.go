@@ -545,3 +545,26 @@ func TestLandedFor(t *testing.T) {
 		t.Error("where nothing is signed")
 	}
 }
+
+// The newest go-ahead has plc-2 on v3, and the others on v2. Somebody asks for v2 on plc-2 too, as a card from a copy does: nothing
+// is signed. A revert of v3 is a version on top, and goes there.
+func TestNobodyIsTakenBackToAnOlderVersion(t *testing.T) {
+	g := newGoFixture(t, threeInstances)
+	g.ok(g.r.CheckMain(ctx, g.main))
+	v2 := g.merge("f", "two")
+	g.ok(g.rollout("plc-1", "plc-2", "plc-3"))
+	v3 := g.merge("f", "three")
+	g.ok(g.rollout("plc-2"))
+	halfway := map[string]string{"plc-1": v2, "plc-2": v3, "plc-3": v2}
+	g.names(v3, halfway)
+	before := g.at(goRef)
+	g.r.Order(says("plc-1", "plc-2"))
+	g.refused(g.r.PushMain(ctx, v2), "plc-2 may run "+v3+" already")
+	g.names(v3, halfway)
+	if g.at(goRef) != before {
+		t.Error("the go-ahead moved")
+	}
+	back := g.merge("f", "two")
+	g.ok(g.rollout("plc-2"))
+	g.names(back, map[string]string{"plc-1": v2, "plc-2": back, "plc-3": v2})
+}

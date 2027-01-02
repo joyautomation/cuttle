@@ -300,3 +300,86 @@ func TestJoinFileSaysFirst(t *testing.T) {
 		}
 	}
 }
+
+// The list of a repo that was put back from a copy lacks who got a file since. Nobody is first by it, nor by the one that
+// the next start makes of it, and nor after catch-up.
+func TestGivenFromACopy(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "repo")
+	os.Mkdir(dir, 0o700)
+	g := OpenGiven(dir)
+	sh := func(line string) {
+		t.Helper()
+		if out, err := exec.Command("sh", "-ec", line, "sh", dir).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	start := func() {
+		t.Helper()
+		if err := g.Start(func() (Before, error) { return Before{Signed: true, Named: []string{"a"}}, nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	give := func(name string, want bool) {
+		t.Helper()
+		if first, err := g.Give(name); err != nil || first != want {
+			t.Errorf("%s: first %v, %v", name, first, err)
+		}
+	}
+	start()
+	give("b", true)
+	sh(`mv "$1" "$1.x"; mv "$1.x" "$1"`) // moved, it is the same one
+	give("c", true)
+	if !look(filepath.Join(dir, givenFile)).blind() {
+		sh(`cp -a "$1" "$1.copy"`)
+		give("d", true)
+		sh(`rm -r "$1"; mv "$1.copy" "$1"`)
+		give("d", false)
+		give("e", false)
+		start()
+		give("d", false)
+		give("e", false)
+	} else {
+		t.Log("NOT TESTED: this file system shows no copy")
+	}
+
+	// The same without a go-ahead here. While the git server is silent the copied list stays, and once it says that it has none
+	// either, a new one is made by which nobody is first.
+	dir = filepath.Join(t.TempDir(), "repo")
+	os.Mkdir(dir, 0o700)
+	g = OpenGiven(dir)
+	start()
+	sh(`cp "$1/joined.json" "$1/x"; rm "$1/joined.json"; : > "$1/other"; mv "$1/x" "$1/joined.json"`)
+	if _, err := g.read(); errors.Is(err, errCopied) {
+		old := tree(t, dir)
+		for _, b := range []Before{{Named: []string{"a"}}, {Alone: true, Named: []string{"a"}}} {
+			if err := g.Start(func() (Before, error) { return b, nil }); err != nil {
+				t.Fatal(err)
+			}
+			if same := tree(t, dir) == old; same == b.Alone {
+				t.Errorf("alone %v: the same list %v", b.Alone, same)
+			}
+			give("d", false)
+		}
+		if s, err := g.read(); err != nil || !s.Any {
+			t.Errorf("%+v %v", s, err)
+		}
+	} else if !look(filepath.Join(dir, givenFile)).blind() {
+		t.Errorf("a copied list isn't seen: %v", err)
+	}
+
+	g = OpenGiven(t.TempDir())
+	start()
+	if err := g.Doubt(); err != nil {
+		t.Fatal(err)
+	}
+	give("d", false)
+	start()
+	give("e", false)
+	g = OpenGiven(t.TempDir()) // without a list
+	if err := g.Doubt(); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	give("e", false)
+}

@@ -791,6 +791,72 @@ func TestMergeIsIdempotent(t *testing.T) {
 	}
 }
 
+// noSavedEnd can't save an end.
+type noSavedEnd struct {
+	store.Store
+	on bool
+}
+
+func (s *noSavedEnd) Transition(id string, to store.State, fn func(*store.Request) error) (store.Request, error) {
+	if s.on && to == store.ApplyFailed {
+		return store.Request{}, errors.New("cut off")
+	}
+	return s.Store.Transition(id, to, fn)
+}
+
+// A card that came back with a copy of the state folder is approved once more. main has its change, and has gone on since: then
+// its own version is an old one, and isn't applied. What only records a request on main isn't newer.
+func TestAnApprovalOfWhatMainHasLongHad(t *testing.T) {
+	for name, c := range map[string]struct {
+		since map[string]string
+		cut   bool
+		want  store.State
+	}{
+		"nothing since":               {nil, false, store.Applied},
+		"a record since":              {map[string]string{".reef/requests/r-20260101-0009.md": "x"}, false, store.Applied},
+		"a change since":              {map[string]string{"system.yaml": "version: 1 # newer\n"}, false, store.ApplyFailed},
+		"a change since, and cut off": {map[string]string{"system.yaml": "version: 1 # newer\n"}, true, store.ApplyFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, editLift)
+			id := e.create("x", "lift")
+			e.step()
+			e.approve(id)
+			r := e.get(id)
+			head, _ := e.ws.Head(e.ctx)
+			l := r.Latest()
+			m, err := e.ws.Merge(e.ctx, MergeSpec{ID: id, Onto: head, Commit: l.Commit, Tree: l.Tree, Record: Record(r), Message: "m",
+				Trailers: [][2]string{{"Reef-Request", id}, {"Reef-Approved-By", "admin"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.since != nil {
+				e.ws.commitOnMain(c.since)
+				if c.cut { // by a request, whose card the copy doesn't have
+					e.ws.commits[e.ws.main].trailers = [][2]string{{"Reef-Request", "r-20260101-0009"}, {"Reef-Approved-By", "admin"}}
+				}
+			}
+			if c.cut {
+				was := e.b.Store
+				e.b.Store = &noSavedEnd{was, true}
+				e.b.Step(e.ctx) //nolint:errcheck // the cut
+				e.b.Store = was
+				e.want(id, store.Applying)
+				if err := e.b.Recover(e.ctx); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				e.step()
+			}
+			r = e.want(id, c.want)
+			if old := c.want == store.ApplyFailed; len(e.ap.calls) != map[bool]int{true: 0, false: 1}[old] || r.Merge != m || r.Again != nil ||
+				old && !strings.Contains(r.Apply.Error, "main has had this change already") {
+				t.Errorf("%d applies, %+v", len(e.ap.calls), r.Apply)
+			}
+		})
+	}
+}
+
 func TestRecoverGatingAndApplying(t *testing.T) {
 	e := setup(t, editLift)
 	id := e.create("x", "lift")

@@ -127,8 +127,12 @@ func (f *File) probeLink() error {
 	return nil
 }
 
-// Close releases the store's lock.
-func (f *File) Close() error { return f.lock.Close() }
+// Close releases the store's lock. It unlocks first: a child that this process is just starting has a copy of the open file
+// until its exec, and closing ours alone would leave the lock held for as long.
+func (f *File) Close() error {
+	syscall.Flock(int(f.lock.Fd()), syscall.LOCK_UN)
+	return f.lock.Close()
+}
 
 func (f *File) path(id string) string { return filepath.Join(f.dir, id+".json") }
 

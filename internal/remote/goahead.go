@@ -387,10 +387,10 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (_ known, e
 		if x.Number <= last.rec.Number {
 			return known{}, r.tell(stop(theirs+": it is an older one, number %d", x.Number), "The git server was restored from a copy, or somebody put it there. %s", r.putBack(last))
 		}
-		return known{}, r.tell(stop("the git server has the go-ahead number %d with this Reef's own key, and this Reef didn't make it", x.Number),
-			"Either this machine or its system repo was restored from a copy: then take the git server's over, with: git --git-dir %s fetch %s +%s:%s . "+
-				"Or somebody else signs with a copy of the key: then take their access to the git server away first, and make new keys for every instance",
-			r.cfg.GitDir, r.cfg.URL, goRef, goRef)
+		return known{}, &AheadError{r.tell(stop("the git server has the go-ahead number %d with this Reef's own key, and this Reef didn't make it", x.Number),
+			"Either this machine or its system repo was restored from a copy: then "+catchUp+". "+
+				"Or somebody else signs with a copy of the key: then take their access to the git server away first, and make new keys for every instance"),
+			several || len(x.Instances) > 1}
 	}
 	if x.Term <= last.rec.Term {
 		return known{}, r.tell(stop(theirs+": it is of %s, term %d", x.Builder, x.Term), "%s", r.putBack(last))
@@ -701,6 +701,9 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 		if srv.main == commit && last.names(all) {
 			return nil
 		}
+		if err := r.takesBack(ctx, last, commit, all); err != nil {
+			return err
+		}
 		err = r.pushBoth(ctx, &srv, last, commit, all, several)
 	}
 	var bad *unsignableError
@@ -721,6 +724,22 @@ func (r *Remote) pushSigned(ctx context.Context, commit string) error {
 		return nil
 	}
 	return r.today(ctx, commit, no.why, s.logf)
+}
+
+// takesBack refuses a push that would bring an instance from a newer version back to commit, which that one holds. A revert is a
+// commit of its own on top, and so is another try, so only a card that is older than the last go-ahead asks for this.
+func (r *Remote) takesBack(ctx context.Context, last known, commit string, all []goahead.Instance) error {
+	for _, i := range last.rec.Instances {
+		if i.Commit == commit || !slices.ContainsFunc(all, func(n goahead.Instance) bool { return n.Name == i.Name && n.Commit == commit }) {
+			continue
+		}
+		if newer, err := r.holds(ctx, i.Commit, commit); err != nil {
+			return err
+		} else if newer {
+			return stop("%s", builder.FurtherOn(i.Name, i.Commit))
+		}
+	}
+	return nil
 }
 
 func severalNeedIt(no *notTakenError) error {
@@ -759,6 +778,13 @@ func (r *Remote) firstByHand() error {
 		"Nothing is forced by it: git --git-dir %s push %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
 }
 
+// Several reports whether another instance may run units of this system, by main at head and by the last go-ahead that is
+// saved here. What can't be read counts as several.
+func Several(ctx context.Context, store GoStore, head string) bool {
+	names, err := store.InstancesAt(ctx, head)
+	return err != nil || len(names) > 1 || severalBefore(ctx, store)
+}
+
 // tookOver is asked when the server's main has moved away from Reef's. It refuses when
 // the go-ahead there says more than that somebody changed main by hand: another builder
 // took over, or this machine was restored from a copy and the server is ahead of it. nil:
@@ -783,13 +809,42 @@ func (r *Remote) tookOver(ctx context.Context, head string) error {
 	if err != nil {
 		return err
 	}
-	for _, i := range last.rec.Instances {
-		if i.Commit == srv.main {
-			return r.tell(stop("the git server's main is newer than the one here, and this Reef signed it: it isn't a change by hand"),
-				"This machine or its system repo was restored from a copy. Stop reef serve and take that main over: git --git-dir %s fetch %s %s:%s", r.cfg.GitDir, r.cfg.URL, mainRef, mainRef)
-		}
+	if anyAt(last.rec.Instances, srv.main) {
+		return r.mainAhead(several || len(last.rec.Instances) > 1)
 	}
 	return nil
+}
+
+// AheadError is the refusal of a Reef that finds what it signed itself on the git server and doesn't know it here: what it
+// has is from a copy, or somebody else has the key. It is no false alarm after a crash, as a go-ahead is saved before its push.
+type AheadError struct {
+	error
+	Several bool // more than one instance may run units
+}
+
+func (e *AheadError) Unwrap() error { return e.error }
+
+// catchUp is what a person does about it.
+const catchUp = "stop reef serve and run reef builder catch-up, which takes the git server's over (see \"Put a builder back from a copy\" in docs/Git-server.md)"
+
+func (r *Remote) mainAhead(several bool) error {
+	return &AheadError{r.tell(stop("the git server's main is newer than the one here, and this Reef signed it: it isn't a change by hand"),
+		"This machine or its system repo was restored from a copy: %s", catchUp), several}
+}
+
+// hasTheirs reports whether main here, at head, holds the server's. One that isn't here is a no.
+func (r *Remote) hasTheirs(ctx context.Context, head, theirs string) (bool, error) {
+	if !oidRe.MatchString(head) || !oidRe.MatchString(theirs) {
+		return false, errors.New("remote: bad commit")
+	}
+	_, err := r.run(ctx, "merge-base", "--is-ancestor", theirs, head)
+	if err == nil {
+		return true, nil
+	}
+	if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
+		return false, nil
+	}
+	return false, err
 }
 
 // ready looks, before a change lands on main (now at head), whether the push after it can
@@ -816,6 +871,13 @@ func (r *Remote) ready(ctx context.Context, head string) error {
 	last, err := r.settle(ctx, srv, several)
 	if err != nil {
 		return err
+	}
+	if srv.main != "" && srv.main != head && anyAt(last.rec.Instances, srv.main) {
+		if in, err := r.hasTheirs(ctx, head, srv.main); err != nil {
+			return err
+		} else if !in {
+			return r.mainAhead(several || len(last.rec.Instances) > 1)
+		}
 	}
 	to, err := s.mayHave(ctx, head, last)
 	if err != nil {
@@ -1135,7 +1197,8 @@ func (r *Remote) atomic(ctx context.Context, oid string) error {
 
 // StartSigning looks at the server when Reef starts, main being at head. warn is for a
 // person. An error means that Reef must not start: a system of several instances whose
-// server has never taken a go-ahead and doesn't take this one.
+// server has never taken a go-ahead and doesn't take this one, or where the server shows that what is here is from a
+// copy (AheadError).
 func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, err error) {
 	s := r.sign
 	saved, err := s.store.GoRefs(ctx)
@@ -1163,6 +1226,9 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 		if err = severalNeedIt(no); saved["go"] == "" {
 			return "", err
 		}
+	}
+	if x := (*AheadError)(nil); errors.As(err, &x) && x.Several {
+		return "", err
 	}
 	var ref *builder.RefusedError
 	if errors.As(err, &ref) {

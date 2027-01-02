@@ -249,6 +249,13 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdin io.Reader, s
 		if _, err := os.Stat(filepath.Join(state, "serve.lock")); err != nil {
 			return fmt.Errorf("--state %s isn't the state folder of a reef serve: %w", state, err)
 		}
+		// A copy of its folders on another machine says all of that too. So the word is asked for when the marker shows one,
+		// or when another system's keys would have to vouch for what is saved.
+		if o.WasDoubt.Copy = follow.OpenRepoMark(was, state).Copied(); o.WasDoubt.Copy == "" {
+			if o.WasDoubt.Taken, err = signedByOthers(context.Background(), was, j.Builders); err != nil {
+				return err
+			}
+		}
 	} else if ents, err := os.ReadDir(state); err == nil {
 		joined, other := false, false
 		for _, e := range ents {
@@ -283,6 +290,13 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdin io.Reader, s
 	done, err := d.Join(j, o)
 	if err != nil {
 		return err
+	}
+	if was != "" {
+		// Only now: a join that was refused or cut off leaves the sign of a copy. If this instance is made the builder again, its
+		// repo is another one, and the old record would call that a copy.
+		if err := follow.OpenRepoMark(was, dir).Drop(); err != nil {
+			return fmt.Errorf("%s has joined, and the marker of its time as the builder can't be removed: %w. Run the same command again", j.Instance, err)
+		}
 	}
 	if was != "" {
 		moved, err := runnertoken.SetAside(dir)

@@ -1,7 +1,6 @@
 package follow
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -32,7 +31,10 @@ type givenSaved struct {
 	// Any: another builder came before this one, and nobody here knows to whom it gave files.
 	Any       bool     `json:"any,omitempty"`
 	Instances []string `json:"instances"`
+	Marker    marker   `json:"marker"` // of this file itself: the list of a copy lacks who got a file since
 }
+
+var errCopied = errors.New("it is from a copy")
 
 // OpenGiven is for the builder's repo. It makes nothing.
 func OpenGiven(repo string) Given { return Given{repo, func(string) {}} }
@@ -48,18 +50,19 @@ func (g Given) read() (s givenSaved, err error) {
 	if s.V != format {
 		return s, fmt.Errorf("its format is version %d, and this Reef knows version %d", s.V, format)
 	}
+	if s.Marker.copied(look(filepath.Join(g.dir, givenFile))) != "" {
+		return s, errCopied
+	}
 	return s, nil
 }
 
 func (g Given) save(s givenSaved) error {
-	s.Kind, s.V = kindGiven, format
 	slices.Sort(s.Instances)
 	s.Instances = slices.Compact(s.Instances)
-	b, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	return (&Dir{path: g.dir, step: g.step}).replace(givenFile, append(b, '\n'))
+	return (&Dir{path: g.dir, step: g.step, look: look}).replaceMarked(givenFile, func(self marker) any {
+		s.Kind, s.V, s.Marker = kindGiven, format, self
+		return s
+	})
 }
 
 // alone calls do while no other command, nor serve, changes the list.
@@ -105,7 +108,8 @@ func (g Given) Start(before func() (Before, error)) error {
 		if !b.Signed && !b.Alone {
 			return nil // the git server may have a go-ahead that this repo lacks: a copy of the repo has no refs/reef
 		}
-		s := givenSaved{Any: b.Later, Instances: []string{}}
+		// What a copy's history names can lack one that joined since, so its names alone aren't enough.
+		s := givenSaved{Any: b.Later || errors.Is(was, errCopied), Instances: []string{}}
 		if b.Signed || !errors.Is(was, fs.ErrNotExist) {
 			s.Instances = append(s.Instances, b.Named...)
 		}
@@ -119,7 +123,7 @@ func (g Given) Give(name string) (first bool, err error) {
 	err = g.alone(func() error {
 		s, err := g.read()
 		if err != nil || slices.Contains(s.Instances, name) {
-			return nil // without a list anybody may have: a later start of serve makes one, with all names in it
+			return nil // without a list, or with a copy's, anybody may have: a later start of serve makes one, with all names in it
 		}
 		s.Instances = append(s.Instances, name)
 		if err := g.save(s); err != nil {
@@ -129,4 +133,9 @@ func (g Given) Give(name string) (first bool, err error) {
 		return nil
 	})
 	return first, err
+}
+
+// Doubt has nobody be first from now on: the repo is from a copy, and who got a file since isn't known.
+func (g Given) Doubt() error {
+	return g.alone(func() error { return g.save(givenSaved{Any: true, Instances: []string{}}) })
 }

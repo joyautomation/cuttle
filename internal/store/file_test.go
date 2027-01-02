@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -301,6 +302,26 @@ func TestOneProcessPerDir(t *testing.T) {
 	if _, err := Open(dir); !errors.Is(err, ErrLocked) {
 		t.Errorf("second open: %v", err)
 	}
+	a.Close()
+	b, err := Open(dir)
+	if err != nil {
+		t.Fatalf("open after close: %v", err)
+	}
+	b.Close()
+}
+
+// A child that is being started has a copy of the lock's open file until its exec.
+func TestCloseUnlocksWithACopyOpen(t *testing.T) {
+	dir := t.TempDir()
+	a, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := syscall.Dup(int(a.lock.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(c)
 	a.Close()
 	b, err := Open(dir)
 	if err != nil {

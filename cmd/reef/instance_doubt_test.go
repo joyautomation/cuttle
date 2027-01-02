@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -246,42 +245,52 @@ func TestASecondMachineUnderTheSameName(t *testing.T) {
 
 // Real serves, and the steps of docs/Git-server.md for a key that was stolen: the builder's repo is lost and made anew
 // from the git server, which gives no go-ahead. No list is made before a go-ahead is saved here, also with the new key.
-// With the server's taken over, a start with the new key makes it with every name, and signs and pushes nothing. After
-// the go-ahead is removed, the first one of the new key is signed, and a new file for an old name isn't the first one.
+//   - The state folder has the marker of the old repo: no start gets as far as the units, with either key. With the
+//     server's go-ahead removed, catch-up with the new key makes a list by which nobody is first.
+//   - It has none: with the server's go-ahead taken over, a start with the new key makes the list with every name, and
+//     signs and pushes nothing.
+//
+// Then the first go-ahead of the new key is signed, and a new file for an old name isn't the first one.
 func TestTheListOfARepoMadeAnew(t *testing.T) {
 	t.Parallel()
+	for _, marker := range []bool{true, false} {
+		t.Run(map[bool]string{true: "beside a marker", false: "without a marker"}[marker], func(t *testing.T) {
+			t.Parallel()
+			listOfARepoMadeAnew(t, marker)
+		})
+	}
+}
+
+// catchesUpWith is catch-up with the key that is given, as somebody does whose old one was stolen.
+func (p *pair) catchesUpWith(ok bool, key string) string {
+	p.t.Helper()
+	return p.asked(ok, "a\n", "builder", "catch-up", "--repo", p.repo, "--state", p.e2e.state, "--remote", "file://"+p.server,
+		"--remote-token-file", p.tokenFile, "--signing-key", key+".pub")
+}
+
+func listOfARepoMadeAnew(t *testing.T, marker bool) {
 	p := newPair(t)
 	list := filepath.Join(p.repo, "joined.json")
 	if _, err := os.Lstat(list); err != nil {
 		t.Fatalf("a new system has no list: %v", err)
 	}
-	p.builder.stop(t, syscall.SIGTERM, false)
-	if err := os.RemoveAll(p.repo); err != nil {
-		t.Fatal(err)
+	p.ends(p.builder)
+	p.cloneAnew()
+	refuses := "from a copy"
+	if !marker {
+		if err := os.Remove(filepath.Join(p.e2e.state, "builder-marker.json")); err != nil {
+			t.Fatal(err)
+		}
+		refuses = "this Reef didn't make it"
 	}
-	clone := exec.Command("git", "clone", "-q", "--bare", p.server, p.repo)
-	clone.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent"}
-	if out, err := clone.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
-	if err := os.Chmod(p.repo, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	p.startBuilder()
-	fetch := regexp.MustCompile(`git --git-dir (\S+) fetch (\S+) (\+refs/reef/go:refs/reef/go)`)
-	var line []string
-	waitFor(t, "the way to take the git server's go-ahead over", 30*time.Second, func() bool {
-		line = fetch.FindStringSubmatch(p.builder.out.String())
-		return line != nil
-	})
 	noList := func(when string) {
 		t.Helper()
 		if _, err := os.Lstat(list); err == nil {
 			t.Fatalf("%s: a list was made before a go-ahead was saved here", when)
 		}
 	}
+	p.endsWith(refuses)
 	noList("the old key")
-	p.builder.stop(t, syscall.SIGTERM, false)
 
 	// The key was stolen: a new one, and a start with it, as the docs say.
 	key := filepath.Join(filepath.Dir(p.key), "a-new")
@@ -289,22 +298,29 @@ func TestTheListOfARepoMadeAnew(t *testing.T) {
 	i := slices.Index(p.build, "--signing-key")
 	p.build = slices.Clone(p.build)
 	p.build[i+1] = key
-	p.startBuilder()
-	noList("the new key")
-	p.builder.stop(t, syscall.SIGTERM, false)
-
-	gitOut(t, line[1], "fetch", "-q", line[2], line[3])
-	refs := func(dir string) string {
-		return gitOut(t, dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/reef", "refs/heads")
-	}
-	here, there := refs(p.repo), refs(p.server)
-	p.startBuilder()
-	p.builder.stop(t, syscall.SIGTERM, false)
-	if b, err := os.ReadFile(list); err != nil || !strings.Contains(string(b), `"a"`) || !strings.Contains(string(b), `"b"`) {
-		t.Fatalf("%s %v", b, err)
-	}
-	if refs(p.repo) != here || refs(p.server) != there {
-		t.Errorf("the start with the new key signed or pushed:\n%s\nwas\n%s\nserver\n%s\nwas\n%s", refs(p.repo), here, refs(p.server), there)
+	if marker {
+		p.endsWith(refuses)
+		noList("the new key")
+		if said := p.catchesUpWith(false, key); !strings.Contains(said, "isn't signed with a key that was given") {
+			t.Errorf("before the go-ahead is removed: %s", said)
+		}
+	} else {
+		p.startBuilder()
+		noList("the new key")
+		p.ends(p.builder)
+		gitOut(t, p.repo, "fetch", "-q", p.server, "+refs/reef/go:refs/reef/go")
+		refs := func(dir string) string {
+			return gitOut(t, dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/reef", "refs/heads")
+		}
+		here, there := refs(p.repo), refs(p.server)
+		p.startBuilder()
+		p.ends(p.builder)
+		if b, err := os.ReadFile(list); err != nil || !strings.Contains(string(b), `"a"`) || !strings.Contains(string(b), `"b"`) {
+			t.Fatalf("%s %v", b, err)
+		}
+		if refs(p.repo) != here || refs(p.server) != there {
+			t.Errorf("the start with the new key signed or pushed:\n%s\nwas\n%s\nserver\n%s\nwas\n%s", refs(p.repo), here, refs(p.server), there)
+		}
 	}
 
 	// The go-ahead is removed here and on the server, with the lines of the docs.
@@ -314,10 +330,23 @@ func TestTheListOfARepoMadeAnew(t *testing.T) {
 		}
 	}
 	gitOut(t, p.repo, "push", "-q", p.server, ":refs/reef/go")
+	nobodyFirst := func(when string) {
+		t.Helper()
+		if b, err := os.ReadFile(list); marker && (err != nil || !strings.Contains(string(b), `"any": true`)) {
+			t.Fatalf("%s: %s %v", when, b, err)
+		}
+	}
+	if marker {
+		if said := p.catchesUpWith(true, key); !strings.Contains(said, "No go-ahead is saved in this repo, and the git server has none") {
+			t.Errorf("%s", said)
+		}
+		nobodyFirst("after catch-up")
+	}
 	p.startBuilder()
 	waitFor(t, "the first go-ahead of the new key", 30*time.Second, func() bool {
 		return gitOut(t, p.server, "for-each-ref", "--format=%(objectname)", "refs/reef/go") != ""
 	})
+	nobodyFirst("after the first go-ahead")
 	said := p.run(true, "instance", "add", "b", "--repo", p.repo, "--signing-key", key+".pub", "--out", filepath.Join(p.tmp, "b.join"))
 	if !strings.Contains(said, "may have joined as b") {
 		t.Errorf("b got its first file, says add: %s", said)
