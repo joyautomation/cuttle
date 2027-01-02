@@ -48,6 +48,7 @@ type Builder struct {
 	undoLimit time.Duration
 	// togetherOf is what goes out together, by main's head and what was asked for (Builder.findWayOut).
 	togetherOf map[string]wayOut
+	valuesMu   sync.Mutex  // a unit's values are read for one call at a time
 	stands     standsCache // what changes stand on (standsOn)
 	Store      store.Store
 	WS         Workspace

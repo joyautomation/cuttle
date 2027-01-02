@@ -26,29 +26,15 @@ var ErrNoValue = errors.New("the unit has no such value to set")
 // It reads every file that it wrote again. Were anything in it different but those values, or
 // had a value not become what was asked, that is an error.
 func (l *List) Set(to map[string]string) (map[string][]byte, error) {
+	texts, no := l.Check(to)
 	edits := map[string][]edit{} // by file
-	after := map[string]string{} // by ID
-	touched := map[string]bool{}
-	for _, v := range l.Values {
-		after[v.ID] = v.Now
-	}
 	for _, id := range slices.Sorted(maps.Keys(to)) {
-		v, ok := l.Find(id)
-		if !ok {
-			return nil, fmt.Errorf("%q: %w", id, ErrNoValue)
-		}
-		s, err := v.written(to[id])
-		if err != nil {
+		if err := no[id]; err != nil {
 			return nil, err
 		}
-		if s != v.Now {
-			edits[v.File] = append(edits[v.File], edit{v, s})
-			after[id] = s
-			touched[owner(v.Kind, v.Name)] = true
+		if v, _ := l.Find(id); texts[id] != v.Now {
+			edits[v.File] = append(edits[v.File], edit{v, texts[id]})
 		}
-	}
-	if err := l.fits(touched, after); err != nil {
-		return nil, err
 	}
 	out := map[string][]byte{}
 	for name, es := range edits {
@@ -79,32 +65,72 @@ type edit struct {
 	text string
 }
 
-// fits checks the setpoints that change against their limits, as naut does.
-func (l *List) fits(touched map[string]bool, after map[string]string) error {
-	num := func(id string) *float64 {
-		if f, err := strconv.ParseFloat(after[id], 64); err == nil {
-			return &f
+// Check gives the text that each value, by ID, is written as, and why one can't be set: it isn't there, its type
+// has no such value, or the setpoint would be outside its limits. That last holds for the setpoint as it is with
+// those of the values that its types take, and then none of its values is set. An ID is in one of the two.
+func (l *List) Check(to map[string]string) (texts map[string]string, no map[string]error) {
+	texts, no = map[string]string{}, map[string]error{}
+	touched := map[string]bool{}
+	for id, t := range to {
+		v, ok := l.Find(id)
+		if !ok {
+			no[id] = fmt.Errorf("%q: %w", id, ErrNoValue)
+			continue
 		}
-		return nil
+		s, err := v.written(t)
+		if err != nil {
+			no[id] = err
+			continue
+		}
+		texts[id] = s
+		if s != v.Now {
+			touched[owner(v.Kind, v.Name)] = true
+		}
 	}
-	seen := map[string]bool{}
+	out := l.misfits(touched, texts)
+	for id := range texts {
+		v, _ := l.Find(id)
+		if err := out[owner(v.Kind, v.Name)]; err != nil {
+			no[id] = err
+			delete(texts, id)
+		}
+	}
+	return texts, no
+}
+
+// misfits are the setpoints among those touched that the new texts take out of their limits, as naut sees them.
+func (l *List) misfits(touched map[string]bool, texts map[string]string) map[string]error {
+	out, seen := map[string]error{}, map[string]bool{}
 	for _, v := range l.Values {
 		of := owner(v.Kind, v.Name)
 		if v.Kind != "setpoint" || !touched[of] || seen[of] {
 			continue
 		}
 		seen[of] = true
-		init, lo, hi := num(of+"/init"), num(of+"/min"), num(of+"/max")
+		num := func(key string) (string, *float64) {
+			s, ok := texts[of+"/"+key]
+			if !ok {
+				old, _ := l.Find(of + "/" + key)
+				s = old.Now
+			}
+			if f, err := strconv.ParseFloat(s, 64); err == nil {
+				return s, &f
+			}
+			return s, nil
+		}
+		is, init := num("init")
+		low, lo := num("min")
+		high, hi := num("max")
 		switch {
 		case lo != nil && hi != nil && *lo > *hi:
-			return fmt.Errorf("the min of %q would be above its max", v.Name)
+			out[of] = fmt.Errorf("the min of %q would be above its max", v.Name)
 		case init != nil && lo != nil && *init < *lo:
-			return fmt.Errorf("%s is below the min of %q, %s", after[of+"/init"], v.Name, after[of+"/min"])
+			out[of] = fmt.Errorf("%s is below the min of %q, %s", is, v.Name, low)
 		case init != nil && hi != nil && *init > *hi:
-			return fmt.Errorf("%s is above the max of %q, %s", after[of+"/init"], v.Name, after[of+"/max"])
+			out[of] = fmt.Errorf("%s is above the max of %q, %s", is, v.Name, high)
 		}
 	}
-	return nil
+	return out
 }
 
 // sameBut reports whether b is a but for the scalars in want, which have those texts in b. Comments count.

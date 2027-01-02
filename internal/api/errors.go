@@ -10,7 +10,8 @@ import (
 
 // Error codes: stable strings the overlay switches on.
 const (
-	CodeStaleRound      = "stale_round" // 409; Current holds the current round
+	CodeStaleRound      = "stale_round"  // 409; Current holds the current round
+	CodeStaleValues     = "stale_values" // 409; somebody set values since: read the list again
 	CodeWrongOrigin     = authz.CodeWrongOrigin
 	CodeUnauthenticated = authz.CodeUnauthenticated
 	CodeForbidden       = authz.CodeForbidden
@@ -37,6 +38,7 @@ const (
 
 var statuses = map[string]int{
 	CodeStaleRound:      http.StatusConflict,
+	CodeStaleValues:     http.StatusConflict,
 	CodeWrongOrigin:     http.StatusForbidden,
 	CodeUnauthenticated: http.StatusUnauthorized,
 	CodeForbidden:       http.StatusForbidden,

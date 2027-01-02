@@ -265,25 +265,32 @@ func namesAny(manifest []byte, files map[string]api.Change) bool {
 
 // standsOfUnit is the list of one unit, with up to most values.
 func (b *Builder) standsOfUnit(ctx context.Context, base, commit, unit string, changed map[string]api.Change, most int) (standsUnit, error) {
-	read := func(commit string) unitValues {
-		return readValues(func(name string, most int64) ([]byte, error) {
-			data, err := b.WS.File(ctx, commit, "units/"+unit+"/"+name, most)
-			if err == nil {
-				if key, kerr := pemLines(ctx, string(data)); kerr != nil {
-					err = kerr
-				} else if len(key) > 0 {
-					err = errHoldsKey
-				}
-			}
-			return data, err
-		})
-	}
-	was, is := read(base), read(commit)
+	was, is := readValues(b.unitFile(ctx, base, unit)), readValues(b.unitFile(ctx, commit, unit))
 	s := standsOf(was, is, changed, most)
 	if s.on != nil {
 		s.on.Unit = unit
 	}
 	return s, errors.Join(was.failed, is.failed)
+}
+
+// unitFile reads files of a unit at a commit, and none that holds a private key.
+func (b *Builder) unitFile(ctx context.Context, commit, unit string) func(name string, most int64) ([]byte, error) {
+	return func(name string, most int64) ([]byte, error) {
+		data, err := b.WS.File(ctx, commit, "units/"+unit+"/"+name, most)
+		if err == nil {
+			if key, kerr := pemLines(ctx, string(data)); kerr != nil {
+				err = kerr
+			} else if len(key) > 0 {
+				err = errHoldsKey
+			}
+		}
+		return data, err
+	}
+}
+
+// ofTheFile says whether a failed read says something of the file: another try has the same answer.
+func ofTheFile(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrNotFile) || errors.Is(err, ErrBadName) || errors.Is(err, errHoldsKey)
 }
 
 // standsMoved says why the approval of the change from base to commit, for what the card listed then, doesn't
@@ -645,7 +652,7 @@ func readValues(get func(name string, most int64) ([]byte, error)) unitValues {
 			}
 			u.there = true
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, ErrNotFile) && !errors.Is(err, ErrBadName) && !errors.Is(err, errHoldsKey) {
+		if err != nil && !ofTheFile(err) {
 			u.failed = err
 			u.note("Not read: %s couldn't be read.", inQuotes(name))
 			return false

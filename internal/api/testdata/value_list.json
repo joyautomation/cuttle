@@ -1,0 +1,60 @@
+{
+  "units": [
+    "booster-1",
+    "tank"
+  ],
+  "unit": "booster-1",
+  "commit": "5b1d0c9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c",
+  "version": 2,
+  "values": [
+    {
+      "id": "setpoint/PRESSURESP/init",
+      "kind": "setpoint",
+      "name": "PressureSP",
+      "key": "init",
+      "type": "number",
+      "desc": "Discharge pressure setpoint",
+      "file": "nautilus.yaml",
+      "unit": "bar",
+      "now": "4.0",
+      "min": 2,
+      "max": 6,
+      "set": {
+        "value": "4.4",
+        "by": "admin",
+        "at": "2026-12-09T18:08:05Z",
+        "was": "4.2"
+      },
+      "proposed": true
+    },
+    {
+      "id": "alarm/low-pressure/off-delay",
+      "kind": "alarm",
+      "name": "low-pressure",
+      "key": "off-delay",
+      "type": "time",
+      "desc": "Pressure is low",
+      "file": "alarms.yaml",
+      "now": "10s"
+    }
+  ],
+  "more": 3,
+  "aside": [
+    {
+      "id": "alarm/low-pressure/on-delay",
+      "value": "8s",
+      "by": "admin",
+      "at": "2026-12-09T18:08:31Z",
+      "was": "5s",
+      "why": "the alarm watches \"Flow\" now, and it was \"Pressure\""
+    }
+  ],
+  "not": [
+    {
+      "file": "tags.yaml",
+      "name": "LagOnFlow",
+      "why": "its init: it is a text, or has a tag of YAML's"
+    }
+  ],
+  "not_more": 1
+}

@@ -189,6 +189,35 @@
       ]
     }
   ],
+  "values": [
+    {
+      "unit": "booster-1",
+      "id": "setpoint/PRESSURESP/init",
+      "value": "4.4",
+      "by": "admin",
+      "at": "2026-12-09T18:08:05Z",
+      "was": {
+        "value": "4.2",
+        "type": "number",
+        "unit": "bar",
+        "min": 2,
+        "max": 6
+      }
+    },
+    {
+      "unit": "booster-1",
+      "id": "alarm/low-pressure/on-delay",
+      "value": "8s",
+      "by": "admin",
+      "at": "2026-12-09T18:08:31Z",
+      "was": {
+        "value": "5s",
+        "type": "time",
+        "tag": "Pressure"
+      }
+    }
+  ],
+  "values_version": 2,
   "round": 2,
   "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
   "tree": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",

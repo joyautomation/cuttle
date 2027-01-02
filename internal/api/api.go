@@ -597,6 +597,79 @@ type CommentBody struct {
 	Round int `json:"round,omitempty"`
 }
 
+// ValuesBody is POST /requests/{id}/values. Commit and Version are those of the list that the person saw: a set
+// on another one is refused, as the same name can mean something else there. All of Set is taken or none.
+// They are only kept in the request: until Reef writes them into the change, an approval doesn't look at them.
+type ValuesBody struct {
+	Unit    string `json:"unit"`
+	Commit  string `json:"commit"`
+	Version int    `json:"version"`
+	// Set has the values by ID, as text: "62.5", "true", "5s". null takes the person's value away, so that the
+	// one in the file counts again.
+	Set map[string]*string `json:"set"`
+}
+
+// ValuesResponse is GET /requests/{id}/value-list?unit=, and the answer to a set: the values of one unit that a
+// person can set at Commit, and those that they did. Names, texts and values are the change's own.
+type ValuesResponse struct {
+	// Units are those of the change that can have values. Without unit= the list is the first one's.
+	Units   []string `json:"units"`
+	Unit    string   `json:"unit"`
+	Commit  string   `json:"commit"`
+	Version int      `json:"version"`
+	// Values has all of a tag's or an alarm's, or none. More is how many tags and alarms are left out.
+	Values []SettableValue `json:"values"`
+	More   int             `json:"more,omitempty"`
+	// Aside are values that a person set and that don't fit the change any more. They count for nothing. One
+	// fits again when the change says again what it said then.
+	Aside []AsideValue `json:"aside"`
+	// Not says why some of the unit's values can't be set, NotMore how many more there are.
+	Not     []ValueNot `json:"not"`
+	NotMore int        `json:"not_more,omitempty"`
+}
+
+// SettableValue is one value of a unit's files.
+type SettableValue struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // setpoint, alarm, or defaults
+	Name string `json:"name,omitempty"`
+	Key  string `json:"key"`  // init, min, max, on-delay or off-delay
+	Type string `json:"type"` // number, integer, switch or time
+	Desc string `json:"desc,omitempty"`
+	File string `json:"file"`           // in the unit's folder
+	Unit string `json:"unit,omitempty"` // of measurement
+	Now  string `json:"now"`            // in the file
+	// Min and Max are for a setpoint's init, and the person's where they set them.
+	Min *float64 `json:"min,omitempty"`
+	Max *float64 `json:"max,omitempty"`
+	// Set is the person's value, which wins over Now for the agent. An approval doesn't look at it yet (ValuesBody).
+	Set *PersonValue `json:"set,omitempty"`
+	// Proposed: the agent wrote Now after the person set theirs, and it is another one.
+	Proposed bool `json:"proposed,omitempty"`
+}
+
+// PersonValue is a value that a person set. Was is what the file had then.
+type PersonValue struct {
+	Value string    `json:"value"`
+	By    string    `json:"by"`
+	At    time.Time `json:"at"`
+	Was   string    `json:"was"`
+}
+
+// AsideValue is one that doesn't count, and why.
+type AsideValue struct {
+	ID string `json:"id"`
+	PersonValue
+	Why string `json:"why"`
+}
+
+// ValueNot is a value that can't be set, or with no Name all of a file.
+type ValueNot struct {
+	File string `json:"file"`
+	Name string `json:"name,omitempty"`
+	Why  string `json:"why"`
+}
+
 // RoundRef names a round and the commit and tree the card rendered.
 type RoundRef struct {
 	Round  int    `json:"round"`
@@ -1448,6 +1521,12 @@ type Service interface {
 	Get(ctx context.Context, c Caller, id string) (Detail, error)
 	Answer(ctx context.Context, c Caller, id string, b AnswerBody) (Detail, error)
 	Comment(ctx context.Context, c Caller, id string, b CommentBody) (Detail, error)
+	// ValueList is GET /requests/{id}/value-list, for people at the front only, as SetValues: a person sets values
+	// of the change, which count over the agent's. No round starts. wrong_state once it is approved, and before it
+	// has a commit; stale_round and stale_values when the list that they saw isn't the one of now.
+	// An approval doesn't look at these values yet, and says nothing of them: what is approved is the commit.
+	ValueList(ctx context.Context, c Caller, id, unit string) (ValuesResponse, error)
+	SetValues(ctx context.Context, c Caller, id string, b ValuesBody) (ValuesResponse, error)
 	// Approve is one compare-and-set, store.Transition(id, Approved,
 	// store.Approval(...)): wrong_state if the request isn't in review or
 	// its latest round has no commit, tree or gate result; then

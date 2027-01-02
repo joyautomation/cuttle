@@ -838,7 +838,7 @@ func lessSaved(u contract.UnitApply) contract.UnitApply {
 func (s *Service) bare(c api.Caller, r store.Request) api.Detail {
 	r.Normalize()
 	if c.From != authz.Front {
-		r.Stays = nil
+		r.Stays, r.Values, r.ValuesVersion = nil, nil, 0
 		if r.Apply != nil {
 			a := *r.Apply
 			a.Units = slices.Clone(a.Units)
@@ -999,6 +999,9 @@ func (s *Service) Answer(ctx context.Context, c api.Caller, id string, b api.Ans
 		for _, q := range l.Questions {
 			asked[strings.TrimSpace(q)] = append(asked[strings.TrimSpace(q)], q)
 		}
+		if err := s.Builder.spentCap(*r, "answer"); err != nil {
+			return err
+		}
 		var got []store.Answer
 		given, filled := map[string]int{}, map[string]int{}
 		for _, qa := range b.Answers {
@@ -1063,6 +1066,9 @@ func (s *Service) Comment(ctx context.Context, c api.Caller, id string, b api.Co
 			return &store.WrongStateError{State: r.Shown(), Why: "a revert takes no comments"}
 		}
 		if err := ownerOnly(c, r, "comments on it", "comment on it"); err != nil {
+			return err
+		}
+		if err := s.Builder.spentCap(*r, "comment"); err != nil {
 			return err
 		}
 		if err := startsRound(c, r); err != nil {

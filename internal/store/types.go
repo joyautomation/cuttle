@@ -38,7 +38,12 @@ type Request struct {
 	Answers     []Answer     `json:"answers"`
 	Comments    []Comment    `json:"comments"`
 	Flags       []Flag       `json:"flags"`
-	Decision    *Decision    `json:"decision,omitempty"`
+	// Values are those that a person set on the change, in the order of their first time. Whether one still holds
+	// for the newest commit isn't here: whoever reads them compares Was with what the files say there.
+	// ValuesVersion counts the saves of them.
+	Values        []SetValue `json:"values,omitempty"`
+	ValuesVersion int        `json:"values_version,omitempty"`
+	Decision      *Decision  `json:"decision,omitempty"`
 	// Stays is what the card said at the approval of the units' saved values that win over new
 	// initial values of the change: names only.
 	Stays []contract.UnitStays `json:"stays,omitempty"`
@@ -603,6 +608,27 @@ type Answer struct {
 	Via string `json:"via,omitempty"`
 	// Contained is the round's QuestionsContained: the round can be dropped, and the record quotes Q for good.
 	Contained bool `json:"contained,omitempty"`
+}
+
+// SetValue is a value of a unit's files that a person set.
+type SetValue struct {
+	Unit  string    `json:"unit"`
+	ID    string    `json:"id"`    // within the unit: unitvalue.Value.ID
+	Value string    `json:"value"` // as it is written in the file
+	By    string    `json:"by"`
+	At    time.Time `json:"at"`
+	Was   ValueWas  `json:"was"`
+}
+
+// ValueWas is what the files said of a value when a person set it. With another type, unit, limit or tag the
+// number would mean something that they never saw.
+type ValueWas struct {
+	Value string   `json:"value"`
+	Type  string   `json:"type"`           // unitvalue.Type
+	Unit  string   `json:"unit,omitempty"` // of measurement
+	Min   *float64 `json:"min,omitempty"`  // of a setpoint's init, as Max
+	Max   *float64 `json:"max,omitempty"`
+	Tag   string   `json:"tag,omitempty"` // that an alarm watches
 }
 
 // Comment is a review comment that started another round.

@@ -675,6 +675,16 @@ func needsAgent(r store.Request) bool { return r.RevertOf == "" }
 // capLeft is what is left of r's request cap, in dollars.
 func (b *Builder) capLeft(r store.Request) float64 { return b.MaxRequestUSD - spent(r) }
 
+// spentCap refuses a person's word that would start a round when the cap has no room for one: queued, the request
+// would fail, and take the change and the values that they set with it.
+func (b *Builder) spentCap(r store.Request, what string) error {
+	if b.capLeft(r) >= float64(runnerapi.MinLeaseMicro)/1e6 {
+		return nil
+	}
+	return &api.Error{Code: api.CodeWrongState, Message: fmt.Sprintf(
+		"this request's budget of $%.2f is spent, so no agent can work on your %s. It wasn't taken, and the request is as it was", b.MaxRequestUSD, what)}
+}
+
 // tryTake starts a round for a waiting runner, if the slot is free and a
 // queued request needs one. It reports whether it did any work.
 func (b *Builder) tryTake(ctx context.Context, all []store.Request) (bool, error) {
@@ -1215,7 +1225,14 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 	if err != nil {
 		return err
 	}
-	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check, plan, b.LinksOff == "")
+	values, err := b.keptValues(ctx, r)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		b.Logf("builder: %s: the brief is without the values that a person set: %v", r.ID, err)
+	}
+	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check, plan, b.LinksOff == "", values...)
 	sum := sha256.Sum256([]byte(brief))
 	job := runnerapi.Job{Lease: *l, BriefSHA256: hex.EncodeToString(sum[:])}
 	jb, err := json.MarshalIndent(job, "", "  ")
