@@ -599,6 +599,7 @@ type CommentBody struct {
 
 // ValuesBody is POST /requests/{id}/values. Commit and Version are those of the list that the person saw: a set
 // on another one is refused, as the same name can mean something else there. All of Set is taken or none.
+// They are only kept in the request: until Reef writes them into the change, an approval doesn't look at them.
 type ValuesBody struct {
 	Unit    string `json:"unit"`
 	Commit  string `json:"commit"`
@@ -641,7 +642,7 @@ type SettableValue struct {
 	// Min and Max are for a setpoint's init, and the person's where they set them.
 	Min *float64 `json:"min,omitempty"`
 	Max *float64 `json:"max,omitempty"`
-	// Set is the person's value, which wins over Now.
+	// Set is the person's value, which wins over Now for the agent. An approval doesn't look at it yet (ValuesBody).
 	Set *PersonValue `json:"set,omitempty"`
 	// Proposed: the agent wrote Now after the person set theirs, and it is another one.
 	Proposed bool `json:"proposed,omitempty"`
@@ -1523,6 +1524,7 @@ type Service interface {
 	// ValueList is GET /requests/{id}/value-list, for people at the front only, as SetValues: a person sets values
 	// of the change, which count over the agent's. No round starts. wrong_state once it is approved, and before it
 	// has a commit; stale_round and stale_values when the list that they saw isn't the one of now.
+	// An approval doesn't look at these values yet, and says nothing of them: what is approved is the commit.
 	ValueList(ctx context.Context, c Caller, id, unit string) (ValuesResponse, error)
 	SetValues(ctx context.Context, c Caller, id string, b ValuesBody) (ValuesResponse, error)
 	// Approve is one compare-and-set, store.Transition(id, Approved,

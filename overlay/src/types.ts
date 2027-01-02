@@ -216,7 +216,7 @@ export interface PlanView {
 /** a value that a person set, and what the unit's files said of it then */
 export interface SetValue { unit: string; id: string; value: string; by: string; at: string; was: { value: string; type: string; unit?: string; min?: number; max?: number; tag?: string } }
 export interface Detail {
-	/** those that a person set on the change, also the ones that don't fit it any more: only GET value-list tells them apart */
+	/** those that a person set on the change, also the ones that don't fit it any more: only GET value-list tells them apart. An approval doesn't look at them yet */
 	values?: SetValue[]; values_version?: number;
 	plan?: Plan; of_plan?: { wish: string; step: number; of: number; skipped?: number[] }; plan_view?: PlanView;
 	/** on a plan's step: the instance at whose page the plan's request was filed */

@@ -1225,13 +1225,14 @@ func (b *Builder) writeRound(ctx context.Context, r store.Request, parent, confl
 	if err != nil {
 		return err
 	}
-	if r.Values, err = b.keptValues(ctx, r); err != nil {
+	values, err := b.keptValues(ctx, r)
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		b.Logf("builder: %s: the brief is without the values that a person set: %v", r.ID, err)
 	}
-	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check, plan, b.LinksOff == "")
+	brief := Brief(r, *r.Latest(), conflict, prevDiff, b.Guide != "", check, plan, b.LinksOff == "", values...)
 	sum := sha256.Sum256([]byte(brief))
 	job := runnerapi.Job{Lease: *l, BriefSHA256: hex.EncodeToString(sum[:])}
 	jb, err := json.MarshalIndent(job, "", "  ")

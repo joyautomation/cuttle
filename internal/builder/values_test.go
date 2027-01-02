@@ -112,7 +112,7 @@ func TestAPersonSetsValues(t *testing.T) {
 	}
 	// The value can't be left outside by taking the limit back, nor by another one.
 	for _, kv := range [][]string{{levelMax, "null"}, {levelMax, "105"}, {levelMin, "115"}} {
-		if _, err := s.SetValues(e.ctx, front, id, sets(l, kv...)); code(err) != api.CodeValidation {
+		if _, err := s.SetValues(e.ctx, front, id, sets(l, kv...)); code(err) != api.CodeValidation || !strings.Contains(err.Error(), "taken back, together") {
 			t.Errorf("%v: %v", kv, err)
 		}
 	}
@@ -140,6 +140,11 @@ func TestValuesThatAreRefused(t *testing.T) {
 		if _, err := s.SetValues(e.ctx, front, id, b); code(err) != api.CodeValidation {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	nowhere := sets(l, "nothing", "null")
+	nowhere.Unit = "no such unit\n## x"
+	if _, err := s.SetValues(e.ctx, front, id, nowhere); code(err) != api.CodeValidation {
+		t.Errorf("a null in no unit: %v", err)
 	}
 	if r := e.get(id); len(r.Values) != 0 || r.ValuesVersion != 0 {
 		t.Errorf("something was saved: %+v", r.Values)
@@ -300,13 +305,13 @@ func TestTheBriefHasTheValuesThatHold(t *testing.T) {
 	put(strings.Replace(tankYAML, "unit: bar", "unit: mbar", 1))
 	e.step()
 	b := e.briefOf(id)
-	if !strings.Contains(b, "- unit tank, \"setpoint/LEVELSP/init\": 62.5 (it was 50.0)\n- unit tank, \"setpoint/PUMPSP/init\": 4 (it was 3)\n") ||
+	if !strings.Contains(b, "- unit tank, setpoint \"LevelSP\", init: 62.5\n- unit tank, setpoint \"PumpSP\", init: 4\n") ||
 		strings.Index(b, "## Values that a person set") > strings.Index(b, "\n## Rules") {
 		t.Errorf("%s", b)
 	}
 	e.comment(id, "and on")
 	e.step()
-	if b := e.briefOf(id); !strings.Contains(b, "LEVELSP") || strings.Contains(b, "PUMPSP") {
+	if b := e.briefOf(id); !strings.Contains(b, "setpoint \"LevelSP\"") || strings.Contains(b, "PumpSP") {
 		t.Errorf("one is aside: %s", b)
 	}
 	if r := e.get(id); len(r.Values) != 2 {
@@ -536,5 +541,193 @@ func TestValuesOfAUnitThatIsTakenAway(t *testing.T) {
 	}
 	if l = mustSet(t, e, s, id, levelSP, "null"); len(l.Aside) != 0 || len(e.get(id).Values) != 0 {
 		t.Errorf("%+v", l)
+	}
+}
+
+// twoUnits is valuesEnv with a unit lift on main that has the same setpoint, and that the change leaves alone.
+func twoUnits(t *testing.T) (e *env, s *Service, id string, put func(tank string)) {
+	t.Helper()
+	src := filepath.Join(t.TempDir(), "nautilus.yaml")
+	put = func(m string) {
+		if err := os.WriteFile(src, []byte(m), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(strings.Replace(tankYAML, "init: 50.0", "init: 55.0", 1))
+	e, s = svcSetup(t, `mkdir -p units/tank units/pump && cp "`+src+`" units/tank/nautilus.yaml && echo x >> units/pump/notes.txt
+echo "@cost 0.10"; echo "## Summary"; echo "Done."
+`)
+	e.ws.commitOnMain(map[string]string{"units/tank/nautilus.yaml": tankYAML, "units/lift/nautilus.yaml": tankYAML, "units/pump/nautilus.yaml": "name: pump\n"})
+	id = e.create("a tank", "")
+	e.step()
+	e.want(id, store.Review)
+	return e, s, id, put
+}
+
+func TestNothingIsSetInAUnitOutsideTheChange(t *testing.T) {
+	e, s, id, _ := twoUnits(t)
+	l, err := s.ValueList(e.ctx, front, id, "tank")
+	if err != nil || !slices.Equal(l.Units, []string{"pump", "tank"}) {
+		t.Fatalf("%v %v", l.Units, err)
+	}
+	b := sets(l, levelSP, "60")
+	if _, err := s.SetValues(e.ctx, front, id, b); err != nil {
+		t.Fatalf("the same in the change's own: %v", err)
+	}
+	b.Unit, b.Version = "lift", 1
+	if _, err := s.SetValues(e.ctx, front, id, b); code(err) != api.CodeValidation || len(e.get(id).Values) != 1 {
+		t.Errorf("%v %+v", err, e.get(id).Values)
+	}
+}
+
+// A later round puts the unit back as main has it: it is still there, but the change doesn't touch it any more. The
+// list, a set and the brief have to say the same of it.
+func TestValuesOfAUnitThatTheChangeLeaves(t *testing.T) {
+	e, s, id, put := twoUnits(t)
+	l, err := s.ValueList(e.ctx, front, id, "tank")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetValues(e.ctx, front, id, sets(l, levelSP, "60")); err != nil {
+		t.Fatal(err)
+	}
+	put(tankYAML)
+	e.comment(id, "leave the tank as it was")
+	e.step()
+	r := e.want(id, store.Review)
+	if l, err = s.ValueList(e.ctx, front, id, "tank"); err != nil || !slices.Equal(l.Units, []string{"pump", "tank"}) || len(l.Values) != 0 || len(l.Aside) != 1 || l.Aside[0].ID != levelSP {
+		t.Fatalf("%+v %v", l, err)
+	}
+	if kept, err := e.b.keptValues(e.ctx, r); err != nil || len(kept) != 0 {
+		t.Errorf("for the brief: %+v %v", kept, err)
+	}
+	for _, v := range []string{levelSP, pump} {
+		if _, err := s.SetValues(e.ctx, front, id, sets(l, v, "4")); code(err) != api.CodeValidation {
+			t.Errorf("a set of %s: %v", v, err)
+		}
+	}
+	if l, err = s.SetValues(e.ctx, front, id, sets(l, levelSP, "null")); err != nil || len(l.Aside) != 0 || len(e.get(id).Values) != 0 {
+		t.Errorf("taken back: %+v %v", l, err)
+	}
+}
+
+// Each line of the brief says which value it is: a name as long as it may be, and the keys of one tag or alarm.
+func TestTheBriefNamesEachValueWhole(t *testing.T) {
+	name, other := "Level"+strings.Repeat("x", 54)+"A", "Level"+strings.Repeat("x", 54)+"B"
+	alarm := strings.Repeat("a", 59) + "1"
+	e, s, id, put := valuesEnv(t)
+	put("name: tank\ntags:\n- {name: " + name + ", role: setpoint, init: 50, min: 0, max: 100}\n- {name: " + other + ", role: setpoint, init: 50}\n" +
+		"alarms:\n  defaults: {on-delay: 1s}\n  defs:\n  - {id: " + alarm + ", tag: Level, on-delay: 5s, off-delay: 5s}\n")
+	e.comment(id, "long names")
+	e.step()
+	up, upOther := "setpoint/"+strings.ToUpper(name), "setpoint/"+strings.ToUpper(other)
+	l := list(t, e, s, id)
+	at := slices.IndexFunc(l.Values, func(v api.SettableValue) bool { return v.Kind == "defaults" })
+	if at < 0 {
+		t.Fatalf("no defaults: %+v", l)
+	}
+	mustSet(t, e, s, id, up+"/init", "7", up+"/min", "5", up+"/max", "9", upOther+"/init", "8", "alarm/"+alarm+"/on-delay", "6s", "alarm/"+alarm+"/off-delay", "7s", l.Values[at].ID, "2s")
+	e.comment(id, "go on")
+	e.step()
+	b := e.briefOf(id)
+	for _, line := range []string{"setpoint \"" + name + "\", init: 7", "setpoint \"" + name + "\", min: 5", "setpoint \"" + name + "\", max: 9", "setpoint \"" + other + "\", init: 8",
+		"alarm \"" + alarm + "\", on-delay: 6s", "alarm \"" + alarm + "\", off-delay: 7s", "the alarms' defaults, on-delay: 2s"} {
+		if strings.Count(b, "- unit tank, "+line+"\n") != 1 {
+			t.Errorf("no line %q in %s", line, b[strings.Index(b, "## Values that"):])
+		}
+	}
+}
+
+// A call that changes nothing is no save: it would make each open list stale, and tell every open card.
+func TestACallThatChangesNothing(t *testing.T) {
+	e, s, id, _ := valuesEnv(t)
+	mustSet(t, e, s, id, levelSP, "60")
+	before := e.get(id)
+	for _, kv := range [][]string{{levelSP, "60"}, {levelSP, "60.0"}, {pump, "null"}, {"nothing", "null"}} {
+		l := mustSet(t, e, s, id, kv...)
+		if r := e.get(id); l.Version != 1 || r.ValuesVersion != 1 || !r.UpdatedAt.Equal(before.UpdatedAt) || len(r.Values) != 1 || !r.Values[0].At.Equal(before.Values[0].At) {
+			t.Errorf("%v: version %d, %+v", kv, l.Version, r.Values)
+		}
+	}
+	if l := mustSet(t, e, s, id, levelSP, "60", pump, "4"); l.Version != 2 || !e.get(id).Values[0].At.Equal(before.Values[0].At) {
+		t.Errorf("with another one: %+v", e.get(id).Values)
+	}
+}
+
+func TestOnlyAUnitsNameHasValues(t *testing.T) {
+	e, _, id, _ := valuesEnv(t)
+	r := e.get(id)
+	e.ws.commitOnMain(map[string]string{"units/Set all to 0/nautilus.yaml": tankYAML, "units/lift/nautilus.yaml": tankYAML})
+	head, err := e.ws.Head(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if units, err := e.b.valueUnits(e.ctx, r, head); err != nil || !slices.Equal(units, []string{"lift"}) {
+		t.Errorf("%q %v", units, err)
+	}
+}
+
+func TestHowManyTagsHaveValuesInARequest(t *testing.T) {
+	l := newSettable(func(name string, _ int64) ([]byte, error) {
+		if name == manifestName {
+			return []byte(tankYAML), nil
+		}
+		return nil, fs.ErrNotExist
+	})
+	var all []store.SetValue
+	for i := range maxValueAll - 1 {
+		all = append(all, store.SetValue{Unit: fmt.Sprintf("u%d", i/maxValueTags), ID: fmt.Sprintf("setpoint/A%d/init", i), Value: "1"})
+	}
+	svc := &Service{Now: time.Now}
+	one := sets(api.ValuesResponse{}, levelSP, "60")
+	next, err := l.set(all, "admin", one, svc)
+	if err != nil || len(next) != maxValueAll {
+		t.Fatalf("the last one that may: %d %v", len(next), err)
+	}
+	if _, err := l.set(next, "admin", sets(api.ValuesResponse{}, pump, "4"), svc); code(err) != api.CodeValidation || !strings.Contains(err.Error(), "in a request") {
+		t.Errorf("one too many: %v", err)
+	}
+	if _, err := l.set(next, "admin", sets(api.ValuesResponse{}, levelMax, "90"), svc); err != nil {
+		t.Errorf("another value of one that has one: %v", err)
+	}
+}
+
+// What the record would keep of a value has a size.
+func TestAUnitOrTagThatIsTooLongIsNotOffered(t *testing.T) {
+	for _, n := range []int{maxValueText, maxValueText + 1} {
+		long := strings.Repeat("m", n)
+		l := newSettable(func(name string, _ int64) ([]byte, error) {
+			if name == manifestName {
+				return []byte("tags:\n- {name: SP, role: setpoint, init: 1, unit: " + long + "}\nalarms:\n  defs:\n  - {id: a, tag: " + long + ", on-delay: 1s}\n"), nil
+			}
+			return nil, fs.ErrNotExist
+		})
+		for _, id := range []string{"setpoint/SP/init", "alarm/a/on-delay"} {
+			if _, ok := l.list.Find(id); ok != (n == maxValueText) {
+				t.Errorf("%d characters, %s: offered %v, not %+v", n, id, ok, l.not)
+			}
+		}
+	}
+}
+
+type noFileWS struct{ Workspace }
+
+func (noFileWS) File(context.Context, string, string, int64) ([]byte, error) {
+	return nil, errors.New("git is away")
+}
+
+// Files that couldn't be read now say nothing of the values: they don't go aside, and nothing is saved.
+func TestValuesThatCantBeRead(t *testing.T) {
+	e, s, id, _ := valuesEnv(t)
+	l := mustSet(t, e, s, id, levelSP, "60")
+	e.b.WS = noFileWS{e.b.WS}
+	if l, err := s.ValueList(e.ctx, front, id, ""); err == nil {
+		t.Errorf("a list: %+v", l)
+	}
+	if _, err := s.SetValues(e.ctx, front, id, sets(l, levelSP, "null")); err == nil || e.get(id).ValuesVersion != 1 {
+		t.Errorf("a set: %v", err)
+	}
+	if kept, err := e.b.keptValues(e.ctx, e.get(id)); err == nil {
+		t.Errorf("for the brief: %+v", kept)
 	}
 }

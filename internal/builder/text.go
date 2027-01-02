@@ -7,6 +7,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -69,10 +70,10 @@ Run ` + "`%[1]s`" + `, which takes nothing after it and makes the other files fr
 `
 
 // Brief is the fixed template Everything in it is for the agent;
-// none of it goes into a commit. r.Values are only those that still hold (keptValues). guide: the round has naut's guide (GuideFile). plan: it may
+// none of it goes into a commit. guide: the round has naut's guide (GuideFile). plan: it may
 // bring a list of steps instead of a change (offersPlan). linked: links between units give values
-// here (Builder.LinksOff).
-func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check, plan, linked bool) string {
+// here (Builder.LinksOff). values are those of a person that still hold (keptValues).
+func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide, check, plan, linked bool, values ...keptValue) string {
 	r = forRound(r)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Request %s, round %d (%s)\n\n", r.ID, round.N, round.Kind)
@@ -175,10 +176,14 @@ func Brief(r store.Request, round store.Round, conflict, prevDiff string, guide,
 			fmt.Fprintf(&b, "\n(on round %d) %s\n", c.Round, c.Text)
 		}
 	}
-	if len(r.Values) > 0 {
+	if len(values) > 0 {
 		b.WriteString("\n## Values that a person set\n\nThey tried the change and set these, and theirs win over yours. Write each into its file as it stands here. Leave its name, unit, limits and type as they are unless the work needs another: then Reef sets the person's value aside. When the comment that started this round asks for another number, write that one, and Reef shows it to the person as your proposal.\n\n")
-		for _, v := range r.Values {
-			fmt.Fprintf(&b, "- unit %s, %s: %s (it was %s)\n", v.Unit, inQuotes(v.ID), v.Value, v.Was.Value)
+		for _, v := range values {
+			of := v.in.Kind + " " + strconv.Quote(v.in.Name) // whole: two that are cut can read alike
+			if v.in.Name == "" {
+				of = "the alarms' " + v.in.Kind
+			}
+			fmt.Fprintf(&b, "- unit %s, %s, %s: %s\n", v.Unit, of, v.in.Key, v.Value)
 		}
 	}
 	if x := AskedBeside(r, round.N-1); x != nil {

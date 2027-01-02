@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/store"
 	"github.com/joyautomation/reef/internal/unitvalue"
 )
@@ -168,7 +170,8 @@ func valuesOn(r store.Request) (commit string, err error) {
 	return commit, nil
 }
 
-// valueUnits are the units that the change up to commit touches and leaves with a manifest.
+// valueUnits are the units that the change up to commit touches and leaves with a manifest. A folder whose name no unit
+// can have isn't one: the name would stand in the brief.
 func (b *Builder) valueUnits(ctx context.Context, r store.Request, commit string) ([]string, error) {
 	base := r.Base
 	if r.ConflictBase != "" {
@@ -184,11 +187,37 @@ func (b *Builder) valueUnits(ctx context.Context, r store.Request, commit string
 			gone[u] = true
 		}
 	}
-	return slices.DeleteFunc(Units(pathsOf(files)), func(u string) bool { return gone[u] }), nil
+	return slices.DeleteFunc(Units(pathsOf(files)), func(u string) bool { return gone[u] || !contract.ValidUnit(u) }), nil
+}
+
+// offered is what a person may set of unit at commit, whoever asks: the list, a set and the brief. units are the
+// change's (valueUnits). The card has no list of another unit, so one offers nothing, and what a person set there is aside.
+func (b *Builder) offered(ctx context.Context, units []string, commit, unit string) (*settable, error) {
+	if !slices.Contains(units, unit) {
+		return &settable{list: unitvalue.Empty()}, nil
+	}
+	return b.settable(ctx, commit, unit)
+}
+
+// unitsOf are units and those others that have values of a person.
+func unitsOf(r store.Request, units []string) []string {
+	units = slices.Clone(units)
+	for _, v := range r.Values {
+		if !slices.Contains(units, v.Unit) {
+			units = append(units, v.Unit)
+		}
+	}
+	return units
+}
+
+// keptValue is a person's value that holds, and what the files call it.
+type keptValue struct {
+	store.SetValue
+	in unitvalue.Value
 }
 
 // keptValues are the values of r that hold for its newest commit, for the agent's brief.
-func (b *Builder) keptValues(ctx context.Context, r store.Request) ([]store.SetValue, error) {
+func (b *Builder) keptValues(ctx context.Context, r store.Request) ([]keptValue, error) {
 	if len(r.Values) == 0 {
 		return nil, nil
 	}
@@ -197,20 +226,21 @@ func (b *Builder) keptValues(ctx context.Context, r store.Request) ([]store.SetV
 	if err != nil {
 		return nil, err
 	}
-	var out []store.SetValue
-	for _, u := range units {
+	var out []keptValue
+	for _, u := range unitsOf(r, units) {
 		vs := valuesOf(r, u)
 		if len(vs) == 0 {
 			continue
 		}
-		s, err := b.settable(ctx, commit, u)
+		s, err := b.offered(ctx, units, commit, u)
 		if err != nil {
 			return nil, err
 		}
 		kept, _ := s.judge(vs)
 		for _, v := range vs {
 			if _, ok := kept[v.ID]; ok {
-				out = append(out, v)
+				in, _ := s.list.Find(v.ID)
+				out = append(out, keptValue{v, in})
 			}
 		}
 	}
@@ -220,6 +250,8 @@ func (b *Builder) keptValues(ctx context.Context, r store.Request) ([]store.SetV
 func valuesOf(r store.Request, unit string) []store.SetValue {
 	return slices.DeleteFunc(slices.Clone(r.Values), func(v store.SetValue) bool { return v.Unit != unit })
 }
+
+const noValueUnit = "the change has no such unit with values"
 
 // ValueList implements api.Service.
 func (s *Service) ValueList(ctx context.Context, c api.Caller, id, unit string) (api.ValuesResponse, error) {
@@ -238,26 +270,18 @@ func (s *Service) ValueList(ctx context.Context, c api.Caller, id, unit string) 
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
-	// A unit that the change left since can have values of a person: they are all aside.
-	for _, v := range r.Values {
-		if !slices.Contains(units, v.Unit) {
-			units = append(units, v.Unit)
-		}
+	shown := unitsOf(r, units)
+	if unit == "" && len(shown) > 0 {
+		unit = shown[0]
 	}
-	if unit == "" && len(units) > 0 {
-		unit = units[0]
+	if unit != "" && !slices.Contains(shown, unit) {
+		return api.ValuesResponse{}, &api.Error{Code: api.CodeNotFound, Message: noValueUnit}
 	}
-	if unit == "" {
-		return valuesView(r, units, "", commit, &settable{list: unitvalue.Empty()}), nil
-	}
-	if !slices.Contains(units, unit) {
-		return api.ValuesResponse{}, &api.Error{Code: api.CodeNotFound, Message: "the change has no such unit with values"}
-	}
-	l, err := s.Builder.settable(ctx, commit, unit)
+	l, err := s.Builder.offered(ctx, units, commit, unit)
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
-	return valuesView(r, units, unit, commit, l), nil
+	return valuesView(r, shown, unit, commit, l), nil
 }
 
 // SetValues implements api.Service. What it decides on is read before the record's lock is taken, so the save
@@ -283,16 +307,20 @@ func (s *Service) SetValues(ctx context.Context, c api.Caller, id string, b api.
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
-	there := slices.Contains(units, b.Unit)
-	l := &settable{list: unitvalue.Empty()}
-	if there {
-		if l, err = s.Builder.settable(ctx, b.Commit, b.Unit); err != nil {
-			return api.ValuesResponse{}, err
-		}
+	shown := unitsOf(r, units) // also one whose last value goes now
+	if !slices.Contains(shown, b.Unit) {
+		return api.ValuesResponse{}, verr(noValueUnit)
+	}
+	l, err := s.Builder.offered(ctx, units, b.Commit, b.Unit)
+	if err != nil {
+		return api.ValuesResponse{}, err
 	}
 	next, err := l.set(r.Values, c.User, b, s)
 	if err != nil {
 		return api.ValuesResponse{}, err
+	}
+	if reflect.DeepEqual(next, r.Values) { // no save: each makes the lists that others have open stale
+		return valuesView(r, shown, b.Unit, b.Commit, l), nil
 	}
 	r, err = s.Store.Update(id, func(x *store.Request) error {
 		if err := takesValues(c, x, b); err != nil {
@@ -305,10 +333,7 @@ func (s *Service) SetValues(ctx context.Context, c api.Caller, id string, b api.
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
-	if !there {
-		units = append(units, b.Unit)
-	}
-	return valuesView(r, units, b.Unit, b.Commit, l), nil
+	return valuesView(r, shown, b.Unit, b.Commit, l), nil
 }
 
 // takesValues checks that r takes b from c, and that b is for its newest commit and the values that it has.
@@ -364,8 +389,10 @@ func (s *settable) set(all []store.SetValue, by string, b api.ValuesBody, svc *S
 	kept, aside := s.judge(mine)
 	for _, v := range mine {
 		_, held := before[v.ID]
-		if why := aside[v.ID]; why != "" && (held || b.Set[v.ID] != nil) {
+		if why := aside[v.ID]; why != "" && b.Set[v.ID] != nil {
 			return nil, verr(why)
+		} else if why != "" && held {
+			return nil, verr(fmt.Sprintf("then the value of %s that a person set wouldn't hold: %s. Both can be set, or taken back, together", inQuotesTo(v.ID, maxValueText), why))
 		}
 	}
 	// What is taken here can be written later, as it is the same code that writes it.
@@ -375,6 +402,13 @@ func (s *settable) set(all []store.SetValue, by string, b api.ValuesBody, svc *S
 	for i := range next {
 		if t, ok := kept[next[i].ID]; ok && next[i].Unit == b.Unit {
 			next[i].Value = t // 65 as 65.0, where the file has decimals
+		}
+	}
+	// One that is set again to what it is stays as it was, with who set it and when.
+	for i, v := range next {
+		at := slices.IndexFunc(all, func(x store.SetValue) bool { return x.Unit == v.Unit && x.ID == v.ID })
+		if at >= 0 && all[at].Value == v.Value && reflect.DeepEqual(all[at].Was, v.Was) {
+			next[i] = all[at]
 		}
 	}
 	if slices.ContainsFunc(mine, func(v store.SetValue) bool { return b.Set[v.ID] != nil }) {
