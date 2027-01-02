@@ -577,9 +577,12 @@ openssl x509 -in server.crt -noout -pubkey | openssl pkey -pubin -outform der | 
   speak TLS 1.3.
 - **A new certificate for the same key changes nothing.** With a new key, the instance hears the server no more: its units run on and
   its page says why. Give it the new pin, and start it again. Whoever has the server's key can pass for it, so make a new one if it is stolen.
-- **Each start tries whether git keeps to a pin,** against a server of Reef's own on this machine. If git or its TLS library doesn't,
-  `reef serve` doesn't start.
-- **The pins are for following only.** `reef builder promote` and a builder's `--remote` check the certificate with the system's CAs.
+- **Each start with `--follow-pin` tries whether git keeps to a pin,** against a server of Reef's own on this machine, before it asks the git
+  server anything. If git or its TLS library doesn't, or Reef can't try it, the git server isn't asked at all. The units start on the saved
+  version, as when the server can't be reached, and the page and the log say why. Reef tries again when it would next ask, and follows once a try
+  has passed: a git that was put right needs no restart. Reports don't need git, so they go on.
+- **The pins are for following only.** `reef builder promote`, `reef builder catch-up`, a builder's `--remote` and `reef runner --server`
+  check the certificate by a CA, as without a pin.
 
 ### Let the builder take requests from it
 

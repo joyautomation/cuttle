@@ -130,13 +130,13 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	if env := os.Getenv("REEF_INSTANCE"); env != "" && env != name {
 		return fail(2, fmt.Errorf("REEF_INSTANCE is %s, and this instance joined as %s", env, name))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	reader, err := f.reader(ctx, dir.Repo(), filepath.Join(state, "remote"))
+	reader, err := f.reader(dir.Repo(), filepath.Join(state, "remote"))
 	if err != nil {
 		return fail(2, err)
 	}
 	fo.Server = reader
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	if !reader.LimitsHold(ctx) {
 		logf(noLimits)
 	}
@@ -267,9 +267,9 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 }
 
 // reader is the git server that is followed. With --follow-pin it is the one with that key, or none.
-func (f *followFlags) reader(ctx context.Context, repo, scratch string) (*remote.Reader, error) {
+func (f *followFlags) reader(repo, scratch string) (*remote.Reader, error) {
 	if f.pin.given() {
-		return remote.NewPinnedReader(ctx, *f.url, f.pin.pin, *f.tokenFile, repo, scratch)
+		return remote.NewPinnedReader(*f.url, f.pin.pin, *f.tokenFile, repo, scratch)
 	}
 	return remote.NewReader(*f.url, *f.tokenFile, repo, scratch)
 }

@@ -70,9 +70,11 @@ type CA struct {
 	key  Key
 }
 
-func NewCA(t testing.TB) *CA {
+func NewCA(t testing.TB) *CA { t.Helper(); return NewKey(t).CA(t) }
+
+// CA is one with the key k.
+func (k Key) CA(t testing.TB) *CA {
 	t.Helper()
-	k := NewKey(t)
 	c, err := x509.ParseCertificate(k.Cert(t, nil, func(c *x509.Certificate) {
 		c.IsCA, c.BasicConstraintsValid, c.KeyUsage, c.ExtKeyUsage, c.IPAddresses = true, true, x509.KeyUsageCertSign, nil, nil
 	}).Certificate[0])

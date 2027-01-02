@@ -1239,7 +1239,13 @@ func (r *Remote) StartSigning(ctx context.Context, head string) (warn string, er
 
 // scratchRepo makes an empty repo for what a stranger may have put on the server. The caller
 // removes it.
+//
+// Nothing comes into it from git's folder of templates, which can have a config. With a pin every question to the server is asked
+// from such a repo, so this is also where the try of git comes first (pinTry).
 func (r *Remote) scratchRepo(ctx context.Context) (dir string, err error) {
+	if err := r.pins.passed(ctx, r.keepsPins); err != nil {
+		return "", err
+	}
 	format := "sha1"
 	if out, err := r.run(ctx, "rev-parse", "--show-object-format"); err != nil {
 		return "", err
@@ -1249,7 +1255,7 @@ func (r *Remote) scratchRepo(ctx context.Context) (dir string, err error) {
 	if dir, err = os.MkdirTemp(r.cfg.Scratch, "look-"); err != nil {
 		return "", err
 	}
-	if _, err := r.run(ctx, "--git-dir="+dir, "init", "--quiet", "--bare", "--object-format="+format); err != nil {
+	if _, err := r.run(ctx, "--git-dir="+dir, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}

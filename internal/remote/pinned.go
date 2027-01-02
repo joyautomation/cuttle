@@ -16,6 +16,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,7 +47,7 @@ func (r *Remote) apart(ctx context.Context) (at []string, done func(), err error
 	}
 	dir, err := r.scratchRepo(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errors.New(madeRe.ReplaceAllString(err.Error(), "look"))
 	}
 	done = func() { os.RemoveAll(dir) } // it follows no link
 	if err := os.RemoveAll(filepath.Join(dir, "refs")); err != nil {
@@ -67,7 +70,42 @@ func (r *Remote) apart(ctx context.Context) (at []string, done func(), err error
 	return []string{"--git-dir=" + dir}, done, nil
 }
 
-const pinTryTime = 30 * time.Second
+// madeRe is the name that a small repo got for one call. An error that says the same each time has to read the same, as the log gets
+// each text once.
+var madeRe = regexp.MustCompile(`look-[0-9]+`)
+
+const (
+	pinTryTime = 30 * time.Second
+	// pinAgain is the least time between a try that failed and the next one.
+	pinAgain = 5 * time.Second
+)
+
+// pinTry is whether this machine's git was seen to keep to a pin, since Reef's start. Copies of a Remote share it.
+type pinTry struct {
+	mu    sync.Mutex
+	ok    bool
+	err   error     // of the last try
+	ended time.Time // it did
+}
+
+// passed is nil once a try has passed. Until then it has one made, or gives the error of one that has just failed. One that was cut
+// off with ctx says nothing of git, and doesn't count. Without a pin (p is nil) there is nothing to try.
+func (p *pinTry) passed(ctx context.Context, try func(context.Context) error) error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ok || p.err != nil && time.Since(p.ended) < pinAgain {
+		return p.err
+	}
+	err := try(ctx)
+	if err != nil && ctx.Err() != nil {
+		return err
+	}
+	p.ok, p.err, p.ended = err == nil, err, time.Now()
+	return err
+}
 
 // keepsPins tries whether this machine's git, with the TLS library that it was built with, refuses a server with another
 // key than the pinned one, takes the right one, and takes no TLS before 1.3. Nothing that git says of itself tells that
@@ -76,13 +114,17 @@ const pinTryTime = 30 * time.Second
 func (r *Remote) keepsPins(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, pinTryTime)
 	defer cancel()
+	// Of a fault that isn't git's way with a pin, such as a repo that is broken or a disk that is full.
+	untried := func(why string) error {
+		return errors.New("--follow-pin: the git server isn't asked, as Reef couldn't try first whether this machine's git keeps to a pin: " + why)
+	}
 	cert, right, err := newPinned()
 	if err != nil {
-		return err
+		return untried(err.Error())
 	}
 	wrong := right
 	wrong[0] ^= 1
-	const why = "--follow-pin: this machine's git can't be held to a pin, so Reef doesn't start: "
+	const why = "--follow-pin: this machine's git can't be held to a pin, so the git server isn't asked: "
 	for _, c := range []struct {
 		pin   pin.Pin
 		max   uint16
@@ -96,11 +138,11 @@ func (r *Remote) keepsPins(ctx context.Context) error {
 		conns, requests, said, err := r.try(ctx, cert, c.pin, c.max)
 		switch {
 		case ctx.Err() != nil:
-			return errors.New(why + "the try of it took too long, or was stopped")
+			return untried("it took too long, or was stopped")
 		case err != nil:
-			return errors.New(why + err.Error())
+			return untried(err.Error())
 		case conns == 0: // then no request says nothing
-			return errors.New(why + "the try didn't reach Reef's own server on this machine: " + oneLine(said))
+			return untried(oneLine(said))
 		case c.takes != (requests > 0):
 			if c.takes {
 				return errors.New(why + c.fault + ": " + oneLine(said))
@@ -136,10 +178,10 @@ func (r *Remote) try(ctx context.Context, cert tls.Certificate, p pin.Pin, most 
 	t := *r
 	t.url = &url.URL{Scheme: "https", Host: ln.Addr().String(), Path: "/try.git"}
 	t.host, t.cfg.URL, t.cfg.Pin = t.url.Host, t.url.String(), &p
-	t.cfg.TokenFile = "" // nothing here asks for it, and then there is none to give
-	t.looked = new(atomic.Bool)
+	t.cfg.TokenFile = ""                     // nothing here asks for it, and then there is none to give
+	t.looked, t.pins = new(atomic.Bool), nil // this is the try
 	if _, err := t.lsRemote(ctx, mainRef); err != nil {
-		said = err.Error()
+		said = strings.ReplaceAll(err.Error(), t.host, "127.0.0.1") // as with madeRe
 	}
 	return came.Load(), asked.Load(), said, nil
 }

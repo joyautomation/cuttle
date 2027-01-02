@@ -72,6 +72,7 @@ type Remote struct {
 	fetch    int                     // and of one that fetches a whole version
 	objects  string                  // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
 	pushLook time.Duration           // how often a push's folder is looked at
+	pins     *pinTry                 // with a Pin: whether git keeps to it
 	looked   *atomic.Bool            // the server was seen to have no go-ahead of the old name (lsRemote)
 
 	trace func(argv, env []string) // tests: every git call
@@ -124,6 +125,9 @@ func New(cfg Config) (*Remote, error) {
 		return nil, err
 	}
 	r := &Remote{over: new(atomic.Pointer[string]), cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook, looked: new(atomic.Bool)}
+	if cfg.Pin != nil {
+		r.pins = new(pinTry)
+	}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
 			return nil, err
@@ -278,6 +282,7 @@ func (r *Remote) env() []string {
 		"REEF_ASKPASS_FILE=" + r.cfg.TokenFile,
 		"REEF_ASKPASS_HOST=" + r.host,
 		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_DEFAULT_REF_FORMAT=files", // of a new repo, as scratchRepo makes them: apart links to files
 	}
 	if r.objects != "" {
 		env = append(env, "GIT_OBJECT_DIRECTORY="+r.objects,

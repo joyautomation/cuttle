@@ -78,7 +78,7 @@ func newPinnedFixture(t *testing.T) *pinned {
 // open is a pinned reader of the server at url, whose git calls are noted.
 func (p *pinned) open(url string, key pin.Pin) *Reader {
 	p.t.Helper()
-	d, err := NewPinnedReader(ctx, url+"/plant.git", key, p.token, p.dir, p.scratch)
+	d, err := NewPinnedReader(url+"/plant.git", key, p.token, p.dir, p.scratch)
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -134,12 +134,16 @@ func TestPinnedReader(t *testing.T) {
 		t.Setenv(v, proxy.URL)
 	}
 	ca, key, other := pintest.NewCA(t), pintest.NewKey(t), pintest.NewKey(t)
+	above := key.CA(t)
+	signed := other.Cert(t, above, nil)
+	signed.Certificate = append(signed.Certificate, above.Cert.Raw)
 	for _, c := range []struct {
 		name string
 		cert tls.Certificate
 		most uint16
 		ok   bool
 	}{
+		{"the pinned key signed it, and is sent along", signed, 0, false},
 		{"self-signed", key.Cert(t, nil, nil), 0, true},
 		{"another name", key.Cert(t, nil, func(c *x509.Certificate) { c.IPAddresses, c.DNSNames = nil, []string{"x.example"} }), 0, true},
 		{"expired", key.Cert(t, ca, func(c *x509.Certificate) { c.NotAfter = time.Now().Add(-time.Minute) }), 0, true},
@@ -193,7 +197,7 @@ func TestPinnedReader(t *testing.T) {
 	}
 }
 
-// What the repo's config and a user's say of a connection counts for nothing. Each of these lines would change it, as the control shows.
+// What the repo's config says of a connection counts for nothing. The control shows it for the line that names the address.
 func TestNoConfigChangesAPin(t *testing.T) {
 	p := newPinnedFixture(t)
 	key, theirs := pintest.NewKey(t), pintest.NewKey(t)
@@ -213,7 +217,6 @@ func TestNoConfigChangesAPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrong := p.open(s.URL, key.Pin(t))
-	home := filepath.Join(p.scratch, "home", ".gitconfig")
 	for name, lines := range map[string]string{
 		"all servers":      "[http]\n" + pinLine,
 		"this server":      "[http \"" + s.URL + "\"]\n" + pinLine,
@@ -226,9 +229,6 @@ func TestNoConfigChangesAPin(t *testing.T) {
 		"a proxy":          "[http \"" + s.URL + "\"]\n\tproxy = " + proxy.URL + "\n",
 	} {
 		if err := os.WriteFile(conf, append(slices.Clone(own), lines...), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(home, []byte(lines), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if p.reads(wrong) {
@@ -327,23 +327,136 @@ func TestAGitThatKeepsToNoPin(t *testing.T) {
 		"any TLS":      {without("http.sslVersion"), "takes TLS 1.2"},
 		"only with CA": {without("http.sslVerify"), "doesn't reach a server that has the pinned key"},
 		"no https": {`case "$*" in *ls-remote*) echo "fatal: unable to find remote helper for 'https'" >&2; exit 128;; esac; exec ` + real + " \"$@\"\n",
-			"didn't reach Reef's own server"},
+			"couldn't try first"},
 	} {
-		if err := try(c.script); (err == nil) != (c.say == "") || err != nil && !strings.Contains(err.Error(), c.say) {
+		err := try(c.script)
+		if (err == nil) != (c.say == "") || err != nil && !strings.Contains(err.Error(), c.say) {
 			t.Errorf("%s: %v", name, err)
+		}
+		// The same words each time, or the log gets a line at each try.
+		if next := try(c.script); err != nil && (next == nil || next.Error() != err.Error()) {
+			t.Errorf("%s: then %v, and now %v", name, err, next)
 		}
 	}
 	if s.Conns.Load() != 0 {
 		t.Error("the real server was asked")
 	}
-	over, cancel := context.WithCancel(ctx)
-	cancel()
-	if d, err := NewPinnedReader(over, s.URL+"/plant.git", key.Pin(t), p.token, p.dir, p.scratch); d != nil || err == nil {
-		t.Error("a try that was cut short passes")
-	}
 	for _, url := range []string{"file://" + p.remote, "http://127.0.0.1:1/plant.git"} {
-		if d, err := NewPinnedReader(ctx, url, key.Pin(t), p.token, p.dir, p.scratch); d != nil || err == nil {
+		if d, err := NewPinnedReader(url, key.Pin(t), p.token, p.dir, p.scratch); d != nil || err == nil {
 			t.Errorf("%s is taken with a pin", url)
 		}
+	}
+}
+
+// Until a try has passed, no question gets to the real server, whichever comes first. A git that is put right is seen without a new
+// Reader, and a fault that isn't git's isn't called one.
+func TestNothingIsAskedBeforeATryHasPassed(t *testing.T) {
+	p := newPinnedFixture(t)
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := pintest.NewKey(t)
+	cert := key.Cert(t, nil, nil)
+	s := pintest.Serve(t, &cert, 0, gitOver(t, p.remote))
+	d := p.open(s.URL, key.Pin(t))
+	tries := filepath.Join(t.TempDir(), "tries")
+	bad := filepath.Join(t.TempDir(), "git")
+	writeScript(t, bad, `case "$*" in *ls-remote*) echo >>`+tries+`;; esac; for a do shift; case "$a" in http.pinnedPubkey=*) a=x.y=z;; esac; set -- "$@" "$a"; done; exec `+real+` "$@"`+"\n")
+	d.r.git = bad
+	tried := func() int { b, _ := os.ReadFile(tries); return strings.Count(string(b), "\n") }
+	again := func() { d.r.pins.ended = time.Now().Add(-pinAgain) }
+
+	asks := map[string]func(context.Context) error{
+		"Tip":   func(c context.Context) error { _, err := d.Tip(c); return err },
+		"Look":  func(c context.Context) error { _, _, _, err := d.Look(c); return err },
+		"Fetch": d.Fetch,
+	}
+	for name, ask := range asks {
+		again()
+		before := tried()
+		if err := ask(ctx); err == nil || !strings.Contains(err.Error(), "can't be held to a pin") {
+			t.Errorf("%s: %v", name, err)
+		}
+		after := tried()
+		if after == before {
+			t.Errorf("%s: nothing was tried", name)
+		}
+		if err := ask(ctx); err == nil || !strings.Contains(err.Error(), "can't be held to a pin") || tried() != after {
+			t.Errorf("%s again at once: %v, and %d more calls of git", name, err, tried()-after)
+		}
+	}
+
+	// A fault of this machine's.
+	gone := p.dir + ".away"
+	if err := os.Rename(p.dir, gone); err != nil {
+		t.Fatal(err)
+	}
+	again()
+	if _, err := d.Tip(ctx); err == nil || strings.Contains(err.Error(), "can't be held") || !strings.Contains(err.Error(), "not a git repository") {
+		t.Errorf("without the instance's repo: %v", err)
+	}
+	if err := os.Rename(gone, p.dir); err != nil {
+		t.Fatal(err)
+	}
+	scratch := d.r.cfg.Scratch
+	d.r.cfg.Scratch = filepath.Join(scratch, "gone")
+	again()
+	if _, err := d.Tip(ctx); err == nil || strings.Contains(err.Error(), "can't be held") {
+		t.Errorf("without the scratch folder: %v", err)
+	} else if again(); err != nil {
+		if _, next := d.Tip(ctx); next == nil || next.Error() != err.Error() {
+			t.Errorf("without the scratch folder: %v, and then %v", err, next)
+		}
+	}
+	d.r.cfg.Scratch = scratch
+	if s.Conns.Load() != 0 {
+		t.Fatalf("the server was asked: %d connections", s.Conns.Load())
+	}
+
+	// A good git. One that is cut off says nothing, so the next question tries again at once.
+	d.r.git = real
+	again()
+	over, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := d.Tip(over); err == nil || s.Conns.Load() != 0 {
+		t.Errorf("a try that was cut short passes: %v", err)
+	}
+	if !p.reads(d) || s.Requests.Load() == 0 {
+		t.Error("a git that was put right isn't used")
+	}
+	if err := d.r.pins.passed(ctx, func(context.Context) error { t.Error("tried again after it had passed"); return nil }); err != nil {
+		t.Error(err)
+	}
+}
+
+// git's folder of templates can have a config, which would count in the small repo.
+func TestTheSmallRepoHasNoTemplate(t *testing.T) {
+	p := newPinnedFixture(t)
+	templates := t.TempDir()
+	if err := os.WriteFile(filepath.Join(templates, "config"), []byte("[http]\n\tproxy = http://127.0.0.1:1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewReader("file://"+p.remote, p.token, p.dir, p.scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := d.r.git
+	d.r.git = filepath.Join(t.TempDir(), "git")
+	writeScript(t, d.r.git, "GIT_TEMPLATE_DIR="+templates+" exec "+real+" \"$@\"\n")
+	dir, err := d.r.scratchRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if b, err := os.ReadFile(filepath.Join(dir, "config")); err != nil || strings.Contains(string(b), "proxy") {
+		t.Errorf("%s %v", b, err)
+	}
+	control := filepath.Join(t.TempDir(), "r.git")
+	if out, err := exec.Command(d.r.git, "init", "-q", "--bare", control).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(control, "config")); !strings.Contains(string(b), "proxy") {
+		t.Error("the template does nothing there either: the check above proves nothing")
 	}
 }

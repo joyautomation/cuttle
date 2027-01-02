@@ -151,6 +151,7 @@ func (e *tlsError) Error() string {
 	)
 	switch {
 	case errors.Is(e.err, pin.ErrOther):
+		// A runner has no such flag. The words are for reef serve, which says --report for --server in all of them.
 		return "https: what answers at " + e.host + " has another key than --server-pin names, so nothing was sent: is it the right machine, and did it get a new key?"
 	case errors.As(e.err, &invalid) && invalid.Reason == x509.Expired:
 		s := "https: a certificate of " + e.host + " has expired or is not yet valid"
