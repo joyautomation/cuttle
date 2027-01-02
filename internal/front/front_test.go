@@ -84,6 +84,10 @@ func (s *fakeSvc) ValueList(_ context.Context, c api.Caller, _, unit string) (ap
 	s.rec(c, "value-list")
 	return api.ValuesResponse{Unit: unit}, nil
 }
+func (s *fakeSvc) ValuesRound(_ context.Context, c api.Caller, _ string, _ api.ValuesRoundBody) (api.Detail, error) {
+	s.rec(c, "values-round")
+	return api.Detail{}, nil
+}
 func (s *fakeSvc) StartTwin(_ context.Context, c api.Caller, _ string) (api.TwinStarts, error) {
 	s.rec(c, "start-twin")
 	return api.TwinStarts{Starts: true}, nil
@@ -332,6 +336,14 @@ func TestOriginRulesReachService(t *testing.T) {
 	}
 	if r := post("/_reef/api/requests/r1/share", frontO, ""); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "share" {
 		t.Fatalf("front share: %d %v", r.StatusCode, svc.calls)
+	}
+	for _, o := range []string{twinO, unitO, "", "null"} {
+		if r := post("/_reef/api/requests/r1/values-round", o, `{"commit":"c","version":1}`); r.StatusCode != 403 {
+			t.Errorf("values-round from %q: %d", o, r.StatusCode)
+		}
+	}
+	if r := post("/_reef/api/requests/r1/values-round", frontO, `{"commit":"c","version":1}`); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "values-round" {
+		t.Fatalf("front values-round: %d %v", r.StatusCode, svc.calls)
 	}
 	for _, o := range []string{twinO, unitO, "", "null"} {
 		if r := post("/_reef/api/requests/r1/start-twin", o, ""); r.StatusCode != 403 {

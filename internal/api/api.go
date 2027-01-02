@@ -234,6 +234,9 @@ type Detail struct {
 	// them again. It is read from what the units run now, and only what is known is in it.
 	// Empty for an agent.
 	AlsoPuts []AlsoPut `json:"also_puts,omitempty"`
+	// ValuesState is there for a person when they set values on the change, until it is merged or ends. Absent also when
+	// the files couldn't be read.
+	ValuesState *ValuesState `json:"values_state,omitempty"`
 	// PlanView is set while the request waits for the approval of a list of steps, and once it
 	// is planned. Next, Again and Why are for a person alone.
 	PlanView *PlanView `json:"plan_view,omitempty"`
@@ -291,9 +294,13 @@ type StandsValue struct {
 type StandsSource struct {
 	// Keys are those that it is for, none for all of them, or for all that no other one names.
 	Keys []string `json:"keys,omitempty"`
-	// From is FromPerson when a person wrote Words, by Reef's own look, FromAssumed else, and "" when the
+	// From is FromSet when a person set the value, FromPerson when a person wrote Words, by Reef's own look, FromAssumed else, and "" when the
 	// agent gave no source.
 	From string `json:"from,omitempty"`
+	// By and At say who set it, for FromSet, and Was what the files said before.
+	By  string     `json:"by,omitempty"`
+	At  *time.Time `json:"at,omitempty"`
+	Was string     `json:"was,omitempty"`
 	// Words are the person's own for FromPerson, with Before and After as they stand around them, and else the agent's:
 	// what it quotes, or why it assumes. All of these, and Asked, are escaped as inside quotes, which they don't have.
 	Words  string `json:"words,omitempty"`
@@ -311,6 +318,7 @@ type StandsSource struct {
 // StandsSource.From, Place and Why.
 const (
 	FromPerson  = "person"
+	FromSet     = "set" // a person set the value itself: By, At and Was
 	FromAssumed = "assumed"
 
 	InRequest = "request"
@@ -599,13 +607,13 @@ type CommentBody struct {
 
 // ValuesBody is POST /requests/{id}/values. Commit and Version are those of the list that the person saw: a set
 // on another one is refused, as the same name can mean something else there. All of Set is taken or none.
-// They are only kept in the request: until Reef writes them into the change, an approval doesn't look at them.
+// They are only kept in the request until Reef writes them into the change (ValuesRoundBody), and it can't be approved before that.
 type ValuesBody struct {
 	Unit    string `json:"unit"`
 	Commit  string `json:"commit"`
 	Version int    `json:"version"`
 	// Set has the values by ID, as text: "62.5", "true", "5s". null takes the person's value away, so that the
-	// one in the file counts again.
+	// one in the file counts again. When the change has theirs already, what it said before goes in like a value.
 	Set map[string]*string `json:"set"`
 }
 
@@ -645,7 +653,7 @@ type SettableValue struct {
 	// Min and Max are for a setpoint's init, and the person's where they set them.
 	Min *float64 `json:"min,omitempty"`
 	Max *float64 `json:"max,omitempty"`
-	// Set is the person's value, which wins over Now for the agent. An approval doesn't look at it yet (ValuesBody).
+	// Set is the person's value, which wins over Now for the agent.
 	Set *PersonValue `json:"set,omitempty"`
 	// Proposed: the agent wrote Now after the person set theirs, and it is another one.
 	Proposed bool `json:"proposed,omitempty"`
@@ -684,12 +692,37 @@ type TwinStarts struct {
 	Starts bool `json:"starts"`
 }
 
-// PersonValue is a value that a person set. Was is what the file had then.
+// PersonValue is a value that a person set. Was is what the file had before their first one.
 type PersonValue struct {
 	Value string    `json:"value"`
 	By    string    `json:"by"`
 	At    time.Time `json:"at"`
 	Was   string    `json:"was"`
+	// Open: the change doesn't have it yet, and can't be approved like that. Back: they took back one that the change has,
+	// and Value is what goes in its place.
+	Open bool `json:"open,omitempty"`
+	Back bool `json:"back,omitempty"`
+}
+
+// ValuesRoundBody is POST /requests/{id}/values-round: the commit and the version of the list that the person saw.
+type ValuesRoundBody struct {
+	Commit  string `json:"commit"`
+	Version int    `json:"version"`
+}
+
+// ValuesState is how the values that a person set stand to the change. The values themselves are value-list's.
+type ValuesState struct {
+	// Open is how many the change doesn't have yet: it can't be approved before they are in it, or taken back.
+	Open int `json:"open"`
+	// Aside are those that don't fit the change any more. They don't keep it from an approval, which leaves them out.
+	Aside []AsideName `json:"aside,omitempty"`
+}
+
+// AsideName names one of them.
+type AsideName struct {
+	Unit string `json:"unit"`
+	ID   string `json:"id"`
+	Why  string `json:"why"`
 }
 
 // AsideValue is one that doesn't count, and why.
@@ -1560,9 +1593,13 @@ type Service interface {
 	// ValueList is GET /requests/{id}/value-list, for people at the front only, as SetValues: a person sets values
 	// of the change, which count over the agent's. No round starts. wrong_state once it is approved, and before it
 	// has a commit; stale_round and stale_values when the list that they saw isn't the one of now.
-	// An approval doesn't look at these values yet, and says nothing of them: what is approved is the commit.
+	// An approval is refused while one of them isn't in the commit that it is of.
 	ValueList(ctx context.Context, c Caller, id, unit string) (ValuesResponse, error)
 	SetValues(ctx context.Context, c Caller, id string, b ValuesBody) (ValuesResponse, error)
+	// ValuesRound is POST /requests/{id}/values-round, for a person at the front only: Reef writes the values that they
+	// set into the change, and its checks run again. From review only; no agent works, and it costs nothing.
+	// wrong_state when the change has them all; stale_round and stale_values as in SetValues.
+	ValuesRound(ctx context.Context, c Caller, id string, b ValuesRoundBody) (Detail, error)
 	// StartTwin is POST /requests/{id}/start-twin, for a person at the front only: the twin of the newest commit
 	// starts when none runs, as after an end of reef serve, in a moment. The card says what became of it.
 	StartTwin(ctx context.Context, c Caller, id string) (TwinStarts, error)

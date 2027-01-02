@@ -779,6 +779,15 @@ func (s *Service) detail(ctx context.Context, c api.Caller, r store.Request) (ap
 		}
 		d.StandsMore = l.more
 		d.StandsOn, d.SourcesOther, d.SourcesCut = s.sources(r, l)
+		if _, err := valuesOn(r); len(r.Values) > 0 && c.From == authz.Front && person(c) == nil && (err == nil || r.State == store.Approved) {
+			in, err := s.Builder.valuesIn(ctx, r)
+			if err != nil {
+				s.Logf("service: %s: how its values stand to the change: %v", r.ID, err)
+			} else {
+				d.ValuesState = in.state()
+				d.StandsOn = in.setSources(d.StandsOn, l.names)
+			}
+		}
 	}
 	return d, nil
 }
@@ -839,6 +848,11 @@ func (s *Service) bare(c api.Caller, r store.Request) api.Detail {
 	r.Normalize()
 	if c.From != authz.Front {
 		r.Stays, r.Values, r.ValuesVersion = nil, nil, 0
+		if r.Decision != nil && len(r.Decision.Values) > 0 {
+			d := *r.Decision
+			d.Values = nil
+			r.Decision = &d
+		}
 		if r.Apply != nil {
 			a := *r.Apply
 			a.Units = slices.Clone(a.Units)
@@ -1118,6 +1132,17 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 	if err := s.keepsBuilder(ctx, id, b.Commit); err != nil {
 		return api.Detail{}, err
 	}
+	// Worked out from the files before the store's write, which takes it only for the same values. The commit is the one
+	// that the approval names, and the write compares that.
+	looked, has := -1, []store.SetValue(nil)
+	if r, err := s.get(id); err != nil {
+		return api.Detail{}, err
+	} else if r.CheckApprove(b.Round, b.Commit, b.Tree, b.Override) == nil {
+		if has, err = s.Builder.approvesValues(ctx, r); err != nil {
+			return api.Detail{}, err
+		}
+		looked = r.ValuesVersion
+	}
 	at := s.Now().UTC()
 	settle, err := s.Builder.choosePutBack(ctx, id, at, b)
 	if err != nil {
@@ -1171,6 +1196,10 @@ func (s *Service) Approve(ctx context.Context, c api.Caller, id string, b api.Ap
 		if err := approve(r); err != nil {
 			return err
 		}
+		if looked != r.ValuesVersion {
+			return &api.Error{Code: api.CodeStaleValues, Message: "a value of this change was set meanwhile, so it wasn't approved: look at it again"}
+		}
+		r.Decision.Values = has
 		overrode, r.Stays, cut, r.Decision.ByHand = r.Decision.Overrode, stays, r.CutLinks(), b.ByHand
 		r.Decision.Holds = holds
 		return nil

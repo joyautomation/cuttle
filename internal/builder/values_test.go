@@ -685,14 +685,14 @@ func TestHowManyTagsHaveValuesInARequest(t *testing.T) {
 	}
 	svc := &Service{Now: time.Now}
 	one := sets(api.ValuesResponse{}, levelSP, "60")
-	next, err := l.set(all, "admin", one, svc)
+	next, err := l.set(all, "admin", one, svc, 1)
 	if err != nil || len(next) != maxValueAll {
 		t.Fatalf("the last one that may: %d %v", len(next), err)
 	}
-	if _, err := l.set(next, "admin", sets(api.ValuesResponse{}, pump, "4"), svc); code(err) != api.CodeValidation || !strings.Contains(err.Error(), "in a request") {
+	if _, err := l.set(next, "admin", sets(api.ValuesResponse{}, pump, "4"), svc, 1); code(err) != api.CodeValidation || !strings.Contains(err.Error(), "in a request") {
 		t.Errorf("one too many: %v", err)
 	}
-	if _, err := l.set(next, "admin", sets(api.ValuesResponse{}, levelMax, "90"), svc); err != nil {
+	if _, err := l.set(next, "admin", sets(api.ValuesResponse{}, levelMax, "90"), svc, 1); err != nil {
 		t.Errorf("another value of one that has one: %v", err)
 	}
 }

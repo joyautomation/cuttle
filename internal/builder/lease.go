@@ -669,8 +669,8 @@ func (b *Builder) oneLease(c runnerapi.Caller, process string) error {
 }
 
 // needsAgent reports whether r's next round is one a runner runs: every
-// round but a revert (a clean rebase is never queued).
-func needsAgent(r store.Request) bool { return r.RevertOf == "" }
+// round but a revert and one for a person's values (a clean rebase is never queued).
+func needsAgent(r store.Request) bool { return r.RevertOf == "" && r.NextRound != store.RoundValues }
 
 // capLeft is what is left of r's request cap, in dollars.
 func (b *Builder) capLeft(r store.Request) float64 { return b.MaxRequestUSD - spent(r) }
@@ -1094,6 +1094,9 @@ func (b *Builder) startRound(ctx context.Context, r store.Request, w *waiter) (*
 	b.l.unheard[leaseID] = true // before the lease is saved: a take can find it at once
 	b.l.mu.Unlock()
 	r, err = b.Store.Transition(id, store.Working, store.From(store.Queued, func(x *store.Request) error {
+		if !needsAgent(*x) {
+			return &store.WrongStateError{State: x.Shown(), Why: "its next round is Reef's"}
+		}
 		// Checked again under the request's lock: a lease that breaks the owner rules
 		// is never made, nor one for a token revoked during the poll, or
 		// that lacks a label the round needs by now.

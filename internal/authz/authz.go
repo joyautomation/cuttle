@@ -25,32 +25,33 @@ import (
 type Action string
 
 const (
-	Login      Action = "login"       // POST /_reef/login
-	Create     Action = "create"      // POST /requests
-	List       Action = "list"        // GET  /requests
-	Get        Action = "get"         // GET  /requests/{id}
-	Answer     Action = "answer"      // POST /requests/{id}/answer
-	Comment    Action = "comment"     // POST /requests/{id}/comment
-	Values     Action = "values"      // POST /requests/{id}/values: a person's values for the change
-	StartTwin  Action = "start-twin"  // POST /requests/{id}/start-twin
-	ValueList  Action = "value-list"  // GET  /requests/{id}/value-list: those that they can set
-	Approve    Action = "approve"     // POST /requests/{id}/approve
-	ApplyNow   Action = "apply-now"   // POST /requests/{id}/apply-now
-	ApplyAgain Action = "apply-again" // POST /requests/{id}/apply-again
-	Rollout    Action = "rollout"     // POST /requests/{id}/rollout
-	Reject     Action = "reject"      // POST /requests/{id}/reject
-	Plan       Action = "plan"        // POST /requests/{id}/plan, /plan-step and /plan-steer
-	Stop       Action = "stop"        // POST /requests/{id}/stop
-	Revert     Action = "revert"      // POST /requests/{id}/revert
-	Pickup     Action = "pickup"      // POST /requests/{id}/pickup
-	Drop       Action = "drop"        // POST /requests/{id}/drop
-	Share      Action = "share"       // POST /requests/{id}/share
-	Events     Action = "events"      // GET  /requests/{id}/events
-	Lost       Action = "lost"        // GET  /requests/{id}/lost: a unit's old values
-	Diagram    Action = "diagram"     // GET  /requests/{id}/diagram?path=
-	Logic      Action = "logic"       // GET  /logic/diagram?unit=&task=
-	Stream     Action = "stream"      // GET  /stream
-	Instance   Action = "instance"    // GET  /instance
+	Login      Action = "login"        // POST /_reef/login
+	Create     Action = "create"       // POST /requests
+	List       Action = "list"         // GET  /requests
+	Get        Action = "get"          // GET  /requests/{id}
+	Answer     Action = "answer"       // POST /requests/{id}/answer
+	Comment    Action = "comment"      // POST /requests/{id}/comment
+	Values     Action = "values"       // POST /requests/{id}/values: a person's values for the change
+	PutValues  Action = "values-round" // POST /requests/{id}/values-round: they go into the change
+	StartTwin  Action = "start-twin"   // POST /requests/{id}/start-twin
+	ValueList  Action = "value-list"   // GET  /requests/{id}/value-list: those that they can set
+	Approve    Action = "approve"      // POST /requests/{id}/approve
+	ApplyNow   Action = "apply-now"    // POST /requests/{id}/apply-now
+	ApplyAgain Action = "apply-again"  // POST /requests/{id}/apply-again
+	Rollout    Action = "rollout"      // POST /requests/{id}/rollout
+	Reject     Action = "reject"       // POST /requests/{id}/reject
+	Plan       Action = "plan"         // POST /requests/{id}/plan, /plan-step and /plan-steer
+	Stop       Action = "stop"         // POST /requests/{id}/stop
+	Revert     Action = "revert"       // POST /requests/{id}/revert
+	Pickup     Action = "pickup"       // POST /requests/{id}/pickup
+	Drop       Action = "drop"         // POST /requests/{id}/drop
+	Share      Action = "share"        // POST /requests/{id}/share
+	Events     Action = "events"       // GET  /requests/{id}/events
+	Lost       Action = "lost"         // GET  /requests/{id}/lost: a unit's old values
+	Diagram    Action = "diagram"      // GET  /requests/{id}/diagram?path=
+	Logic      Action = "logic"        // GET  /logic/diagram?unit=&task=
+	Stream     Action = "stream"       // GET  /stream
+	Instance   Action = "instance"     // GET  /instance
 	// Hold is leaving the newest change on an instance that follows a builder, and letting go again: POST
 	// /instance/go-back and /instance/let-go.
 	Hold Action = "hold"
@@ -73,6 +74,7 @@ var methods = map[Action]string{
 	Answer:     http.MethodPost,
 	Comment:    http.MethodPost,
 	Values:     http.MethodPost,
+	PutValues:  http.MethodPost,
 	StartTwin:  http.MethodPost,
 	ValueList:  http.MethodGet,
 	Approve:    http.MethodPost,
@@ -129,7 +131,7 @@ const (
 
 // rights is the rule table Twin origins get nothing.
 var rights = map[Kind]map[Action]bool{
-	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true, Values: true, ValueList: true, StartTwin: true,
+	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true, Values: true, ValueList: true, PutValues: true, StartTwin: true,
 		Approve: true, ApplyNow: true, ApplyAgain: true, Rollout: true, Reject: true, Plan: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true, Hold: true},
 	// A live unit's pages may create and list requests. Stream is the
 	// list's live updates for the requests panel, and carries only

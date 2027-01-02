@@ -729,6 +729,9 @@ func (b *Builder) resume(ctx context.Context, r store.Request, recovering bool) 
 	var err error
 	switch r.State {
 	case store.Working:
+		if valuesRound(r) {
+			return b.valuesAgain(ctx, r, recovering)
+		}
 		l := r.Latest()
 		if l != nil && l.RunnerFailed != "" {
 			return b.runnerFailed(ctx, r)
@@ -948,6 +951,16 @@ func (b *Builder) giveUp(r store.Request, err error) {
 		b.mu.Unlock()
 		return
 	}
+	if cur.State == store.Working && valuesRound(cur) {
+		// The change that it was is there, and a failed request would take the values with it.
+		if gerr = b.valuesOut(ctx, r.ID, whyValuesFailed); gerr != nil {
+			b.Logf("builder: %s: giving up: %v", r.ID, gerr)
+		}
+		b.mu.Lock()
+		delete(b.errs, r.ID)
+		b.mu.Unlock()
+		return
+	}
 	reason := fmt.Sprintf("builder error: the step failed %d times", MaxErrors)
 	switch cur.State {
 	case store.Applying:
@@ -1100,9 +1113,12 @@ func spent(r store.Request) float64 {
 }
 
 // round runs a queued request that no runner runs: a revert (its only
-// round is Reef's), or a request whose cap is spent (less than $0.50
+// round is Reef's), one that gets the values that a person set, or a request whose cap is spent (less than $0.50
 // left, so no runner may take it): that fails, as a spent cap always has.
 func (b *Builder) round(ctx context.Context, r store.Request) error {
+	if r.NextRound == store.RoundValues && r.RevertOf == "" {
+		return b.startValues(ctx, r)
+	}
 	if r.RevertOf == "" {
 		_, err := b.Store.Transition(r.ID, store.Failed, store.From(store.Queued, func(x *store.Request) error {
 			x.FailedReason = fmt.Sprintf("the request's budget of $%.2f is spent", b.MaxRequestUSD)
@@ -1243,8 +1259,8 @@ func (b *Builder) runnerFailed(ctx context.Context, r store.Request) error {
 	return err
 }
 
-// toGating records the ingested commit, entering gating, then gates it.
-func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round func(*store.Round), overBudget bool) error {
+// toGating records the ingested commit, entering gating, then gates it. also is for what goes into the same write.
+func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round func(*store.Round), overBudget bool, also ...func(*store.Request)) error {
 	_, err := b.Store.Transition(id, store.Gating, store.From(store.Working, func(x *store.Request) error {
 		l := x.Latest()
 		round(l)
@@ -1283,7 +1299,14 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 				return err
 			}
 		}
+		before := x.Flags
 		x.Flags = append(removed, withTopology(Flags(*x, changed, ing, *l, keys), topo)...)
+		if l.Kind == store.RoundValues {
+			x.Flags = append(x.Flags, stayFlags(before)...)
+		}
+		for _, f := range also {
+			f(x)
+		}
 		if f := TestsChanged(diffs); f != nil {
 			x.Flags = append(x.Flags, *f)
 		}
@@ -1387,14 +1410,14 @@ func (b *Builder) gate(ctx context.Context, id string) error {
 	}
 	flagged := false
 	for _, f := range r.Flags {
-		flagged = flagged || f.Kind == store.FlagTimedOut || f.Kind == store.FlagOverBudget || f.Kind == store.FlagRunnerFailed
+		flagged = flagged || f.Kind == store.FlagTimedOut || f.Kind == store.FlagOverBudget || f.Kind == store.FlagRunnerFailed || f.Kind == store.FlagValuesOut
 	}
 	// The checks passed on this tree before, and a later round gave none. What was said of its
 	// drawing then stays: that round's end is no reason for it.
 	again := len(l.Gate) > 0 && !slices.ContainsFunc(l.Gate, func(s store.GateStep) bool { return !s.OK })
 	// After a round for the drawing was set aside the person gets this result, whatever it is.
 	back := l.Drawing != nil && l.Drawing.State == store.DrawingDropped
-	more := !g.ok && !flagged && !back && l.Kind != store.RoundRevert && r.RevertOf == "" && roundsSinceInput(r) < b.MaxRounds
+	more := !g.ok && !flagged && !back && l.Kind != store.RoundRevert && l.Kind != store.RoundValues && r.RevertOf == "" && roundsSinceInput(r) < b.MaxRounds
 	if more && b.capLeft(r) < float64(runnerapi.MinLeaseMicro)/1e6 {
 		more = false
 		r.Flags = append(r.Flags, store.Flag{Kind: store.FlagOverBudget, Severity: store.Red, Detail: "the request's budget is spent"})
@@ -1591,7 +1614,7 @@ func rebaseFlags(x store.Request, changed []string, diffs []api.FileDiff, keys [
 			switch f.Kind {
 			case store.FlagRefusedChange, store.FlagSkipped, store.FlagTimedOut, store.FlagOverBudget,
 				store.FlagGateFailed, store.FlagRebaseMoved, store.FlagScreensUnseen, store.FlagNoChange, store.FlagLinksCut, store.FlagLinksBroken, store.FlagLinksOff,
-				store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged, store.FlagRemoteStopped, store.FlagUnchecked:
+				store.FlagValuesOut, store.FlagCIFailed, store.FlagRemoteRefused, store.FlagRemoteDiverged, store.FlagRemoteStopped, store.FlagUnchecked:
 				continue
 			}
 			ps := append([]string{}, f.Paths...)

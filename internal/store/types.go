@@ -343,13 +343,14 @@ const (
 	RoundRebase  RoundKind = "rebase"  // a rebase at approval: by reef if clean, else the agent resolves the conflict
 	RoundRevert  RoundKind = "revert"  // a revert request's only round, by reef: no agent runs
 	RoundRestart RoundKind = "restart" // the round a restart cut off, run again
+	RoundValues  RoundKind = "values"  // the values that a person set go into the change, by reef: no agent runs, and it costs nothing
 )
 
 // Round is one run of the agent, its ingest and its gate.
 type Round struct {
 	N     int       `json:"n"` // from 1
 	Kind  RoundKind `json:"kind"`
-	Agent string    `json:"agent"` // runner says, or "reef" for a round no agent ran (rebase, revert)
+	Agent string    `json:"agent"` // runner says, or "reef" for a round no agent ran (rebase, revert, values)
 	Model string    `json:"model"` // runner says
 	// Runner is the name of the runner token that took the round (Reef's
 	// own record, from the token); "" for a round no runner ran.
@@ -618,9 +619,15 @@ type SetValue struct {
 	By    string    `json:"by"`
 	At    time.Time `json:"at"`
 	Was   ValueWas  `json:"was"`
+	// Over is another value of a person's that the change's newest commit had when they set this one. So what the
+	// files say is theirs when it is Value or Over, and the agent's when it is neither that nor Was.Value.
+	Over string `json:"over,omitempty"`
+	// Back: they took their value back once a commit had it. Value is then what the files said before, and it goes off
+	// the list when a commit has that.
+	Back bool `json:"back,omitempty"`
 }
 
-// ValueWas is what the files said of a value when a person set it. With another type, unit, limit or tag the
+// ValueWas is what the files said of a value when a person set it; Value, before the first one of theirs. With another type, unit, limit or tag the
 // number would mean something that they never saw.
 type ValueWas struct {
 	Value string   `json:"value"`
@@ -671,6 +678,7 @@ const (
 	FlagLinksCut       FlagKind = "links-cut"       // a revert breaks a link between units: the approval accepts it
 	FlagLinksBroken    FlagKind = "links-broken"    // a link between units was broken before this revert, and still is
 	FlagLinksOff       FlagKind = "links-off"       // the change brings or changes a link, and as Reef runs no link gives a value
+	FlagValuesOut      FlagKind = "values-out"      // a round for a person's values ended without a change: the card shows the commit before it
 	FlagRunnerFailed   FlagKind = "runner-failed"   // the latest round ended without a tree; the card shows the last gated commit
 )
 
@@ -718,6 +726,8 @@ type Decision struct {
 	// Withdrawn is set on a rejection that ended a request on its way to main: where it
 	// was, and who had approved it. The text is Reef's: "while round 2 was being checked".
 	Withdrawn string `json:"withdrawn,omitempty"`
+	// Values are those that a person set and that the approved commit has.
+	Values []SetValue `json:"values,omitempty"`
 	// Overrode is set on the approval of a revert whose checks failed: what the person
 	// saw and took upon themselves.
 	Overrode *Overrode `json:"overrode,omitempty"`
