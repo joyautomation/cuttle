@@ -107,7 +107,7 @@ func TestReportOf(t *testing.T) {
 		report.OK: {}, report.Waiting: {Waiting: "x", Refused: "x", Trouble: "x"}, report.Refused: {Refused: "x", Trouble: "x"}, report.Trouble: {Trouble: "x"},
 	} {
 		p := reportOf(&follow.Follower{}, api.InstanceStatus{Follows: &n, Units: []api.UnitStatus{{Unit: "well", Commit: "c1", Healthy: true}, {Unit: "tank"}}}, "0.1")
-		if p.State != want || p.Naut != "0.1" || p.Reads != system.Reads || !reflect.DeepEqual(p.Units, []report.Unit{{Unit: "well", Commit: "c1", Healthy: true}, {Unit: "tank"}}) {
+		if p.State != want || p.Naut != "0.1" || p.Reads != system.Reads || p.Moves != report.KnowsMoves || !reflect.DeepEqual(p.Units, []report.Unit{{Unit: "well", Commit: "c1", Healthy: true}, {Unit: "tank"}}) {
 			t.Errorf("%s: %+v", want, p)
 		}
 	}

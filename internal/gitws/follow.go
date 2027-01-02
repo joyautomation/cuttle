@@ -238,6 +238,27 @@ func (r *Repo) Homes(ctx context.Context, commit string) (map[string]map[string]
 	return homes, err
 }
 
+// UnitsAt gives, by unit, the instances that system.yaml at commit has it on. Like Homes it takes any version, also one
+// that breaks a rule. One that isn't YAML is an error.
+func (r *Repo) UnitsAt(ctx context.Context, commit string) (map[string]map[string]bool, error) {
+	data, err := r.File(ctx, commit, "system.yaml", 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	v, ok := readSystem(data)
+	if !ok {
+		return nil, fmt.Errorf("gitws: system.yaml of the version %s can't be read", commit)
+	}
+	on := map[string]map[string]bool{}
+	for _, a := range v.Assign {
+		if on[a.Unit] == nil {
+			on[a.Unit] = map[string]bool{}
+		}
+		on[a.Unit][a.On] = true
+	}
+	return on, nil
+}
+
 // EverNamed are the instances that any version of system.yaml named, up to commit, in order.
 func (r *Repo) EverNamed(ctx context.Context, commit string) ([]string, error) {
 	names := map[string]bool{}

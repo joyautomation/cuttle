@@ -54,8 +54,7 @@ type Record struct {
 	// and obeys only such records.
 	Complete  bool       `json:"complete"`
 	Instances []Instance `json:"instances"` // by name
-	// Moves are the units that go from one instance to another. This version obeys no
-	// record that has one.
+	// Moves say why an instance that had a unit doesn't run it, by unit and From.
 	Moves []Move `json:"moves"`
 }
 
@@ -64,13 +63,6 @@ type Instance struct {
 	Name   string `json:"name"`
 	Commit string `json:"commit"` // git's id
 	Files  string `json:"files"`  // Files.Sum over what the commit exports
-}
-
-// Move is a unit that To starts only after From has stopped it.
-type Move struct {
-	Unit string `json:"unit"`
-	From string `json:"from"`
-	To   string `json:"to"`
 }
 
 // For is what the record says for the instance name.
@@ -131,9 +123,6 @@ func (r Record) check() error {
 	if !r.Complete {
 		return errors.New("it says that it doesn't name every instance, which this Reef can't obey")
 	}
-	if len(r.Moves) > 0 {
-		return errors.New("it moves a unit to another instance, which this Reef can't do")
-	}
 	if len(r.Instances) == 0 {
 		return errors.New("it names no instance")
 	}
@@ -151,7 +140,7 @@ func (r Record) check() error {
 		}
 		last = i.Name
 	}
-	return nil
+	return checkMoves(r.Moves)
 }
 
 // encode is the one way to write r.

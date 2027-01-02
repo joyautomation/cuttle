@@ -213,7 +213,7 @@ func TestTheFormOfARecord(t *testing.T) {
 		{"not JSON", good, "go", "can't be read"},
 		{"another version", `"v":1,`, `"v":2,`, "version 2"},
 		{"not complete", `"complete":true`, `"complete":false`, "doesn't name every instance"},
-		{"a move", `"moves":[]`, `"moves":[{"unit":"lift","from":"plc-1","to":"plc-2"}]`, "moves a unit"},
+		{"a move", `"moves":[]`, `"moves":[{"unit":"lift","from":"plc-1","to":"plc-2"}]`, "the state in its move of lift from plc-1"},
 		{"another system", a.System, strings.Repeat("0", 32), "it is for system 0"},
 		{"a system id that isn't one", a.System, "x", "system id"},
 		{"no term", `"term":1`, `"term":0`, "term 0"},

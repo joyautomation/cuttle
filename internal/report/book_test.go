@@ -117,6 +117,8 @@ func TestReportForm(t *testing.T) {
 		"held by a long name":  {func(p *Report) { p.Held = &Held{strings.Repeat("a", maxBy+1), time.Unix(1, 0), cur} }, 400},
 		"no go-ahead":          {func(p *Report) { p.Obeys = Obeys{} }, 204},
 		"reads less than none": {func(p *Report) { p.Reads = -1 }, 400},
+		"moves less than none": {func(p *Report) { p.Moves = -1 }, 400},
+		"moves too much":       {func(p *Report) { p.Moves = 1<<20 + 1 }, 400},
 		"reads too much":       {func(p *Report) { p.Reads = 1<<20 + 1 }, 400},
 		"no naut version":      {func(p *Report) { p.Naut = "" }, 204},
 		"as many units as fit": {func(p *Report) { p.Units = long[:maxUnits] }, 204},
