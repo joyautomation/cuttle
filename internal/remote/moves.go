@@ -11,11 +11,36 @@ import (
 
 // look is what the rules on moves ask of the system repo.
 func (s *signing) look(ctx context.Context) goahead.Look {
-	return goahead.Look{
+	return goahead.Once(goahead.Look{
 		At:    func(c string) (goahead.Places, error) { return s.store.UnitsAt(ctx, c) },
 		Homes: func(c string) (goahead.Places, error) { return s.store.Homes(ctx, c) },
 		Gave:  func(unit, instance string) (bool, error) { return s.gave(ctx, unit, instance) },
+	})
+}
+
+// startsOver refuses rec, the first go-ahead here, when it gives a unit away from an instance that was told to let go of it and
+// wasn't heard to have done so: by the go-aheads before a start over with new keys, which rec says nothing of.
+func (s *signing) startsOver(ctx context.Context, rec goahead.Record) error {
+	moves, err := s.ordered()
+	if err != nil {
+		return err
 	}
+	for _, m := range moves {
+		for _, i := range rec.Instances {
+			if i.Name == m.From {
+				continue
+			}
+			p, err := s.store.UnitsAt(ctx, i.Commit)
+			if err != nil {
+				return err
+			}
+			if p[m.Unit][i.Name] {
+				return stop("the first go-ahead with this key can't be signed: it gives the unit %[1]s to %[2]s, and by the go-aheads before it %[3]s was to let go of it and wasn't heard to have done so. "+
+					"%[3]s may run it still. What to do: take %[1]s off %[2]s in system.yaml, and when it has ended on %[3]s, put it on %[2]s with a new name", m.Unit, i.Name, m.From)
+			}
+		}
+	}
+	return nil
 }
 
 // gave reports whether an instance may ever have been given unit: by a go-ahead of any builder, also by one that waits or

@@ -20,16 +20,22 @@ func Leader(ctx context.Context, store GoStore) (string, error) {
 // Saved is that go-ahead, zero for none. What is saved there was made here, or verified before (settle, follow.Promote).
 // The git server isn't asked.
 func Saved(ctx context.Context, store GoStore) (x goahead.Record, err error) {
+	x, _, err = Landed(ctx, store)
+	return x, err
+}
+
+// Landed is Saved. mine: it was made here, and isn't that of a builder that took over.
+func Landed(ctx context.Context, store GoStore) (x goahead.Record, mine bool, err error) {
 	refs, err := store.GoRefs(ctx)
 	if err != nil {
-		return x, err
+		return x, false, err
 	}
 	oid := refs["replaced-by"]
 	if oid == "" {
-		oid = refs["go"]
+		oid, mine = refs["go"], true
 	}
 	if oid == "" {
-		return x, nil
+		return x, false, nil
 	}
 	data, _, err := store.ReadGoAhead(ctx, oid)
 	if err == nil {
@@ -39,7 +45,7 @@ func Saved(ctx context.Context, store GoStore) (x goahead.Record, err error) {
 		err = errors.New("it names no builder")
 	}
 	if err != nil {
-		return goahead.Record{}, fmt.Errorf("the go-ahead saved in the system repo can't be read, so nobody can say which instance builds: %w", err)
+		return goahead.Record{}, false, fmt.Errorf("the go-ahead saved in the system repo can't be read, so nobody can say which instance builds: %w", err)
 	}
-	return x, nil
+	return x, mine, nil
 }

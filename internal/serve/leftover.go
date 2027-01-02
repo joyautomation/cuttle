@@ -122,6 +122,7 @@ type RunLock struct {
 	Path    string
 	Exports string // the exports directory of this state
 	Unit    string
+	Shared  string // the lock that this unit's runs of every state folder hold together (sharedlock.go), "" for none
 }
 
 // maxHolders is more processes than one unit's run has: naut, and a git call

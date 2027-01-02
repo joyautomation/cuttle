@@ -40,7 +40,7 @@ func Inside() bool {
 // Args is the command line that runs argv inside.
 func Args(dir string, argv ...string) []string {
 	return append([]string{"bwrap", "--die-with-parent", "--unshare-pid", "--dev-bind", "/", "/", "--proc", "/proc",
-		"--tmpfs", "/run", "--dir", marker, "--unsetenv", "XDG_RUNTIME_DIR", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS",
+		"--tmpfs", "/run", "--dir", marker, "--perms", "1777", "--dir", "/run/lock", "--unsetenv", "XDG_RUNTIME_DIR", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS",
 		"--chdir", dir, "--"}, argv...)
 }
 

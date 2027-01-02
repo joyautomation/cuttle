@@ -375,7 +375,7 @@ func (p noted) Apply(ctx context.Context, req contract.ApplyRequest) (contract.A
 // turn changes the role, with the units as they run. It can't fail.
 func (l *leading) turn(ctx context.Context, b *building, p builder.StartPlan, res contract.ApplyResult) {
 	b.take()
-	l.roles.turn(versions{b.deps.Export, b.deps.Repo})
+	l.roles.turn(ofBuilder(b.deps))
 	b.began(p, res)
 	l.builds(ctx, b)
 }
@@ -485,7 +485,7 @@ func (l *leading) start(ctx context.Context) bool {
 		return false
 	}
 	b.take()
-	was := l.roles.turn(versions{b.deps.Export, b.deps.Repo})
+	was := l.roles.turn(ofBuilder(b.deps))
 	if err := b.start(ctx, noted{plantStart{l.inst, l.nauts, b.deps.Leader}, l.fo}); errors.Is(err, contract.ErrCutOff) {
 		b.close()
 		return true

@@ -76,6 +76,28 @@ func (b *Builder) cantFollow(ctx context.Context, base, commit string) (string, 
 	return why, nil
 }
 
+// cantMerge is cantFollow for the request r, whose change goes from base to commit. A revert that would put a unit back on
+// the instance that it came from is refused whatever else allows a unit to move: it would start there first and stop on the
+// other one later.
+func (b *Builder) cantMerge(ctx context.Context, r store.Request, base, commit string) (string, error) {
+	if b.System == nil || r.RevertOf == "" || base == commit {
+		return b.cantFollow(ctx, base, commit)
+	}
+	if others, err := b.othersMayRun(ctx, commit); err != nil || !others {
+		return "", err
+	}
+	prev, next, err := b.systems(base, commit)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range next.Assign {
+		if was := prev.On(a.Unit); was != "" && was != a.On {
+			return fmt.Sprintf("it puts %s back on %s, and %s has it now and would still run it: a revert can't move a unit between instances", a.Unit, a.On, was), nil
+		}
+	}
+	return b.cantFollow(ctx, base, commit)
+}
+
 // tooNew is why a change to a newer version of system.yaml must wait: an instance that can't read
 // it would run on without any later change. Only the step to the version is held back, not what
 // comes after it: an instance that is added then can't have reported yet, and runs nothing that
@@ -107,10 +129,10 @@ func (b *Builder) tooNew(ctx context.Context, prev, next *system.System) (string
 		"Update Reef there and let it report to this builder, or take the instance out of the system first, in a change of its own", next.Version, strings.Join(old, " and ")), nil
 }
 
-// topology is what the change from base to commit does to the units of the instances, for
+// topology is what the change of r, from base to commit, does to the units of the instances, for
 // the person who decides. "" when no unit stops anywhere and none is put on one, or it can't be read (the checks
 // say that).
-func (b *Builder) topology(ctx context.Context, base, commit string, changed []string) (string, error) {
+func (b *Builder) topology(ctx context.Context, r store.Request, base, commit string, changed []string) (string, error) {
 	if b.System == nil || !slices.Contains(changed, "system.yaml") {
 		return "", nil
 	}
@@ -128,7 +150,7 @@ func (b *Builder) topology(ctx context.Context, base, commit string, changed []s
 			say[0] += fmt.Sprintf(" and %d more", len(stops)-20)
 		}
 	}
-	why, err := b.cantFollow(ctx, base, commit)
+	why, err := b.cantMerge(ctx, r, base, commit)
 	if err != nil {
 		return "", err
 	}

@@ -147,6 +147,34 @@ func TestARecordWithoutMovesIsAsBefore(t *testing.T) {
 	}
 }
 
+func TestOnceReadsEachVersionOnce(t *testing.T) {
+	n, bad := map[string]int{}, true
+	read := func(c string) (Places, error) {
+		if n[c]++; c == "bad" && bad {
+			return nil, errors.New("no")
+		}
+		return Places{c: nil}, nil
+	}
+	l := Once(Look{At: read, Homes: read})
+	for range 2 {
+		for _, f := range []func(string) (Places, error){l.At, l.Homes} {
+			if p, err := f("a"); err != nil || len(p) != 1 {
+				t.Error(p, err)
+			}
+		}
+	}
+	if n["a"] != 2 {
+		t.Errorf("read %d times by two", n["a"])
+	}
+	if _, err := l.At("bad"); err == nil {
+		t.Error("no error")
+	}
+	bad = false
+	if p, err := l.At("bad"); err != nil || len(p) != 1 {
+		t.Error("an error is kept")
+	}
+}
+
 func TestWhatFits(t *testing.T) {
 	for name, tc := range map[string]struct {
 		r    Record

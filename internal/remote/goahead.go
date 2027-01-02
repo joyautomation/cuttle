@@ -92,6 +92,8 @@ type signing struct {
 	notTaken string
 	step     func(name string) // tests: called after each step
 	first    func(ctx context.Context)
+	holds    func(r goahead.Record) error   // called before r is saved here, as one that waits or that landed
+	ordered  func() ([]goahead.Move, error) // the moves that weren't finished when the go-aheads here were last taken away
 }
 
 // Sign makes the remote sign: from now on a push of main takes a go-ahead along. others
@@ -101,7 +103,8 @@ func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.P
 	if err != nil {
 		return err
 	}
-	r.sign = &signing{store: store, key: key, keys: keys, logf: logf, now: time.Now, others: len(others) > 0, step: func(string) {}}
+	r.sign = &signing{store: store, key: key, keys: keys, logf: logf, now: time.Now, others: len(others) > 0, step: func(string) {},
+		holds: func(goahead.Record) error { return nil }, ordered: func() ([]goahead.Move, error) { return nil, nil }}
 	return nil
 }
 
@@ -111,6 +114,14 @@ func (r *Remote) Sign(store GoStore, key *goahead.PrivateKey, others []goahead.P
 func (r *Remote) BeforeFirst(f func(ctx context.Context)) {
 	if r.sign != nil {
 		r.sign.first = f
+	}
+}
+
+// NoteMoves has held called before each go-ahead that is saved here, and an error keeps it from being saved. ordered gives
+// the moves that weren't finished by the newest one that held was called with. Call it after Sign.
+func (r *Remote) NoteMoves(held func(x goahead.Record) error, ordered func() ([]goahead.Move, error)) {
+	if r.sign != nil {
+		r.sign.holds, r.sign.ordered = held, ordered
 	}
 }
 
@@ -407,6 +418,9 @@ func (r *Remote) settle(ctx context.Context, srv refs, several bool) (_ known, e
 	// A copy without its parents: they may hold commits that this repo lacks.
 	oid, err := s.store.WriteGoAhead(ctx, rec, sig, nil)
 	if err == nil {
+		err = s.holds(x)
+	}
+	if err == nil {
 		err = s.store.SetGoRef(ctx, "replaced-by", oid)
 	}
 	if err != nil {
@@ -432,6 +446,9 @@ func (r *Remote) tell(err error, format string, a ...any) error {
 // landed saves that the server has k.
 func (s *signing) landed(ctx context.Context, k known) error {
 	s.step("pushed")
+	if err := s.holds(k.rec); err != nil {
+		return err
+	}
 	if err := s.store.SetGoRef(ctx, "go", k.oid); err != nil {
 		return err
 	}
@@ -472,6 +489,8 @@ func (s *signing) next(ctx context.Context, last known, commit string, all []goa
 	var before *goahead.Record
 	if last.oid != "" {
 		before = &last.rec
+	} else if err := s.startsOver(ctx, rec); err != nil {
+		return known{}, err
 	}
 	rec, err = rec.Follow(before, last.hash, nil, s.look(ctx))
 	if no := (*goahead.Refused)(nil); errors.As(err, &no) {
@@ -518,6 +537,9 @@ func (s *signing) next(ctx context.Context, last known, commit string, all []goa
 		return known{}, err
 	}
 	s.step("written")
+	if err := s.holds(rec); err != nil { // before the server can have it
+		return known{}, err
+	}
 	if err := s.store.SetGoRef(ctx, "pending", oid); err != nil {
 		return known{}, err
 	}

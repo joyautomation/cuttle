@@ -110,6 +110,25 @@ type Look struct {
 	Gave func(unit, instance string) (bool, error)
 }
 
+// Once is l that reads each version once. It is for one go-ahead: what it read stays as it was.
+func Once(l Look) Look {
+	once := func(read func(string) (Places, error)) func(string) (Places, error) {
+		had := map[string]Places{}
+		return func(commit string) (Places, error) {
+			if p, ok := had[commit]; ok {
+				return p, nil
+			}
+			p, err := read(commit)
+			if err == nil {
+				had[commit] = p
+			}
+			return p, err
+		}
+	}
+	l.At, l.Homes = once(l.At), once(l.Homes)
+	return l
+}
+
 // given is who runs which unit by r: each instance the ones that its own version has on it.
 func (r Record) given(at func(string) (Places, error)) (Places, error) {
 	out := Places{}

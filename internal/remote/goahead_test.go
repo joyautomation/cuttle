@@ -1451,9 +1451,22 @@ func TestAnotherBuilderTakesOverAsMainMoves(t *testing.T) {
 			g.put(g.other, 2, 9)
 		}
 	}
+	// That one is shown before it is saved, and isn't saved when that fails.
+	full, shown := errors.New("the disk is full"), uint64(0)
+	g.r.NoteMoves(func(x goahead.Record) error {
+		if x.Builder == "plc-2" {
+			shown = x.Term
+			return full
+		}
+		return nil
+	}, func() ([]goahead.Move, error) { return nil, nil })
+	if err := g.r.PushMain(ctx, c); !errors.Is(err, full) || g.goRefs()["replaced-by"] != "" {
+		t.Errorf("%v, refs %v", err, g.goRefs())
+	}
+	full = nil
 	g.refused(g.r.PushMain(ctx, c), "plc-2 is the builder now (term 2)")
-	if g.at(mainRef) != c || g.goRefs()["replaced-by"] == "" {
-		t.Errorf("main %s, refs %v", g.at(mainRef), g.goRefs())
+	if g.at(mainRef) != c || g.goRefs()["replaced-by"] == "" || shown != 2 {
+		t.Errorf("main %s, refs %v, shown %d", g.at(mainRef), g.goRefs(), shown)
 	}
 	// And with nobody else there it goes on.
 	g = newGoFixture(t, twoInstances)

@@ -242,3 +242,74 @@ func TestARevertAheadStaysOnThisInstance(t *testing.T) {
 		}
 	}
 }
+
+// A revert never moves a unit, and the card says so before anybody approves it. One that only adds or takes off a unit goes on.
+func TestARevertDoesNotMoveAUnit(t *testing.T) {
+	all := map[string]map[string]bool{"lift": {"b": true, "c": true}}
+	for name, c := range map[string]struct {
+		before, after string
+		homes         map[string]map[string]bool
+		others        bool
+		want          string
+	}{
+		"of a move":              {"{unit: lift, on: c}", "{unit: lift, on: b}", all, true, "it puts lift back on b, and c has it now"},
+		"whatever the homes say": {"{unit: lift, on: c}", "{unit: lift, on: b}", nil, true, "it puts lift back on b, and c has it now"},
+		"of a unit put on":       {"{unit: lift, on: c}", "", nil, true, ""},
+		"of a unit taken off":    {"", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"c": true}}, true, ""},
+		"taken off, then moved":  {"", "{unit: lift, on: b}", all, true, "give it a new name on "},
+		"one instance, renamed":  {"{unit: lift, on: c}", "{unit: lift, on: b}", all, false, ""},
+	} {
+		e, _, _ := topologyEnvOf(t, c.before, c.after, c.others, c.others, true, c.homes)
+		was, is := parsed(t, c.before), parsed(t, c.after)
+		e.b.System = func(v string) (*system.System, error) {
+			if v == "base" {
+				return was, nil
+			}
+			return is, nil
+		}
+		r := store.Request{RevertOf: store.Reverts("20270101-000000-aaaa")}
+		why, err := e.b.cantMerge(e.ctx, r, "base", "next")
+		if err != nil || c.want == "" && why != "" || !strings.Contains(why, c.want) {
+			t.Errorf("%s: %q %v, want %q", name, why, err, c.want)
+		}
+		card, err := e.b.topology(e.ctx, r, "base", "next", []string{"system.yaml"})
+		if err != nil || strings.Contains(card, "can't be merged") != (c.want != "") || !strings.Contains(card, c.want) {
+			t.Errorf("%s: the card says %q %v", name, card, err)
+		}
+	}
+}
+
+// The approval and the last look before the merge refuse it too, whatever the card said.
+func TestARevertThatMovesAUnitIsNotApprovedOrMerged(t *testing.T) {
+	// No homes, so that nothing else refuses it.
+	e, s, id := topologyEnvOf(t, "{unit: lift, on: c}", "{unit: lift, on: b}", true, true, true, nil)
+	reverts := func(of store.RevertList) {
+		t.Helper()
+		if _, err := e.st.Update(id, func(r *store.Request) error { r.RevertOf = of; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve := func() error {
+		d, err := s.Get(e.ctx, front, id)
+		if err == nil {
+			_, err = s.Approve(e.ctx, front, id, approveBody(d))
+		}
+		return err
+	}
+	reverts(store.Reverts("20270101-000000-aaaa"))
+	if err := approve(); code(err) != api.CodeWrongState || !strings.Contains(fmt.Sprint(err), "a revert can't move a unit") {
+		t.Errorf("approve: %v", err)
+	}
+	reverts("")
+	if err := approve(); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := e.b.notToMerge(e.ctx, e.get(id)); back || err != nil {
+		t.Errorf("no revert: back %v, %v", back, err)
+	}
+	reverts(store.Reverts("20270101-000000-aaaa"))
+	if back, err := e.b.notToMerge(e.ctx, e.get(id)); !back || err != nil {
+		t.Errorf("before the merge: back %v, %v", back, err)
+	}
+	e.want(id, store.Review)
+}

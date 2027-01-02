@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/system"
+	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
 const (
@@ -99,8 +102,9 @@ type Follower struct {
 	tipBad  string // the one that was refused, or failed
 	tries   int
 	due     time.Time
-	wary    bool   // the wait until due is for whatever the server names, not for tipBad alone
-	said    string // the trouble that was logged last
+	proved  map[string]proved // the versions of the last go-ahead that was looked at, by commit
+	wary    bool              // the wait until due is for whatever the server names, not for tipBad alone
+	said    string            // the trouble that was logged last
 
 	mu   sync.Mutex
 	news api.Follows
@@ -175,6 +179,14 @@ func (f *Follower) Obeys() (seen goahead.State, refused map[string]string) {
 		return goahead.State{}, refused
 	}
 	return goahead.State{Term: f.st.Seen.Term, Number: f.st.Seen.Number, Hash: f.st.Seen.Hash}, refused
+}
+
+// Obeyed is the go-ahead that this instance obeys, for the check at each start of a unit: without an
+// instance when it obeys none.
+func (f *Follower) Obeyed(context.Context) (unitmoves.Held, error) {
+	f.fmu.Lock()
+	defer f.fmu.Unlock()
+	return unitmoves.Held{Record: f.st.rec}, nil
 }
 
 // System is the id of the system, once Open has run.
@@ -538,10 +550,11 @@ func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, ha
 		before = &f.st.rec
 	}
 	var no *goahead.Refused
+	look := f.look(ctx)
 	for i, l := range slices.Backward(way) {
 		next, err := s.Next(l.Record, l.hash)
 		if err == nil && before != nil {
-			err = l.Steps(*before, s.Hash, f.look(ctx))
+			err = l.Steps(*before, s.Hash, look)
 		}
 		if i > 0 && errors.As(err, &no) {
 			return base, refuse("the go-ahead number %d, which came before it, doesn't hold: %s", l.Number, no.Why)
@@ -553,11 +566,42 @@ func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, ha
 	return s, nil
 }
 
-// look is what the rules on moves ask of the repo here.
+// look is what the rules on moves ask, for one go-ahead: of the files that were held to their signed hash, and of the repo
+// here for a version whose files weren't yet.
 func (f *Follower) look(ctx context.Context) goahead.Look {
-	return goahead.Look{
-		At:    func(c string) (goahead.Places, error) { return f.Repo.UnitsAt(ctx, c) },
+	return goahead.Once(goahead.Look{
+		At: func(c string) (goahead.Places, error) {
+			if p, ok := f.proved[c]; ok {
+				return p.units, nil
+			}
+			return f.Repo.UnitsAt(ctx, c)
+		},
 		Homes: func(c string) (goahead.Places, error) { return f.Repo.Homes(ctx, c) },
+	})
+}
+
+// proved is a version whose files had the hash files.
+type proved struct {
+	files string
+	units goahead.Places
+}
+
+// prove keeps who has which unit by system.yaml in dir, which has the files of c. What can't be read there the repo is asked
+// for, and it says why.
+func (f *Follower) prove(c, files, dir string) {
+	p := filepath.Join(dir, "system.yaml")
+	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
+		return
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	if units, ok := gitws.UnitsIn(data); ok {
+		if f.proved == nil {
+			f.proved = map[string]proved{}
+		}
+		f.proved[c] = proved{files, units}
 	}
 }
 
@@ -609,6 +653,9 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 	}
 	// Of a version that only others run, it counts who has which unit. Whether they can run it is for them to say.
 	for c, h := range others {
+		if p, ok := f.proved[c]; ok && p.files == h {
+			continue
+		}
 		if err := f.exported(ctx, c, h, func(string) error { return nil }); err != nil {
 			return nil, err
 		}
@@ -616,6 +663,9 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 	if err := r.Fits(f.look(ctx)); err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(f.proved, func(c string, _ proved) bool {
+		return !slices.ContainsFunc(r.Instances, func(i goahead.Instance) bool { return i.Commit == c })
+	})
 	if named && !f.Repo.HasCommit(ctx, mine.Commit) {
 		return nil, refuse("the version %s didn't come with it", mine.Commit)
 	}
@@ -656,6 +706,7 @@ func (f *Follower) exported(ctx context.Context, c, h string, look func(dir stri
 	if err := sameFiles(dir, c, h); err != nil {
 		return err
 	}
+	f.prove(c, h, dir)
 	return look(dir)
 }
 
@@ -717,6 +768,9 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 	need[c] = h
 	s.Files = need
 	if err := f.Repo.KeepFetched(ctx, c); err != nil {
+		return err
+	}
+	if err := unitmoves.MarkFor(f.Dir.state(), r); err != nil {
 		return err
 	}
 	if err := f.Dir.save(&s); err != nil {
