@@ -540,3 +540,33 @@ func TestGapPrintsNoControlCharacters(t *testing.T) {
 		})
 	}
 }
+
+// A `reef: 1` design by the command: what is no part of it is passed over, its units lie at its root, and a wrong
+// design is exit 2.
+func TestGapOfAReefDesign(t *testing.T) {
+	g := newGapDirs(t)
+	g.write("design/site.yaml", "reef: 1\nsite: {id: x}\nplaces: {p: {kind: site}}\ndevices: {node1: {kind: server}}\nunits: {u1: {role: scada, in: p, redundancy: none}}\n")
+	g.write("design/units/u1/nautilus.yaml", "name: u1\n")
+	hash, first, errs := gapJSON(g)
+	if hash == "" || !strings.Contains(first, `"site/u1/unit"`) {
+		t.Fatalf("%s%s", first, errs)
+	}
+	if code, _, errs := g.run(); code != 1 {
+		t.Errorf("exit %d %s", code, errs)
+	}
+	g.link("nowhere", "design/notes")
+	g.link("nowhere", "design/README.md")
+	g.link("nowhere", "design/cuttle")
+	if again, out, errs := gapJSON(g); again != hash || out != first {
+		t.Errorf("%s%s", out, errs)
+	}
+	g.link("nowhere", "design/units/u1/x")
+	if code, _, errs := g.run(); code != 2 || !strings.Contains(errs, "is a link") {
+		t.Errorf("a link in a unit: exit %d %s", code, errs)
+	}
+	g.must(os.Remove(g.path("design/units/u1/x")))
+	g.link("nowhere", "design/site")
+	if code, _, errs := g.run(); code != 2 || !strings.Contains(errs, "site") {
+		t.Errorf("site/ is a link: exit %d %s", code, errs)
+	}
+}

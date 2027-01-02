@@ -34,6 +34,14 @@ func (plcCheck) Run(in *Input) []Finding {
 	m := in.Design.Site
 	var out []Finding
 	declared := map[string]bool{} // kind + target
+	// What the site's own sections declare is no stranger either (unproven.go lists it).
+	for id := range m.Instances {
+		declared[InstanceKind+"\x00"+EscapeSegment(id)] = true
+	}
+	for id := range m.Units {
+		declared[NautCheckKind+"\x00"+EscapeSegment(id)] = true
+		declared[LogixDiffKind+"\x00"+EscapeSegment(id)] = true
+	}
 	for _, id := range sortedDeviceIDs(m) {
 		d := m.Devices[id]
 		if d.PLC == nil || d.PLC.Cuttle == nil {

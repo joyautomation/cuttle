@@ -1,0 +1,14 @@
+{
+ "run": "2026-12-11T090000Z",
+ "site": "example-water",
+ "results": [
+  {
+   "id": "T-newest",
+   "status": "PASS",
+   "at": "2026-12-11T09:00:00Z",
+   "detail": "",
+   "evidence": [],
+   "definition": "sha256:20d8850ed041167f5937921a2d8e3605e32d27500e88f9b0a47fc63f157b18c9"
+  }
+ ]
+}

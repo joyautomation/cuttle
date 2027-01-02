@@ -158,10 +158,13 @@ func TestWhoImportsTheLibrary(t *testing.T) {
 		"../links/bound.go":         "yaml.Node as the type of a field",
 		"../links/links.go":         "refuses unknown fields, after Check",
 		"../links/manifest.go":      "yaml.Node, after Check",
+		"../manifest/format.go":     "yaml.Node, after Check",
 		"../manifest/manifest.go":   "yaml.Node, after Check",
+		"../manifest/nodes.go":      "parses nothing: looks at the nodes that format.go read",
 		"../manifest/process.go":    "yaml.Node, after Check",
 		"../manifest/reef.go":       "yaml.Node, after Check",
 		"../manifest/screen.go":     "yaml.Node, after Check",
+		"../manifest/site.go":       "parses nothing: looks at the nodes that format.go read",
 		"../serve/lost.go":          "yaml.Node as the type of a field",
 		"../system/check.go":        "nodes only, and refuses aliases",
 		"../system/labels.go":       "refuses unknown fields, after Check",
@@ -169,6 +172,7 @@ func TestWhoImportsTheLibrary(t *testing.T) {
 		"../system/system.go":       "refuses unknown fields, after Check",
 		"../unitvalue/unitvalue.go": "nodes only, decoded by yamlfile, and refuses aliases",
 		"../unitvalue/write.go":     "parses nothing: looks at the nodes that unitvalue.go read",
+		"../yamlfile/exact.go":      "takes its decoder from Decoder, after Check",
 	}
 	n := 0
 	for _, dir := range []string{"..", "../../cmd"} {

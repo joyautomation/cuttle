@@ -146,7 +146,7 @@ type Check interface {
 }
 
 // Registry is the ordered list of checks. BMC and switch checks register here later.
-var Registry = []Check{baselineCheck{}, bmcCheck{}, switchCheck{}, plcCheck{}, incusCheck{}, kubeCheck{}, cableCheck{}}
+var Registry = []Check{baselineCheck{}, bmcCheck{}, switchCheck{}, plcCheck{}, incusCheck{}, kubeCheck{}, cableCheck{}, unprovenCheck{}}
 
 func freshness(at, evidence time.Time, max time.Duration) string {
 	if at.Sub(evidence) < max {

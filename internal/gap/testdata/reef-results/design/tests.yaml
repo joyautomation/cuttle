@@ -1,0 +1,8 @@
+tests:
+  - { id: T-now, title: The pump starts, covers: [P101], mode: auto }
+  - { id: T-old, title: The pump stops, covers: [P101, well-1], mode: auto }
+  - { id: T-none, title: The pump trips, covers: [P101], mode: auto }
+  - { id: T-newest, title: The pump runs, covers: [plc1], mode: auto }
+  - { id: T-hand, title: The pump turns the right way, covers: [P101], mode: manual }
+  - { id: T-hand-old, title: The valve is open, covers: [P101], mode: manual }
+  - { id: T-fail-old, title: The alarm sounds, covers: [control], mode: auto }

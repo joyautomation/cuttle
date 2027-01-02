@@ -87,6 +87,9 @@ func Check(m *Manifest, profiles map[string]*Profile) Findings {
 	c.process()
 	c.screens()
 	c.reef()
+	if m.Format() == FormatReef {
+		c.reefFormat()
+	}
 	sort.SliceStable(fs, func(i, j int) bool { return rank(fs[i].Level) < rank(fs[j].Level) })
 	return fs
 }

@@ -1,0 +1,320 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:0c7b59558513c599a57f0634d842030d06850473fcb3aa3a346ed1463b3e167a",
+  "summary": {
+    "total": 17,
+    "open": 15,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 0,
+      "unexpected": 1,
+      "unobserved": 15,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 1
+    },
+    "freshness": {
+      "fresh": 1,
+      "none": 16,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/plan/tests",
+      "layer": "baseline",
+      "entity": "plan",
+      "check": "tests",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "plc/well-9/check",
+      "layer": "plc",
+      "entity": "well-9",
+      "check": "check",
+      "status": "unexpected",
+      "freshness": "fresh",
+      "open": false,
+      "observed": "capture of a target the design does not declare",
+      "evidence": [
+        {
+          "file": "naut-check/v1/well-9/2026-12-12T110000Z/capture.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "site/booster-1/unit",
+      "layer": "site",
+      "entity": "booster-1",
+      "check": "unit",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "role control, on box-1",
+      "observed": "this version has no check that proves this unit",
+      "design": {
+        "file": "site.yaml",
+        "path": "units.booster-1"
+      },
+      "evidence": [],
+      "closer": "agent"
+    },
+    {
+      "id": "site/box-1/instance",
+      "layer": "site",
+      "entity": "box-1",
+      "check": "instance",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "on box1",
+      "observed": "this version has no check that proves this instance",
+      "design": {
+        "file": "site.yaml",
+        "path": "instances.box-1"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/control/network",
+      "layer": "site",
+      "entity": "control",
+      "check": "network",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "10.20.0.0/24",
+      "observed": "this version has no check that proves this network",
+      "design": {
+        "file": "site.yaml",
+        "path": "networks.control"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p101/equipment",
+      "layer": "site",
+      "entity": "P101",
+      "check": "equipment",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "Pump CentrifugalPump, unit well-1",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.P101"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p101/flow/tk301",
+      "layer": "site",
+      "entity": "P101",
+      "check": "flow",
+      "key": "TK301",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "to TK301, water",
+      "observed": "this version has no check that proves this flow",
+      "design": {
+        "file": "site.yaml",
+        "path": "flows[0]"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p201/equipment",
+      "layer": "site",
+      "entity": "P201",
+      "check": "equipment",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "Pump CentrifugalPump, unit well-2",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.P201"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p201/flow/tk301",
+      "layer": "site",
+      "entity": "P201",
+      "check": "flow",
+      "key": "TK301",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "to TK301, water",
+      "observed": "this version has no check that proves this flow",
+      "design": {
+        "file": "site.yaml",
+        "path": "flows[1]"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p301/equipment",
+      "layer": "site",
+      "entity": "P301",
+      "check": "equipment",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "Pump CentrifugalPump, unit booster-1",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.P301"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p302/equipment",
+      "layer": "site",
+      "entity": "P302",
+      "check": "equipment",
+      "status": "unverified",
+      "freshness": "none",
+      "open": false,
+      "expected": "Pump CentrifugalPump, unit booster-1",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.P302"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/scada/unit",
+      "layer": "site",
+      "entity": "scada",
+      "check": "unit",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "role scada, on box-1",
+      "observed": "this version has no check that proves this unit",
+      "design": {
+        "file": "site.yaml",
+        "path": "units.scada"
+      },
+      "evidence": [],
+      "closer": "agent"
+    },
+    {
+      "id": "site/tk301/equipment",
+      "layer": "site",
+      "entity": "TK301",
+      "check": "equipment",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "Tank Tank, unit booster-1",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.TK301"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/tk301/flow/p301",
+      "layer": "site",
+      "entity": "TK301",
+      "check": "flow",
+      "key": "P301",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "to P301, water",
+      "observed": "this version has no check that proves this flow",
+      "design": {
+        "file": "site.yaml",
+        "path": "flows[2]"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/tk301/flow/p302",
+      "layer": "site",
+      "entity": "TK301",
+      "check": "flow",
+      "key": "P302",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "to P302, water",
+      "observed": "this version has no check that proves this flow",
+      "design": {
+        "file": "site.yaml",
+        "path": "flows[3]"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/well-1/unit",
+      "layer": "site",
+      "entity": "well-1",
+      "check": "unit",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "role control, on box-1",
+      "observed": "this version has no check that proves this unit",
+      "design": {
+        "file": "site.yaml",
+        "path": "units.well-1"
+      },
+      "evidence": [],
+      "closer": "agent"
+    },
+    {
+      "id": "site/well-2/unit",
+      "layer": "site",
+      "entity": "well-2",
+      "check": "unit",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "role control, on box-1",
+      "observed": "this version has no check that proves this unit",
+      "design": {
+        "file": "site.yaml",
+        "path": "units.well-2"
+      },
+      "evidence": [],
+      "closer": "agent"
+    }
+  ]
+}
