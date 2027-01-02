@@ -70,6 +70,9 @@ func TestNothingIsSignedBeforeAllElseIsThere(t *testing.T) {
 	if inst.Twins != nil || nauts.CheckFields != nil {
 		t.Error("the instance was changed before the builder took it")
 	}
+	if twins.Freed == nil {
+		t.Error("the builder isn't told when a twin gives its place back")
+	}
 	if b.book == nil {
 		t.Error("no instance can report to it")
 	}

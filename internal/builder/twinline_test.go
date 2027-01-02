@@ -97,7 +97,8 @@ func TestTheFifthRequestGetsItsTwinWhenAPlaceIsFree(t *testing.T) {
 func TestWhoWaitedLongestGetsTheTwinFirst(t *testing.T) {
 	e, x := lineSetup(t, 2, 4)
 	e.runs(x[0], x[1])
-	e.anew(x[0]) // gives its place up, and is the last in the line, though its request is the oldest
+	e.waits(x[3], "at most 2.") // looked at, though no place got free since it joined
+	e.anew(x[0])                // gives its place up, and is the last in the line, though its request is the oldest
 	e.waits(x[0], "others wait for one too")
 	e.has(x[1])
 	e.runs(x[1], x[2])
@@ -210,6 +211,45 @@ func TestTheLineGoesAfterARevertAndAGate(t *testing.T) {
 	e.waits(g, "at most 2.")
 }
 
+// It doesn't even try while a revert goes first that the loop can't take yet.
+func TestTheLineStandsStillForARevert(t *testing.T) {
+	e, x := lineSetup(t, 1, 1)
+	target := e.onPlant(lift("new"))
+	y := e.inReview(over("y"))
+	e.b.stopTwin(x[0])
+	e.revert(target)
+	all, err := e.st.List()
+	e.ok(err)
+	if e.b.startWaiting(e.ctx, e.b.live(all)) {
+		t.Error("it tried")
+	}
+	e.runs(y)
+}
+
+// The machine had the memory a moment ago, and the start itself finds too little.
+func TestAStartThatIsRefusedItsPlaceJoinsTheLine(t *testing.T) {
+	e, _ := lineSetup(t, 2, 0)
+	e.twins.err = &contract.TwinRefused{Unit: "overview", Wait: contract.WaitMemory, Why: "too little memory."}
+	x := e.inReview(over("x"))
+	e.waits(x, "too little memory.")
+	e.twins.err = nil
+	e.runs()
+	e.b.twinsAt = time.Now()
+	e.runs(x)
+}
+
+// Its request moved on as the twin of the line started, and can come back with the same commit.
+func TestAStartCutForACommentStaysInTheLine(t *testing.T) {
+	e, x := lineSetup(t, 1, 2)
+	e.b.stopTwin(x[0])
+	e.held()
+	e.cutStart(x[1], func() { e.comment(x[1], "more"); e.b.Wake() })
+	e.letGo()
+	if l := e.b.line(); len(l) != 1 || l[0] != x[1] {
+		t.Errorf("the line: %v", l)
+	}
+}
+
 // A revert that cuts the start short: it starts after it, and is still the first.
 func TestACutStartKeepsItsPlaceInTheLine(t *testing.T) {
 	e, x := lineSetup(t, 2, 1)
@@ -234,7 +274,7 @@ func TestTheLineIsForARequestInReview(t *testing.T) {
 		t.Errorf("%d starts, %d due", e.twins.started[x[1]], len(e.b.twinDue))
 	}
 
-	e, x = lineSetup(t, 1, 2)
+	e, x = lineSetup(t, 1, 3)
 	set := func(s store.State) {
 		t.Helper()
 		_, err := e.st.Transition(x[1], s, func(*store.Request) error { return nil })
@@ -243,10 +283,13 @@ func TestTheLineIsForARequestInReview(t *testing.T) {
 	e.comment(x[1], "more")
 	set(store.Working)
 	e.b.stopTwin(x[0])
-	if e.b.startWaiting(e.ctx, nil) || e.twins.started[x[1]] != 0 {
-		t.Error("started out of its review")
-	}
+	e.b.startWaiting(e.ctx, nil)
+	e.has(x[2])
+	e.anew(x[0])
+	e.b.startWaiting(e.ctx, nil) // it says again that there is no place, and nobody loses theirs in the line
 	set(store.Gating)
 	set(store.Review)
-	e.runs(x[1]) // no other place got free meanwhile
+	e.runs(x[2])
+	e.b.stopTwin(x[2])
+	e.runs(x[1])
 }
