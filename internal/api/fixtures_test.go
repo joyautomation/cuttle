@@ -57,6 +57,8 @@ var fixtures = map[string]func() any{
 	"detail_stopped_commit_above.json": func() any { return new(Detail) },
 	"detail_rolled_out.json":           func() any { return new(Detail) },
 	"detail_from_instance.json":        func() any { return new(Detail) },
+	"detail_values.json":               func() any { return new(Detail) },
+	"detail_values_approved.json":      func() any { return new(Detail) },
 	"value_list.json":                  func() any { return new(ValuesResponse) },
 	"filed_list.json":                  func() any { return new(FiledList) },
 	"filed_response.json":              func() any { return new(FiledResponse) },
@@ -260,10 +262,12 @@ func present(v any, prefix string, out map[string]bool) {
 var diffKinds = regexp.MustCompile(`^diff\.(screens|logic|tests|config|system)`)
 
 // neverShown are fields the store keeps that the API scrubs: a
-// round's lease id, the token id of its upload, and the old place of again. No fixture may show
+// round's lease id, the token id of its upload, and the old place of again. An approval has no value that was taken back,
+// and one that is set aside is never open. No fixture may show
 // them, and the coverage check doesn't ask for them.
 var neverShown = map[string]bool{"rounds[].lease": true, "rounds[].upload_token": true,
-	"decision.apply_now.again": true, "decision.apply_now.again.by": true, "decision.apply_now.again.at": true}
+	"decision.apply_now.again": true, "decision.apply_now.again.by": true, "decision.apply_now.again.at": true,
+	"decision.values[].back": true, "aside[].open": true}
 
 // The detail fixtures together, and the instance fixture, show every field,
 // so the overlay sees a value for each one.
@@ -276,7 +280,7 @@ func TestFixturesCoverEveryField(t *testing.T) {
 			"detail_questions.json", "detail_working.json", "detail_applied.json", "detail_apply_failed.json", "detail_queued.json",
 			"detail_failed_runner.json", "detail_waiting.json", "detail_personal.json", "detail_remote.json", "detail_gating.json", "detail_withdrawn.json",
 			"detail_override.json", "detail_override_blocked.json", "detail_overrode.json", "detail_remote_down.json", "detail_ahead.json", "detail_ahead_again.json", "detail_apply_blocked.json", "detail_apply_starts.json", "detail_remote_no_ci.json",
-			"detail_undo.json", "detail_undo_overlap.json", "detail_undo_gone.json", "detail_undo_together.json", "detail_undo_several.json", "detail_undo_revert.json", "detail_held.json", "detail_held_end.json", "detail_held_plan.json", "detail_undo_many.json", "detail_moves.json", "detail_moves_nothing.json", "detail_moves_no_reason.json", "detail_drawing.json", "detail_drawing_dropped.json", "detail_plan.json", "detail_planned.json", "detail_planned_open.json", "detail_planned_stopped.json", "detail_planned_ended.json", "detail_planned_unsure.json", "detail_stands.json", "detail_step.json", "detail_from_instance.json", "detail_rolling_out.json", "detail_stopped.json", "detail_stopped_revert.json", "detail_not_signed.json", "detail_stopped_commit_above.json", "detail_rolled_out.json", "detail_behind_rollout.json"}},
+			"detail_undo.json", "detail_undo_overlap.json", "detail_undo_gone.json", "detail_undo_together.json", "detail_undo_several.json", "detail_undo_revert.json", "detail_held.json", "detail_held_end.json", "detail_held_plan.json", "detail_undo_many.json", "detail_moves.json", "detail_moves_nothing.json", "detail_moves_no_reason.json", "detail_drawing.json", "detail_drawing_dropped.json", "detail_plan.json", "detail_planned.json", "detail_planned_open.json", "detail_planned_stopped.json", "detail_planned_ended.json", "detail_planned_unsure.json", "detail_stands.json", "detail_step.json", "detail_from_instance.json", "detail_rolling_out.json", "detail_stopped.json", "detail_stopped_revert.json", "detail_not_signed.json", "detail_stopped_commit_above.json", "detail_rolled_out.json", "detail_behind_rollout.json", "detail_values.json", "detail_values_approved.json"}},
 		{reflect.TypeOf(InstanceStatus{}), []string{"instance.json"}},
 		{reflect.TypeOf(LostResponse{}), []string{"lost.json"}},
 		{reflect.TypeOf(ListResponse{}), []string{"list.json", "list_no_ci.json", "list_builder.json"}},

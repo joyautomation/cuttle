@@ -96,6 +96,7 @@ export interface Twin { unit: string; url: string; notes?: TwinNote[] }
 export interface ApplyOffer { round: number; commit: string; tree: string; at: string; why?: string; along: string[]; starts?: string[]; named?: string[]; blocked?: string; dropped?: string }
 export interface AgainOffer { result: number; units: { unit: string; commit?: string; has?: boolean }[]; ticked?: boolean }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
+	/** the values that a person set and that the approved change has, for a person */ values?: SetValue[];
 	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Reef's words */
 	withdrawn?: string;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
