@@ -664,3 +664,26 @@ func TestSum(t *testing.T) {
 		}
 	}
 }
+
+// Of a tag all values go or none: without its max in the list, an init above it would be taken.
+func TestKeepTakesAllOfATag(t *testing.T) {
+	l := Read(func(name string, _ int64) ([]byte, error) {
+		if name != Manifest {
+			return nil, fs.ErrNotExist
+		}
+		return []byte("tags:\n- {name: A, role: setpoint, init: 1, max: 2}\n- {name: B, role: setpoint, init: 1, max: 2}\n"), nil
+	})
+	l.Keep(func(v Value) bool { return v.ID != "setpoint/A/max" })
+	if _, ok := l.Find("setpoint/A/init"); ok || len(l.Values) != 2 {
+		t.Errorf("%+v", l.Values)
+	}
+	if v, ok := l.Find("setpoint/B/max"); !ok || v.Name != "B" || v.Key != "max" {
+		t.Errorf("%+v", v)
+	}
+	if out, err := l.Set(map[string]string{"setpoint/A/init": "5"}); err == nil {
+		t.Errorf("set: %q", out)
+	}
+	if _, err := Empty().Set(map[string]string{"setpoint/A/init": "5"}); err == nil {
+		t.Error("set in the list of no unit")
+	}
+}

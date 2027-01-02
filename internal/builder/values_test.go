@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/authz"
@@ -311,12 +312,9 @@ func TestTheBriefHasTheValuesThatHold(t *testing.T) {
 	if r := e.get(id); len(r.Values) != 2 {
 		t.Errorf("the brief took one off the record: %+v", r.Values)
 	}
-	// Without git's answer the round runs all the same.
-	e.comment(id, "once more")
-	e.b.WS = &noDiffWS{e.b.WS}
-	r := e.get(id)
-	if _, err := e.b.keptValues(e.ctx, r); err == nil {
-		t.Error("no error")
+	e.b.WS = noDiffWS{e.b.WS}
+	if _, err := e.b.keptValues(e.ctx, e.get(id)); err == nil {
+		t.Error("values that nobody could compare")
 	}
 }
 
@@ -364,7 +362,7 @@ func TestValuesWhileARebaseWaits(t *testing.T) {
 	e, _, id, _ := valuesEnv(t)
 	r := e.get(id)
 	base, commit := r.Base, lastCommit(r)
-	e.ws.commitOnMain(map[string]string{"units/lift/nautilus.yaml": tankYAML})
+	e.ws.commitOnMain(map[string]string{"units/lift/programs/main.st": "PROGRAM main (* main has it *) END_PROGRAM\n"})
 	head, err := e.ws.Head(e.ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -452,8 +450,13 @@ func TestWhoSeesThatValuesWereSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustSet(t, e, s, id, levelSP, "60")
-	if ev := <-ch; ev.State == nil || ev.State.ID != id || ev.State.State != store.Review {
-		t.Errorf("%+v", ev)
+	select {
+	case ev := <-ch:
+		if ev.State == nil || ev.State.ID != id || ev.State.State != store.Review {
+			t.Errorf("%+v", ev)
+		}
+	case <-time.After(10 * time.Second):
+		t.Error("an open card hears nothing")
 	}
 	if d, err := s.Get(e.ctx, front, id); err != nil || len(d.Values) != 1 {
 		t.Errorf("%+v %v", d.Values, err)
@@ -476,6 +479,13 @@ func TestHowManyTagsHaveValues(t *testing.T) {
 	l := list(t, e, s, id)
 	if len(l.Values) != 2*maxValueTags || l.More != 2 {
 		t.Errorf("%d values, %d more", len(l.Values), l.More)
+	}
+	over := sets(l)
+	for i := range maxValuesCall + 1 {
+		over.Set[fmt.Sprintf("setpoint/A%d/init", i)] = text("2")
+	}
+	if _, err := s.SetValues(e.ctx, front, id, over); code(err) != api.CodeValidation {
+		t.Errorf("one value too many for a call: %v", err)
 	}
 	for at := 2; at < maxValueTags+2; at += maxValuesCall {
 		var kv []string
