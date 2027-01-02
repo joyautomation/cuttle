@@ -102,7 +102,7 @@ func (b *box) fresh() {
 }
 
 func (b *box) join() Join {
-	return Join{System: b.key.System, Instance: "b", Builders: append([]goahead.PublicKey{b.key.Public()}, b.also...), Made: time.Now(),
+	return Join{System: b.key.System, Instance: "b", Builders: append([]goahead.PublicKey{b.key.Public()}, b.also...), Made: time.Now(), First: true,
 		Last: Last{Term: b.last.Term, Number: b.last.Number, Hash: b.prev, Key: b.last.Key}}
 }
 

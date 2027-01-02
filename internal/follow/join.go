@@ -45,6 +45,8 @@ type Join struct {
 	Builders []goahead.PublicKey
 	Last     Last
 	Made     time.Time
+	// First: the builder never made a file for this instance before, so no other machine runs as it.
+	First bool
 }
 
 type joinFile struct {
@@ -55,6 +57,7 @@ type joinFile struct {
 	Builders []json.RawMessage `json:"builders"`
 	Last     *Last             `json:"last,omitempty"`
 	Made     *time.Time        `json:"made,omitempty"`
+	First    bool              `json:"first,omitempty"` // a Reef from before it refuses the file
 }
 
 func (f joinFile) keys() ([]goahead.PublicKey, error) {
@@ -92,7 +95,7 @@ func (j Join) Encode() ([]byte, error) {
 		return nil, err
 	}
 	made := j.Made.UTC().Truncate(time.Second)
-	out, err := json.MarshalIndent(joinFile{kindJoin, format, j.System, j.Instance, b, &j.Last, &made}, "", "  ")
+	out, err := json.MarshalIndent(joinFile{kindJoin, format, j.System, j.Instance, b, &j.Last, &made, j.First}, "", "  ")
 	return append(out, '\n'), err
 }
 
@@ -110,7 +113,7 @@ func ReadJoin(path string) (Join, error) {
 	if f.Last == nil || f.Made == nil || f.Last.Term < 1 || f.Last.Number < 1 || f.Last.Hash == "" || f.Last.Key == "" {
 		return bad(errors.New("it isn't whole"))
 	}
-	return Join{System: f.System, Instance: f.Instance, Builders: keys, Last: *f.Last, Made: *f.Made}, nil
+	return Join{System: f.System, Instance: f.Instance, Builders: keys, Last: *f.Last, Made: *f.Made, First: f.First}, nil
 }
 
 // readFile reads a join file or the identity: one JSON object of a known form.

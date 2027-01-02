@@ -113,7 +113,7 @@ func TestAStartSaysWhereItsFlagsArentWhatWasSaved(t *testing.T) {
 		t.Errorf("nothing is saved: %s", l)
 	}
 	d := follow.OpenDir(state)
-	if _, err := d.Join(follow.Join{System: key.System, Instance: "b", Builders: []goahead.PublicKey{key.Public()}, Made: time.Now()}, follow.JoinOpts{Now: time.Now()}); err != nil {
+	if _, err := d.Join(follow.Join{System: key.System, Instance: "b", Builders: []goahead.PublicKey{key.Public()}, Made: time.Now(), First: true}, follow.JoinOpts{Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.SaveBuilds(follow.Builds{By: "ann", At: time.Now(), SigningKey: "/k/b", Remote: "file:///srv/x.git", TokenFile: "/k/t", Checks: []string{"one", "two"}}); err != nil {

@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -29,9 +30,18 @@ func parsed(t *testing.T, assign string) *system.System {
 // before to after. homes are where main ever had the units.
 func topologyEnv(t *testing.T, before, after string, signs bool, homes map[string]map[string]bool) (*env, *Service, string) {
 	t.Helper()
+	return topologyEnvOf(t, before, after, signs, false, true, homes)
+}
+
+// topologyEnvOf is topologyEnv with what the repo says of other instances, and with or without a git server.
+func topologyEnvOf(t *testing.T, before, after string, signs, others, remote bool, homes map[string]map[string]bool) (*env, *Service, string) {
+	t.Helper()
 	e, s := svcSetup(t, "echo '# changed' >> system.yaml\necho '@cost 0.10'\n")
-	fr := newFakeRemote()
-	fr.signs, fr.noCI, e.b.Remote = signs, true, fr
+	if remote {
+		fr := newFakeRemote()
+		fr.signs, fr.noCI, e.b.Remote = signs, true, fr
+	}
+	e.ws.others = others
 	was, is, from := parsed(t, before), parsed(t, after), e.ws.main
 	e.b.Instance = "a"
 	e.b.System = func(c string) (*system.System, error) {
@@ -67,18 +77,62 @@ func TestAUnitDoesNotMoveBetweenInstances(t *testing.T) {
 		"by mistake, a new name": {"{unit: lift, on: b}", "{unit: lift-2, on: c}", map[string]map[string]bool{"lift": {"b": true}, "lift-2": {"c": true}}, true, false},
 		"nobody can follow":      {"{unit: lift, on: b}", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"b": true, "c": true}}, false, false},
 	} {
-		e, s, id := topologyEnv(t, c.before, c.after, c.signs, c.homes)
+		moveCase(t, name, c.before, c.after, c.homes, c.signs, false, c.no)
+		if c.no { // a builder that doesn't sign, while others may run: with a remote, and without one
+			moveCase(t, name+", no key", c.before, c.after, c.homes, false, true, true)
+		}
+	}
+}
+
+func moveCase(t *testing.T, name, before, after string, homes map[string]map[string]bool, signs, others, no bool) {
+	t.Helper()
+	for _, remote := range []bool{true, false} {
+		if signs && !remote {
+			continue
+		}
+		e, s, id := topologyEnvOf(t, before, after, signs, others, remote, homes)
 		card := e.get(id).Flags
 		d, err := s.Get(e.ctx, front, id)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, err = s.Approve(e.ctx, front, id, approveBody(d))
-		if c.no != (code(err) == api.CodeWrongState && strings.Contains(fmt.Sprint(err), "give it a new name on ")) || !c.no && err != nil {
-			t.Errorf("%s: approve: %v", name, err)
+		if no != (code(err) == api.CodeWrongState && strings.Contains(fmt.Sprint(err), "give it a new name on ")) || !no && err != nil {
+			t.Errorf("%s, remote %v: approve: %v", name, remote, err)
 		}
-		if said := strings.Contains(fmt.Sprint(card), "This can't be merged: lift goes to ") && strings.Contains(fmt.Sprint(card), ", and it was on b, "); said != c.no {
-			t.Errorf("%s: the card: %+v", name, card)
+		if said := strings.Contains(fmt.Sprint(card), "This can't be merged: lift goes to ") && strings.Contains(fmt.Sprint(card), ", and it was on b, "); said != no {
+			t.Errorf("%s, remote %v: the card: %+v", name, remote, card)
+		}
+	}
+}
+
+// Whether others may run can't be read: nothing that changes system.yaml merges.
+func TestAMoveWaitsWhileOthersCannotBeRead(t *testing.T) {
+	e, s, id := topologyEnv(t, "{unit: lift, on: b}", "{unit: lift, on: c}", false, nil)
+	e.ws.othersErr = errors.New("git is broken")
+	d, err := s.Get(e.ctx, front, id)
+	if err == nil {
+		_, err = s.Approve(e.ctx, front, id, approveBody(d))
+	}
+	if err == nil || !strings.Contains(err.Error(), "git is broken") {
+		t.Errorf("%v", err)
+	}
+}
+
+// Without a key nobody can follow, so a newer version of system.yaml waits for no instance: only moves are refused.
+func TestANewerSystemDoesNotWaitWithoutAKey(t *testing.T) {
+	for _, signs := range []bool{true, false} {
+		e, _, _ := topologyEnvOf(t, "{unit: lift, on: b}", "{unit: lift, on: b}", signs, true, true, nil)
+		one, two := parsed(t, "{unit: lift, on: b}"), parsed(t, "{unit: lift, on: b}")
+		two.Version = one.Version + 1
+		e.b.System = func(c string) (*system.System, error) {
+			if c == "base" {
+				return one, nil
+			}
+			return two, nil
+		}
+		if why, err := e.b.cantFollow(e.ctx, "base", "next"); err != nil || strings.Contains(why, "goes to version") != signs {
+			t.Errorf("signs %v: %q %v", signs, why, err)
 		}
 	}
 }
@@ -161,16 +215,18 @@ func TestARebaseThatStopsOthersIsLookedAtAgain(t *testing.T) {
 func TestARevertAheadStaysOnThisInstance(t *testing.T) {
 	for name, c := range map[string]struct {
 		before, after string
-		signs         bool
+		signs, others bool
 		why           string
 	}{
-		"its own unit":               {"{unit: lift, on: a}", "{unit: lift, on: a}", true, ""},
-		"another's unit":             {"{unit: lift, on: b}", "{unit: lift, on: b}", true, "it changes lift, which b runs"},
-		"another's, nobody can hear": {"{unit: lift, on: b}", "{unit: lift, on: b}", false, ""},
-		"who runs what":              {"{unit: lift, on: a}", "{unit: lift, on: a}, {unit: fan, on: b}", true, "which instance runs which unit"},
+		"its own unit":               {"{unit: lift, on: a}", "{unit: lift, on: a}", true, false, ""},
+		"another's unit":             {"{unit: lift, on: b}", "{unit: lift, on: b}", true, false, "it changes lift, which b runs"},
+		"another's, nobody can hear": {"{unit: lift, on: b}", "{unit: lift, on: b}", false, false, ""},
+		"another's, no key":          {"{unit: lift, on: b}", "{unit: lift, on: b}", false, true, "it changes lift, which b runs"},
+		"its own, no key":            {"{unit: lift, on: a}", "{unit: lift, on: a}", false, true, ""},
+		"who runs what":              {"{unit: lift, on: a}", "{unit: lift, on: a}, {unit: fan, on: b}", true, false, "which instance runs which unit"},
 	} {
 		e := aheadCase(t, "checkmain")
-		e.fr.signs = c.signs
+		e.fr.signs, e.ws.others = c.signs, c.others
 		was, is := parsed(t, c.before), parsed(t, c.after)
 		base := e.get(e.rv).Base
 		e.b.Instance = "a"

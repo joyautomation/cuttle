@@ -195,7 +195,10 @@ func TestAStateThatCanNotBeUsed(t *testing.T) {
 			if w := f.News().Waiting; !strings.Contains(w, "reef instance join") || b.plant.ended != 0 {
 				t.Errorf("waiting: %q", w)
 			}
-			if _, err := OpenDir(b.state).Join(b.join(), JoinOpts{Now: time.Now()}); err != nil {
+			if _, err := OpenDir(b.state).Join(b.join(), JoinOpts{Now: time.Now()}); !errors.Is(err, ErrDoubt) {
+				t.Fatalf("who has lost the state can have moved: %v", err)
+			}
+			if _, err := OpenDir(b.state).Join(b.join(), JoinOpts{Now: time.Now(), Answered: Doubt{Taken: true}}); err != nil {
 				t.Fatal(err)
 			}
 			b.start()
@@ -301,7 +304,11 @@ func TestAnOldFileNeedsAWord(t *testing.T) {
 	if _, err := d.Join(j, JoinOpts{Now: time.Now()}); !errors.Is(err, ErrOldFile) {
 		t.Fatalf("an old file: %v", err)
 	}
-	if _, err := d.Join(j, JoinOpts{Now: time.Now(), OldFile: true}); err != nil {
+	// Also the first file for its name: it may have been used elsewhere meanwhile.
+	if _, err := d.Join(j, JoinOpts{Now: time.Now(), OldFile: true}); !errors.Is(err, ErrDoubt) {
+		t.Fatalf("an old first file: %v", err)
+	}
+	if _, err := d.Join(j, JoinOpts{Now: time.Now(), OldFile: true, Answered: Doubt{Taken: true}}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -1276,12 +1276,17 @@ func TestTheDocsLinesForANewKey(t *testing.T) {
 	}
 	_, part, ok := strings.Cut(string(doc), "### A key was stolen or lost")
 	part, _, _ = strings.Cut(part, "\n## ")
-	blocks := strings.Split(part, "```")
-	if !ok || len(blocks) != 5 || !strings.HasPrefix(blocks[1], "sh\ngit ls-remote ") || !strings.HasPrefix(blocks[3], "sh\ngit ") {
-		t.Fatalf("the docs have other lines: %q", blocks)
+	// The other blocks are for a repo made anew (TestTheListOfARepoMadeAnew).
+	block := func(begins string) string {
+		_, after, found := strings.Cut(part, "```sh\n"+begins)
+		text, _, ends := strings.Cut(after, "```")
+		if !ok || !found || !ends || strings.Contains(after, "```sh\n"+begins) {
+			t.Fatalf("the docs haven't one block that begins with %q: %s", begins, part)
+		}
+		return begins + text
 	}
-	look, push, _ := strings.Cut(strings.TrimPrefix(blocks[1], "sh\n"), "\n") // for several instances
-	lines := strings.TrimPrefix(blocks[3], "sh\ngit ")
+	look, push, _ := strings.Cut(block("git ls-remote "), "\n") // for several instances
+	lines := strings.TrimPrefix(block("git --git-dir ~/system.git for-each-ref --format='delete "), "git ")
 	for name, sys := range map[string]string{"one": oneInstance, "two": twoInstances} {
 		for _, lost := range []bool{false, true} { // the system repo's go-aheads too
 			t.Run(fmt.Sprint(name, " lost ", lost), func(t *testing.T) {
@@ -1575,5 +1580,52 @@ func TestAnotherBuilderTookOverAnOldGoAhead(t *testing.T) {
 				t.Errorf("a command: %s", said)
 			}
 		})
+	}
+}
+
+// BeforeFirst is told once the git server was heard and neither it nor this repo has a go-ahead, before the first one
+// is signed; never while the server can't be heard, nor when it has one that this repo lacks.
+func TestBeforeTheFirstGoAhead(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, twoInstances)
+	calls := 0
+	watch := func() {
+		g.r.BeforeFirst(func(context.Context) {
+			calls++
+			if g.at(goRef) != "" || len(g.goRefs()) > 0 {
+				t.Errorf("told with a go-ahead there: %q %v", g.at(goRef), g.goRefs())
+			}
+		})
+	}
+	away := g.remote + ".away"
+	if err := os.Rename(g.remote, away); err != nil {
+		t.Fatal(err)
+	}
+	watch()
+	if _, err := g.r.StartSigning(ctx, g.main); err != nil || calls != 0 {
+		t.Errorf("the server can't be heard: told %d times, %v", calls, err)
+	}
+	if err := os.Rename(away, g.remote); err != nil {
+		t.Fatal(err)
+	}
+	if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil || calls != 1 || g.at(goRef) == "" {
+		t.Errorf("a new system: told %d times, %q %v", calls, warn, err)
+	}
+	g.change("one")
+	g.open()
+	watch()
+	if warn, err := g.r.StartSigning(ctx, g.main); warn != "" || err != nil || calls != 1 {
+		t.Errorf("one is saved here: told %d times, %q %v", calls, warn, err)
+	}
+	// The repo was lost: the server has one that this repo lacks.
+	g.ok(g.repo.DropGoRef(ctx, "go"))
+	g.open()
+	watch()
+	if warn, err := g.r.StartSigning(ctx, g.main); err != nil || !strings.Contains(warn, "didn't make it") || calls != 1 {
+		t.Errorf("the server has one that this repo lacks: told %d times, %q %v", calls, warn, err)
+	}
+	g.refused(g.r.PushMain(ctx, g.merge("f", "two")), "didn't make it")
+	if calls != 1 {
+		t.Errorf("told %d times", calls)
 	}
 }

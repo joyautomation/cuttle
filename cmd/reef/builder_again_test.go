@@ -503,7 +503,10 @@ func TestAPromotedBuilderWithDamagedStateJoinsAgain(t *testing.T) {
 	if err := os.WriteFile(join, old, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	p.run(true, "instance", "join", join, "--state", p.state, "--old-file")
+	if said := p.asked(false, "", "instance", "join", join, "--state", p.state, "--old-file"); !strings.Contains(said, asksTaken+"b.") {
+		t.Errorf("the state is damaged, and nobody was asked: %s", said)
+	}
+	p.asked(true, "b\n", "instance", "join", join, "--state", p.state, "--old-file")
 	refused("this instance has obeyed no go-ahead since it joined")
 	moved(t, p.server, p.server+".away")
 	builds := func() bool {

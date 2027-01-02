@@ -74,7 +74,7 @@ func instanceCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			if *state == "" {
 				return errUsage
 			}
-			return instanceJoin(what, *state, *was, follow.JoinOpts{NewKeys: *newKeys, OldFile: *oldFile, Now: time.Now()}, stdout)
+			return instanceJoin(what, *state, *was, follow.JoinOpts{NewKeys: *newKeys, OldFile: *oldFile, WasBuilder: *was != "", Now: time.Now()}, stdin, stdout)
 		}
 	case "confirm":
 		state := fs.String("state", "", "this instance's state folder")
@@ -113,7 +113,8 @@ func instanceCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 var errUsage = errors.New("usage")
 
-// instanceAdd writes the file for name. serve may run meanwhile: the repo is only read.
+// instanceAdd writes the file for name. serve may run meanwhile: of the repo's folder only the list of who got a file is
+// written.
 func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Writer) error {
 	ctx := context.Background()
 	var keys []goahead.PublicKey
@@ -173,13 +174,24 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	} else if _, err := system.Parse(data); err != nil {
 		return err
 	}
-	j := follow.Join{System: rec.System, Instance: name, Builders: keys, Made: time.Now(),
-		Last: follow.Last{Term: rec.Term, Number: rec.Number, Hash: goahead.Hash(record), Key: rec.Key}}
-	b, err := j.Encode()
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	done := false
+	defer func() {
+		f.Close()
+		if !done {
+			os.Remove(out)
+		}
+	}()
+	first, err := follow.OpenGiven(repo).Give(name) // before there is a file that can be used
+	if err != nil {
+		return fmt.Errorf("no file was made: the list of the instances that got a join file, %s, can't be written (%w). Run reef instance add as the user that runs the builder's reef serve", filepath.Join(repo, "joined.json"), err)
+	}
+	j := follow.Join{First: first, System: rec.System, Instance: name, Builders: keys, Made: time.Now(),
+		Last: follow.Last{Term: rec.Term, Number: rec.Number, Hash: goahead.Hash(record), Key: rec.Key}}
+	b, err := j.Encode()
 	if err != nil {
 		return err
 	}
@@ -187,9 +199,13 @@ func instanceAdd(name, repo string, keyFiles []string, out string, stdout io.Wri
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
+	done = true
 	fmt.Fprintf(stdout, "%s is for %s, and for one machine only: two that join with it would both run its units.\n", out, name)
 	fmt.Fprintln(stdout, "Nothing in it is secret, but whoever can change it chooses whom the instance obeys. Carry it yourself,\nthen run on that machine: reef instance join", filepath.Base(out), "--state <dir>")
 	printJoin(stdout, j)
+	if !first {
+		fmt.Fprintf(stdout, "\nAnother machine may have joined as %s before, as far as is known here. So the join asks for a word that it is off, unless it is run on the state folder that %s already has.\n", name, name)
+	}
 	fmt.Fprintf(stdout, "\nTo see on the builder's page what %s runs, make a token for it too:\n  reef instance-token add --state <the builder's state folder> --name %s --out %s.token\n", name, name, name)
 	return nil
 }
@@ -202,7 +218,7 @@ func printJoin(w io.Writer, j follow.Join) {
 }
 
 // instanceJoin: was is the system repo of the builder that this instance was, "" for one that never was.
-func instanceJoin(file, state, was string, o follow.JoinOpts, stdout io.Writer) error {
+func instanceJoin(file, state, was string, o follow.JoinOpts, stdin io.Reader, stdout io.Writer) error {
 	j, err := follow.ReadJoin(file)
 	if err != nil {
 		return err
@@ -224,6 +240,12 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdout io.Writer) 
 		case last.Builder == "" || last.Builder == j.Instance:
 			return fmt.Errorf("%s is still the builder, by what is saved in %s. If another one took over, start reef serve here once as before, with --builder-key <the new builder's .pub file>: it sees that on the git server", j.Instance, was)
 		}
+		// A copy of another builder's repo says all of the above too.
+		if own, err := ownIn(context.Background(), was); err != nil {
+			return err
+		} else if own.Builder != j.Instance || own.System != j.System {
+			return fmt.Errorf("%s isn't the system repo of the builder that %s was: the last go-ahead that its own builder signed there isn't one of %s", was, j.Instance, j.Instance)
+		}
 		if _, err := os.Stat(filepath.Join(state, "serve.lock")); err != nil {
 			return fmt.Errorf("--state %s isn't the state folder of a reef serve: %w", state, err)
 		}
@@ -236,6 +258,13 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdout io.Writer) 
 		if other && !joined {
 			return fmt.Errorf("%s holds something else: give a new folder. If %s was the builder here until another one took over, add --was-builder <its --repo>", state, j.Instance)
 		}
+	}
+	// Before the folder is made: a serve could start on it.
+	if o.Answered, err = follow.OpenDir(state).Doubts(j, o); err != nil {
+		return err
+	}
+	if err := sayOff(j.Instance, o.Answered, stdin, stdout); err != nil {
+		return err
 	}
 	dir, lock, err := openState(state)
 	if err != nil {
@@ -279,6 +308,26 @@ func instanceJoin(file, state, was string, o follow.JoinOpts, stdout io.Writer) 
 		return err
 	}
 	fmt.Fprintf(stdout, "\nThe sign-in token of this instance alone. It is shown once and saved nowhere: put it in reef serve's environment.\nREEF_TOKEN=%s\n", tok)
+	return nil
+}
+
+// sayOff has a person type name under what d says of another machine that may run as it.
+func sayOff(name string, d follow.Doubt, stdin io.Reader, stdout io.Writer) error {
+	switch {
+	case d.Copy != "":
+		fmt.Fprintf(stdout, "\nThis state folder is from a copy: %s. If another copy of %[2]s runs, two controllers will drive the same outputs.\n"+
+			"No other copy of %[2]s runs. Type %[2]s: ", d.Copy, name)
+	case d.Taken:
+		fmt.Fprintf(stdout, "\nAnother machine, or another folder on this one, may have run as %[1]s. If it still runs, two controllers will drive the same outputs.\n"+
+			"The machine that was %[1]s is switched off, or its reef serve and its units are stopped for good. Type %[1]s: ", name)
+	default:
+		return nil
+	}
+	l, err := bufio.NewReader(stdin).ReadString('\n')
+	fmt.Fprintln(stdout)
+	if err != nil && l == "" || strings.TrimSpace(l) != name {
+		return errors.New("not confirmed: nothing was changed")
+	}
 	return nil
 }
 

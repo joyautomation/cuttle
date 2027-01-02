@@ -52,8 +52,8 @@ Until the push is through:
 
 - The plant runs a commit that the git server doesn't have. The front page says so in red.
 - Reef changes nothing else on the plant. It tries the push again by itself.
-- With a `--signing-key`, a revert that changes a unit of another instance, or which instance has a unit, isn't offered: that
-  instance hears of it only through the git server.
+- When another instance may run units (see [A unit can't move](#what-it-obeys-and-what-not)), a revert that changes a unit of
+  that one, or which instance has a unit, isn't offered: the other one hears of it only through the git server.
 - **Don't go back to an older version of Reef.** That one starts the plant on the git server's commit, which still
   has the change that you took out. A revert of several changes has [more to look
   at](../README.md#an-older-version-of-reef), also when it isn't on the plant yet.
@@ -71,8 +71,8 @@ exceptions: the first go-ahead follows `main`, with one instance `main` can go a
 somebody can let `main` in by hand, and a server can take the go-ahead and refuse `main`. In the first and the third case
 Reef adds the go-ahead, and in the last one it sends `main` again with the go-ahead that is there.
 
-The other instances obey it: see [An instance that follows the builder](#an-instance-that-follows-the-builder). A system that
-never had a `--signing-key` works as before.
+The other instances obey it: see [An instance that follows the builder](#an-instance-that-follows-the-builder). In a system that
+never had a `--signing-key`, `main` goes to the git server as before.
 
 ### Make the keys
 
@@ -207,7 +207,24 @@ git ls-remote https://git.example.com/plant.git refs/heads/main
 git --git-dir ~/system.git push --force-with-lease=refs/heads/main:ID-THAT-IT-PRINTED https://git.example.com/plant.git refs/heads/main:refs/heads/main
 ```
 
-   Then remove the go-ahead:
+   Then remove the go-ahead. **First check that `~/system.git/joined.json` is there**: it is the list of the instances that
+   got a join file. Without it, the builder takes the system for a new one after this step, and each file of step 5 says
+   that it is the first one for its instance: another machine, or an empty folder, can then join with it for a day, and
+   nobody is asked whether the instance still runs elsewhere.
+
+   If it isn't there, start `reef serve` once with the **new** `--signing-key`, wait until it listens, and stop it. While
+   a go-ahead is saved here, that start makes the list with every name, and it signs and pushes nothing: the new key doesn't
+   vouch for the old go-ahead. Then check again. If the list still isn't there, this repo has no go-ahead saved, for
+   instance since it was made anew from the server. Take the server's over, and start with the new key once more:
+
+```sh
+git --git-dir ~/system.git fetch https://git.example.com/plant.git +refs/reef/go:refs/reef/go
+```
+
+   Not with the old key: the server's go-ahead may be the thief's, and with the old key Reef would take it for its own last
+   one and sign the next change on top of it.
+
+   Then remove it:
 
 ```sh
 git --git-dir ~/system.git for-each-ref --format='delete %(refname)' refs/reef/go refs/reef/pending refs/reef/given-up |
@@ -255,6 +272,8 @@ reef instance join plc-2.join --state ~/state
 ```
 
    Compare the key ids that it prints with those that `add` printed. It also prints the instance's own sign-in token, once.
+
+   For a new machine it asks nothing. See [When the join asks for a word](#when-the-join-asks-for-a-word) for the others.
 5. Give the machine a token for the git server that can **only read**, in a file with mode 0600. Reef can't check that it
    is one. Then start it, with the sign-in token in `REEF_TOKEN`:
 
@@ -267,6 +286,34 @@ the version, the number of the go-ahead, when the server was last heard, and why
 
 **A unit's process runs as the same user as serve, so it is trusted like serve; today only reef check's rules on the
 manifest keep a unit from naming paths on the machine.**
+
+### When the join asks for a word
+
+Two machines that run as the same instance drive the same outputs. So `reef instance join` has you type the instance's name
+when another one may run as it, and keeps nothing before that:
+
+- **The builder made a file for that name before**, or can't know: its list is from before this version of Reef, or it was
+  [made the builder](#make-it-the-builder-when-the-builder-is-lost) later. Each old name is asked for once more than needed after
+  the update.
+- **The state in the folder is lost or damaged.** What ran there isn't known any more. Also when only a part of the folder
+  is left, or the file is the first one for its name but more than a day old (`--old-file`): it may have been used
+  elsewhere meanwhile.
+- **The state folder is from a copy.** See [Put an instance back from a copy](#put-an-instance-back-from-a-copy).
+
+Type the name only when the machine that was this instance is switched off, or its `reef serve` and its units are stopped for
+good. There is no flag for it. A script gives the name on stdin: `echo plc-2 | reef instance join plc-2.join --state ~/state`.
+
+It doesn't ask when the state in the folder is sound, also with `--new-keys`, nor when `--was-builder` names the repo in
+which that instance signed its last go-ahead as the builder, and its state isn't from a copy.
+
+**What it can't see:** one file that is used on two machines. The builder's page says when two of them report to it.
+
+An older Reef refuses a file that is the first one for its name ("it is not a reef instance, join file"): update that machine
+first. The list is `joined.json` in the builder's system repo, with `joined.lock` beside it. Leave them there.
+`reef instance add` writes to both, so run it as the user that runs the builder's `reef serve`. The list is made at
+serve's start once a go-ahead is saved, or once the git server was heard and has none. Until then, also while this repo has
+no go-ahead and the server has one, no file is the first one for its name, so a join on a new machine asks. **Don't make join files with an older Reef** once
+there is one: they aren't noted.
 
 ### What it obeys, and what not
 
@@ -319,6 +366,10 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
   and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. Give the unit a
   new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
   mistake. What the old one had saved doesn't come along.
+
+  The rule holds on a builder without `--signing-key`, or without a git server, too: as soon as a go-ahead is saved in its
+  system repo, or any version of `system.yaml` has named two instances. Only a system that always had one instance is free of
+  it, and that one can also get another name.
 
 ### Go back at the machine
 
@@ -573,9 +624,10 @@ also without the git server, and no unit gets a change until `plc-2` builds agai
 **Keep the file that `plc-2` joined with** (`plc-2.join`), on another machine too. When the saved state of `plc-2` is lost or
 damaged after it was made the builder, **none of its controllers starts**, with `--follow` or without, and `plc-2` can't make a
 file for itself. The one it joined with is the way out: with `reef serve` stopped, run
-`reef instance join plc-2.join --state ~/state --old-file`, and start it with `--follow`. It goes by the newest go-ahead that
-it signed itself, and builds again. **If its service was without `--follow`, change the service file too, for good:** each later
-start without it is refused, and the controllers stay down. What each unit didn't take before is forgotten with the lost state.
+`reef instance join plc-2.join --state ~/state --old-file`, type `plc-2` when it asks, and start it with `--follow`. It goes by
+the newest go-ahead that it signed itself, and builds again. **If its service was without `--follow`, change the service file too,
+for good:** each later start without it is refused, and the controllers stay down. What each unit didn't take before is forgotten
+with the lost state.
 
 **The old builder comes back.** It sends out nothing more and says who builds, if it was started with `--builder-key
 plc-2.key.pub`; add that first if not. To have it follow, and keep the values that its controllers saved:
@@ -614,7 +666,8 @@ obey the new builder would refuse it for good. With `plc-2` as the new builder a
 
 ### Join again
 
-- **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. (For
+- **The state is lost or damaged:** no unit starts, and the page says so. Make a new file on the builder and join with it. It
+  [asks for a word](#when-the-join-asks-for-a-word). (For
   an instance that was made the builder itself, see [there](#make-it-the-builder-when-the-builder-is-lost).) An
   old file works too, but go-aheads from after it was made could then be played back to the instance, so after a day `join`
   wants `--old-file`.

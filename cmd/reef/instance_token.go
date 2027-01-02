@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -137,14 +138,42 @@ func leaderOf(ctx context.Context, repo string) (string, error) {
 
 // savedIn is the newest go-ahead saved in repo, zero for none.
 func savedIn(ctx context.Context, repo string) (none goahead.Record, err error) {
+	err = readIn(ctx, repo, func(r *gitws.Repo) (err error) {
+		none, err = remote.Saved(ctx, r)
+		return err
+	})
+	return none, err
+}
+
+// ownIn is the last go-ahead that repo's own builder signed, zero for none: its go ref, beside that of a builder which
+// replaced it. It isn't checked against a key.
+func ownIn(ctx context.Context, repo string) (x goahead.Record, err error) {
+	err = readIn(ctx, repo, func(r *gitws.Repo) error {
+		refs, err := r.GoRefs(ctx)
+		if err != nil || refs["go"] == "" {
+			return err
+		}
+		data, _, err := r.ReadGoAhead(ctx, refs["go"])
+		if err == nil {
+			err = json.Unmarshal(data, &x)
+		}
+		if err != nil {
+			return fmt.Errorf("the last go-ahead that %s's builder signed can't be read: %w", repo, err)
+		}
+		return nil
+	})
+	return x, err
+}
+
+func readIn(ctx context.Context, repo string, do func(r *gitws.Repo) error) error {
 	scratch, err := os.MkdirTemp("", "reef-who-builds-")
 	if err != nil {
-		return none, err
+		return err
 	}
 	defer os.RemoveAll(scratch)
 	r, err := gitws.OpenToRead(ctx, repo, scratch)
 	if err != nil {
-		return none, err
+		return err
 	}
-	return remote.Saved(ctx, r)
+	return do(r)
 }

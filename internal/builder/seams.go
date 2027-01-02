@@ -93,6 +93,9 @@ type Workspace interface {
 	// Homes gives, by unit, the instances that any version of system.yaml had it on, up to
 	// commit and without those that since holds ("": all).
 	Homes(ctx context.Context, commit string) (map[string]map[string]bool, error)
+	// OthersMayRun reports whether another instance may run units of this system, by what is saved here: a go-ahead,
+	// or one version of system.yaml, up to commit, that names two instances.
+	OthersMayRun(ctx context.Context, commit string) (bool, error)
 }
 
 // ErrNotFile is Workspace.File's error for a path that is there but isn't
