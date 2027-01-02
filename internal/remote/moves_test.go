@@ -1,6 +1,10 @@
 package remote
 
 import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +44,22 @@ func TestEachPushCarriesTheMovesOn(t *testing.T) {
 		t.Fatalf("%+v", r.Moves)
 	}
 	g.signs(fromPlc3)
+	// Each one that is saved is shown first, and isn't saved when that fails.
+	var held []string
+	full := errors.New("the disk is full")
+	g.r.NoteMoves(func(x goahead.Record) error {
+		held = append(held, fmt.Sprint(x.Number, len(x.Moves), g.goRefs()["pending"] != ""))
+		return full
+	}, func() ([]goahead.Move, error) { return nil, nil })
+	was := g.goRefs()
+	if err := g.r.PushMain(ctx, g.merge("f", "1")); !errors.Is(err, full) || !maps.Equal(was, g.goRefs()) {
+		t.Fatalf("%v, saved %v", err, g.goRefs())
+	}
+	full, held = nil, nil
 	g.change("2")
+	if want := []string{"3 1 false", "3 1 true"}; !slices.Equal(held, want) {
+		t.Errorf("held %q, want %q", held, want)
+	}
 	if r := g.has(g.main); len(r.Moves) != 1 || r.Moves[0] != fromPlc3 {
 		t.Errorf("%+v", r.Moves)
 	}
@@ -139,4 +158,66 @@ func TestAChainThatIsNotWhole(t *testing.T) {
 	if got, err := g.r.sign.gave(ctx, "pump", "plc-2"); err == nil {
 		t.Errorf("nobody can say, and it says %v", got)
 	}
+}
+
+// The signer asks the go-aheads before it signs that an instance never had a unit.
+func TestNeverIsAskedOfTheGoAheads(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, assigned("{unit: pump, on: plc-2}"))
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.merge("system.yaml", assigned(""))
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.merge("g", "1") // pump was given two go-aheads back
+	g.ok(g.r.PushMain(ctx, g.main))
+	s := g.r.sign
+	last, err := s.mine(ctx, g.goRefs()["go"])
+	g.ok(err)
+	never := goahead.Move{Unit: "pump", From: "plc-2", To: "plc-1", State: goahead.Never, Values: goahead.NoValues}
+	rec := goahead.Record{Term: 1, Number: last.rec.Number + 1, Prev: last.hash, At: last.rec.At, Complete: true, Instances: last.rec.Instances}
+	if _, err := rec.Follow(&last.rec, last.hash, []goahead.Move{never}, s.look(ctx)); err == nil || !strings.Contains(err.Error(), "a go-ahead gave it there") {
+		t.Errorf("%v", err)
+	}
+	never.From = "plc-3"
+	if _, err := rec.Follow(&last.rec, last.hash, []goahead.Move{never}, s.look(ctx)); err != nil {
+		t.Error(err)
+	}
+}
+
+// After a start over with new keys nothing says any more that plc-2 was to let go of pump, but for the note of it here.
+func TestAStartOverWhileAMoveIsHalfway(t *testing.T) {
+	t.Parallel()
+	pump := goahead.Move{Unit: "pump", From: "plc-2", To: "plc-1", State: goahead.Ordered}
+	over := func(units string, ms []goahead.Move, err error) *goFixture {
+		g := newGoFixture(t, assigned(units))
+		g.r.NoteMoves(func(goahead.Record) error { return nil }, func() ([]goahead.Move, error) { return ms, err })
+		return g
+	}
+	g := over("{unit: pump, on: plc-1}, {unit: tank, on: plc-2}", []goahead.Move{pump}, nil)
+	g.refused(g.r.PushMain(ctx, g.main), "gives the unit pump to plc-1, and by the go-aheads before it plc-2 was to let go of it and wasn't heard to have done so. plc-2 may run it still. What to do: put pump back on plc-2 in system.yaml. Or do it in two changes: first take pump out of system.yaml, and only when it has ended on plc-2, put it on plc-1 with a new name. After either, ")
+	if g.at(goRef) != "" || len(g.goRefs()) != 0 {
+		t.Errorf("a go-ahead was made: %v", g.goRefs())
+	}
+	// What it says to do helps.
+	g.merge("system.yaml", assigned("{unit: tank, on: plc-2}"))
+	g.refused(g.r.PushMain(ctx, g.main), "Push Reef's main there by hand once") // as for any first go-ahead
+	g.server("fetch", "-q", g.sys, "+"+g.main+":refs/heads/main")
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.has(g.main)
+
+	for name, units := range map[string]string{"nowhere": "", "where it was": "{unit: pump, on: plc-2}"} {
+		g := over(units, []goahead.Move{pump}, nil)
+		if err := g.r.PushMain(ctx, g.main); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	bad := errors.New("the disk is broken")
+	g = over("", nil, bad)
+	if err := g.r.PushMain(ctx, g.main); !errors.Is(err, bad) {
+		t.Errorf("%v", err)
+	}
+	// It is asked of the first go-ahead alone.
+	g = over("{unit: pump, on: plc-1}", nil, nil)
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.r.NoteMoves(func(goahead.Record) error { return nil }, func() ([]goahead.Move, error) { return []goahead.Move{pump}, nil })
+	g.change("1")
 }

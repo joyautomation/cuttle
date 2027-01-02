@@ -83,17 +83,17 @@ func (fs *Faults) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("line %d: faults: a map of member: text", n.Line)
 	}
+	if err := noMerge(n, "faults"); err != nil {
+		return err
+	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		f := Fault{Member: n.Content[i].Value, Severity: "bad"}
+		f := Fault{Member: keyText(n.Content[i]), Severity: "bad"}
 		v := n.Content[i+1]
 		switch v.Kind {
 		case yaml.ScalarNode:
 			f.Text = v.Value
 		case yaml.MappingNode:
-			var x struct {
-				Text     string `yaml:"text"`
-				Severity string `yaml:"severity"`
-			}
+			var x faultWords
 			if err := v.Decode(&x); err != nil {
 				return err
 			}
@@ -108,6 +108,23 @@ func (fs *Faults) UnmarshalYAML(n *yaml.Node) error {
 			f.Text = strings.ToLower(f.Member)
 		}
 		*fs = append(*fs, f)
+	}
+	return nil
+}
+
+type faultWords struct {
+	Text     string `yaml:"text"`
+	Severity string `yaml:"severity"`
+}
+
+func (*Faults) Shape(*yaml.Node) any { return map[string]faultWords{} }
+
+// noMerge refuses a merge in a mapping whose keys are read one by one: `<<` would be one of them.
+func noMerge(n *yaml.Node, what string) error {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if isMerge(n.Content[i]) {
+			return fmt.Errorf("line %d: %s can't have a merge (<<): write the keys out", n.Content[i].Line, what)
+		}
 	}
 	return nil
 }
@@ -135,11 +152,16 @@ func (cs *Companions) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("line %d: companions: a map of suffix: type", n.Line)
 	}
+	if err := noMerge(n, "companions"); err != nil {
+		return err
+	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		*cs = append(*cs, Companion{Suffix: n.Content[i].Value, Type: n.Content[i+1].Value})
+		*cs = append(*cs, Companion{Suffix: keyText(n.Content[i]), Type: real(n.Content[i+1]).Value})
 	}
 	return nil
 }
+
+func (*Companions) Shape(*yaml.Node) any { return map[string]string{} }
 
 // Section is one part of a faceplate: rows, or a table.
 type Section struct {
@@ -212,16 +234,18 @@ func (r *Row) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind != yaml.MappingNode {
 		return fmt.Errorf("line %d: a row is a member (a readout) or a map", n.Line)
 	}
-	type plain Row
-	var p plain
+	var p plainRow
 	if err := n.Decode(&p); err != nil {
 		return err
 	}
 	*r = Row(p)
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		k := n.Content[i].Value
+		k := keyText(n.Content[i])
 		if rowKeys[k] {
 			continue
+		}
+		if k == "<<" && !isMerge(n.Content[i]) {
+			k = `"<<"` // written in quotes: a key of its own, and no merge
 		}
 		var c Row
 		if err := n.Content[i+1].Decode(&c); err != nil {
@@ -233,6 +257,21 @@ func (r *Row) UnmarshalYAML(n *yaml.Node) error {
 		r.Cells[k] = c
 	}
 	return nil
+}
+
+// rowShape is what a row's keys are decoded into: its own, and a cell for each other.
+type rowShape struct {
+	Own   plainRow       `yaml:",inline"`
+	Cells map[string]Row `yaml:",inline"`
+}
+
+type plainRow Row
+
+func (*Row) Shape(n *yaml.Node) any {
+	if n.Kind != yaml.MappingNode {
+		return nil
+	}
+	return rowShape{}
 }
 
 // Widget is the row's widget and the member it shows; "" when it has none.
@@ -410,6 +449,9 @@ func (c *checker) process() {
 							c.fs.add(Error, rp+"."+k, "not a column (%s)", strings.Join(s.Table.Columns, ", "))
 						}
 						c.row(rp+"."+k, r.Cells[k], r.Each)
+						if more := r.Cells[k].unknown(); len(more) > 0 {
+							c.fs.add(Error, rp+"."+k, "unknown key %s (a cell has no cells)", strings.Join(more, ", "))
+						}
 					}
 					c.repeats(rp, r)
 				}

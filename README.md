@@ -276,6 +276,8 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
    after a few minutes the card says **review** (if it stays on "gating" or "working" for more than ten, look at `~/reef-demo/runner.log` and `serve.log`), with the change, the checks and a link to the twin.
    The twin runs with `naut run --sim-only`, a second barrier under the sandbox: no device is connected and nothing real is
    reached. The card says where that makes it differ from the plant.
+   At most 4 requests have a twin at once (`reef serve --max-twins`), and none starts while the machine has less than 1 GiB of memory left for each of its
+   units and 1 GiB more, beside what the running twins may still take up to their limits: a twin must not cost a running unit its memory. A memory limit on the user's systemd manager, its `app.slice` or what is above them counts too, one on Reef's own unit doesn't: the twins don't run in it. The card says why there is none then.
 5. Read the change. Press **Approve**. The card says **approved**, **applying**, then **applied**, and the unit restarts on the
    new program. **approved** can pass too quickly to be seen.
 

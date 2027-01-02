@@ -136,7 +136,7 @@ func (b *Builder) notToMerge(ctx context.Context, r store.Request) (back bool, e
 			return false, err
 		}
 		if why == "" {
-			if why, err = b.cantFollow(ctx, r.Base, r.Latest().Commit); err != nil {
+			if why, err = b.cantMerge(ctx, r, r.Base, r.Latest().Commit); err != nil {
 				return false, err
 			}
 		}

@@ -53,6 +53,12 @@ func realTwin(t *testing.T, unit string, change func(dir string)) (contract.Twin
 // realTwinOn is realTwin with a manager that set has changed.
 func realTwinOn(t *testing.T, unit string, change func(dir string), set func(*Manager)) (contract.TwinLink, error) {
 	t.Helper()
+	return realTwinWith(t, unit, nil, change, set)
+}
+
+// realTwinWith is realTwinOn with values of a person.
+func realTwinWith(t *testing.T, unit string, vs map[string][]contract.TwinValue, change func(dir string), set func(*Manager)) (contract.TwinLink, error) {
+	t.Helper()
 	naut := needNaut(t)
 	exp := t.TempDir()
 	dir := filepath.Join(exp, "units", unit)
@@ -76,7 +82,7 @@ func realTwinOn(t *testing.T, unit string, change func(dir string), set func(*Ma
 		set(m)
 	}
 	t.Cleanup(m.StopAll)
-	links, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "req-1", ExportDir: exp, Units: []string{unit}})
+	links, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "req-1", ExportDir: exp, Units: []string{unit}, Values: vs})
 	if err != nil {
 		return contract.TwinLink{}, err
 	}

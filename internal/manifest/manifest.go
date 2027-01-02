@@ -527,6 +527,13 @@ func (e *Expect) UnmarshalYAML(n *yaml.Node) error {
 	return fmt.Errorf("line %d: expect is a word or a map", n.Line)
 }
 
+func (*Expect) Shape(n *yaml.Node) any {
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	return map[string]any{}
+}
+
 func (e Expect) IsZero() bool { return e.State == "" && len(e.Fields) == 0 }
 
 // Serial is one string or a map of named serials ({chassis, board}).
@@ -553,6 +560,13 @@ func (s *Serial) UnmarshalYAML(n *yaml.Node) error {
 		return nil
 	}
 	return fmt.Errorf("line %d: serial is a string or a map", n.Line)
+}
+
+func (*Serial) Shape(n *yaml.Node) any {
+	if n.Kind != yaml.MappingNode {
+		return ""
+	}
+	return map[string]string{}
 }
 
 // Load reads and strictly decodes a manifest.

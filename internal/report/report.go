@@ -37,8 +37,11 @@ const (
 
 	// KnowsMoves is how far this Reef goes in moving a unit between instances, for Report.Moves. Each step that it learns
 	// raises it, and a builder that moves units wants the newest from every instance.
-	//	1: it reads the moves in a go-ahead. It doesn't take part in one.
-	KnowsMoves = 1
+	//	1: it obeys a go-ahead with moves. As the one that a unit leaves it stops the unit, as for any version without it, and
+	//	   says nothing of that. As the one that gets it, it starts the unit without a check, and without its saved values.
+	//	2: as 1, and each start is checked. The one that a unit left doesn't start it again, whatever version runs. The one
+	//	   that gets it doesn't start it before each instance that had it has let go by the go-ahead.
+	KnowsMoves = 2
 )
 
 // The values of Report.State.

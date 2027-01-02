@@ -363,6 +363,10 @@ type TwinSpec struct {
 	Commit    string
 	ExportDir string
 	Units     []string
+	// Values are what a person set, by unit: they go into the twin's own copy of the unit's files before it starts.
+	Values map[string][]TwinValue
+	// Run names this start, for a Set that is meant for it and no later one.
+	Run uint64
 	// Ended, when not nil, is called once for each unit whose naut ends by itself
 	// after the unit has started, with what the card says of it. Never for a twin
 	// that Reef ends. It can be called before Start has returned.
@@ -443,7 +447,37 @@ type TwinLink struct {
 	// Notes say what this twin does differently from the unit on the plant, or
 	// why there is none.
 	Notes []TwinNote `json:"notes,omitempty"`
+	// Ran is what naut said of the unit's setpoints once it had started.
+	Ran TwinRan `json:"-"`
 }
+
+// TwinValue is one value for a unit of a twin.
+type TwinValue struct {
+	ID    string // unitvalue.Value's
+	Value string // as it is written in the unit's files
+	// Tag is the setpoint whose init this is, and Type its type (unitvalue.Type). "": it isn't one, so a running twin
+	// can't take it.
+	Tag, Type string
+}
+
+// TwinSet asks for other values in a unit of the twin that runs now.
+type TwinSet struct {
+	RequestID, Commit, Unit string
+	Run                     uint64      // TwinSpec.Run of the twin that it is for
+	Values                  []TwinValue // each with a Tag
+}
+
+// TwinRan is what a unit's twin runs with.
+type TwinRan struct {
+	// Values are what naut says that its setpoints have: "<tag>/init", "/min" and "/max". One that isn't here
+	// wasn't said, so nobody knows. Untrusted text, each short.
+	Values map[string]string
+	// Left says why the twin was started without one of TwinSpec.Values, by its ID.
+	Left map[string]string
+}
+
+// ErrNoTwin is Twins.Set's error when that start of the twin doesn't run the unit any more.
+var ErrNoTwin = errors.New("no twin of this change runs the unit")
 
 // TwinNote is one thing the card says of a twin. Text is Reef's own words.
 // Naut is what naut said, which quotes the change: untrusted text, shown apart
@@ -455,7 +489,17 @@ type TwinNote struct {
 
 // TwinRefused is Twins.Start's error for a unit whose twin must not run. Why
 // and Naut are for the card, as TwinNote's Text and Naut.
-type TwinRefused struct{ Unit, Why, Naut string }
+type TwinRefused struct {
+	Unit, Why, Naut string
+	// Wait says what such a twin can wait for: one of the Wait values below, "" when it is no matter of time.
+	Wait string
+}
+
+// The values of TwinRefused.Wait.
+const (
+	WaitPlace  = "place"  // as many requests have a twin as can have one
+	WaitMemory = "memory" // the machine has too little left
+)
 
 func (e *TwinRefused) Error() string {
 	if e.Naut == "" {
@@ -468,6 +512,12 @@ func (e *TwinRefused) Error() string {
 // the twin sandbox (sandbox.Twin). Start replaces any twin the request
 // already has. The 30-minute idle stop is the implementation's.
 type Twins interface {
+	// Place says why Start would have no place for spec now, as a *TwinRefused with its Wait. nil: it has one.
+	Place(spec TwinSpec) error
 	Start(ctx context.Context, spec TwinSpec) ([]TwinLink, error)
+	// Set gives the request's running twin other values: all of them or, with an error, none as far as is known.
+	// It never reaches anything but that twin. Another error than ErrNoTwin is for a twin that runs and doesn't
+	// take them so: a new start brings them. It is safe while Start and Stop run.
+	Set(ctx context.Context, set TwinSet) (TwinRan, error)
 	Stop(requestID string) error
 }

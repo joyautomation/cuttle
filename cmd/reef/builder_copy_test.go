@@ -312,6 +312,12 @@ func TestCatchUpCommand(t *testing.T) {
 // signsAt has a's key sign version for both instances, as the go-ahead number, and puts both on the git server. files is
 // the sum that it names, "" for the right one.
 func (p *pair) signsAt(version string, number uint64, files string) string {
+	p.t.Helper()
+	return p.signsFor(version, version, number, files)
+}
+
+// signsFor is signsAt with b on a version of its own, and with moves.
+func (p *pair) signsFor(version, bs string, number uint64, files string, moves ...goahead.Move) string {
 	t := p.t
 	t.Helper()
 	key, err := goahead.ReadPrivate(p.key)
@@ -327,12 +333,19 @@ func (p *pair) signsAt(version string, number uint64, files string) string {
 		t.Fatal(err)
 	}
 	files = cmp.Or(files, sum)
-	rec, sig, err := key.Sign(goahead.Record{Term: 1, Number: number, At: "2026-01-02T03:04:05Z", Complete: true,
-		Instances: []goahead.Instance{{Name: "a", Commit: version, Files: files}, {Name: "b", Commit: version, Files: files}}})
+	sumB, err := repo.FilesSum(t.Context(), bs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	oid, err := repo.WriteGoAhead(t.Context(), rec, sig, []string{version})
+	if bs == version {
+		sumB = files
+	}
+	rec, sig, err := key.Sign(goahead.Record{Term: 1, Number: number, At: "2026-01-02T03:04:05Z", Complete: true,
+		Instances: []goahead.Instance{{Name: "a", Commit: version, Files: files}, {Name: "b", Commit: bs, Files: sumB}}, Moves: moves})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oid, err := repo.WriteGoAhead(t.Context(), rec, sig, []string{version, bs})
 	if err != nil {
 		t.Fatal(err)
 	}

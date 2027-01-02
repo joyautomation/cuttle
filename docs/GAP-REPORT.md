@@ -95,8 +95,9 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
   states exactly which design it judged. What is in it goes by the format.
 - **The hash of an `argonaut: 1` design.** Out of it, and never opened, are git's own folder or file
   (`.git`, at any depth) and, only at the root of the folder, what is no part of a design: `.reef/`
-  (Reef's own folder, with the results), `runner-labels.yaml`, `AGENTS.md` and every other `*.md`. So
-  a new result or a log there doesn't change the hash, and a link there is nobody's business. Every other
+  (Reef's own folder, with the results), `runner-labels.yaml`, `AGENTS.md` and every other `*.md`. The
+  `.reef/` directly in `cuttle/`, where Reef's records lie in a copy of the system repo, is out too. Nothing else of `cuttle/` is, but for git's own `.git`. So
+  a new result, record or log there doesn't change the hash, and a link there is nobody's business. Every other
   file is in it, whether the checks read it or not, and so is each file that the design names,
   wherever it lies and also when it is an `.md`. One that is in and cannot be read (a link, a
   pipe, a file past the limit) is a design error.
@@ -107,11 +108,18 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
 - The hash of an `argonaut: 1` design covered the files named above too until this version, so that the same design can have another
   hash now. What was signed for the old one, such as a plan, has to be made again.
 - **Nothing of `site.yaml` and `tests.yaml` is left out in silence.** YAML allows some things that the decoder drops, or takes for
-  another value, without an error. Each is an error here, in both formats: an entry whose key is
-  null (`~`, `null`, nothing), an empty entry in a list, a key that is there twice in two ways of
-  writing (`10` and `0xA`, or through an alias), a key that is no text, such as `10`, that a map has and what it merges (`<<`) has too, spelled the same (not in `vlans`, whose keys are numbers), and a number with a
-  fraction where a whole one belongs, also as a key. All but the last are errors in a free-form value such as `bindings` too, also where nothing
-  would be dropped. Section 2a has what `reef: 1` refuses besides. An `argonaut: 1` design with one of them loaded until this version.
+  another value, without an error. Each of these is an error here, in both formats:
+  - an entry whose key is null (`~`, `null`, nothing), and an empty entry in a list;
+  - a key that is there twice in two ways of writing: through an alias, or as `10` and `0xA` where the keys
+    are numbers or the value is free-form;
+  - a key that is no text, such as `10`, that a map has and what it merges (`<<`) has too, spelled the same, also
+    when that is merged there in turn (not in `vlans`, whose keys are numbers);
+  - a number with a fraction where a whole one belongs, also as a key;
+  - a key that the format doesn't have, also in a screen's panel, in a panel's row, in a table's cell and in a fault;
+  - a merge in `faults` or `companions`.
+
+  The first three are errors in a free-form value such as `bindings` too, also where nothing would be dropped. Section 2a has
+  what `reef: 1` refuses besides. An `argonaut: 1` design with one of these could load until this version.
 - A YAML file of the design (`site.yaml`, `tests.yaml`, `system.yaml`) is one document. A
   second one (after a line `---`) is an error, since only the first would be read.
 

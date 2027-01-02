@@ -411,7 +411,7 @@ func TestGapPassesOverWhatIsNoPartOfTheDesign(t *testing.T) {
 		"a pipe":        func(g gapDirs, at string) { g.must(syscall.Mkfifo(g.path(at), 0o644)) },
 		"a huge file":   func(g gapDirs, at string) { g.write(at, ""); g.must(os.Truncate(g.path(at), 200<<20)) },
 	} {
-		for _, at := range []string{".reef", ".reef/x", "runner-labels.yaml", "AGENTS.md", "notes.md"} {
+		for _, at := range []string{".reef", ".reef/x", "cuttle/.reef", "cuttle/.reef/x", "runner-labels.yaml", "AGENTS.md", "notes.md"} {
 			t.Run(name+" at "+at, func(t *testing.T) {
 				g := newGapDirs(t)
 				g.must(os.MkdirAll(filepath.Dir(g.path("design/"+at)), 0o755))
@@ -423,7 +423,7 @@ func TestGapPassesOverWhatIsNoPartOfTheDesign(t *testing.T) {
 		}
 	}
 	// The same names further down, and one that the design names, are part of it.
-	for _, at := range []string{"sub/AGENTS.md", "sub/.reef"} {
+	for _, at := range []string{"sub/AGENTS.md", "sub/.reef", "cuttle/AGENTS.md", "cuttle/units/.reef"} {
 		g := newGapDirs(t)
 		g.link("nowhere", "design/"+at)
 		if code, _, errs := g.run(); code != 2 || !strings.Contains(errs, "is a link") {

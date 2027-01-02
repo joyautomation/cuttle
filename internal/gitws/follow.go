@@ -245,9 +245,18 @@ func (r *Repo) UnitsAt(ctx context.Context, commit string) (map[string]map[strin
 	if err != nil {
 		return nil, err
 	}
-	v, ok := readSystem(data)
+	on, ok := UnitsIn(data)
 	if !ok {
 		return nil, fmt.Errorf("gitws: system.yaml of the version %s can't be read", commit)
+	}
+	return on, nil
+}
+
+// UnitsIn is UnitsAt for the text of a system.yaml. ok is false when it isn't YAML.
+func UnitsIn(data []byte) (units map[string]map[string]bool, ok bool) {
+	v, ok := readSystem(data)
+	if !ok {
+		return nil, false
 	}
 	on := map[string]map[string]bool{}
 	for _, a := range v.Assign {
@@ -256,7 +265,7 @@ func (r *Repo) UnitsAt(ctx context.Context, commit string) (map[string]map[strin
 		}
 		on[a.Unit][a.On] = true
 	}
-	return on, nil
+	return on, true
 }
 
 // EverNamed are the instances that any version of system.yaml named, up to commit, in order.

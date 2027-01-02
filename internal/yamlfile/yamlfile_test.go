@@ -170,6 +170,7 @@ func TestWhoImportsTheLibrary(t *testing.T) {
 		"../system/labels.go":       "refuses unknown fields, after Check",
 		"../system/retain.go":       "parses nothing: looks at the nodes that check.go read",
 		"../system/system.go":       "refuses unknown fields, after Check",
+		"../twin/values.go":         "yaml.Node as the type of values that it doesn't read, decoded by yamlfile",
 		"../unitvalue/unitvalue.go": "nodes only, decoded by yamlfile, and refuses aliases",
 		"../unitvalue/write.go":     "parses nothing: looks at the nodes that unitvalue.go read",
 		"../yamlfile/exact.go":      "takes its decoder from Decoder, after Check",

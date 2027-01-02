@@ -68,6 +68,12 @@ type NautHost struct {
 	// CheckFields runs the naut at naut with links.FieldsArgs on a private copy of unit's folder, in a sandbox. Nil,
 	// where there is none: it runs as the units do. Once units run, only SetCheckFields sets it.
 	CheckFields func(ctx context.Context, naut, unit, dir string) (out []byte, code int, err error)
+	// MayStart says why unit must not start here at commit, nil when it may: another instance can have it (unitmoves.Check).
+	// Each start asks it. Nil: nobody can, for a host that isn't an instance's.
+	MayStart func(ctx context.Context, unit, commit string) error
+	// SystemLocks is how the names of the locks begin that the runs of every state folder on this machine share
+	// (SharedLocks), "" for none.
+	SystemLocks string
 	// LinksOldNaut: a broker was asked for, and naut is too old for links. LinkBroker is "" then.
 	LinksOldNaut bool
 	// Repeat: results are kept nowhere but in memory, so a unit's first one says again what the version
@@ -187,8 +193,12 @@ func (h *NautHost) Relabel(unit, commit string) {
 var runArgs = []string{"run", "-m", "nautilus.yaml"}
 
 func (h *NautHost) lock(unit string) RunLock {
-	return RunLock{Path: filepath.Join(h.StateDir, "units", unit+".lock"),
+	l := RunLock{Path: filepath.Join(h.StateDir, "units", unit+".lock"),
 		Exports: filepath.Join(h.StateDir, "exports"), Unit: unit}
+	if h.SystemLocks != "" && unit != "" {
+		l.Shared = h.SystemLocks + unit + ".lock"
+	}
+	return l
 }
 
 func (h *NautHost) recordPath(unit string) string {
@@ -365,6 +375,14 @@ func (h *NautHost) Start(ctx context.Context, unit, commit string) error {
 	return err
 }
 
+// Allowed implements reconcile.Allower.
+func (h *NautHost) Allowed(ctx context.Context, unit, commit string) error {
+	if h.MayStart == nil {
+		return nil
+	}
+	return h.MayStart(ctx, unit, commit)
+}
+
 // start is Start. It first finishes a restore that is under way, and keeps a copy of the
 // saved file if another commit wrote it (saved.go). back: a copy was put back.
 func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bool) (kept reconcile.Kept, back bool, err error) {
@@ -375,7 +393,10 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	if runs {
 		return kept, back, fmt.Errorf("unit %s already runs", unit)
 	}
-	if err := h.clear(ctx, unit); err != nil {
+	if err := h.clear(ctx, unit); err != nil { // first: a controller that is left over ends, also of a unit that went away
+		return kept, back, err
+	}
+	if err := h.Allowed(ctx, unit, commit); err != nil {
 		return kept, back, err
 	}
 	l := h.savedLock(unit)

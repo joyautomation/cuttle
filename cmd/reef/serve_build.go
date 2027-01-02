@@ -55,6 +55,7 @@ type buildOpts struct {
 	LinksOff          string // why no link gives a value here (whyLinksOff)
 	RunnerAddr        string // the runners' own listener, "" for none
 	RunnerOrigin      string
+	MaxTwins          int          // requests with a twin at once, 0 for the default
 	Box               vouch.Secret // what box-serve says with from where a report came, unset without one
 	Fake              bool         // the fake agent plays the agent
 }
@@ -110,7 +111,7 @@ func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 	if b.deps, err = newDeps(ctx, o.Repo, o.State, cmp.Or(o.Scratch, "git"), o.Sandbox.Runner, b.tokens.Logf); err != nil {
 		return nil, err
 	}
-	if err := giveKeys(o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf); err != nil {
+	if err := giveKeys(o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, o.State, b.tokens.Logf); err != nil {
 		b.deps.Store.Close()
 		return nil, fmt.Errorf("go-aheads: %w", err)
 	}
@@ -189,7 +190,8 @@ func beforeList(ctx context.Context, repo *gitws.Repo) (x follow.Before, err err
 
 // twinsOf are the twins of an instance that builds.
 func (b *building) twinsOf(pool *serve.Pool, host string) *twin.Manager {
-	return &twin.Manager{Runner: b.deps.Runner, Naut: b.o.Sandbox.Naut, StateDir: b.o.State, Pool: pool, Host: host, FrontOrigin: b.o.Origin}
+	return &twin.Manager{Runner: b.deps.Runner, Naut: b.o.Sandbox.Naut, StateDir: b.o.State, Pool: pool, Host: host, FrontOrigin: b.o.Origin,
+		Most: b.o.MaxTwins, FreeMemory: freeMemory}
 }
 
 // join makes the builder over inst, with these twins. inst isn't changed by it (take).

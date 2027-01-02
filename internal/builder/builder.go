@@ -1061,7 +1061,7 @@ func (b *Builder) toGating(ctx context.Context, id string, ing Ingested, round f
 		if err != nil {
 			return err
 		}
-		topo, err := b.topology(ctx, x.Base, ing.Commit, changed)
+		topo, err := b.topology(ctx, *x, x.Base, ing.Commit, changed)
 		if err != nil {
 			return err
 		}
@@ -1699,7 +1699,7 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 		if err != nil {
 			return err
 		}
-		topo, err := b.topology(ctx, head, rp.Commit, changed)
+		topo, err := b.topology(ctx, r, head, rp.Commit, changed)
 		if err != nil {
 			return err
 		}
