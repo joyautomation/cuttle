@@ -277,7 +277,7 @@ screen is on a port of its own, which one SSH tunnel does not reach, and no remo
    The twin runs with `naut run --sim-only`, a second barrier under the sandbox: no device is connected and nothing real is
    reached. The card says where that makes it differ from the plant.
    At most 4 requests have a twin at once (`reef serve --max-twins`), and none starts while the machine has less than 1 GiB of memory left for each of its
-   units and 1 GiB more: a twin must not cost a running unit its memory. The card says why there is none then.
+   units and 1 GiB more: a twin must not cost a running unit its memory. A request without one then waits in line: its card says for what, and its twin starts by itself, the longest wait first.
 5. Read the change. Press **Approve**. The card says **approved**, **applying**, then **applied**, and the unit restarts on the
    new program. **approved** can pass too quickly to be seen.
 

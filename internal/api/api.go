@@ -658,6 +658,7 @@ type SettableValue struct {
 const (
 	TwinNone     = "none"
 	TwinStarting = "starting" // or starts anew in a moment, for values that one that runs can't take
+	TwinWaits    = "waits"    // in line for a place or for memory, and starts by itself: the card says for what
 	TwinRuns     = "runs"
 )
 
@@ -677,7 +678,8 @@ const (
 	TwinValueUnchecked = "unchecked" // the twin was given it, if it could be, and nobody knows that it has it
 )
 
-// TwinStarts is the answer to POST /requests/{id}/start-twin: false when the twin runs already.
+// TwinStarts is the answer to POST /requests/{id}/start-twin: false when the twin runs already. True also for one that
+// waits in line.
 type TwinStarts struct {
 	Starts bool `json:"starts"`
 }

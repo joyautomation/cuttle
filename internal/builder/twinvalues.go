@@ -163,6 +163,9 @@ func (b *Builder) twinAgain(id string, run *twinRun) {
 
 // nextTwin is when the next start that waits for its time is due, zero for none. b.mu is held.
 func (b *Builder) nextTwin() (next time.Time) {
+	if b.twinsAt.After(time.Now()) {
+		next = b.twinsAt
+	}
 	for _, d := range b.twinDue {
 		if d.at.After(time.Now()) && (next.IsZero() || d.at.Before(next)) {
 			next = d.at
@@ -249,6 +252,9 @@ func (b *Builder) twinView(id string, out *api.ValuesResponse) {
 	}
 	if due {
 		out.Twin = api.TwinStarting
+	}
+	if d := b.twinDue[id]; due && !d.since.IsZero() {
+		out.Twin = api.TwinWaits
 	}
 	if !runs {
 		return

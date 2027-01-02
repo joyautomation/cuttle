@@ -322,13 +322,13 @@ func TestAPersonStartsTheTwin(t *testing.T) {
 	if e.step(); e.twins.started[id] != 3 {
 		t.Error("no start")
 	}
-	// There is no place for it: the card says so, and nothing tries again by itself.
+	// It can't start, and waiting wouldn't help: the card says so, and nothing tries again by itself.
 	forget()
-	e.twins.err = &contract.TwinRefused{Unit: "tank", Why: "at most 4."}
+	e.twins.err = &contract.TwinRefused{Unit: "tank", Why: "no such unit."}
 	s.StartTwin(e.ctx, front, id) //nolint:errcheck // as above
 	e.step()
 	e.step()
-	if l := e.b.TwinLinks(id); e.twins.started[id] != 4 || len(l) != 1 || l[0].Notes[0].Text != noTwin+": at most 4." {
+	if l := e.b.TwinLinks(id); e.twins.started[id] != 4 || len(l) != 1 || l[0].Notes[0].Text != noTwin+": no such unit." {
 		t.Errorf("%d starts, %+v", e.twins.started[id], l)
 	}
 }

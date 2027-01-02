@@ -167,7 +167,9 @@ type Builder struct {
 	wouldBe   map[[3]string]string           // by request, commit and head: wouldGo
 	hand      map[[2]string][]api.HandCommit // by a try and head: byHand
 	twinNow   map[string]*twinRun            // the start that twinOf's links are of
-	twinBeing string                         // the request whose twin starts now by startDue, "" for none
+	twinBeing string                         // the request whose twin starts now by startDue or startWaiting, "" for none
+	twinLook  bool                           // the line for a twin is to be looked at (startWaiting)
+	twinsAt   time.Time                      // not before this, as there was too little memory. Zero: no such wait
 	gating    string                         // the request whose gate runs now, "" for none
 	stopped   map[string]string              // requests whose gate run was stopped, until it starts again: the revert it was for
 	heldBack  map[string]time.Time           // requests that what an earlier gate run left keeps waiting, since when
@@ -269,6 +271,9 @@ type dueTwin struct {
 	again bool
 	fresh bool      // a person asked for it: spec has the commit alone (freshSpec)
 	at    time.Time // not before this
+	// since is when it joined the line of those that wait for a place, zero for one that isn't in it. waits is for what.
+	since time.Time
+	waits string
 }
 
 const noTwin = "No twin was started for any unit of this request"
@@ -308,13 +313,16 @@ func (b *Builder) startTwinOf(ctx context.Context, was store.Request, due dueTwi
 		b.putOffTwin(due, stop)
 		return
 	}
+	if b.toldToWait(due) {
+		return
+	}
 	with, err := b.givenOf(ctx, was, spec.Commit, spec.Units)
 	if err != nil {
 		b.Logf("builder: %s: its twin starts without the values that a person set: %v", id, err)
 		with = map[string]map[string]given{}
 	}
 	spec.Values, spec.Run = twinValues(with), b.twinRuns.Add(1)
-	late := due.again || due.fresh // the card is there already, and nothing else tells it
+	late := due.again || due.fresh || !due.since.IsZero() // the card is there already, and nothing else tells it
 	b.mu.Lock()
 	old := b.twinEnd[id]
 	delete(b.twinEnd, id)
@@ -357,6 +365,10 @@ func (b *Builder) startTwinOf(ctx context.Context, was store.Request, due dueTwi
 		if ctx.Err() != nil {
 			return
 		}
+		if no := waitsFor(err); no != nil { // it had a place a moment ago
+			b.waitTwin(due, no)
+			return
+		}
 		b.Logf("builder: %s: twin: %v", id, err)
 		links = []contract.TwinLink{failedLink(spec.Units, err)}
 	}
@@ -383,11 +395,11 @@ func (b *Builder) tellCard(id string) {
 
 // putOffTwin keeps a twin that was cut short for a revert, and says so on the
 // card. A request that moved on wants none, but for a twin that a person's values or click
-// started: that one is looked at again (startDue), as the change can still be the same.
+// started, or that had waited in the line: that one is looked at again, as the change can still be the same.
 func (b *Builder) putOffTwin(due dueTwin, stop *gateStopped) {
 	id := due.spec.RequestID
 	b.Logf("builder: %s: its twin's start was stopped: %v", id, stop)
-	if stop.revert == nil && !due.again && !due.fresh {
+	if stop.revert == nil && !due.again && !due.fresh && due.since.IsZero() {
 		return
 	}
 	b.mu.Lock()
@@ -418,7 +430,7 @@ func (b *Builder) startDue(ctx context.Context, live []store.Request) bool {
 		b.mu.Lock()
 		due, ok := b.twinDue[id]
 		b.mu.Unlock()
-		if !ok || time.Now().Before(due.at) {
+		if !ok || !due.since.IsZero() || time.Now().Before(due.at) { // since: startWaiting's
 			continue
 		}
 		if lastCommit(r) != due.spec.Commit {
@@ -734,6 +746,9 @@ func (b *Builder) Step(ctx context.Context) (bool, error) {
 		return true, ctx.Err()
 	}
 	if r == nil {
+		if b.startWaiting(ctx, live) { // after all that the loop has to do: no gate waits for it
+			return true, ctx.Err()
+		}
 		return b.tryTake(ctx, live)
 	}
 	switch r.State {

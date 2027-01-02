@@ -608,6 +608,12 @@ type fakeTwins struct {
 	setErr  error
 	ran     contract.TwinRan // what each start and each Set says
 	onSet   func()
+	// most, when set, is how many requests have a twin at once, and big are those that there is no memory for.
+	most  int
+	has   map[string]bool
+	big   map[string]bool
+	asked []string // who Place was asked for
+	freed func()
 }
 
 func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.TwinLink, error) {
@@ -633,6 +639,10 @@ func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.
 	if t.err != nil {
 		return nil, t.err
 	}
+	if t.has == nil {
+		t.has = map[string]bool{}
+	}
+	t.has[s.RequestID] = true
 	return []contract.TwinLink{{Unit: s.Units[0], URL: "http://twin", Ran: t.ran}}, nil
 }
 
@@ -647,12 +657,31 @@ func (t *fakeTwins) Set(_ context.Context, s contract.TwinSet) (contract.TwinRan
 	return ran, err
 }
 
-func (t *fakeTwins) Place(contract.TwinSpec) error { return nil }
+func (t *fakeTwins) Place(s contract.TwinSpec) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.asked = append(t.asked, s.RequestID)
+	if t.has[s.RequestID] {
+		return nil
+	}
+	if t.most > 0 && len(t.has) >= t.most {
+		return &contract.TwinRefused{Unit: s.Units[0], Wait: contract.WaitPlace, Why: fmt.Sprintf("at most %d.", t.most)}
+	}
+	if t.big[s.RequestID] {
+		return &contract.TwinRefused{Unit: s.Units[0], Wait: contract.WaitMemory, Why: "too little memory."}
+	}
+	return nil
+}
 
 func (t *fakeTwins) Stop(id string) error {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.stopped[id]++
+	had, freed := t.has[id], t.freed
+	delete(t.has, id)
+	t.mu.Unlock()
+	if had && freed != nil {
+		freed()
+	}
 	return nil
 }
 
