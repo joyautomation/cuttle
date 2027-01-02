@@ -92,6 +92,9 @@ func TestAUnitThatCannotBeReleasedRunsOn(t *testing.T) {
 	b.orders(before)
 	b.turn(f)
 	b.turn(f)
+	l := f.leaves["pump"]
+	l.at = l.at.Add(-2 * tryAgain) // the minute is for one that is down
+	f.leaves["pump"] = l
 	b.turn(f)
 	b.releases(1)
 	b.runs("tank="+b.main, "pump="+before)

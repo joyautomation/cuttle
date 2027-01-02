@@ -220,7 +220,16 @@ type runRecord struct {
 	Export string `json:"export"` // a directory name under exports/
 	// After is the export of the run before this one, empty when that isn't known.
 	After string `json:"after,omitempty"`
+	// Saved is written once the run has ended, and before its export goes: the saved file has all that it saved
+	// (savedCopied), or its version saves nothing (savedNone). Without it a release doesn't take the saved file for the
+	// run's last values. A record of an older Reef has none.
+	Saved string `json:"saved,omitempty"`
 }
+
+const (
+	savedCopied = "copied"
+	savedNone   = "none"
+)
 
 func (h *NautHost) lastPath(unit string) string {
 	return filepath.Join(h.StateDir, "units", unit+".last")
@@ -247,20 +256,23 @@ func (h *NautHost) nextAfter(unit string) string {
 
 // lastRun is nextAfter, with an error for a record that can't be read; "" alone says that there was no run.
 func (h *NautHost) lastRun(unit string) (string, error) {
+	r, err := h.lastRecord(unit)
+	return r.Export, err
+}
+
+// lastRecord is the whole record that lastRun goes by.
+func (h *NautHost) lastRecord(unit string) (runRecord, error) {
 	r, err := readRecord(h.recordPath(unit))
 	if errors.Is(err, os.ErrNotExist) {
 		r, err = readRecord(h.lastPath(unit))
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return runRecord{}, nil
 	}
-	if err != nil {
-		return "", err
+	if err == nil && !exportName(r.Export) {
+		err = errors.New("it names no run")
 	}
-	if !exportName(r.Export) {
-		return r.Export, errors.New("it names no run")
-	}
-	return r.Export, nil
+	return r, err
 }
 
 func (h *NautHost) writeRecord(unit, export string) error {
@@ -271,6 +283,50 @@ func (h *NautHost) writeRecord(unit, export string) error {
 	// Synced: a record that a power cut loses would let the run after it count as coming
 	// right after an older one.
 	return writeSynced(h.recordPath(unit), b)
+}
+
+// noteSaved writes runRecord.Saved for the run in export, which has ended and is copied, or had nothing to copy.
+func (h *NautHost) noteSaved(unit, export string, place savesAnswer) error {
+	r, err := readRecord(h.recordPath(unit))
+	if err == nil && r.Export != filepath.Base(export) {
+		err = errors.New("it is of another run")
+	}
+	if err == nil {
+		if r.Saved = savedCopied; place == savesNot {
+			r.Saved = savedNone
+		}
+		var b []byte
+		if b, err = json.Marshal(r); err == nil {
+			err = writeSynced(h.recordPath(unit), b)
+		}
+	}
+	if err != nil {
+		log.Printf("reef: WARNING: %s: that its last saved values are copied can't be noted in the record of its run: %v", unit, h.plain(err))
+	}
+	return err
+}
+
+// wasCopied says that noteSaved did that for the run in export. What is in the folder since can only be older: a power cut
+// can bring it back.
+func (h *NautHost) wasCopied(unit, export string) bool {
+	r, err := readRecord(h.recordPath(unit))
+	return err == nil && r.Export == filepath.Base(export) && (r.Saved == savedCopied || r.Saved == savedNone)
+}
+
+// dropRecord takes back the record of the run in export, whose controller was never started: the run before it is then the
+// last one again, if its record is the one that is still there.
+func (h *NautHost) dropRecord(unit, export string) {
+	r, err := readRecord(h.recordPath(unit))
+	if err != nil || r.Export != filepath.Base(export) {
+		return
+	}
+	last, err := readRecord(h.lastPath(unit))
+	if err != nil && !errors.Is(err, os.ErrNotExist) || last.Export != r.After {
+		return
+	}
+	if err := os.Remove(h.recordPath(unit)); err != nil {
+		log.Printf("reef: %s: removing the record of a run that never started: %v", unit, h.plain(err))
+	}
 }
 
 // endRecord keeps the record of a run that is over under its other name. It is
@@ -454,6 +510,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 	}
 	testHookStep("recorded")
 	if h.Ending() { // the supervisor would start nothing, and say no error
+		h.dropRecord(unit, dir)
 		os.RemoveAll(dir)
 		return kept, back, h.Ctx.Err()
 	}
@@ -499,6 +556,7 @@ func (h *NautHost) start(ctx context.Context, unit, commit, kind string, need bo
 		},
 	})
 	if err != nil {
+		h.dropRecord(unit, dir)
 		os.RemoveAll(dir)
 		return kept, back, err
 	}
@@ -756,26 +814,28 @@ func (h *NautHost) noteCopy(unit string, err error) {
 }
 
 // dropExport saves what the ended run in export retained and removes the
-// export, or keeps it when the copy failed: it is then the only one. For a file that
-// is not whole the run is not kept: a run starts on the copy, or on what is written over
-// it, and naut saves in one step, so it holds nothing that the copy lacks. That it was
-// so, or that the file was gone, is noted for a release (noteDamaged). Only a run for
-// which the note can't be written is kept all the same. Its mark can then take the place
-// of an older kept run, as any other can (markKept). Release, when its second copy fails,
-// sees to it that a file which isn't whole takes no such place.
+// export, or keeps it when the copy failed: it is then the only one. A file that
+// is not whole is not kept: a run starts on the copy, or on what is written over
+// it, and naut saves in one step, so it holds nothing that the copy lacks.
+//
+// For a release the record then says that the values are copied (noteSaved). For a file that isn't whole, or is gone, it
+// doesn't, and noteDamaged has the reason. Neither keeps a folder when it can't be written.
 func (h *NautHost) dropExport(unit, root, export string, place savesAnswer) error {
-	if err := h.saveRetain(unit, root, place); err != nil {
-		if !errors.Is(err, errNotWhole) && !errors.Is(err, errNotWholeUnread) {
+	if !h.wasCopied(unit, export) {
+		switch err := h.saveRetain(unit, root, place); {
+		case err == nil && h.lostLast(unit, root, place):
+			h.noteDamaged(unit, export, true)
+		case err == nil:
+			testHookStep("copied at its end")
+			h.noteSaved(unit, export, place)
+		case !errors.Is(err, errNotWhole) && !errors.Is(err, errNotWholeUnread):
 			log.Printf("reef: WARNING: %s: its retained state could not be copied (%v); the next run starts from the copy before it, and %s is kept", unit, err, root)
 			h.markKept(unit, export)
 			return nil
+		default:
+			log.Printf("reef: WARNING: %s: the ended run's %v; the copy stays as it is", unit, h.plain(err))
+			h.noteDamaged(unit, export, false)
 		}
-		log.Printf("reef: WARNING: %s: the ended run's %v; the copy stays as it is", unit, h.plain(err))
-		if !h.noteDamaged(unit, export, false) {
-			return nil
-		}
-	} else if h.lostLast(unit, root, place) && !h.noteDamaged(unit, export, true) {
-		return nil
 	}
 	if h.wasKept(unit, export) {
 		return nil // an earlier serve marked it and ended before it forgot the run

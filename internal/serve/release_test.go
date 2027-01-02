@@ -267,6 +267,7 @@ func TestTheLastCopyFails(t *testing.T) {
 
 // What the controller left at its end is damaged: that is no word for the copy from before.
 func TestTheLastFileIsDamaged(t *testing.T) {
+	lg := logs(t)
 	g := newReleaseRig(t, `{"gen":"before"}`, `{"gen":`)
 	for range 2 {
 		_, err := g.r.Release(g.ctx, "u")
@@ -278,31 +279,21 @@ func TestTheLastFileIsDamaged(t *testing.T) {
 	if ua, _ := g.r.LastApply("u"); ua.OK || ua.Untouched || ua.Commit != "" {
 		t.Errorf("%+v", ua)
 	}
+	// A person removes the kept file.
+	p := filepath.Join(g.h.StateDir, "exports", g.h.nextAfter("u"), "units", "u", retainFile)
+	b, err := os.ReadFile(p)
+	if err = errors.Join(err, os.Remove(p)); err != nil {
+		t.Fatal(err)
+	}
+	g.refused("is gone")
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := lg.String(); strings.Contains(s, "had no "+retainFile) {
+		t.Errorf("each try says it: %s", s)
+	}
 	if run := g.h.nextAfter("u"); !g.h.wasKept("u", filepath.Join(g.h.StateDir, "exports", run)) {
 		t.Errorf("the run %s, which has the file, isn't marked as kept", run)
-	}
-}
-
-// Neither the note of a damaged file nor the mark of the run that has it can be written: the run stays, and is looked at.
-func TestADamagedFileThatCannotBeNoted(t *testing.T) {
-	g := newReleaseRig(t, `{"gen":"before"}`, "")
-	g.h.SaveRetain()
-	g.put(retainFile, `{"gen":`)
-	inTheWay := []string{g.h.releasedPath("u"), g.h.markPath("u")}
-	for _, p := range inTheWay {
-		if err := os.MkdirAll(filepath.Join(p, "x"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	g.h.Stop("u")
-	for _, p := range inTheWay {
-		if err := os.RemoveAll(p); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var no *reconcile.NoCopyError
-	if out, err := g.h.Release(g.ctx, "u"); !errors.As(err, &no) || no.Runs || !strings.Contains(err.Error(), "is damaged") {
-		t.Fatalf("%+v %v", out, err)
 	}
 }
 
@@ -404,6 +395,8 @@ func TestAnEndIsNoWayAroundADamagedFile(t *testing.T) {
 		for what, spoil := range map[string]func(g *releaseRig){
 			"is damaged": func(g *releaseRig) { g.put(retainFile, `{"gen":`) },
 			"is gone":    func(g *releaseRig) { os.Remove(filepath.Join(g.root(), retainFile)) },
+			"its folder": func(g *releaseRig) { os.RemoveAll(g.root()) },
+			"its export": func(g *releaseRig) { os.RemoveAll(filepath.Dir(filepath.Dir(g.root()))) },
 		} {
 			t.Run(name+", "+what, func(t *testing.T) {
 				g := newReleaseRig(t, `{"gen":"before"}`, "")
@@ -418,10 +411,15 @@ func TestAnEndIsNoWayAroundADamagedFile(t *testing.T) {
 				h.EndLeftovers(g.ctx)
 				for range 2 {
 					out, err := h.Release(g.ctx, "u")
-					if !errors.As(err, &no) || no.Runs || no.First.IsZero() || out.Values != "" || !strings.Contains(err.Error(), what) {
+					if !errors.As(err, &no) || no.Runs || no.First.IsZero() || out.Values != "" {
 						t.Fatalf("%+v %v", out, err)
 					}
+					if noted := !strings.Contains(name, "no room") && strings.HasPrefix(what, "is "); noted && !strings.Contains(err.Error(), what) ||
+						!noted && !strings.Contains(err.Error(), "is gone") && !strings.Contains(err.Error(), "nothing says") {
+						t.Errorf("%v", err)
+					}
 				}
+				g.exports(0)
 				if b, err := os.ReadFile(h.retainPath("u")); err != nil || string(b) != `{"gen":"before"}` {
 					t.Errorf("the older copy: %s %v", b, err)
 				}
@@ -476,8 +474,9 @@ func TestAnEndWithItsFileIsNotNoted(t *testing.T) {
 // or without one.
 func TestAPowerCutAfterTheLastCopy(t *testing.T) {
 	for name, left := range map[string]func(path string) error{
-		"cut off": func(p string) error { return os.WriteFile(p, []byte(`{"gen":`), 0o600) },
-		"gone":    os.Remove,
+		"cut off":   func(p string) error { return os.WriteFile(p, []byte(`{"gen":`), 0o600) },
+		"gone":      os.Remove,
+		"as before": func(p string) error { return os.WriteFile(p, []byte(`{"gen":"before"}`), 0o600) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newReleaseRig(t, `{"gen":"before"}`, `{"gen":"last"}`)
@@ -499,6 +498,251 @@ func TestAPowerCutAfterTheLastCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			g.has(out, `{"gen":"last"}`)
+		})
+	}
+}
+
+// The same after a plain stop, which has no copy but the saved file: the record says that it was copied.
+func TestAPowerCutAfterAPlainStop(t *testing.T) {
+	for name, file := range map[string]string{"cut off": `{"gen":`, "gone": "", "as before": `{"gen":"before"}`} {
+		t.Run(name, func(t *testing.T) {
+			g := newReleaseRig(t, `{"gen":"before"}`, `{"gen":"last"}`)
+			root := g.root()
+			g.h.Stop("u")
+			if err := errors.Join(os.MkdirAll(root, 0o700), os.Rename(g.h.lastPath("u"), g.h.recordPath("u"))); err != nil {
+				t.Fatal(err)
+			}
+			if file != "" {
+				if err := os.WriteFile(filepath.Join(root, retainFile), []byte(file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.next()
+			g.released(`{"gen":"last"}`)
+			g.exports(0)
+		})
+	}
+}
+
+// next is the next serve on this state folder, before its first start.
+func (g *releaseRig) next() {
+	g.t.Helper()
+	pool, err := testPool()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.h = &NautHost{Naut: g.h.Naut, StateDir: g.h.StateDir, Export: g.h.Export, Sup: NewSupervisor(pool), Ctx: g.ctx}
+	g.t.Cleanup(g.h.Sup.StopAll)
+	g.r = &reconcile.Reconciler{Host: g.h, Instance: "dev-1", HealthWait: 20 * time.Second}
+	g.h.EndLeftovers(g.ctx)
+}
+
+func (g *releaseRig) released(values string) {
+	g.t.Helper()
+	out, err := g.h.Release(g.ctx, "u")
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.has(out, values)
+}
+
+// refused: the unit is down, and there is no more than an older copy.
+func (g *releaseRig) refused(words string) {
+	g.t.Helper()
+	var no *reconcile.NoCopyError
+	if out, err := g.h.Release(g.ctx, "u"); !errors.As(err, &no) || no.Runs || no.First.IsZero() || !strings.Contains(err.Error(), words) {
+		g.t.Fatalf("%+v %v, want %q", out, err, words)
+	}
+}
+
+func (g *releaseRig) exports(n int) {
+	g.t.Helper()
+	if ents, err := os.ReadDir(filepath.Join(g.h.StateDir, "exports")); err != nil || len(ents) != n {
+		g.t.Errorf("%d exports are left, want %d: %v", len(ents), n, err)
+	}
+}
+
+// Killed at the end of a run, once its values are copied and before the record says so: they are copied again.
+func TestAServeKilledBeforeTheRecordSaysSo(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, `{"gen":"last"}`)
+	at(t, "copied at its end", func() { panic("killed") })
+	func() {
+		defer func() { recover() }()
+		g.h.Stop("u")
+		t.Error("it wasn't killed")
+	}()
+	testHookStep = func(string) {}
+	if r, err := readRecord(g.h.recordPath("u")); err != nil || r.Saved != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	g.next()
+	g.released(`{"gen":"last"}`)
+}
+
+// The record of a run that ended under an older Reef doesn't say whether its values were copied. One more run does.
+func TestARecordWithoutAWordIsNone(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, "")
+	g.h.Stop("u")
+	r, err := readRecord(g.h.lastPath("u"))
+	if err != nil || r.Saved != savedCopied {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, word := range []string{"", "a word of a newer Reef"} {
+		r.Saved = word
+		b, _ := json.Marshal(r)
+		if err := os.WriteFile(g.h.lastPath("u"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		g.refused("nothing says")
+	}
+	if err := os.Remove(g.h.lastPath("u")); err != nil {
+		t.Fatal(err)
+	}
+	g.refused("nothing says")
+	g.start()
+	g.h.Stop("u")
+	g.released(`{"gen":"before"}`)
+}
+
+// The word is only for the run that the record names: another run's values may not be copied.
+func TestTheRecordOfAnotherRunSaysNothing(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, "")
+	if err := g.h.noteSaved("u", "exports/another", savesSome); err == nil {
+		t.Error("it was noted")
+	}
+	r, err := readRecord(g.h.recordPath("u"))
+	if err != nil || r.Saved != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if err := g.h.noteSaved("u", r.Export, savesSome); err != nil {
+		t.Fatal(err)
+	}
+	if !g.h.wasCopied("u", r.Export) || g.h.wasCopied("u", "exports/another") {
+		t.Error("the word isn't for the run that it names, and no other")
+	}
+}
+
+// A start that fails before its controller runs leaves it as it was: the run before is still the last one.
+func TestAStartThatNeverRanChangesNoAnswer(t *testing.T) {
+	for name, fail := range map[string]func(g *releaseRig){
+		"serve ends": func(g *releaseRig) {
+			ctx, cancel := context.WithCancel(g.ctx)
+			g.h.Ctx = ctx
+			at(g.t, "recorded", cancel)
+		},
+		"no supervisor": func(g *releaseRig) { g.h.Sup = NewSupervisor(nil) },
+	} {
+		for what, lost := range map[string]bool{"copied": false, "lost": true} {
+			t.Run(name+", "+what, func(t *testing.T) {
+				g := newReleaseRig(t, `{"gen":"before"}`, "")
+				g.h.SaveRetain()
+				if lost {
+					os.Remove(filepath.Join(g.root(), retainFile))
+				}
+				g.h.Stop("u")
+				before, err := g.h.lastRecord("u")
+				if err != nil {
+					t.Fatal(err)
+				}
+				fail(g)
+				if _, err := g.h.StartKeep(g.ctx, "u", "c1", false); err == nil {
+					t.Fatal("it started")
+				}
+				testHookStep = func(string) {}
+				g.next()
+				if r, err := g.h.lastRecord("u"); err != nil || r != before {
+					t.Errorf("%+v %v, and before %+v", r, err, before)
+				}
+				g.exports(0)
+				if lost {
+					g.refused("is gone")
+				} else {
+					g.released(`{"gen":"before"}`)
+				}
+			})
+		}
+	}
+
+	// The record that is there isn't of the run before: its word is for an older one.
+	g := newReleaseRig(t, `{"gen":"before"}`, "")
+	g.h.Stop("u")
+	at(t, "recorded", func() {
+		if err := os.WriteFile(g.h.lastPath("u"), []byte(`{"export":"c0-9","saved":"copied"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	g.h.Sup = NewSupervisor(nil)
+	if _, err := g.h.StartKeep(g.ctx, "u", "c1", false); err == nil {
+		t.Fatal("it started")
+	}
+	g.next()
+	g.refused("nothing says")
+}
+
+// A version that saves nothing has no values, also when it is down before it is released.
+func TestAnEndedUnitThatSavesNothing(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, "")
+	g.h.SaveRetain()
+	os.Remove(filepath.Join(g.root(), retainFile))
+	g.h.mu.Lock()
+	g.h.places["u"] = savesNot
+	g.h.mu.Unlock()
+	g.h.Stop("u")
+	if _, err := os.Lstat(g.h.releasedPath("u")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("there is a note: %v", err)
+	}
+	g.released("")
+}
+
+// The last copy finds no room. The values are in the saved file, and the record says so; where that finds no room either, the
+// run's folder stays.
+func TestAReleaseWithoutRoomCanBeTriedAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		left int
+		full func(path string) bool
+	}{
+		"for the copy": {0, func(p string) bool { return strings.HasSuffix(p, ".released") }},
+		"for anything": {1, func(string) bool { return true }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			disk := false
+			refuses(t, &disk, c.full)
+			g := newReleaseRig(t, `{"gen":"before"}`, "")
+			g.h.SaveRetain()
+			at(t, "stopped", func() { disk = true })
+			g.refused("no space left")
+			g.exports(c.left)
+			disk = false
+			g.released(`{"gen":"before"}`)
+		})
+	}
+}
+
+// A system that moves no unit: a run whose file is gone leaves no folder, whatever can't be written.
+func TestEndedRunsDoNotPileUp(t *testing.T) {
+	for name, inTheWay := range map[string]func(h *NautHost) []string{
+		"nothing":      func(h *NautHost) []string { return nil },
+		"no note":      func(h *NautHost) []string { return []string{h.releasedPath("u")} },
+		"nor the mark": func(h *NautHost) []string { return []string{h.releasedPath("u"), h.markPath("u")} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newReleaseRig(t, `{"gen":"before"}`, "")
+			g.h.SaveRetain()
+			g.h.Stop("u")
+			if err := os.Remove(g.h.retainPath("u")); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range append(inTheWay(g.h), g.h.retainPath("u")) {
+				if err := os.MkdirAll(filepath.Join(p, "x"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 3 {
+				g.start()
+				os.Remove(filepath.Join(g.root(), retainFile))
+				g.h.Stop("u")
+				g.exports(0)
+			}
 		})
 	}
 }
