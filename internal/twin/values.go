@@ -38,9 +38,10 @@ const (
 	spareMemory = 1 << 30
 
 	defaultSet  = 10 * time.Second
-	maxManifest = 4 << 20  // bytes; a larger one counts as asking who somebody is
-	maxAnswer   = 16 << 20 // bytes of an answer of naut's
-	maxHeld     = 60000    // values kept of one: three for each row that unitvalue reads
+	maxManifest = 4 << 20 // bytes; a larger one counts as asking who somebody is
+	maxAnswer   = 1 << 20 // bytes of an answer of naut's
+	maxName     = 200     // bytes of a setpoint's name; a longer one is dropped
+	maxHeld     = 60000   // values kept of one: three for each row that unitvalue reads
 )
 
 // Place implements contract.Twins. Nothing is ended for spec. A request that has a twin has its place.
@@ -48,8 +49,12 @@ func (m *Manager) Place(spec contract.TwinSpec) error {
 	m.mu.Lock()
 	_, has := m.twins[spec.RequestID]
 	var others []string
-	for id := range m.twins {
+	var run []*unit
+	for id, t := range m.twins {
 		others = append(others, id)
+		if !t.stopping() {
+			run = append(run, t.units...)
+		}
 	}
 	m.mu.Unlock()
 	if has {
@@ -70,11 +75,27 @@ func (m *Manager) Place(spec contract.TwinSpec) error {
 		return nil
 	}
 	free, err := m.FreeMemory()
-	need := int64(len(spec.Units))*sandbox.TwinMemory() + spareMemory
-	if err == nil && free < need {
-		return no(contract.WaitMemory, fmt.Sprintf("the machine has %d MiB of memory left, and a twin of this change needs %d, so that the running units keep theirs. %s", free>>20, need>>20, which))
+	need, more := int64(len(spec.Units))*sandbox.TwinMemory()+spareMemory, mayTake(run)
+	if err == nil && free < need+more {
+		beside := ""
+		if more > 0 {
+			beside = fmt.Sprintf(" beside the %d that the running twins may still take", more>>20)
+		}
+		return no(contract.WaitMemory, fmt.Sprintf("there are %d MiB of memory left, and a twin of this change needs %d%s, so that the running units keep theirs. %s", free>>20, need>>20, beside, which))
 	}
 	return nil
+}
+
+// mayTake is the memory that these units' limits still allow them: one that started a moment ago uses little of its own.
+func mayTake(units []*unit) (n int64) {
+	for _, u := range units {
+		select {
+		case <-u.exited:
+		default:
+			n += max(0, sandbox.TwinMemory()-sandbox.MemoryUsed(u.h))
+		}
+	}
+	return n
 }
 
 // writeValues puts vs into the files of dir, the twin's own copy of the unit. left says why one isn't in them, by ID.
@@ -308,6 +329,9 @@ func parameters(ctx context.Context, c *http.Client) (map[string]string, error) 
 	for _, p := range said.Parameters {
 		if len(out) >= maxHeld {
 			break
+		}
+		if len(p.Name) > maxName {
+			continue
 		}
 		for key, v := range map[string]json.RawMessage{"init": p.Value, "min": p.Min, "max": p.Max} {
 			if t, ok := plain(v); ok {

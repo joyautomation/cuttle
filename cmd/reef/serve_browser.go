@@ -119,13 +119,22 @@ func (b *gateBrowser) mayRender() error {
 	return nil
 }
 
-// freeMemory is what the kernel says can be used without swapping.
+// freeMemory is what the kernel says can be used without swapping, or less when a limit that Reef runs under leaves less.
 func freeMemory() (int64, error) {
 	b, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return 0, err
 	}
-	return memAvailable(string(b))
+	free, err := memAvailable(string(b))
+	if err != nil {
+		return 0, err
+	}
+	return atMost(free, sandbox.MemoryLeft)
+}
+
+func atMost(free int64, left func() (int64, error)) (int64, error) {
+	n, err := left()
+	return min(free, n), err
 }
 
 func memAvailable(meminfo string) (int64, error) {

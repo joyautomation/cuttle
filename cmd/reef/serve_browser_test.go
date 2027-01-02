@@ -221,6 +221,16 @@ func TestMemAvailable(t *testing.T) {
 			t.Errorf("%q: %d %v", in, n, err)
 		}
 	}
+	left := func(n int64, err error) func() (int64, error) { return func() (int64, error) { return n, err } }
+	if n, err := atMost(5, left(3, nil)); n != 3 || err != nil {
+		t.Errorf("a limit that leaves less: %d, %v", n, err)
+	}
+	if n, err := atMost(5, left(7, nil)); n != 5 || err != nil {
+		t.Errorf("a limit that leaves more: %d, %v", n, err)
+	}
+	if _, err := atMost(5, left(0, errors.New("x"))); err == nil {
+		t.Error("a limit that can't be read")
+	}
 	if n, err := freeMemory(); err != nil || n < 1<<20 {
 		t.Errorf("this machine: %d %v", n, err)
 	}
