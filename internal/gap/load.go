@@ -741,8 +741,8 @@ func maxAgesOf(m *manifest.Manifest) MaxAges {
 			a.NautCheck = d
 		case "logix-diff":
 			a.LogixDiff = d
-		case "cuttle-instance":
-			a.CuttleInstance = d
+		case "reef.instance":
+			a.Instance = d
 		case "incus-inventory":
 			a.IncusInventory = d
 		case "kube-inventory":

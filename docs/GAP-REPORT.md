@@ -6,8 +6,8 @@ Only `reef gap` is in this repository so far. This text also speaks of collector
 `reef import`, `reef-lab` and a page (`reef ui`), and of their packages; they are not here yet.
 A section that is wholly about one of those says so at its top.
 
-Cuttle is what Reef was called before. The capture kind `cuttle-instance/v1`, its schema and the
-design's `cuttle/` folder still have that name. `argonaut` is the name of the design format.
+Cuttle is what Reef was called before. The design's `cuttle/` folder and the key `plc.cuttle` still
+have that name. `argonaut` is the name of the design format.
 
 ## 1. The contract
 
@@ -55,7 +55,7 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
 
   ```yaml
   site:
-    max-age: { redfish-inventory: 7d, running-config: 24h, naut-check: 24h, logix-diff: 24h, cuttle-instance: 24h, incus-inventory: 24h, kube-inventory: 24h, port-look: 7d, results: 7d }  # d/h/m/s; unknown kinds rejected
+    max-age: { redfish-inventory: 7d, running-config: 24h, naut-check: 24h, logix-diff: 24h, reef.instance: 24h, incus-inventory: 24h, kube-inventory: 24h, port-look: 7d, results: 7d }  # d/h/m/s; unknown kinds rejected
   devices:
     node1:                         # kind: server only
       bmc:
@@ -156,7 +156,7 @@ captures/<kind>/<target>/<taken-at>/   # e.g. captures/redfish-inventory/v1/node
   capture of a declared target in **another version of such a kind** (`v2`, also `V1`, another
   spelling of the kind, or no version) is evidence like any other, but `unreadable`: when it is the newest, the
   checks that read the kind are open, whatever an older `v1` says; when a newer `v1` is there, that
-  one counts. For a target that the design does not declare, one is listed only for a switch or an
+  one counts (a capture of an instance is stricter: section 3a). For a target that the design does not declare, one is listed only for a switch or an
   instance.
 - **A capture later than `--at` is left out as a whole**, whatever it holds. Without `--at` that is
   the present by this machine's clock, so the captures of a collector whose clock runs fast are
@@ -197,7 +197,7 @@ grouped by layer.
 | `incus` | the capture is of the declared project; each declared member is in the cluster and online; each declared guest is present, in its `expect` state and of the type its kind says (`vm` or `container`), and, only where the design declares them, has the `incus.autostart` and `incus.memory` it says; no other member or instance; a standalone host (no cluster) has the same checks without members and spread; guests a spread rule keeps apart sit on different members | `incus-inventory/v1` |
 | `link` | one finding per link with an end on a `lantronix-webstax` switch: does the switch confirm where that cable goes (section 3c); a live port with no link in the design | `port-look/lantronix-webstax/v1` (with `running-config/lantronix-webstax/v1` and `incus-inventory/v1` for addresses) |
 | `kube` | the capture is of the declared API address; each declared node is present and Ready; no other node; the server version, if the design names one | `kube-inventory/v1` |
-| `plc` | the unit passes `naut check` (one finding per error diagnostic); the cuttle instance applied the unit at the design's tree; with `plc.logix`, the round trip passes `naut logix diff` | `naut-check/v1`, `logix-diff/v1`, `cuttle-instance/v1` |
+| `plc` | the unit passes `naut check` (one finding per error diagnostic); the instance applied the unit at the design's tree; with `plc.logix`, the round trip passes `naut logix diff` | `naut-check/v1`, `logix-diff/v1`, `reef.instance/v1` |
 | `baseline` | each test in `tests.yaml` has a result; its newest result passes; the result is fresh; no result exists for an ID the plan lacks | results |
 
 **Switch details (v0).** The desired side is the design's `switch.config` template rendered with
@@ -252,21 +252,24 @@ reef reads only its contract fields (`schema`, `diagnostics[].file/line/severity
   the unit folder. `plc.project` and `plc.tags` no longer exist (a design that has them is
   refused). A PLC with no `cuttle` is held to nothing here.
 - **Captures, keyed by unit.** `naut-check/v1` (`check.json`) and `logix-diff/v1` (`diff.json`),
-  each beside `exit-code.txt`, target = the **unit**; `cuttle-instance/v1` (`instance.json`),
+  each beside `exit-code.txt`, target = the **unit**; `reef.instance/v1` (`instance.json`),
   target = the **instance**. The naut JSON is naut's stdout byte for byte; `instance.json` is
-  what `cuttle status --json` printed (`cuttle.instance/v1`: `{instance, units: [{unit, commit, tree,
+  what `reef status --json` printed (schema `reef.instance/v1`: `{instance, units: [{unit, commit, tree,
   applied_at, apply_result, health}], requests: [{id, state, refs, merge_commit}]}`; `requests[]` also
   feeds the findings' `request` field (section 4); the
   parsing is in `internal/gap/cuttle.go` only). Exit 1 (check) and 1 or 3 (diff) are answers, so
   the capture outcome stays `ok`; a run that did not happen or exited 2 is outcome `error`. For
   the naut kinds `source` must be the design's `plc.addr`.
-- **A capture from today's Reef is not read yet.** The command is now `reef status --json`,
-  and it prints schema `reef.instance/v1`, which this version does not know. The next change adds
-  it. Until then an `instance.json` that names any schema but `cuttle.instance/v1`, or none, is
-  `unreadable`, and so is the `applied` finding of every unit on an instance that has a
-  `reef-instance` or `reef.instance` capture of any version and any time, whatever its other captures
-  say. (A `cuttle-instance` capture of another version follows the rule for every kind, section 2.)
-  None is ever `ok`.
+- **Only `reef.instance/v1` is read.** The kind and its schema had the name `cuttle-instance/v1` and
+  `cuttle.instance/v1` before; no version reads those any more. An `instance.json` that names any
+  schema but `reef.instance/v1`, or none, is `unreadable`. So is the `applied` finding of every unit
+  on an instance that has a capture (not later than `--at`) under the old name in any version
+  (`cuttle-instance`, `cuttle.instance`), or under the present one in any other version, in
+  other capitals or with `-` for the dot (`reef.instance/v2`, `reef.instance/V1`, `reef-instance/v1`, no version), whatever its other
+  captures say, older or newer. Take such a capture out of the folder, and collect again. None is
+  ever `ok`.
+- **What an instance says after a restart.** `apply_result` is `none` until the first apply after the
+  instance started, and `applied_at` is then `null`. Only `ok` counts, so such a unit is `differs`.
 - **Applied tree (`plc/<id>/applied`).** The instance's capture lists the unit, `apply_result`
   and `health` are both `ok` (anything else is `differs`), and the unit's `tree` equals the tree
   id of the design's `cuttle/units/<unit>`. Trees, not commits. The design's tree id is a gap
@@ -297,9 +300,9 @@ reef reads only its contract fields (`schema`, `diagnostics[].file/line/severity
 - **Design (kinds).** `naut check` always, when `plc.cuttle` is set. `plc.logix: true`: also held
   to `naut logix diff` (no capture is `unobserved`). A capture of a unit or instance the design
   does not hold to that kind is `unexpected`, never a pass: its ID is `plc/<target>/check`,
-  `/logix` or `/instance` (a stray instance capture; `/reef-instance` and the like for a kind this version
+  `/logix` or `/instance` (a stray instance capture; `/cuttle-instance` and the like for a kind this version
   cannot read), so it cannot collide with a declared one. Max ages: `naut-check`, `logix-diff`
-  and `cuttle-instance`, 24h each.
+  and `reef.instance`, 24h each.
 - **IDs.** `plc/<unit>/check`, `plc/<unit>/applied` and `plc/<unit>/logix` (entity = the unit, as
   written in the design; `tests` still link through the PLC device) are project-level and always present, so a fixed
   gap stays visible as `ok`. Per-item findings add a key built from naut's own names (the second

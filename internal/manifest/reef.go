@@ -339,7 +339,7 @@ var MaxAgeKinds = map[string]string{
 	"incus-inventory":   "incus-inventory/v1",
 	"kube-inventory":    "kube-inventory/v1",
 	"naut-check":        "naut-check/v1",
-	"cuttle-instance":   "cuttle-instance/v1",
+	"reef.instance":     "reef.instance/v1",
 	"logix-diff":        "logix-diff/v1",
 	"port-look":         "port-look/",
 	"results":           "results",

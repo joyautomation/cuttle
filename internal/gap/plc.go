@@ -14,11 +14,11 @@ import (
 
 // Capture kinds of the PLC layer: what `naut check --json` and `naut logix diff --json` print
 // for a cuttle unit's nautilus project (the contract is nautilus' machine-output guide). Each capture
-// holds naut's stdout byte for byte and its exit code beside it; the target is the unit's name. The cuttle-instance capture (cuttle.go) has the instance as target.
+// holds naut's stdout byte for byte and its exit code beside it; the target is the unit's name. The reef.instance capture (cuttle.go) has the instance as target.
 const (
-	NautCheckKind      = "naut-check/v1"
-	CuttleInstanceKind = "cuttle-instance/v1"
-	LogixDiffKind      = "logix-diff/v1"
+	NautCheckKind = "naut-check/v1"
+	InstanceKind  = "reef.instance/v1"
+	LogixDiffKind = "logix-diff/v1"
 
 	NautCheckFile = "check.json"
 	LogixDiffFile = "diff.json"
@@ -46,7 +46,7 @@ func (plcCheck) Run(in *Input) []Finding {
 			declared[LogixDiffKind+"\x00"+EscapeSegment(d.PLC.Cuttle.Unit)] = true
 			out = append(out, plcDevice(in, id, d, plcLogixKind)...)
 		}
-		declared[CuttleInstanceKind+"\x00"+EscapeSegment(d.PLC.Cuttle.Instance)] = true
+		declared[InstanceKind+"\x00"+EscapeSegment(d.PLC.Cuttle.Instance)] = true
 		out = append(out, plcApplied(in, id, d)...)
 		annotateRequests(in, d, out)
 	}
@@ -54,7 +54,7 @@ func (plcCheck) Run(in *Input) []Finding {
 		return k == NautCheckKind || k == LogixDiffKind || isInstanceKind(k)
 	}, func(k, t string) bool {
 		if isInstanceKind(k) {
-			k = CuttleInstanceKind
+			k = InstanceKind
 		}
 		return declared[k+"\x00"+EscapeSegment(t)]
 	}) {
@@ -62,7 +62,7 @@ func (plcCheck) Run(in *Input) []Finding {
 		switch cp.FolderKind {
 		case LogixDiffKind:
 			check = "logix"
-		case CuttleInstanceKind:
+		case InstanceKind:
 			check = "instance"
 		default:
 			if isInstanceKind(cp.FolderKind) {
@@ -79,9 +79,9 @@ func (plcCheck) Run(in *Input) []Finding {
 	return out
 }
 
-// isInstanceKind: a capture of an instance, in any version and under either name.
+// isInstanceKind: a capture of an instance, in any version and under any of its names.
 func isInstanceKind(kind string) bool {
-	return kind == CuttleInstanceKind || otherVersion(kind, CuttleInstanceKind) || isRenamedInstanceKind(kind)
+	return kind == InstanceKind || isUnreadInstanceKind(kind)
 }
 
 func plcFreshness(in *Input, cp Capture) string {
@@ -91,7 +91,7 @@ func plcFreshness(in *Input, cp Capture) string {
 	max := in.MaxAge.nautCheck()
 	switch {
 	case isInstanceKind(cp.FolderKind):
-		max = in.MaxAge.cuttleInstance()
+		max = in.MaxAge.instance()
 	case cp.FolderKind == LogixDiffKind, otherVersion(cp.FolderKind, LogixDiffKind):
 		max = in.MaxAge.logixDiff()
 	}

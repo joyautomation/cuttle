@@ -1,5 +1,5 @@
 {
-  "kind": "cuttle-instance/v1",
+  "kind": "reef.instance/v1",
   "version": "1",
   "collector": "t",
   "target": "lab-1",

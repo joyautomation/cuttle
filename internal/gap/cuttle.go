@@ -8,20 +8,20 @@ import (
 	"github.com/joyautomation/reef/internal/manifest"
 )
 
-// CuttleInstanceFile is the one file of a cuttle-instance/v1 capture: what `cuttle status --json`
-// printed (schema cuttle.instance/v1), byte for byte. The target is the instance name.
-const CuttleInstanceFile = "instance.json"
+// InstanceFile is the one file of a reef.instance/v1 capture: what `reef status --json`
+// printed (schema reef.instance/v1), byte for byte. The target is the instance name.
+const InstanceFile = "instance.json"
 
-// cuttleInstance is what the PLC layer reads of it. All parsing of cuttle's schema is here, so
+// instanceDoc is what the PLC layer reads of it. All parsing of that schema is here, so
 // a change of the schema touches this file only.
-type cuttleInstance struct {
+type instanceDoc struct {
 	Schema   string `json:"schema"`
 	Instance string `json:"instance"`
 	Units    []struct {
 		Unit        string `json:"unit"`
 		Commit      string `json:"commit"`
 		Tree        string `json:"tree"`
-		AppliedAt   string `json:"applied_at"`
+		AppliedAt   string `json:"applied_at"` // null for a unit that was never applied
 		ApplyResult string `json:"apply_result"`
 		Health      string `json:"health"`
 	} `json:"units"`
@@ -36,20 +36,25 @@ type cuttleInstance struct {
 	} `json:"requests"`
 }
 
-// cuttleInstanceSchema is the one schema read. A file that names another, or none, is not read.
-const cuttleInstanceSchema = "cuttle.instance/v1"
+// instanceSchema is the one schema read. A file that names another, or none, is not read.
+const instanceSchema = "reef.instance/v1"
 
-// isRenamedInstanceKind: a capture kind of an instance under Reef's own name, of any version, which this version
-// does not read. One of a declared instance keeps its units open, whatever the cuttle-instance captures say.
-func isRenamedInstanceKind(kind string) bool {
+// instanceNames are the names that a capture of an instance has had: its own, the one from before Reef had its
+// name, and each as it could be misspelt.
+var instanceNames = map[string]bool{"reef.instance": true, "reef-instance": true, "cuttle.instance": true, "cuttle-instance": true}
+
+// isUnreadInstanceKind: a capture kind of an instance that this version does not read. That is the old name in any
+// version, and the present one in any version or spelling but InstanceKind itself. One of a declared instance
+// keeps its units open, whatever the captures that can be read say, older or newer.
+func isUnreadInstanceKind(kind string) bool {
 	name, _, _ := strings.Cut(strings.ToLower(kind), "/")
-	return name == "reef-instance" || name == "reef.instance"
+	return kind != InstanceKind && instanceNames[name]
 }
 
-// renamedInstance is the newest capture of such a kind for the instance.
-func renamedInstance(in *Input, instance string) (best Capture, have bool) {
+// unreadInstance is the newest capture of such a kind for the instance.
+func unreadInstance(in *Input, instance string) (best Capture, have bool) {
 	for _, c := range in.Captures.All() {
-		if isRenamedInstanceKind(c.FolderKind) && strings.EqualFold(c.FolderTarget, instance) && (!have || newerCapture(c, best)) {
+		if isUnreadInstanceKind(c.FolderKind) && strings.EqualFold(c.FolderTarget, instance) && (!have || newerCapture(c, best)) {
 			best, have = c, true
 		}
 	}
@@ -59,16 +64,16 @@ func renamedInstance(in *Input, instance string) (best Capture, have bool) {
 // cuttleOK is the value of apply_result and health that counts as good. Anything else is not.
 const cuttleOK = "ok"
 
-func parseCuttleInstance(raw []byte) (*cuttleInstance, error) {
-	var ci cuttleInstance
+func parseInstance(raw []byte) (*instanceDoc, error) {
+	var ci instanceDoc
 	if err := json.Unmarshal(raw, &ci); err != nil {
-		return nil, fmt.Errorf("%s is not valid JSON", CuttleInstanceFile)
+		return nil, fmt.Errorf("%s is not valid JSON", InstanceFile)
 	}
-	if ci.Schema != cuttleInstanceSchema {
-		return nil, fmt.Errorf("%s is not schema %s, so this version can't read it", CuttleInstanceFile, cuttleInstanceSchema)
+	if ci.Schema != instanceSchema {
+		return nil, fmt.Errorf("%s is not schema %s, so this version can't read it", InstanceFile, instanceSchema)
 	}
 	if ci.Instance == "" {
-		return nil, fmt.Errorf("%s names no instance", CuttleInstanceFile)
+		return nil, fmt.Errorf("%s names no instance", InstanceFile)
 	}
 	return &ci, nil
 }
@@ -85,7 +90,7 @@ func shortTree(s string) string {
 // another unit's change moves the system commit while this unit stays the same.
 func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 	cc := d.PLC.Cuttle
-	cp, have := lookupCapture(in, CuttleInstanceKind, cc.Instance)
+	cp, have := lookupCapture(in, InstanceKind, cc.Instance)
 	fr := plcFreshness(in, cp)
 	ref := &DesignRef{File: "site.yaml", Path: "devices." + id + ".plc.cuttle"}
 	tests := testsCovering(in.Design, id)
@@ -96,7 +101,7 @@ func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 		}
 		return []Finding{mk("plc", cc.Unit, "applied", "", status, fr, e, obs, ref, ev, tests, CloserAgent)}
 	}
-	if other, ok := renamedInstance(in, cc.Instance); ok {
+	if other, ok := unreadInstance(in, cc.Instance); ok {
 		fr = plcFreshness(in, other)
 		return add(StatusUnreadable, exp, "there is a "+other.FolderKind+" capture of instance "+cc.Instance+", which this version can't read",
 			[]Evidence{{File: other.Envelope(), TakenAt: ts(other.TakenAt)}})
@@ -106,12 +111,12 @@ func plcApplied(in *Input, id string, d manifest.Device) []Finding {
 	if !readable {
 		return add(status0, exp, obs0, ev0)
 	}
-	ev := []Evidence{{File: cp.Dir + "/" + CuttleInstanceFile, TakenAt: ts(cp.TakenAt)}}
-	raw, err := in.Captures.ReadFile(cp, CuttleInstanceFile)
+	ev := []Evidence{{File: cp.Dir + "/" + InstanceFile, TakenAt: ts(cp.TakenAt)}}
+	raw, err := in.Captures.ReadFile(cp, InstanceFile)
 	if err != nil {
 		return add(StatusUnreadable, exp, err.Error(), ev)
 	}
-	ci, err := parseCuttleInstance(raw)
+	ci, err := parseInstance(raw)
 	if err != nil {
 		return add(StatusUnreadable, exp, err.Error(), ev)
 	}

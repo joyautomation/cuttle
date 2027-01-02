@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/front"
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/store"
@@ -150,5 +151,55 @@ func TestStatusClient(t *testing.T) {
 	}
 	if proxied {
 		t.Error("the request went through HTTP_PROXY")
+	}
+}
+
+// What `reef status --json` prints is what the gap report reads as a reef.instance/v1 capture, byte for byte.
+func TestGapReadsWhatStatusPrints(t *testing.T) {
+	g := plcDirs(t)
+	g.commit(g.path("design"))
+	tree := func(u string) string { return g.git(g.path("design"), "rev-parse", "HEAD:cuttle/units/"+u) }
+	at := time.Date(2026, 12, 12, 11, 0, 0, 123, time.FixedZone("", 3600))
+	doc := api.InstanceV1{Schema: api.SchemaInstanceV1, Instance: "lab-1", Units: api.UnitsV1([]api.UnitStatus{
+		{Unit: "unit-a", Commit: "c1", Tree: tree("unit-a"), Healthy: true, LastApply: &contract.UnitApply{At: at, OK: true}},
+		{Unit: "unit-b", Commit: "c1", Tree: tree("unit-b"), Healthy: true}, // nothing applied since the start
+		{Unit: "unit-c"}, // stopped
+	}), Requests: []api.RequestV1{{ID: "r-1", State: store.Review, Refs: []store.Ref{{Kind: store.RefReefGap, ID: "plc/unit-c/applied"}}}, {ID: "r-2", State: store.Queued}}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { json.NewEncoder(w).Encode(doc) }))
+	defer srv.Close()
+	tf := filepath.Join(t.TempDir(), "svc")
+	if _, err := runnertoken.AddService(t.TempDir(), "reef", tf, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := status([]string{"--server", srv.URL, "--token-file", tf, "--json"}, &out, &errb, srv.Client()); code != 0 {
+		t.Fatalf("exit %d: %s", code, errb.String())
+	}
+	g.must(os.RemoveAll(g.path("captures/reef.instance")))
+	g.capture("reef.instance/v1", "lab-1", "2026-12-12T110000Z", "lab-1", "ok", map[string]string{"instance.json": out.String()})
+	_, report, errs := g.run("--json")
+	var r struct {
+		Findings []struct {
+			ID, Status, Observed string
+			Request              *struct{ ID, State string }
+		}
+	}
+	if err := json.Unmarshal([]byte(report), &r); err != nil {
+		t.Fatal(err, errs)
+	}
+	want := map[string]string{"plc/unit-a/applied": "ok", "plc/unit-b/applied": "differs", "plc/unit-c/applied": "differs"}
+	for _, f := range r.Findings {
+		if w, ok := want[f.ID]; ok {
+			if f.Status != w {
+				t.Errorf("%s is %s (%s), want %s", f.ID, f.Status, f.Observed, w)
+			}
+			if f.ID == "plc/unit-c/applied" && (f.Request == nil || f.Request.ID != "r-1" || f.Request.State != "review") {
+				t.Errorf("the request of %s is not read: %+v", f.ID, f.Request)
+			}
+			delete(want, f.ID)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("no finding of %v", want)
 	}
 }

@@ -28,7 +28,7 @@ type MaxAges struct {
 	RunningConfig    time.Duration
 	NautCheck        time.Duration
 	LogixDiff        time.Duration
-	CuttleInstance   time.Duration
+	Instance         time.Duration
 	IncusInventory   time.Duration
 	KubeInventory    time.Duration
 	PortLook         time.Duration
@@ -51,8 +51,8 @@ func (m MaxAges) overlay(def MaxAges) MaxAges {
 	if m.LogixDiff == 0 {
 		m.LogixDiff = def.LogixDiff
 	}
-	if m.CuttleInstance == 0 {
-		m.CuttleInstance = def.CuttleInstance
+	if m.Instance == 0 {
+		m.Instance = def.Instance
 	}
 	if m.IncusInventory == 0 {
 		m.IncusInventory = def.IncusInventory
@@ -71,14 +71,14 @@ const DefaultResultsMaxAge = 7 * 24 * time.Hour
 
 // DefaultRedfishMaxAge and DefaultRunningConfigMaxAge are the other defaults (section 5).
 const (
-	DefaultRedfishMaxAge        = 7 * 24 * time.Hour
-	DefaultRunningConfigMaxAge  = 24 * time.Hour
-	DefaultNautCheckMaxAge      = 24 * time.Hour
-	DefaultLogixDiffMaxAge      = 24 * time.Hour
-	DefaultCuttleInstanceMaxAge = 24 * time.Hour
-	DefaultIncusMaxAge          = 24 * time.Hour
-	DefaultKubeMaxAge           = 24 * time.Hour
-	DefaultPortLookMaxAge       = 7 * 24 * time.Hour
+	DefaultRedfishMaxAge       = 7 * 24 * time.Hour
+	DefaultRunningConfigMaxAge = 24 * time.Hour
+	DefaultNautCheckMaxAge     = 24 * time.Hour
+	DefaultLogixDiffMaxAge     = 24 * time.Hour
+	DefaultInstanceMaxAge      = 24 * time.Hour
+	DefaultIncusMaxAge         = 24 * time.Hour
+	DefaultKubeMaxAge          = 24 * time.Hour
+	DefaultPortLookMaxAge      = 7 * 24 * time.Hour
 )
 
 func (m MaxAges) portLook() time.Duration {
@@ -155,9 +155,9 @@ func freshness(at, evidence time.Time, max time.Duration) string {
 	return Stale
 }
 
-func (m MaxAges) cuttleInstance() time.Duration {
-	if m.CuttleInstance > 0 {
-		return m.CuttleInstance
+func (m MaxAges) instance() time.Duration {
+	if m.Instance > 0 {
+		return m.Instance
 	}
-	return DefaultCuttleInstanceMaxAge
+	return DefaultInstanceMaxAge
 }

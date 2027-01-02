@@ -15,22 +15,22 @@ const (
 )
 
 func instanceJSON(instance, unit, tree, apply, health string) string {
-	return fmt.Sprintf(`{"schema":"cuttle.instance/v1","instance":%q,"units":[{"unit":%q,"commit":"c","tree":%q,"applied_at":"2026-12-12T10:00:00Z","apply_result":%q,"health":%q}],"requests":[]}`,
+	return fmt.Sprintf(`{"schema":"reef.instance/v1","instance":%q,"units":[{"unit":%q,"commit":"c","tree":%q,"applied_at":"2026-12-12T10:00:00Z","apply_result":%q,"health":%q}],"requests":[]}`,
 		instance, unit, tree, apply, health)
 }
 
-// putInstance writes a cuttle-instance/v1 capture; standIn adds the envelope's marker.
+// putInstance writes a reef.instance/v1 capture; standIn adds the envelope's marker.
 func putInstance(m fstest.MapFS, instance, stamp, doc string, standIn bool) {
-	dir := CuttleInstanceKind + "/" + instance + "/" + stamp + "/"
+	dir := InstanceKind + "/" + instance + "/" + stamp + "/"
 	taken := fmt.Sprintf("%s-%s-%sT%s:%s:%sZ", stamp[0:4], stamp[5:7], stamp[8:10], stamp[11:13], stamp[13:15], stamp[15:17])
-	m[dir+CuttleInstanceFile] = &fstest.MapFile{Data: []byte(doc)}
+	m[dir+InstanceFile] = &fstest.MapFile{Data: []byte(doc)}
 	mark := ""
 	if standIn {
 		mark = `,"stand_in":true`
 	}
 	m[dir+"capture.json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(
 		`{"kind":%q,"version":"1","collector":"t","target":%q,"source":%q,"taken_at":%q,"outcome":"ok","error":"","files":[%q]%s}`,
-		CuttleInstanceKind, instance, instance, taken, CuttleInstanceFile, mark))}
+		InstanceKind, instance, instance, taken, InstanceFile, mark))}
 }
 
 func appliedReport(t *testing.T, design fstest.MapFS, caps fstest.MapFS, trees map[string]UnitTree) map[string]Finding {
@@ -70,9 +70,9 @@ func TestPLCAppliedFailures(t *testing.T) {
 		"empty apply result": {instanceJSON("lab-1", "unit-a", treeA, "", "ok"), StatusDiffers},
 		"another instance":   {instanceJSON("lab-2", "unit-a", treeA, "ok", "ok"), StatusDiffers},
 		"not json":           {"nope", StatusUnreadable},
-		"no instance":        {`{"schema":"cuttle.instance/v1","units":[]}`, StatusUnreadable},
-		"no schema":          {strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), `"schema":"cuttle.instance/v1",`, "", 1), StatusUnreadable},
-		"a null schema":      {strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), `"cuttle.instance/v1"`, "null", 1), StatusUnreadable},
+		"no instance":        {`{"schema":"reef.instance/v1","units":[]}`, StatusUnreadable},
+		"no schema":          {strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), `"schema":"reef.instance/v1",`, "", 1), StatusUnreadable},
+		"a null schema":      {strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), `"reef.instance/v1"`, "null", 1), StatusUnreadable},
 	}
 	for name, c := range cases {
 		caps := fstest.MapFS{}
@@ -241,7 +241,7 @@ func TestPLCAppliedDuplicateUnitNeverPasses(t *testing.T) {
 		"both good":     {row(treeA, "ok"), row(treeA, "ok")},
 	} {
 		caps := fstest.MapFS{}
-		putInstance(caps, "lab-1", stamp, `{"schema":"cuttle.instance/v1","instance":"lab-1","units":[`+rows[0]+","+rows[1]+`],"requests":[]}`, false)
+		putInstance(caps, "lab-1", stamp, `{"schema":"reef.instance/v1","instance":"lab-1","units":[`+rows[0]+","+rows[1]+`],"requests":[]}`, false)
 		f := want(t, appliedReport(t, plcDesign(), caps, treesA), "plc/unit-a/applied", StatusDiffers, Fresh)
 		if !f.Open {
 			t.Errorf("%s: %+v", name, f)
@@ -252,7 +252,7 @@ func TestPLCAppliedDuplicateUnitNeverPasses(t *testing.T) {
 // A file that says it is another schema is not read, even when its fields look the same.
 func TestPLCAppliedOtherSchema(t *testing.T) {
 	caps := fstest.MapFS{}
-	doc := strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), "cuttle.instance/v1", "reef.instance/v1", 1)
+	doc := strings.Replace(instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), "reef.instance/v1", "cuttle.instance/v1", 1)
 	putInstance(caps, "lab-1", stamp, doc, false)
 	f := want(t, appliedReport(t, plcDesign(), caps, treesA), "plc/unit-a/applied", StatusUnreadable, Fresh)
 	if !f.Open || !strings.Contains(f.Observed, "can't read") {
@@ -260,37 +260,56 @@ func TestPLCAppliedOtherSchema(t *testing.T) {
 	}
 }
 
-// A capture of a kind this version does not read keeps the unit open, beside a good
-// cuttle-instance capture or alone.
+// unreadKinds are the kinds of an instance's capture that this version does not read.
+var unreadKinds = []string{"cuttle-instance/v1", "cuttle-instance/v2", "cuttle-instance", "Cuttle-Instance/v1", "cuttle.instance/v1", "cuttle.instance/v3",
+	"reef-instance/v1", "reef-instance/v2", "reef-instance", "reef.instance/v2", "reef.instance/v11", "reef.instance/V1", "Reef.Instance/v1", "reef.instance"}
+
+// A capture of a kind this version does not read keeps the unit open: alone, and beside a good capture that is
+// older than it, of the same time, or newer.
 func TestPLCAppliedUnreadInstanceKind(t *testing.T) {
-	for _, kind := range []string{"reef-instance/v1", "reef.instance/v1", "reef-instance/v2", "reef.instance/v11", "cuttle-instance/v2", "reef-instance"} {
-		for _, beside := range []bool{true, false} {
+	for _, kind := range unreadKinds {
+		for _, good := range []string{"", "2026-12-12T103000Z", stamp, "2026-12-12T113000Z"} {
 			caps := fstest.MapFS{}
-			if beside {
-				putInstance(caps, "lab-1", stamp, instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), false)
+			if good != "" {
+				putInstance(caps, "lab-1", good, instanceJSON("lab-1", "unit-a", treeA, "ok", "ok"), false)
+				want(t, appliedReport(t, plcDesign(), caps, treesA), "plc/unit-a/applied", StatusOK, Fresh)
 			}
 			putUnread(caps, kind, "lab-1")
 			got := appliedReport(t, plcDesign(), caps, treesA)
 			f := want(t, got, "plc/unit-a/applied", StatusUnreadable, Fresh)
 			if !f.Open || !strings.Contains(f.Observed, kind) || !strings.Contains(f.Observed, "can't read") {
-				t.Errorf("%s, beside %v: %+v", kind, beside, f)
+				t.Errorf("%s, beside %q: %+v", kind, good, f)
 			}
-			if _, ok := got["plc/lab-1/"+strings.TrimSuffix(kind, "/v1")]; ok {
-				t.Errorf("%s: the declared instance is listed as unexpected too", kind)
+			for id, f := range got {
+				if f.Status == StatusUnexpected {
+					t.Errorf("%s: the declared instance is listed as unexpected too: %s", kind, id)
+				}
 			}
 		}
 	}
 }
 
-// One of a target the design does not declare is listed, as a stray cuttle-instance one is.
+// One of a target the design does not declare is listed, as a stray reef.instance/v1 one is, each under an ID of its own.
 func TestPLCUnreadInstanceKindOfAnotherTarget(t *testing.T) {
 	caps := fstest.MapFS{}
 	putInstance(caps, "lab-9", stamp, instanceJSON("lab-9", "unit-a", treeA, "ok", "ok"), false)
-	putUnread(caps, "reef-instance/v1", "lab-9")
-	putUnread(caps, "reef.instance/v1", "lab-9")
+	for _, kind := range unreadKinds {
+		putUnread(caps, kind, "lab-9")
+	}
 	got := appliedReport(t, plcDesign(), caps, treesA)
-	for _, id := range []string{"plc/lab-9/instance", "plc/lab-9/reef-instance", "plc/lab-9/reef.instance"} {
-		want(t, got, id, StatusUnexpected, Fresh)
+	for _, id := range []string{"cuttle-instance", "cuttle-instance_2fv2", "cuttle-instance_2f", "cuttle.instance", "cuttle.instance_2fv3", "reef-instance",
+		"reef-instance_2fv2", "reef-instance_2f", "reef.instance_2fv2", "reef.instance_2fv11", "reef.instance_2f"} {
+		want(t, got, "plc/lab-9/"+id, StatusUnexpected, Fresh)
+	}
+	// Spellings that escape alike are one finding.
+	n := 0
+	for id := range got {
+		if id == "plc/lab-9/instance" || id == "plc/lab-9/reef.instance" || id == "plc/lab-9/reef.instance_2fv1" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d findings for reef.instance/v1 and its other spellings", n)
 	}
 }
 
