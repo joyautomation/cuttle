@@ -399,7 +399,7 @@ func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) 
 	}
 	for _, l := range strings.Split(out, "\n") {
 		if _, name, _ := strings.Cut(l, "\t"); olddata.IsRef(name) {
-			return "", stop("%s", olddata.Server(oneLine(name)))
+			return "", stop("%s", olddata.Server(oneLine(r.scrubbed(name))))
 		}
 	}
 	r.looked.Store(true)

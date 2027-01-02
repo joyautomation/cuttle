@@ -129,7 +129,7 @@ func Repo(dir string) error {
 // come into a repo that is Reef's.
 func Server(ref string) string {
 	return "the repo on the git server has " + ref + ", a go-ahead of " + was + ": Reef doesn't take it over, and nothing in it was changed. " +
-		"Give a new, empty repo. Only if Reef has pushed to this one before, delete that ref there instead"
+		"Give a new, empty repo. Only if Reef has pushed to this one since it got its new name, delete that ref there instead"
 }
 
 // IsRef reports whether a ref is one of the old go-aheads.

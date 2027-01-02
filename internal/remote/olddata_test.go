@@ -70,4 +70,11 @@ func TestServerWithOldGoAhead(t *testing.T) {
 	if now := git(t, f.remote, "for-each-ref"); now != before {
 		t.Errorf("the server has %s, it had %s", now, before)
 	}
+
+	// The name is the server's word.
+	git(t, f.remote, "update-ref", "-d", olddata.Refs+"go")
+	git(t, f.remote, "update-ref", olddata.Refs+secret, c)
+	if _, err := f.r.HeldHead(ctx, c); err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), olddata.Refs) {
+		t.Errorf("a ref with the token in its name: %v", err)
+	}
 }
