@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -74,7 +75,7 @@ func (d *desk) send(from string, p any) int {
 		}
 		b = string(j)
 	}
-	return status(d.t, d.Take(context.Background(), from, strings.NewReader(b)))
+	return status(d.t, d.Take(context.Background(), from, netip.Addr{}, strings.NewReader(b)))
 }
 
 func status(t *testing.T, err error) int {
@@ -255,13 +256,13 @@ func TestLateReports(t *testing.T) {
 	}
 	// One a second, whatever is in it, and each instance by itself.
 	d.at = d.at.Add(500 * time.Millisecond)
-	if got := status(t, d.Take(context.Background(), "b", strings.NewReader("x"))); got != 429 {
+	if got := status(t, d.Take(context.Background(), "b", netip.Addr{}, strings.NewReader("x"))); got != 429 {
 		t.Errorf("too often: %d", got)
 	}
 	c := good(1)
 	c.Instance = "c"
 	j, _ := json.Marshal(c)
-	if got := status(t, d.Take(context.Background(), "c", strings.NewReader(string(j)))); got != 204 {
+	if got := status(t, d.Take(context.Background(), "c", netip.Addr{}, strings.NewReader(string(j)))); got != 204 {
 		t.Errorf("c, right after b: %d", got)
 	}
 }
@@ -487,7 +488,7 @@ func TestRefusalsTold(t *testing.T) {
 	if len(d.log) != 2 {
 		t.Errorf("%q", d.log)
 	}
-	if err := d.Take(context.Background(), "b", io.MultiReader()); status(t, err) != 429 || len(d.log) != 2 {
+	if err := d.Take(context.Background(), "b", netip.Addr{}, io.MultiReader()); status(t, err) != 429 || len(d.log) != 2 {
 		t.Errorf("%v %q", err, d.log)
 	}
 }
@@ -540,4 +541,41 @@ func TestTheBuilderSeesWhoHoldsAnInstance(t *testing.T) {
 	if r := d.see("b"); r.Held != nil || !r.HoldUnread {
 		t.Errorf("unread: %+v", r)
 	}
+}
+
+// The sender's address is that of the last report, and is saved with it at once.
+func TestTheAddressOfAReport(t *testing.T) {
+	d := newDesk(t)
+	seq := uint64(0)
+	send := func(a netip.Addr) {
+		t.Helper()
+		seq++
+		d.at = d.at.Add(2 * time.Second)
+		b, err := json.Marshal(good(seq))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := status(t, d.Take(context.Background(), "b", a, strings.NewReader(string(b)))); got != 204 {
+			t.Fatal(got)
+		}
+	}
+	is := func(what string, want netip.Addr) {
+		t.Helper()
+		if got := d.last["b"].Sender; got != want {
+			t.Errorf("%s: %v, want %v", what, got, want)
+		}
+		d.open()
+		if got := d.last["b"].Sender; got != want {
+			t.Errorf("%s, after a restart: %v, want %v", what, got, want)
+		}
+	}
+	one, two := netip.MustParseAddr("192.0.2.11"), netip.MustParseAddr("2001:db8::1")
+	send(one)
+	is("the first", one)
+	send(one)
+	send(two) // it says the same, so nothing but the address is new
+	is("from another address", two)
+	send(two)
+	send(netip.Addr{})
+	is("one of which nobody says from where it came", netip.Addr{})
 }

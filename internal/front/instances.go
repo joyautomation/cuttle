@@ -1,16 +1,19 @@
 package front
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/authz"
+	"github.com/joyautomation/reef/internal/boxserve/vouch"
 	"github.com/joyautomation/reef/internal/report"
 	"github.com/joyautomation/reef/internal/runnerapi"
 	"github.com/joyautomation/reef/internal/runnertoken"
@@ -18,8 +21,9 @@ import (
 
 // Reports is the instance API's whole reach: report.Book has it.
 type Reports interface {
-	// Take takes the report in body, which came with the token of the instance from.
-	Take(ctx context.Context, from string, body io.Reader) error
+	// Take takes the report in body, which came with the token of the instance from, and from the address sender, zero
+	// when that isn't known.
+	Take(ctx context.Context, from string, sender netip.Addr, body io.Reader) error
 }
 
 // Instances serves the instance API, /_reef/instance/v1/, for the instances that follow this
@@ -35,6 +39,8 @@ type Instances struct {
 	// Lookup checks a bearer: its token, named after the instance that it was made for, or an
 	// error for an unknown or revoked one, or ErrTokenFile.
 	Lookup func(bearer string) (runnertoken.Token, error)
+	// Box is the secret that box-serve says with from where a report came. Unset: no sender's address is known.
+	Box vouch.Secret
 	// SpoolDir holds uploads while a create is read (0700).
 	SpoolDir string
 	// Front is this builder's front origin, when other machines can open it: where the cards are.
@@ -114,7 +120,18 @@ func (h *Instances) report(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := h.Reports.Take(r.Context(), t.Name, http.MaxBytesReader(w, r.Body, report.MaxBody+1))
+	var body io.Reader = http.MaxBytesReader(w, r.Body, report.MaxBody+1)
+	var sender netip.Addr
+	if h.Box.Set() && vouch.Claims(r) {
+		// Who says so is known only with the whole report. One that is too large is Take's to refuse.
+		b, err := io.ReadAll(body)
+		if err != nil && !errors.As(err, new(*http.MaxBytesError)) {
+			instanceErr(w, http.StatusBadRequest, runnerapi.CodeValidation, "the report was cut off")
+			return
+		}
+		sender, body = h.Box.Sender(r, b), bytes.NewReader(b)
+	}
+	err := h.Reports.Take(r.Context(), t.Name, sender, body)
 	var no *report.Refusal
 	switch {
 	case errors.As(err, &no):
