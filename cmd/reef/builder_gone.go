@@ -30,6 +30,11 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	}
 	mark, name := follow.OpenRepoMark(repoDir, state), own.Builder
 	why := mark.Copied()
+	if why != "" {
+		why = "the repo is from a copy: " + why
+	} else if f, err := mark.Floor(); err == nil && f != "" && !repo.Holds(ctx, head, f) { // serve starts nothing then
+		why = "main here, " + head + ", doesn't have " + f + ", the oldest version to start on since the last catch-up"
+	}
 	if why == "" {
 		return errors.New("nothing here shows that the repo is from a copy, so reef serve starts the units also without the git server. Nothing was changed")
 	}
@@ -72,7 +77,7 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "instance: %s\nthe repo is from a copy: %s\nthe git server %s is gone: %s\n", name, why, o.remote, printable(silent))
+	fmt.Fprintf(w, "instance: %s\n%s\nthe git server %s is gone: %s\n", name, why, o.remote, printable(silent))
 	if last.Number > 0 {
 		fmt.Fprintf(w, "the last go-ahead known here: number %d of %s\n", last.Number, last.At)
 	}
@@ -123,8 +128,8 @@ func serverGone(ctx context.Context, o catchUpOpts, repo *gitws.Repo, repoDir, s
 		return fmt.Errorf("the list of the instances that got a join file: %w", err)
 	}
 	o.step("list")
-	if err := mark.CaughtUp(true, on); err != nil {
-		return fmt.Errorf("your word can't be saved, so run the same command again: %w", err)
+	if err := saveWord(ctx, repo, mark, head, on, o); err != nil {
+		return err
 	}
 	o.step("marker")
 	fmt.Fprintln(w, "\nDone. Start reef serve again, as before: its units start. Nothing was signed, and nothing was sent anywhere.\n"+

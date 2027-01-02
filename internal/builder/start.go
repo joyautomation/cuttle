@@ -39,7 +39,7 @@ func Ending(ctx context.Context) bool {
 type Start struct {
 	Remote Remote // nil: none
 	Head   string // local main
-	// Floor is the version that the last catch-up ended on, "" for none. No unit starts below it: the requests here can be
+	// Floor is the oldest version to start on, which the last catch-up set, "" for none. No unit starts below it: the requests here can be
 	// from a copy and older than it, and since their versions a unit can have gone to another instance.
 	Floor  string
 	List   func() ([]store.Request, error)
@@ -106,8 +106,8 @@ func (p StartPlan) Request() contract.ApplyRequest {
 func (s Start) Plan(ctx context.Context) (StartPlan, error) {
 	p := StartPlan{Commit: s.Head, since: "the restart"}
 	if s.Floor != "" && !s.Holds(s.Head, s.Floor) {
-		return p, fmt.Errorf("main here, %s, doesn't have %s, the version that the last reef builder catch-up ended on, and a unit could have gone to another instance since any older one. "+
-			"Run reef builder catch-up again (see \"Put a builder back from a copy\" in docs/Git-server.md)", s.Head, s.Floor)
+		return p, fmt.Errorf("main here, %s, doesn't have %s, the oldest version to start on since the last reef builder catch-up. A unit could have gone to another instance since any older one. "+
+			"Run reef builder catch-up again, with --server-gone if the git server is gone for good (see \"Put a builder back from a copy\" in docs/Git-server.md)", s.Head, s.Floor)
 	}
 	all, err := s.List()
 	if err != nil {
@@ -170,7 +170,7 @@ func (s Start) Follow(p StartPlan) {
 // notBelow is the one place that each choice passes: one that doesn't have the floor is replaced by it.
 func (s Start) notBelow(p *StartPlan) {
 	if s.Floor != "" && !s.Holds(p.Commit, s.Floor) {
-		s.Logf("reef serve: %s is older than %s, the version that the last reef builder catch-up ended on: starting on that one", p.Commit, s.Floor)
+		s.Logf("reef serve: %s is older than %s, the oldest version to start on since the last reef builder catch-up: starting on that one", p.Commit, s.Floor)
 		p.Commit = s.Floor
 	}
 }

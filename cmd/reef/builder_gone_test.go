@@ -243,7 +243,7 @@ func TestWhatStartsWithoutTheServer(t *testing.T) {
 	}
 	s.Close()
 	is(old, "fan", "lift", "pump")
-	// An earlier catch-up ended on main, and the person is asked of what starts then.
+	// An earlier catch-up set main, and the person is asked of what starts then.
 	if got, us, err := startsWithout(t.Context(), repo, state, "a", head, head, false); err != nil || got != head || !slices.Equal(us, []string{"fan", "lift"}) {
 		t.Errorf("with a floor: %s %v %v", got, us, err)
 	}

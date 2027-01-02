@@ -162,6 +162,8 @@ func TestTheFloorInTheRecord(t *testing.T) {
 	is("caught up again", "y", true)
 	ok(o.Renew(false))
 	is("a start", "y", true)
+	ok(o.CaughtUp(true, ""))
+	is("caught up with none", "", true)
 	if signed, _ := o.Signed(); !signed {
 		t.Error("it forgot the key")
 	}

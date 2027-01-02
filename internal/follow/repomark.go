@@ -1,7 +1,6 @@
 package follow
 
 import (
-	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -32,7 +31,7 @@ type ownSaved struct {
 	Signs  bool   `json:"signs,omitempty"`  // serve had a signing key here, at this start or an earlier one
 	Begun  bool   `json:"begun,omitempty"`  // a catch-up moves refs, or was cut off while it did
 	Making string `json:"making,omitempty"` // the name of the first marker, which is about to be made
-	Floor  string `json:"floor,omitempty"`  // the version that the last catch-up ended on: no start goes below it
+	Floor  string `json:"floor,omitempty"`  // the oldest version to start on, which the last catch-up set
 }
 
 // OpenRepoMark is for a builder's --repo and --state. It makes nothing.
@@ -90,7 +89,7 @@ func (o RepoMark) Signed() (signed, known bool) {
 	return s.Signs, kept && err == nil && (s.Signs || s.Self.Name != "")
 }
 
-// Floor is the version that the last catch-up ended on, "" for none. The requests in the state folder can be older than it, and
+// Floor is the oldest version to start on, which the last catch-up set, "" for none. The requests in the state folder can be older than it, and
 // know nothing of what it has.
 func (o RepoMark) Floor() (string, error) {
 	s, _, err := o.read()
@@ -100,9 +99,12 @@ func (o RepoMark) Floor() (string, error) {
 // Renew makes a new marker, after a start that found no sign. Cut off anywhere, it leaves the old one or the new one, and both
 // are whole: in the order of Dir.save. signs: this builder has a signing key. Once it had one, the record keeps that, and it
 // keeps the floor.
-func (o RepoMark) Renew(signs bool) error { return o.renew(signs, "") }
+func (o RepoMark) Renew(signs bool) error {
+	old, _, _ := o.read()
+	return o.renew(signs, old.Floor)
+}
 
-// CaughtUp is Renew after a person's word, with the version that the catch-up ended on.
+// CaughtUp is Renew after a person's word, with the floor from now on, "" for none.
 func (o RepoMark) CaughtUp(signs bool, floor string) error { return o.renew(signs, floor) }
 
 // CaughtUpAlone is CaughtUp for one instance alone, which gets no marker. Cut off before the last step, it leaves the sign of a
@@ -137,7 +139,7 @@ func (o RepoMark) renew(signs bool, floor string) error {
 		return err
 	}
 	o.repo.step("marker synced")
-	if err := o.write(ownSaved{Marker: o.repo.look(o.repo.file(name)), Signs: signs || old.Signs, Floor: cmp.Or(floor, old.Floor)}); err != nil {
+	if err := o.write(ownSaved{Marker: o.repo.look(o.repo.file(name)), Signs: signs || old.Signs, Floor: floor}); err != nil {
 		return err
 	}
 	o.repo.step("marker saved")

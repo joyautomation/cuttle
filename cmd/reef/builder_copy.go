@@ -235,17 +235,48 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 	if err != nil {
 		return err
 	}
-	// As at a start: one instance alone gets no first marker, since its units are nobody else's.
-	if mark.Kept() || several(ctx, repo, now, len(o.others)) {
-		err = mark.CaughtUp(o.key != "", now)
-	} else {
-		err = mark.CaughtUpAlone(o.key != "", now)
-	}
+	floor, err := nextFloor(ctx, repo, mark, now, n)
 	if err != nil {
-		return fmt.Errorf("your word can't be saved, so run the same command again: %w", err)
+		return fmt.Errorf("the version below which no unit may start can't be told, so run the same command again: %w", err)
+	}
+	if err := saveWord(ctx, repo, mark, now, floor, o); err != nil {
+		return err
 	}
 	o.step("marker")
 	fmt.Fprintln(stdout, "\nDone. Start reef serve again, as before. Nothing was signed, and nothing was sent to the git server.")
+	return nil
+}
+
+// nextFloor is the version below which no unit here starts from now on, with main here at head. Where a git server was asked it is
+// what that has: what only main here has was never sent, and a unit can run elsewhere by the last go-ahead. When another builder
+// took over, nothing of its was fetched, so it is what both are known to have, "" for nothing. A floor from before stays while main
+// here has it, unless the new one goes further: a server that was put back from a copy lowers nothing.
+func nextFloor(ctx context.Context, repo *gitws.Repo, mark follow.RepoMark, head string, n remote.Newer) (floor string, err error) {
+	floor = head
+	if n.Over {
+		if floor = ""; n.Server != "" {
+			if floor, err = repo.Common(ctx, head, n.Server); err != nil {
+				return "", err
+			}
+		}
+	} else if n.Server != "" {
+		floor = n.Server
+	}
+	if old := heldFloor(ctx, repo, mark, head); old != "" && (floor == "" || repo.Holds(ctx, old, floor)) {
+		floor = old
+	}
+	return floor, ctx.Err() // a git that was told to stop says no
+}
+
+// saveWord keeps what a person typed. As at a start, one instance alone gets no first marker, since its units are nobody else's.
+func saveWord(ctx context.Context, repo *gitws.Repo, mark follow.RepoMark, head, floor string, o catchUpOpts) error {
+	save := mark.CaughtUpAlone
+	if mark.Kept() || several(ctx, repo, head, len(o.others)) {
+		save = mark.CaughtUp
+	}
+	if err := save(o.key != "", floor); err != nil {
+		return fmt.Errorf("your word can't be saved, so run the same command again: %w", err)
+	}
 	return nil
 }
 
@@ -371,7 +402,12 @@ func sayCatchUp(ctx context.Context, w io.Writer, repo *gitws.Repo, state, name,
 	if halfway {
 		fmt.Fprintf(w, "THE INSTANCES ARE ON DIFFERENT VERSIONS: a change was halfway. The units of %s start on main all the same, as the copy doesn't know of it.\n", name)
 	}
-	if n.Main == "" {
+	switch {
+	case n.Main != "":
+	case n.Server != "" && n.Server != head:
+		fmt.Fprintf(w, "MAIN HERE IS AHEAD: %s has all that the git server's, %s, has, and changes that the git server hasn't.\n", head, n.Server)
+		return nil
+	default:
 		fmt.Fprintf(w, "main here, %s, has all that the git server's has.\n", head)
 		return nil
 	}

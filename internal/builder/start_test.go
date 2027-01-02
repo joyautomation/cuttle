@@ -945,7 +945,7 @@ func TestStartedBefore(t *testing.T) {
 	}
 }
 
-// The requests here are from a copy, and a catch-up ended on m3 since. Whatever the choice goes by, nothing starts below that.
+// The requests here are from a copy, and a catch-up set m3 since. Whatever the choice goes by, nothing starts below that.
 func TestNoStartGoesBelowTheFloor(t *testing.T) {
 	away := asked{err: errors.New("no answer")}
 	now := undoes(waiting(2), "r-1") // sent onto the plant before its push
@@ -996,7 +996,7 @@ func TestNoStartGoesBelowTheFloor(t *testing.T) {
 	// A floor that main hasn't: no start, with a remote and without one.
 	for _, r := range []Remote{nil, asked{held: "m4"}, away} {
 		h := &history{t: t, n: 4, remote: r, floor: "m5"}
-		if p, err := h.plan(); err == nil || !strings.Contains(err.Error(), "Run reef builder catch-up again") {
+		if p, err := h.plan(); err == nil || !strings.Contains(err.Error(), "Run reef builder catch-up again, with --server-gone if") {
 			t.Errorf("%+v %v", p, err)
 		}
 	}
