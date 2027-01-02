@@ -199,18 +199,28 @@ func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
 		return err
 	}
 	// A link or anything else that isn't a plain file is none of git's, and stays where it is.
+	// What is gone by now was removed by another git that has the object in a pack.
 	for _, id := range bad {
 		info, err := os.Lstat(r.looseFile(id))
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
 			return err
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("gitws: the file of object %s is damaged, and %s isn't a plain file: not removed", id, r.looseFile(id))
 		}
 	}
+	// Another git or a person may have put a whole file there since it was read, maybe the only
+	// whole copy. So each is read once more, right before it goes. A pack is never touched.
 	for _, id := range bad {
+		if same, err := r.looseHolds(id, blobs[id]); same || errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
 		r.logf("gitws: the file of object %s is damaged: written again", id)
-		if err := os.Remove(r.looseFile(id)); err != nil {
+		if err := os.Remove(r.looseFile(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("gitws: the file of object %s is damaged and can't be removed: %w", id, err)
 		}
 	}
@@ -224,16 +234,40 @@ func (r *Repo) writeBlobs(ctx context.Context, blobs map[string][]byte) error {
 	if len(still) > 0 {
 		return fmt.Errorf("gitws: object %s is damaged, and writing it again didn't help", still[0])
 	}
-	// One that the parent's commit has too is none of the new ones that setRef syncs.
-	for _, id := range bad {
-		if _, err := os.Lstat(r.looseFile(id)); errors.Is(err, fs.ErrNotExist) {
-			continue // git has it in a pack, and wrote no file: the second look found it right
-		}
+	return r.syncRepaired(ctx, bad, blobs)
+}
+
+// syncRepaired puts the objects of ids, which were written again, on the disk: one that the
+// parent's commit has too is none of the new ones that setRef syncs. One without a file is in a
+// pack: git had it there and wrote no file, or another git put it there just now and removed the
+// file, maybe with its directory. As in syncObjects, the packs are synced then, and read.
+func (r *Repo) syncRepaired(ctx context.Context, ids []string, blobs map[string][]byte) error {
+	for _, id := range ids {
 		for _, p := range []string{r.looseFile(id), filepath.Dir(r.looseFile(id))} {
-			if _, err := r.sync(p); err != nil {
+			if _, err := r.sync(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
+	}
+	// Looked at after the directories: until then a file that was synced can go.
+	var gone []string
+	for _, id := range ids {
+		if _, err := os.Lstat(r.looseFile(id)); errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, id)
+		}
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	if err := r.syncBelow(ctx, filepath.Join(r.dir, "objects", "pack")); err != nil {
+		return err
+	}
+	bad, err := r.readBack(ctx, gone, blobs)
+	if err != nil {
+		return err
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("gitws: object %s is damaged again after it was written", bad[0])
 	}
 	return nil
 }
@@ -267,17 +301,12 @@ func (r *Repo) readBack(ctx context.Context, ids []string, blobs map[string][]by
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		f, err := os.Open(r.looseFile(id))
+		same, err := r.looseHolds(id, blobs[id])
 		if errors.Is(err, fs.ErrNotExist) {
 			packed, ents[id] = append(packed, id), entry{oid: id}
 			continue
 		} else if err != nil {
 			return nil, err
-		}
-		same, err := isLooseBlob(f, blobs[id])
-		f.Close()
-		if err != nil {
-			return nil, fmt.Errorf("gitws: the file of object %s can't be read: %w", id, err)
 		}
 		if !same {
 			bad = append(bad, id)
@@ -290,6 +319,20 @@ func (r *Repo) readBack(ctx context.Context, ids []string, blobs map[string][]by
 		return nil
 	})
 	return bad, err
+}
+
+// looseHolds says whether the loose file of id is a whole blob with data. No file: fs.ErrNotExist.
+func (r *Repo) looseHolds(id string, data []byte) (bool, error) {
+	f, err := os.Open(r.looseFile(id))
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	same, err := isLooseBlob(f, data)
+	if err != nil {
+		return false, fmt.Errorf("gitws: the file of object %s can't be read: %w", id, err)
+	}
+	return same, nil
 }
 
 // isLooseBlob says whether f is a whole loose object of a blob with data, and nothing more. It
