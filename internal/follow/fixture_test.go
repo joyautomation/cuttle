@@ -108,7 +108,7 @@ func (b *box) join() Join {
 
 func (b *box) git(dir string, args ...string) string {
 	b.t.Helper()
-	c := exec.Command("git", args...)
+	c := exec.Command("git", append([]string{"-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)...) // or a fetch leaves git packing the repo beside the test
 	c.Env = []string{"PATH=/usr/bin:/bin", "GIT_DIR=" + dir, "HOME=/nonexistent", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"}
 	out, err := c.CombinedOutput()
