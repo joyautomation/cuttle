@@ -2,6 +2,8 @@ package instance
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/joyautomation/reef/internal/contract"
@@ -26,5 +28,24 @@ func TestAnApplyOfSingleUnitsIsntNotedAsWhatAllRun(t *testing.T) {
 		if res, err := i.Apply(context.Background(), c.req); err != nil || !res.OK || i.Last() != c.want {
 			t.Errorf("%+v: %+v %v, noted %q", c.req, res, err, i.Last())
 		}
+	}
+}
+
+// letsGo is one that releases.
+type letsGo struct{ noUnits }
+
+func (letsGo) Release(context.Context, string) (reconcile.Released, error) {
+	return reconcile.Released{Values: "none"}, nil
+}
+
+// run.json, which other commands go by, is written anew once a unit is released, as after an apply.
+func TestAReleaseIsNotedForOthers(t *testing.T) {
+	i := &Instance{Name: "a", StateDir: t.TempDir(), Nauts: &serve.NautHost{}, Sup: serve.NewSupervisor(nil)}
+	i.Rec = &reconcile.Reconciler{Host: letsGo{}, Instance: "a"}
+	if out, err := i.Release(context.Background(), "u"); err != nil || out.Values != "none" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(i.StateDir, "run.json")); err != nil {
+		t.Error(err)
 	}
 }
