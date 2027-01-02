@@ -67,7 +67,7 @@ func TestRequestsFromAnInstancesPageInBrowser(t *testing.T) {
 		for _, u := range p.status(c).Units {
 			unit = strings.TrimSuffix(u.URL, "/")
 		}
-		return p.edits(c) == 0
+		return unit != "" && p.edits(c) == 0 // it has no address before it runs
 	})
 
 	browse := func(phase string) (ids []string) {
