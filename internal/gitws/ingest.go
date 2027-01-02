@@ -845,8 +845,8 @@ func (r *Repo) Replace(ctx context.Context, id, parent string, files map[string]
 	ing := builder.Ingested{Changed: []string{}, Refused: []builder.Refusal{}, Skipped: []string{}, Unexpected: []string{}}
 	changes, blobs := map[string]entry{}, map[string][]byte{}
 	for _, p := range sortedKeys(files) {
-		e, ok := base[p]
-		if !ok || !exported(p, e) || builder.Protected(p) || savedValues(p) {
+		e := base[p] // one that isn't there has no mode, so it isn't exported
+		if !exported(p, e) || builder.Protected(p) || savedValues(p) {
 			return builder.Ingested{}, fmt.Errorf("gitws: %q is no file of %s that can be replaced", shown(p), parent)
 		}
 		if oid := r.blobID(files[p]); oid != e.oid {
