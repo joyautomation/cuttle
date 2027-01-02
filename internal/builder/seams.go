@@ -31,6 +31,10 @@ type Workspace interface {
 	// the files its upload refused): each keeps the parent's version, at
 	// or under it, and is listed in Refused.
 	Ingest(ctx context.Context, id, parent, dir string, refused []Refusal) (Ingested, error)
+	// Replace makes a commit on req/<id> that is parent with other bytes in these files, by their paths
+	// from the root, and nothing else: each has to be a regular file there that Export writes, and keeps its
+	// mode. If nothing changed, Commit is parent. Of Ingested only Commit, Tree and Changed are set.
+	Replace(ctx context.Context, id, parent string, files map[string][]byte) (Ingested, error)
 	// Diff lists the files changed from one commit to another, with their
 	// unified diffs.
 	Diff(ctx context.Context, from, to string) ([]api.FileDiff, error)

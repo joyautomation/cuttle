@@ -827,6 +827,49 @@ func (r *Repo) Ingest(ctx context.Context, id, parent, dir string, refused []bui
 	return ing, nil
 }
 
+// Replace implements builder.Workspace. Its files come from Reef's own code, and it takes them so that no fault there
+// can add, remove or link anything.
+func (r *Repo) Replace(ctx context.Context, id, parent string, files map[string][]byte) (builder.Ingested, error) {
+	if err := checkID(id); err != nil {
+		return builder.Ingested{}, err
+	}
+	if err := checkOID("parent", parent); err != nil {
+		return builder.Ingested{}, err
+	}
+	r.ingestMu.Lock()
+	defer r.ingestMu.Unlock()
+	base, err := r.lsTree(ctx, parent)
+	if err != nil {
+		return builder.Ingested{}, err
+	}
+	ing := builder.Ingested{Changed: []string{}, Refused: []builder.Refusal{}, Skipped: []string{}, Unexpected: []string{}}
+	changes, blobs := map[string]entry{}, map[string][]byte{}
+	for _, p := range sortedKeys(files) {
+		e, ok := base[p]
+		if !ok || !exported(p, e) || builder.Protected(p) || savedValues(p) {
+			return builder.Ingested{}, fmt.Errorf("gitws: %q is no file of %s that can be replaced", shown(p), parent)
+		}
+		if oid := r.blobID(files[p]); oid != e.oid {
+			changes[p], blobs[oid] = entry{e.mode, oid}, files[p]
+			ing.Changed = append(ing.Changed, p)
+		}
+	}
+	if len(changes) == 0 {
+		ing.Commit = parent
+		ing.Tree, err = r.treeOf(ctx, parent)
+		return ing, err
+	}
+	if err := r.writeBlobs(ctx, blobs); err != nil {
+		return builder.Ingested{}, err
+	}
+	if ing.Tree, err = r.writeTree(ctx, parent, changes); err != nil {
+		return builder.Ingested{}, err
+	}
+	rp, err := r.keepReplay(ctx, id, parent, "Values of request "+id+"\n", builder.Replayed{Tree: ing.Tree}, nil)
+	ing.Commit = rp.Commit
+	return ing, err
+}
+
 // Stays implements builder.Workspace. It goes by the rules by which Ingest takes a deletion.
 func (r *Repo) Stays(ctx context.Context, commit string) ([]string, error) {
 	if err := checkOID("commit", commit); err != nil {
