@@ -144,7 +144,7 @@ func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 	for _, m := range moves {
 		if m.From == c.Instance {
 			return fmt.Errorf("the unit is NOT started: it went from here to %s, by the go-ahead number %d. "+
-				"What to do if it must run here: give it a new name on %s in system.yaml, and take the old one out", m.To, r.Number, c.Instance)
+				"If it must run here, %s", m.To, r.Number, goahead.ByNewName(unit, m.To, c.Instance))
 		}
 	}
 	if here && len(moves) == 0 {
@@ -161,7 +161,7 @@ func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 	if left := r.Unfinished(unit, c.Instance, others); len(left) > 0 {
 		who := strings.Join(left, " and ")
 		return fmt.Errorf("the unit is NOT started: it was on %[1]s, which may run it still, and the go-ahead number %[2]d doesn't say that it has let go. "+
-			"It can start here once a go-ahead says so of %[1]s. Or give it a new name on %[3]s in system.yaml, and take the old one out", who, r.Number, c.Instance)
+			"It can start here once a go-ahead says so of %[1]s. Or %[3]s", who, r.Number, goahead.ByNewName(unit, who, c.Instance))
 	}
 	return nil
 }

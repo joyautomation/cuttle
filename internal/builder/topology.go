@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/store"
 	"github.com/joyautomation/reef/internal/system"
 )
@@ -69,7 +70,7 @@ func (b *Builder) cantFollow(ctx context.Context, base, commit string) (string, 
 	}
 	m := ms[0]
 	why := fmt.Sprintf("%s goes to %s, and it was on %s, which may be cut off and run it still: Reef can't move a unit between instances yet, nor rename an instance that has units. "+
-		"If it was put on %s by mistake, or must move, give it a new name on %s, and take the old one out", m.Unit, m.To, strings.Join(m.From, " and "), m.From[0], m.To)
+		"If it was put on %s by mistake, or must move, %s", m.Unit, m.To, strings.Join(m.From, " and "), m.From[0], goahead.ByNewName(m.Unit, strings.Join(m.From, " and "), m.To))
 	if len(ms) > 1 {
 		why += fmt.Sprintf(" (the same for %d more)", len(ms)-1)
 	}
@@ -93,7 +94,7 @@ func (b *Builder) cantMerge(ctx context.Context, r store.Request, base, commit s
 	for _, a := range next.Assign {
 		if was := prev.On(a.Unit); was != "" && was != a.On {
 			return fmt.Sprintf("it puts %[1]s back on %[2]s, and %[3]s has it now and would still run it: a revert can't move a unit between instances. "+
-				"If it must run on %[2]s, ask for a change that gives it a new name there and takes the old one out", a.Unit, a.On, was), nil
+				"If it must run on %[2]s, %[4]s", a.Unit, a.On, was, goahead.ByNewName(a.Unit, was, a.On)), nil
 		}
 	}
 	return b.cantFollow(ctx, base, commit)

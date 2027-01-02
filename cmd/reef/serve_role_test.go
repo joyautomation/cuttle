@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/joyautomation/reef/internal/gitws"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/instance"
 	"github.com/joyautomation/reef/internal/reconcile"

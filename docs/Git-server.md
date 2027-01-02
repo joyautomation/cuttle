@@ -391,9 +391,10 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units
   stop, and where.
 - **A unit can't move to another instance yet**, and an instance that has units can't be renamed. The old one could be cut off
-  and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. Give the unit a
-  new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
-  mistake. What the old one had saved doesn't come along.
+  and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. If it
+  must run elsewhere, do it in two changes: first take the unit out of `system.yaml`, and only when it has ended on the old
+  instance, put it on the new one with a new name. With one change both could run at the same time. This also holds for a unit
+  that was put on the wrong instance by mistake. What the old one had saved doesn't come along.
 
   The rule holds on a builder without `--signing-key`, or without a git server, too: as soon as a go-ahead is saved in its
   system repo, or any version of `system.yaml` has named two instances. Only a system that always had one instance is free of

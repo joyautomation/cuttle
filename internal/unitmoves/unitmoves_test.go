@@ -60,10 +60,10 @@ func TestMayStart(t *testing.T) {
 		"ordered":                               {held: "tank:a", homes: "pump:a pump:b tank:a", moves: []goahead.Move{mv("pump", "b", "a", ordered)}, want: "it was on b"},
 		"ordered, and signed by its old name":   {held: "tank:a", homes: "pump:a pump:b", builder: "b", mine: true, moves: []goahead.Move{mv("pump", "b", "a", ordered)}, want: "it was on b"},
 		"released":                              {held: "pump:a", homes: "pump:a pump:b", moves: []goahead.Move{mv("pump", "b", "a", released)}},
-		"released, and another home has no say": {held: "pump:a", homes: "pump:a pump:b pump:c", moves: []goahead.Move{mv("pump", "b", "a", released)}, want: "once a go-ahead says so of c. Or give it a new name on a"},
+		"released, and another home has no say": {held: "pump:a", homes: "pump:a pump:b pump:c", moves: []goahead.Move{mv("pump", "b", "a", released)}, want: "once a go-ahead says so of c. Or do it in two changes: first take pump out of system.yaml, and only when it has ended on c, put it on a with a new name"},
 
 		// It went away: whatever version starts.
-		"away, ordered":   {held: "tank:a", homes: "pump:a tank:a", moves: []goahead.Move{mv("pump", "a", "b", ordered)}, want: "it went from here to b, by the go-ahead number 7. What to do if it must run here: give it a new name on a"},
+		"away, ordered":   {held: "tank:a", homes: "pump:a tank:a", moves: []goahead.Move{mv("pump", "a", "b", ordered)}, want: "it went from here to b, by the go-ahead number 7. If it must run here, do it in two changes: first take pump out of system.yaml, and only when it has ended on b, put it on a with a new name"},
 		"away, released":  {held: "tank:a", homes: "pump:a tank:a", moves: []goahead.Move{mv("pump", "a", "b", released)}, want: "it went from here to b"},
 		"away, and given": {held: "pump:a", homes: "pump:a", moves: []goahead.Move{mv("pump", "a", "b", released)}, want: "it went from here to b"},
 
