@@ -39,7 +39,7 @@ const (
 
 	defaultSet  = 10 * time.Second
 	maxManifest = 4 << 20 // bytes; a larger one counts as asking who somebody is
-	maxAnswer   = 1 << 20 // bytes of an answer of naut's
+	maxAnswer   = 4 << 20 // bytes of an answer of naut's
 	maxName     = 200     // bytes of a setpoint's name; a longer one is dropped
 	maxHeld     = 60000   // values kept of one: three for each row that unitvalue reads
 )

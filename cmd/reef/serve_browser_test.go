@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -221,18 +222,36 @@ func TestMemAvailable(t *testing.T) {
 			t.Errorf("%q: %d %v", in, n, err)
 		}
 	}
-	left := func(n int64, err error) func() (int64, error) { return func() (int64, error) { return n, err } }
-	if n, err := atMost(5, left(3, nil)); n != 3 || err != nil {
-		t.Errorf("a limit that leaves less: %d, %v", n, err)
-	}
-	if n, err := atMost(5, left(7, nil)); n != 5 || err != nil {
-		t.Errorf("a limit that leaves more: %d, %v", n, err)
-	}
-	if _, err := atMost(5, left(0, errors.New("x"))); err == nil {
-		t.Error("a limit that can't be read")
-	}
 	if n, err := freeMemory(); err != nil || n < 1<<20 {
 		t.Errorf("this machine: %d %v", n, err)
+	}
+	was := limits
+	defer func() { limits = was }()
+	var said []string
+	var left int64
+	var wrong error
+	limits = &memoryLimits{left: func() (int64, error) { return left, wrong }, logf: func(f string, a ...any) { said = append(said, fmt.Sprintf(f, a...)) }}
+	left = 3
+	if n, err := freeMemory(); n != 3 || err != nil {
+		t.Errorf("a limit that leaves less: %d, %v", n, err)
+	}
+	left = math.MaxInt64
+	if n, err := freeMemory(); n < 1<<20 || n == left || err != nil {
+		t.Errorf("no limit: %d, %v", n, err)
+	}
+	left, wrong = 0, errors.New("it is torn")
+	b := okBrowser(testPin(t), 1)
+	b.free = freeMemory
+	for range 2 {
+		if n, err := freeMemory(); n < 1<<20 || err != nil {
+			t.Errorf("a limit that can't be read: %d, %v", n, err)
+		}
+		if err := b.mayRender(); errors.Is(err, errMemory) {
+			t.Errorf("the browser: %v", err)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "it is torn") {
+		t.Errorf("said: %q", said)
 	}
 }
 

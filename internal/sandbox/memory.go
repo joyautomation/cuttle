@@ -7,16 +7,33 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// MemoryLeft is what the limits of Reef's own cgroup and of those around it still allow, math.MaxInt64 with none. The
-// machine may have less.
-func MemoryLeft() (int64, error) { return memoryLeft("/proc/self/cgroup", "/sys/fs/cgroup") }
+// MemoryLeft is what the limits around the sandboxes still allow, math.MaxInt64 with none. The machine may have less.
+// systemd-run puts each sandbox below the user manager, wherever Reef runs, so a limit on Reef's own unit isn't one of theirs.
+func MemoryLeft() (int64, error) {
+	return memoryLeft("/proc/self/cgroup", "/sys/fs/cgroup", os.Getuid())
+}
 
-// memoryLeft is MemoryLeft for the process with this cgroup file, and the root of the cgroups. In a container the root is the container's.
-func memoryLeft(file, root string) (int64, error) {
+// sandboxesAt is the cgroup that the sandboxes of a process of uid in the cgroup own start in: app.slice of the user's
+// manager, or own when no such manager is there, as in a container without systemd.
+func sandboxesAt(own, root string, uid int) string {
+	user := fmt.Sprintf("user@%d.service", uid)
+	parts := strings.Split(own, "/")
+	at := filepath.Join("/user.slice", fmt.Sprintf("user-%d.slice", uid), user)
+	if i := slices.Index(parts, user); i >= 0 {
+		at = filepath.Join("/", filepath.Join(parts[:i+1]...))
+	} else if _, err := os.Stat(filepath.Join(root, at)); err != nil {
+		return own
+	}
+	return filepath.Join(at, "app.slice")
+}
+
+// memoryLeft is MemoryLeft for the process of uid with this cgroup file, and the root of the cgroups. In a container the root is the container's.
+func memoryLeft(file, root string, uid int) (int64, error) {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return 0, err
@@ -27,7 +44,7 @@ func memoryLeft(file, root string) (int64, error) {
 		if !ok {
 			continue // of cgroup v1, which systemd-run's limits aren't set in
 		}
-		for at := filepath.Join("/", path); ; at = filepath.Dir(at) {
+		for at := sandboxesAt(filepath.Join("/", path), root, uid); ; at = filepath.Dir(at) {
 			dir := filepath.Join(root, at)
 			for _, name := range []string{"memory.max", "memory.high"} {
 				most, err := memoryLimit(filepath.Join(dir, name))
