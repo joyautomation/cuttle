@@ -400,6 +400,44 @@ func TestGapReadsRegularFilesOfBoundedSize(t *testing.T) {
 	}
 }
 
+// What is no part of the design changes nothing, whatever lies there: it is neither followed nor opened.
+func TestGapPassesOverWhatIsNoPartOfTheDesign(t *testing.T) {
+	g := newGapDirs(t)
+	plain, first, _ := gapJSON(g)
+	for name, make := range map[string]func(g gapDirs, at string){
+		"a file":        func(g gapDirs, at string) { g.write(at, "x") },
+		"a link":        func(g gapDirs, at string) { g.write("out", "x"); g.link("../out", at) },
+		"a broken link": func(g gapDirs, at string) { g.link("nowhere", at) },
+		"a pipe":        func(g gapDirs, at string) { g.must(syscall.Mkfifo(g.path(at), 0o644)) },
+		"a huge file":   func(g gapDirs, at string) { g.write(at, ""); g.must(os.Truncate(g.path(at), 200<<20)) },
+	} {
+		for _, at := range []string{".reef", ".reef/x", "runner-labels.yaml", "AGENTS.md", "notes.md"} {
+			t.Run(name+" at "+at, func(t *testing.T) {
+				g := newGapDirs(t)
+				g.must(os.MkdirAll(filepath.Dir(g.path("design/"+at)), 0o755))
+				make(g, "design/"+at)
+				if hash, out, errs := gapJSON(g); hash != plain || out != first {
+					t.Errorf("%s %s%s", hash, out, errs)
+				}
+			})
+		}
+	}
+	// The same names further down, and one that the design names, are part of it.
+	for _, at := range []string{"sub/AGENTS.md", "sub/.reef"} {
+		g := newGapDirs(t)
+		g.link("nowhere", "design/"+at)
+		if code, _, errs := g.run(); code != 2 || !strings.Contains(errs, "is a link") {
+			t.Errorf("a link at %s: exit %d %s", at, code, errs)
+		}
+	}
+	named := newGapDirs(t)
+	named.write("design/site.yaml", "argonaut: 1\nsite: {id: x}\ndevices:\n  node1:\n    kind: server\n    bmc: {addr: 10.0.0.1, serial: S1, tls: {ca: ca.md}}\n")
+	named.link("nowhere", "design/ca.md")
+	if code, _, errs := named.run(); code != 2 || !strings.Contains(errs, "is a link") {
+		t.Errorf("a named file that is a link: exit %d %s", code, errs)
+	}
+}
+
 // The same folders give the same bytes, whatever git does in its own, and reef gap writes nothing.
 func TestGapSameBytesWithGit(t *testing.T) {
 	g := plcDirs(t)
@@ -500,5 +538,35 @@ func TestGapPrintsNoControlCharacters(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A `reef: 1` design by the command: what is no part of it is passed over, its units lie at its root, and a wrong
+// design is exit 2.
+func TestGapOfAReefDesign(t *testing.T) {
+	g := newGapDirs(t)
+	g.write("design/site.yaml", "reef: 1\nsite: {id: x}\nplaces: {p: {kind: site}}\ndevices: {node1: {kind: server}}\nunits: {u1: {role: scada, in: p, redundancy: none}}\n")
+	g.write("design/units/u1/nautilus.yaml", "name: u1\n")
+	hash, first, errs := gapJSON(g)
+	if hash == "" || !strings.Contains(first, `"site/u1/unit"`) {
+		t.Fatalf("%s%s", first, errs)
+	}
+	if code, _, errs := g.run(); code != 1 {
+		t.Errorf("exit %d %s", code, errs)
+	}
+	g.link("nowhere", "design/notes")
+	g.link("nowhere", "design/README.md")
+	g.link("nowhere", "design/cuttle")
+	if again, out, errs := gapJSON(g); again != hash || out != first {
+		t.Errorf("%s%s", out, errs)
+	}
+	g.link("nowhere", "design/units/u1/x")
+	if code, _, errs := g.run(); code != 2 || !strings.Contains(errs, "is a link") {
+		t.Errorf("a link in a unit: exit %d %s", code, errs)
+	}
+	g.must(os.Remove(g.path("design/units/u1/x")))
+	g.link("nowhere", "design/site")
+	if code, _, errs := g.run(); code != 2 || !strings.Contains(errs, "site") {
+		t.Errorf("site/ is a link: exit %d %s", code, errs)
 	}
 }

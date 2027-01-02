@@ -1,6 +1,10 @@
 package gap
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/joyautomation/reef/internal/manifest"
+)
 
 type baselineCheck struct{}
 
@@ -36,11 +40,21 @@ func (baselineCheck) Run(in *Input) []Finding {
 		ev := []Evidence{{File: r.File, TakenAt: ts(r.When), By: r.By}}
 		fr := freshness(in.At, r.When, max)
 		var status, observed string
+		counts, why := true, ""
+		if in.Design.Site.Format() == manifest.FormatReef {
+			counts, why = r.isOf(t)
+		}
 		switch {
 		case r.Bad != "":
 			status, observed = StatusUnreadable, r.Bad
 		case in.Results.Poisoned(r):
 			status, observed = StatusUnreadable, "an unreadable run is newer than this result"
+		case !counts:
+			// It is of no test that the design has: as if there was none.
+			status, observed, fr = StatusUnobserved, why, None
+			if t.Mode == "manual" {
+				status = StatusManual
+			}
 		default:
 			switch r.Status {
 			case "PASS":

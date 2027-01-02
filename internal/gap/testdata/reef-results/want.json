@@ -1,0 +1,340 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:70d19564eeccb16b997b2ba3bfb784fc2d19564e48c15ccd08358916fd2d2d6f",
+  "summary": {
+    "total": 13,
+    "open": 9,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 1,
+      "missing": 0,
+      "ok": 4,
+      "unexpected": 0,
+      "unobserved": 8,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 0
+    },
+    "freshness": {
+      "fresh": 4,
+      "none": 9,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/t-fail-old/result",
+      "layer": "baseline",
+      "entity": "T-fail-old",
+      "check": "result",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "the result does not count: it was given for another definition of this test",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-fail-old"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T090000Z/results.json",
+          "taken_at": "2026-12-12T09:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-fail-old"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-hand-old/result",
+      "layer": "baseline",
+      "entity": "T-hand-old",
+      "check": "result",
+      "status": "manual",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "the result does not count: it was given for another definition of this test",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-hand-old"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T090000Z/results.json",
+          "taken_at": "2026-12-12T09:00:00Z",
+          "by": "operator"
+        }
+      ],
+      "tests": [
+        "T-hand-old"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "baseline/t-hand/result",
+      "layer": "baseline",
+      "entity": "T-hand",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-hand"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T090000Z/results.json",
+          "taken_at": "2026-12-12T09:00:00Z",
+          "by": "operator"
+        }
+      ],
+      "tests": [
+        "T-hand"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "baseline/t-newest/result",
+      "layer": "baseline",
+      "entity": "T-newest",
+      "check": "result",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "the result does not count: it was given for another definition of this test",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-newest"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T090000Z/results.json",
+          "taken_at": "2026-12-12T09:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-newest"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-none/result",
+      "layer": "baseline",
+      "entity": "T-none",
+      "check": "result",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "the result does not count: it does not say for which definition of the test it was given",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-none"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T090000Z/results.json",
+          "taken_at": "2026-12-12T09:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-none"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-now/result",
+      "layer": "baseline",
+      "entity": "T-now",
+      "check": "result",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "pass",
+      "observed": "pass",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-now"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T090000Z/results.json",
+          "taken_at": "2026-12-12T09:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-now"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "baseline/t-old/result",
+      "layer": "baseline",
+      "entity": "T-old",
+      "check": "result",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "pass",
+      "observed": "the result does not count: it was given for another definition of this test",
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests.T-old"
+      },
+      "evidence": [
+        {
+          "file": "2026-12-12T090000Z/results.json",
+          "taken_at": "2026-12-12T09:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-old"
+      ],
+      "closer": "tool"
+    },
+    {
+      "id": "plc/well-1/applied",
+      "layer": "plc",
+      "entity": "well-1",
+      "check": "applied",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "unit well-1 applied, healthy, at the design's tree",
+      "observed": "applied, healthy, tree matches",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.plc1.plc.cuttle"
+      },
+      "evidence": [
+        {
+          "file": "reef.instance/v1/box-1/2026-12-12T110000Z/instance.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-newest"
+      ],
+      "closer": "agent"
+    },
+    {
+      "id": "plc/well-1/check",
+      "layer": "plc",
+      "entity": "well-1",
+      "check": "check",
+      "status": "ok",
+      "freshness": "fresh",
+      "open": false,
+      "expected": "no error",
+      "observed": "0 errors, 0 warnings",
+      "design": {
+        "file": "site.yaml",
+        "path": "devices.plc1.plc.cuttle"
+      },
+      "evidence": [
+        {
+          "file": "naut-check/v1/well-1/2026-12-12T110000Z/check.json",
+          "taken_at": "2026-12-12T11:00:00Z"
+        },
+        {
+          "file": "naut-check/v1/well-1/2026-12-12T110000Z/exit-code.txt",
+          "taken_at": "2026-12-12T11:00:00Z"
+        }
+      ],
+      "tests": [
+        "T-newest"
+      ],
+      "closer": "agent"
+    },
+    {
+      "id": "site/box-1/instance",
+      "layer": "site",
+      "entity": "box-1",
+      "check": "instance",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "observed": "this version has no check that proves this instance",
+      "design": {
+        "file": "site.yaml",
+        "path": "instances.box-1"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/control/network",
+      "layer": "site",
+      "entity": "control",
+      "check": "network",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "10.20.0.0/24",
+      "observed": "this version has no check that proves this network",
+      "design": {
+        "file": "site.yaml",
+        "path": "networks.control"
+      },
+      "evidence": [],
+      "tests": [
+        "T-fail-old"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "site/p101/equipment",
+      "layer": "site",
+      "entity": "P101",
+      "check": "equipment",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "Pump, unit well-1",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.P101"
+      },
+      "evidence": [],
+      "tests": [
+        "T-now",
+        "T-old",
+        "T-none",
+        "T-hand",
+        "T-hand-old"
+      ],
+      "closer": "person"
+    },
+    {
+      "id": "site/well-1/unit",
+      "layer": "site",
+      "entity": "well-1",
+      "check": "unit",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "role control, on box-1",
+      "observed": "this version has no check that proves this unit",
+      "design": {
+        "file": "site.yaml",
+        "path": "units.well-1"
+      },
+      "evidence": [],
+      "tests": [
+        "T-old"
+      ],
+      "closer": "agent"
+    }
+  ]
+}

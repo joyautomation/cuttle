@@ -1,5 +1,5 @@
 {
-  "schema": "cuttle.instance/v1",
+  "schema": "reef.instance/v1",
   "instance": "lab-1",
   "units": [
     {

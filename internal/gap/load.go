@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +34,25 @@ type Test struct {
 	Mode   string   `yaml:"mode"`
 }
 
+// Definition is the hash of what the test is: its id, title and mode, and what it covers in the order written, each as
+// its length in bytes, a colon, its bytes and a comma (docs/GAP-REPORT.md section 2, "Results folder").
+func (t Test) Definition() string {
+	h := sha256.New()
+	for _, s := range append([]string{"reef.test/v1", t.ID, t.Title, t.Mode, strconv.Itoa(len(t.Covers))}, t.Covers...) {
+		fmt.Fprintf(h, "%d:%s,", len(s), s)
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// isOf says whether the result was given for the test as it is defined now, and if not, why.
+func (r Result) isOf(t Test) (bool, string) {
+	var d string
+	if json.Unmarshal(r.Definition, &d) != nil || d == "" {
+		return false, "the result does not count: it does not say for which definition of the test it was given"
+	}
+	return d == t.Definition(), "the result does not count: it was given for another definition of this test"
+}
+
 // Design is what the checks need from the design folder: the site manifest, the baseline
 // tests and the per-site maximum ages.
 type Design struct {
@@ -50,12 +70,24 @@ type testsFile struct {
 }
 
 // LoadDesign reads site.yaml (checked with the manifest rules) and tests.yaml, and hashes
-// every file in the folder. Any problem with the design is one *DesignError that lists every
+// the design's files (hash.go). Any problem with the design is one *DesignError that lists every
 // problem found in both files, so exit 2 says everything to fix at once.
 func LoadDesign(fsys fs.FS) (*Design, error) {
 	fsys = withoutGit{fsys}
+	d, err := readDesign(fsys)
+	if err != nil {
+		return nil, err
+	}
+	if d.Hash, err = hashDesign(fsys, d.Site.Format(), namedFiles(d.Site)); err != nil {
+		return nil, &DesignError{errors.New(said(err))}
+	}
+	return d, nil
+}
+
+// readDesign is LoadDesign without the hash.
+func readDesign(fsys fs.FS) (*Design, error) {
 	site, ages, problems := loadSite(fsys)
-	tests, tprobs := loadTests(fsys)
+	tests, tprobs := loadTests(fsys, site != nil && site.Format() == manifest.FormatReef)
 	problems = append(problems, tprobs...)
 	var rendered map[string]string
 	if site != nil {
@@ -68,11 +100,7 @@ func LoadDesign(fsys fs.FS) (*Design, error) {
 	if len(problems) > 0 {
 		return nil, &DesignError{errors.New(strings.Join(problems, "\n  "))}
 	}
-	h, err := hashTree(fsys)
-	if err != nil {
-		return nil, &DesignError{errors.New(said(err))}
-	}
-	return &Design{Site: site, Tests: tests, MaxAge: ages, Hash: h, SwitchConfig: rendered}, nil
+	return &Design{Site: site, Tests: tests, MaxAge: ages, SwitchConfig: rendered}, nil
 }
 
 // withoutGit is a design folder without git's own folder or file, at any depth: nothing in it is part of the
@@ -112,10 +140,14 @@ func (w withoutGit) ReadDir(name string) ([]fs.DirEntry, error) {
 	return out, nil
 }
 
-// loadTests reads tests.yaml and returns every problem with it.
-func loadTests(fsys fs.FS) ([]Test, []string) {
+// loadTests reads tests.yaml and returns every problem with it. A `reef: 1` design without one has no tests, which
+// the report says.
+func loadTests(fsys fs.FS, reef bool) ([]Test, []string) {
 	bad := func(err error) ([]Test, []string) { return nil, []string{"tests.yaml: " + said(err)} }
 	raw, err := fs.ReadFile(fsys, "tests.yaml")
+	if reef && errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return bad(err)
 	}
@@ -129,6 +161,9 @@ func loadTests(fsys fs.FS) ([]Test, []string) {
 	}
 	dec.KnownFields(true)
 	if err := dec.Decode(&tf); err != nil && !errors.Is(err, io.EOF) {
+		return bad(err)
+	}
+	if err := yamlfile.Exact(raw, &tf, reef); err != nil {
 		return bad(err)
 	}
 	var probs []string
@@ -153,31 +188,6 @@ func loadTests(fsys fs.FS) ([]Test, []string) {
 	return tf.Tests, printables(probs)
 }
 
-// hashTree hashes file paths and contents in sorted path order. What can't be read, as a link, is an error:
-// the hash says which design was judged.
-func hashTree(fsys fs.FS) (string, error) {
-	h := sha256.New()
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		b, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(h, "%s\x00%d\x00", p, len(b))
-		h.Write(b)
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
-}
-
 // stampLayout is the only valid folder-name time format (GAP-REPORT.md section 2).
 const stampLayout = "2006-01-02T150405Z"
 
@@ -199,6 +209,9 @@ type Result struct {
 	By       string   `json:"by"`
 	Detail   string   `json:"detail"`
 	Evidence []string `json:"evidence"`
+	// Definition is the hash of the test's definition when it ran (Test.Definition). It counts in `reef: 1` only, so
+	// that anything may be there in a result for another design.
+	Definition json.RawMessage `json:"definition"`
 
 	When time.Time `json:"-"` // parsed At, or the run time when At is bad or empty
 	File string    `json:"-"` // results.json path relative to the results root
@@ -640,6 +653,7 @@ func designProblems(fsys fs.FS, m *manifest.Manifest) []string {
 			seen[e] = n
 		}
 	}
+	reef := m.Format() == manifest.FormatReef
 	var ids []string
 	for _, e := range m.Entities() {
 		ids = append(ids, e.ID)
@@ -669,7 +683,7 @@ func designProblems(fsys fs.FS, m *manifest.Manifest) []string {
 					a(k)
 				}
 			}))
-			if sw.Config != "" {
+			if sw.Config != "" && !reef { // in `reef: 1` siteFileProblems looks
 				if !fs.ValidPath(sw.Config) {
 					out = append(out, fmt.Sprintf("site.yaml: devices.%s.switch.config: %q is not a path inside the design folder", id, sw.Config))
 				} else if st, err := fs.Stat(fsys, sw.Config); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -682,12 +696,53 @@ func designProblems(fsys fs.FS, m *manifest.Manifest) []string {
 			}
 		}
 	}
+	if reef {
+		out = append(out, siteFileProblems(fsys, m)...)
+	}
 	out = append(out, cuttleProblems(fsys, m)...)
 	sort.Strings(out)
 	return out
 }
 
-// cuttleProblems holds every plc.cuttle to cuttle/system.yaml: the instance must be an
+// siteFileProblems holds a `reef: 1` design to its folder site/: each file that the site manifest names is there, and
+// nothing else is.
+func siteFileProblems(fsys fs.FS, m *manifest.Manifest) []string {
+	var out []string
+	named := map[string]bool{}
+	for _, n := range m.NamedFiles() {
+		at := fmt.Sprintf("site.yaml: %s: %q ", n.At, n.File)
+		if !fs.ValidPath(n.File) || !strings.HasPrefix(n.File, manifest.SiteDir+"/") {
+			out = append(out, at+"is not a path in the folder "+manifest.SiteDir+"/, where every file that the design names lies")
+			continue
+		}
+		named[n.File] = true
+		if st, err := fs.Stat(fsys, n.File); errors.Is(err, fs.ErrNotExist) {
+			out = append(out, at+"is not in the design folder")
+		} else if err != nil {
+			out = append(out, at+"cannot be read: "+reason(err))
+		} else if !st.Mode().IsRegular() {
+			out = append(out, at+"is not a file")
+		}
+	}
+	err := fs.WalkDir(fsys, manifest.SiteDir, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case p == manifest.SiteDir && errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			out = append(out, fmt.Sprintf("%s cannot be read: %s", p, reason(err)))
+			return fs.SkipDir
+		case !d.IsDir() && !named[p]:
+			out = append(out, p+": nothing in site.yaml names this file")
+		}
+		return nil
+	})
+	if err != nil {
+		out = append(out, manifest.SiteDir+" cannot be read: "+reason(err))
+	}
+	return out
+}
+
+// cuttleProblems holds every plc.cuttle to system.yaml: the instance must be an
 // instance it declares and the unit an assigned unit, and the unit's folder must be there.
 func cuttleProblems(fsys fs.FS, m *manifest.Manifest) []string {
 	var out []string
@@ -700,7 +755,7 @@ func cuttleProblems(fsys fs.FS, m *manifest.Manifest) []string {
 			continue // a bad name was reported by the manifest check
 		}
 		if !loaded {
-			sys, sysErr = manifest.ReadSystem(fsys)
+			sys, sysErr = manifest.ReadSystem(fsys, m.Format())
 			loaded = true
 		}
 		at := "site.yaml: devices." + id + ".plc.cuttle"
@@ -710,13 +765,14 @@ func cuttleProblems(fsys fs.FS, m *manifest.Manifest) []string {
 		}
 		hi, hu := sys.Has(p.Cuttle.Instance, p.Cuttle.Unit)
 		if !hi {
-			out = append(out, fmt.Sprintf("%s.instance: %q is not an instance in cuttle/system.yaml", at, p.Cuttle.Instance))
+			out = append(out, fmt.Sprintf("%s.instance: %q is not an instance in %s", at, p.Cuttle.Instance, m.Format().SystemFile()))
 		}
 		if !hu {
-			out = append(out, fmt.Sprintf("%s.unit: %q is not an assigned unit in cuttle/system.yaml", at, p.Cuttle.Unit))
+			out = append(out, fmt.Sprintf("%s.unit: %q is not an assigned unit in %s", at, p.Cuttle.Unit, m.Format().SystemFile()))
 		}
-		if st, err := fs.Stat(fsys, manifest.CuttleUnitDir(p.Cuttle.Unit)); err != nil || !st.IsDir() {
-			out = append(out, fmt.Sprintf("%s.unit: %s is not a folder of the design", at, manifest.CuttleUnitDir(p.Cuttle.Unit)))
+		dir := m.Format().UnitDir(p.Cuttle.Unit)
+		if st, err := fs.Stat(fsys, dir); err != nil || !st.IsDir() {
+			out = append(out, fmt.Sprintf("%s.unit: %s is not a folder of the design", at, dir))
 		}
 	}
 	return out
@@ -741,8 +797,8 @@ func maxAgesOf(m *manifest.Manifest) MaxAges {
 			a.NautCheck = d
 		case "logix-diff":
 			a.LogixDiff = d
-		case "cuttle-instance":
-			a.CuttleInstance = d
+		case "reef.instance":
+			a.Instance = d
 		case "incus-inventory":
 			a.IncusInventory = d
 		case "kube-inventory":

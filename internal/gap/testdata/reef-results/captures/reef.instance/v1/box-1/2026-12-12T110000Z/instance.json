@@ -1,0 +1,1 @@
+{"schema": "reef.instance/v1", "instance": "box-1", "units": [{"unit": "well-1", "commit": "2222222222222222222222222222222222222222", "tree": "1111111111111111111111111111111111111111", "applied_at": "2026-12-12T10:00:00Z", "apply_result": "ok", "health": "ok"}], "requests": []}

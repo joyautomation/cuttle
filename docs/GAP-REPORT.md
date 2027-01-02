@@ -6,8 +6,12 @@ Only `reef gap` is in this repository so far. This text also speaks of collector
 `reef import`, `reef-lab` and a page (`reef ui`), and of their packages; they are not here yet.
 A section that is wholly about one of those says so at its top.
 
-Cuttle is what Reef was called before. The capture kind `cuttle-instance/v1`, its schema and the
-design's `cuttle/` folder still have that name. `argonaut` is the name of the design format.
+Cuttle is what Reef was called before. The key `plc.cuttle`, and the folder `cuttle/` of an
+`argonaut: 1` design, still have that name.
+
+A design is in one of two formats, and the format line in its `site.yaml` says which: `argonaut: 1` or
+`reef: 1`. What this text says holds for both, unless it names one. Section 2a has what only
+`reef: 1` has.
 
 ## 1. The contract
 
@@ -43,8 +47,10 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
 
 ### Design folder
 
-- **`site.yaml`**: the site manifest format, marked `argonaut: 1`, loaded and checked by
-  `internal/manifest`. Loading is strict: an unknown key is an error. "Declared, never
+- **`site.yaml`**: the site manifest, loaded and checked by `internal/manifest`. It has exactly one of
+  the format lines `argonaut: 1` and `reef: 1`; both, neither or another number is an error.
+  Loading is strict: an unknown key is an error, and so is a key or an address of `reef: 1` in an
+  `argonaut: 1` design, also an empty one. "Declared, never
   discovered": an entity exists because the design says so. `expect` is optional.
 - **reef's additions** go only where a check needs them. In v0 that is BMC expectations
   (address, serial, firmware versions, BIOS baseline settings), switch intent (VLANs, port modes,
@@ -55,7 +61,7 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
 
   ```yaml
   site:
-    max-age: { redfish-inventory: 7d, running-config: 24h, naut-check: 24h, logix-diff: 24h, cuttle-instance: 24h, incus-inventory: 24h, kube-inventory: 24h, port-look: 7d, results: 7d }  # d/h/m/s; unknown kinds rejected
+    max-age: { redfish-inventory: 7d, running-config: 24h, naut-check: 24h, logix-diff: 24h, reef.instance: 24h, incus-inventory: 24h, kube-inventory: 24h, port-look: 7d, results: 7d }  # d/h/m/s; unknown kinds rejected
   devices:
     node1:                         # kind: server only
       bmc:
@@ -85,11 +91,28 @@ reef gap <design-dir> --captures <dir> --results <dir> [--at <time>] [--json]
   entity IDs it proves) and `mode` (`auto` or `manual`). `TEST-PLAN.md` stays as prose for
   people. The gap report reads only `tests.yaml`.
 - **`unverified`** entries are listed in the report, never failed.
-- The report's `design` field is a content hash of the design folder's files, so a report
-  states exactly which design it judged. Git's own folder or file, `.git` at any depth, is no
-  part of it. Every other file is, whether the checks read it or not, so one that cannot be read
-  (a link, a pipe, a file past the limit) is a design error.
-- A YAML file of the design (`site.yaml`, `tests.yaml`, `cuttle/system.yaml`) is one document. A
+- The report's `design` field is a content hash of the design's files, so a report
+  states exactly which design it judged. What is in it goes by the format.
+- **The hash of an `argonaut: 1` design.** Out of it, and never opened, are git's own folder or file
+  (`.git`, at any depth) and, only at the root of the folder, what is no part of a design: `.reef/`
+  (Reef's own folder, with the results), `runner-labels.yaml`, `AGENTS.md` and every other `*.md`. So
+  a new result or a log there doesn't change the hash, and a link there is nobody's business. Every other
+  file is in it, whether the checks read it or not, and so is each file that the design names,
+  wherever it lies and also when it is an `.md`. One that is in and cannot be read (a link, a
+  pipe, a file past the limit) is a design error.
+- **The hash of a `reef: 1` design** covers exactly `site.yaml`, `tests.yaml`, `approvers.yaml` and
+  `system.yaml`, and every file in `site/` and `units/`, as far as they are there. Nothing else in the
+  folder is opened. One of those four that is a folder, or `site` or `units` that is a file, is a design error, and so is
+  what can't be read.
+- The hash of an `argonaut: 1` design covered the files named above too until this version, so that the same design can have another
+  hash now. What was signed for the old one, such as a plan, has to be made again.
+- **Nothing of `site.yaml` and `tests.yaml` is left out in silence.** YAML allows some things that the decoder drops, or takes for
+  another value, without an error. Each is an error here, in both formats: an entry whose key is
+  null (`~`, `null`, nothing), an empty entry in a list, a key that is there twice in two ways of
+  writing (`10` and `0xA`, or through an alias), a key that is no text, such as `10`, that a map has and what it merges (`<<`) has too, spelled the same (not in `vlans`, whose keys are numbers), and a number with a
+  fraction where a whole one belongs, also as a key. All but the last are errors in a free-form value such as `bindings` too, also where nothing
+  would be dropped. Section 2a has what `reef: 1` refuses besides. An `argonaut: 1` design with one of them loaded until this version.
+- A YAML file of the design (`site.yaml`, `tests.yaml`, `system.yaml`) is one document. A
   second one (after a line `---`) is an error, since only the first would be read.
 
 ### Limits
@@ -156,7 +179,7 @@ captures/<kind>/<target>/<taken-at>/   # e.g. captures/redfish-inventory/v1/node
   capture of a declared target in **another version of such a kind** (`v2`, also `V1`, another
   spelling of the kind, or no version) is evidence like any other, but `unreadable`: when it is the newest, the
   checks that read the kind are open, whatever an older `v1` says; when a newer `v1` is there, that
-  one counts. For a target that the design does not declare, one is listed only for a switch or an
+  one counts (a capture of an instance is stricter: section 3a). For a target that the design does not declare, one is listed only for a switch or an
   instance.
 - **A capture later than `--at` is left out as a whole**, whatever it holds. Without `--at` that is
   the present by this machine's clock, so the captures of a collector whose clock runs fast are
@@ -165,7 +188,7 @@ captures/<kind>/<target>/<taken-at>/   # e.g. captures/redfish-inventory/v1/node
 ### Results folder
 
 ```
-results/<run-at>/results.json   # {run, site, results:[{id, status, at, by, detail, evidence[]}]}
+results/<run-at>/results.json   # {run, site, results:[{id, status, at, by, detail, evidence[], definition}]}
 ```
 
 - Only runs at or before `--at` count. For each test ID the newest result counts.
@@ -184,6 +207,144 @@ results/<run-at>/results.json   # {run, site, results:[{id, status, at, by, deta
 - A manual test is signed off by a result entry with `by` set to a person. That is a record in
   the results, not someone's word in a chat. For physical work, the system still checks
   the result itself, through the entity's own captures.
+- **`definition`: which test it was (`reef: 1` only).** A result counts only if its `definition` is the hash of the test as
+  `tests.yaml` defines it now. With another one, or none, it is no result, whether it was a pass or a fail: the finding is
+  `unobserved` (`manual` for a manual test), freshness `none`, open, and says why. The newest result is picked first, so an older
+  one that has the right hash doesn't stand in for it. In `argonaut: 1` the field is not read.
+
+  The hash is over the values of the test and not over its YAML text, so comments, quotes and the order of keys don't count. It is
+  `sha256:` and the lower-case hex SHA-256 of these strings, each written as its length in bytes (decimal), a colon,
+  its bytes (UTF-8) and a comma: `reef.test/v1`, `id`, `title`, `mode`, how many `covers` there are (decimal), and then each of
+  `covers` in the order written. All are as in the file, capitals too. For
+  `{id: T-1, title: The pump starts, mode: auto, covers: [P101, P102]}` that is
+
+  ```
+  12:reef.test/v1,3:T-1,15:The pump starts,4:auto,1:2,4:P101,4:P102,
+  sha256:694483eedf65685271f0700a2522c411a449dd99bf41a0522c2bcaa5a3bc7e16
+  ```
+
+## 2a. What only `reef: 1` has
+
+### The folder
+
+| At the root | What |
+|---|---|
+| `site.yaml` | the site manifest |
+| `tests.yaml` | the tests. Without it there are no tests, which is an open finding (`baseline/plan/tests`) and no error |
+| `approvers.yaml` | who may approve a change of the design. Not read by this report |
+| `site/` | every file that `site.yaml` names, and nothing else |
+| `system.yaml` | the instances, and which unit is assigned to which. Needed only when a `plc.cuttle` names one |
+| `units/<unit>/` | one controller program each |
+
+Each file that `site.yaml` names (`switch.config`, `profile`, `bmc.tls.ca`, `auth.ldap.ca`, `auth.local.accounts`,
+`manifest` of a source, `symbols`, `mimic` and `scene`) is written as a clean path that begins with `site/`, and
+has to be there. A file in `site/` that nothing names is an error. There is no `cuttle/` folder: where
+this text says `cuttle/system.yaml` and `cuttle/units/`, a `reef: 1` design has `system.yaml` and `units/`.
+
+### How it is written
+
+`site.yaml` and `tests.yaml` say each thing in one plain way, so that a person, a checker and the decoder read the same. These are
+errors: a tag (`!!str 10`, `!!binary`), a merge (`<<`), an alias or an empty text as a key, a key with no value
+(leave it out, or write `{}` for an item with nothing to say), and, where the format wants a number, one in another way than with plain decimal digits
+(`010`, `0xA`, `1e1`). A value may be an alias, but no tweak can move that one.
+
+### Who says what
+
+A place, device, link, network, instance, unit, piece of equipment or flow may have:
+
+- **`status`**: `planned` (to be built) or `existing` (somebody says that it is there; the default). Nothing else:
+  that something is confirmed comes from evidence, and is never written.
+- **`unverified: "why"`**: the whole item is assumed. The why can't be empty.
+- **`about: {<path>: {from, ref, by, assumed, others}}`**: where a value comes from. The path goes from the item down,
+  keys with a dot between them and `[n]` for a place in a list, counted from 0 (`addr.control`, `hwaddr[0].mac`). It
+  has to lead to one value, or a list of plain values, and to one only. `.` is the whole item.
+  - `from` is `talk`, `document`, `import`, `network`, `standard` or `agent`. `ref` is the request's id for `talk`,
+    the capture's id for `network`, for `document` the file's name, its SHA-256 (64 lower-case hex digits) and the
+    page or cell, and for `standard` the word `project`, `customer` or `joy` (Joy Automation's own) and then the
+    rule. These four need it. Of a `document`'s, only the SHA-256 is looked for.
+  - `assumed: "why"` marks a value as assumed. `from: agent` needs it. `.` can't have it, nor `others`; an item
+    with `.` from the agent is `unverified`.
+  - `others: [{value, from, ref}]` are sources that say another value. The agent is none.
+
+The file can't prove what a person said. This report checks the form of these words, and no status
+or freshness goes by them, but for `unverified`.
+
+### Sections
+
+```yaml
+reef: 1
+site: { id: example-water, name: "Small water system" }
+places:
+  well-1-site: { kind: site, name: "Well 1" }
+  booster-site: { kind: site, name: "Tank and booster station" }
+networks:
+  control: { cidr: 10.20.0.0/24, gateway: "@control+1" }
+devices:
+  box1: { kind: host, in: booster-site, addr: { control: "@control+10" } }
+instances:
+  box-1: { on: box1 }
+units:
+  well-1: { title: "Well 1", role: control, in: well-1-site, on: box-1, redundancy: none, may-stop-for: 30m }
+  booster-1: { role: control, in: booster-site, on: box-1, redundancy: none }
+equipment:
+  P101: { type: Pump, class: CentrifugalPump, in: well-1-site, unit: well-1, label: "Well 1 pump" }
+  TK301: { type: Tank, in: booster-site, unit: booster-1 }
+flows:
+  - { from: P101, to: TK301, medium: water }
+tweaks:
+  - { id: well-1-stop, label: "Well 1 may stop for", group: Site, set: units.well-1.may-stop-for, value: duration,
+      min: 1m, max: 24h, step: 1m, affects: "whether Well 1 needs a standby", by: agent }
+```
+
+| Section | Keys (**required**) | Ids |
+|---|---|---|
+| `networks` | **`cidr`** with nothing set past its length, `gateway` inside it, `vlan` that is in `vlans` when that exists | letters, digits, `-`, `_` |
+| `instances` | `on`: a device | as in `system.yaml`: lower-case letters, digits, `-` |
+| `units` | **`role`** (`control`, `scada`), **`in`** (a place), **`redundancy`** (`none`, `standby`), `title`, `on` (one of `instances`), `may-stop-for` (`30m`) | the folder in `units/`: lower-case letters, digits, `-` |
+| `equipment` | **`type`**, **`in`** (a place), `class`, `unit` (one of `units`), `label` | as in the unit's `plant.yaml`: letters, digits, `_`, a letter first |
+| `flows` | **`from`** and **`to`** (two different pieces of equipment; each from-to pair once, and the way back is another flow), `medium` | none |
+
+- An id of a network, instance, unit or piece of equipment has at most 63 characters. Each id is there once in all sections
+  together (devices, rings, clusters, guests, services and these), where capitals make no difference. Places have their own.
+- **What is still missing is no error**: a unit on no instance, an instance on no machine or not in
+  `system.yaml`, a unit without a folder, `standby`, sources that disagree. This version doesn't list those either.
+- **Addresses.** `"@control+11"` is address 11 of the network `control`, counted from its first address; plain digits, no zero in
+  front. It may stand wherever an address may, for IPv4 and IPv6. Loading the design puts the address in its
+  place, so the report shows that one; the file is never written. For all addresses, plain ones too:
+  - under `addr`, and for `bmc.addr`, `switch.mgmt`, `plc.addr`, a `vip` and a `gateway`, it is an IP address;
+  - one under `addr.<network>` lies in that network;
+  - none is the first or last address of an IPv4 network of the design (one of two addresses or fewer has neither);
+  - two items can't have the same, nor one item twice under `addr`. A `gateway`, an `ntp` server and a service's `addr` only point at an
+    address, and may be that of an item.
+
+### Tweaks
+
+A tweak is a value of the design that a person may move. This version checks the list and moves nothing.
+
+- **`id`** (once in the list), **`label`**, **`group`** and **`affects`** are words for the person. **`by`** is `agent` or
+  `person`; at most 6 of one group are the agent's.
+- **`set`** is the path of the value from the top of `site.yaml`, written as in `about`. It is there, is one value, and is no
+  other tweak's. It can't be in `tweaks`, or be the format line, `status`, `unverified`, `evidence`, `note` or in `about`, nor
+  have a YAML anchor or come from an alias, since moving it would move more.
+- **`value`** is its type: `number`, `duration`, `choice` (one of `choices`, two or more), `text` or `network`. What is there now
+  is of that type. `min`, `max` and `step` are for a number or a duration, and what is there now lies between
+  them; `unit` is for a number.
+
+### What the report says of them
+
+**No check of this version proves a network, an instance, a unit of `units`, a piece of equipment or a flow.** So that
+none passes in silence, each has one finding of the layer `site`, with freshness `none`. It is `unobserved` and open, and its words
+say so; one marked `unverified` has that status, and is listed and not open, like every `unverified` entry (section 5).
+
+| ID | For |
+|---|---|
+| `site/<id>/network`, `/instance`, `/unit`, `/equipment` | the item of that name |
+| `site/<from>/flow/<to>` | the flow |
+
+So a `reef: 1` site that declares any of these, other than as `unverified`, can't exit 0 yet. A test result that covers
+an item doesn't change its finding. The checks of sections 3 to 3c go on as they are. A capture of a declared instance or unit
+(`reef.instance/v1`, `naut-check/v1`, `logix-diff/v1`) is not `unexpected`. Where no check reads it, nothing is said about it: that of a unit that no `plc.cuttle` names, and a
+`logix-diff/v1` of one whose PLC has no `logix`.
 
 ## 3. Checks
 
@@ -197,8 +358,9 @@ grouped by layer.
 | `incus` | the capture is of the declared project; each declared member is in the cluster and online; each declared guest is present, in its `expect` state and of the type its kind says (`vm` or `container`), and, only where the design declares them, has the `incus.autostart` and `incus.memory` it says; no other member or instance; a standalone host (no cluster) has the same checks without members and spread; guests a spread rule keeps apart sit on different members | `incus-inventory/v1` |
 | `link` | one finding per link with an end on a `lantronix-webstax` switch: does the switch confirm where that cable goes (section 3c); a live port with no link in the design | `port-look/lantronix-webstax/v1` (with `running-config/lantronix-webstax/v1` and `incus-inventory/v1` for addresses) |
 | `kube` | the capture is of the declared API address; each declared node is present and Ready; no other node; the server version, if the design names one | `kube-inventory/v1` |
-| `plc` | the unit passes `naut check` (one finding per error diagnostic); the cuttle instance applied the unit at the design's tree; with `plc.logix`, the round trip passes `naut logix diff` | `naut-check/v1`, `logix-diff/v1`, `cuttle-instance/v1` |
+| `plc` | the unit passes `naut check` (one finding per error diagnostic); the instance applied the unit at the design's tree; with `plc.logix`, the round trip passes `naut logix diff` | `naut-check/v1`, `logix-diff/v1`, `reef.instance/v1` |
 | `baseline` | each test in `tests.yaml` has a result; its newest result passes; the result is fresh; no result exists for an ID the plan lacks | results |
+| `site` | nothing is compared: one finding for each network, instance, unit, piece of equipment and flow of a `reef: 1` design (section 2a) | none |
 
 **Switch details (v0).** The desired side is the design's `switch.config` template rendered with
 the switch's intent (`internal/swconf`, the same renderer the lab uses). Both sides are parsed
@@ -252,21 +414,24 @@ reef reads only its contract fields (`schema`, `diagnostics[].file/line/severity
   the unit folder. `plc.project` and `plc.tags` no longer exist (a design that has them is
   refused). A PLC with no `cuttle` is held to nothing here.
 - **Captures, keyed by unit.** `naut-check/v1` (`check.json`) and `logix-diff/v1` (`diff.json`),
-  each beside `exit-code.txt`, target = the **unit**; `cuttle-instance/v1` (`instance.json`),
+  each beside `exit-code.txt`, target = the **unit**; `reef.instance/v1` (`instance.json`),
   target = the **instance**. The naut JSON is naut's stdout byte for byte; `instance.json` is
-  what `cuttle status --json` printed (`cuttle.instance/v1`: `{instance, units: [{unit, commit, tree,
+  what `reef status --json` printed (schema `reef.instance/v1`: `{instance, units: [{unit, commit, tree,
   applied_at, apply_result, health}], requests: [{id, state, refs, merge_commit}]}`; `requests[]` also
   feeds the findings' `request` field (section 4); the
   parsing is in `internal/gap/cuttle.go` only). Exit 1 (check) and 1 or 3 (diff) are answers, so
   the capture outcome stays `ok`; a run that did not happen or exited 2 is outcome `error`. For
   the naut kinds `source` must be the design's `plc.addr`.
-- **A capture from today's Reef is not read yet.** The command is now `reef status --json`,
-  and it prints schema `reef.instance/v1`, which this version does not know. The next change adds
-  it. Until then an `instance.json` that names any schema but `cuttle.instance/v1`, or none, is
-  `unreadable`, and so is the `applied` finding of every unit on an instance that has a
-  `reef-instance` or `reef.instance` capture of any version and any time, whatever its other captures
-  say. (A `cuttle-instance` capture of another version follows the rule for every kind, section 2.)
-  None is ever `ok`.
+- **Only `reef.instance/v1` is read.** The kind and its schema had the name `cuttle-instance/v1` and
+  `cuttle.instance/v1` before; no version reads those any more. An `instance.json` that names any
+  schema but `reef.instance/v1`, or none, is `unreadable`. So is the `applied` finding of every unit
+  on an instance that has a capture (not later than `--at`) under the old name in any version
+  (`cuttle-instance`, `cuttle.instance`), or under the present one in any other version, in
+  other capitals or with `-` for the dot (`reef.instance/v2`, `reef.instance/V1`, `reef-instance/v1`, no version), whatever its other
+  captures say, older or newer. Take such a capture out of the folder, and collect again. None is
+  ever `ok`.
+- **What an instance says after a restart.** `apply_result` is `none` until the first apply after the
+  instance started, and `applied_at` is then `null`. Only `ok` counts, so such a unit is `differs`.
 - **Applied tree (`plc/<id>/applied`).** The instance's capture lists the unit, `apply_result`
   and `health` are both `ok` (anything else is `differs`), and the unit's `tree` equals the tree
   id of the design's `cuttle/units/<unit>`. Trees, not commits. The design's tree id is a gap
@@ -296,10 +461,10 @@ reef reads only its contract fields (`schema`, `diagnostics[].file/line/severity
 - **A unit listed twice** in `instance.json` is `differs`: ambiguous evidence is never a pass.
 - **Design (kinds).** `naut check` always, when `plc.cuttle` is set. `plc.logix: true`: also held
   to `naut logix diff` (no capture is `unobserved`). A capture of a unit or instance the design
-  does not hold to that kind is `unexpected`, never a pass: its ID is `plc/<target>/check`,
-  `/logix` or `/instance` (a stray instance capture; `/reef-instance` and the like for a kind this version
+  does not hold to that kind is `unexpected`, never a pass (in `reef: 1` not for what its own sections declare: section 2a): its ID is `plc/<target>/check`,
+  `/logix` or `/instance` (a stray instance capture; `/cuttle-instance` and the like for a kind this version
   cannot read), so it cannot collide with a declared one. Max ages: `naut-check`, `logix-diff`
-  and `cuttle-instance`, 24h each.
+  and `reef.instance`, 24h each.
 - **IDs.** `plc/<unit>/check`, `plc/<unit>/applied` and `plc/<unit>/logix` (entity = the unit, as
   written in the design; `tests` still link through the PLC device) are project-level and always present, so a fixed
   gap stays visible as `ok`. Per-item findings add a key built from naut's own names (the second
@@ -791,7 +956,7 @@ All counting is in Go (`internal/uimodel/where.go`, `since.go`); the page only d
   with the same ok status), *closed* (open before, in this report, not open now), *another status*
   (still open, from one status to another), and *no longer in the report* (open before, not in this
   report at all; never counted as closed). If the design hash differs the page says only that
-  files in the site folder changed: the hash also covers captures and results. `reef ui` exits 2
+  files in the site folder changed. `reef ui` exits 2
   for a wrong schema, an unreadable file, or a `--since` report newer than `--gap` (the same time is
   allowed). Without `--since` the page says no earlier report was given and names the flag.
 

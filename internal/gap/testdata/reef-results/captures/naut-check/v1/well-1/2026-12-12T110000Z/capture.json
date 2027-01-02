@@ -1,0 +1,14 @@
+{
+  "kind": "naut-check/v1",
+  "version": "1",
+  "collector": "test",
+  "target": "well-1",
+  "source": "10.20.0.20",
+  "taken_at": "2026-12-12T11:00:00Z",
+  "outcome": "ok",
+  "error": "",
+  "files": [
+    "check.json",
+    "exit-code.txt"
+  ]
+}

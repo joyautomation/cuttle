@@ -1,0 +1,2 @@
+instances: [{name: box-1}]
+assign: [{unit: well-1, on: box-1}]
