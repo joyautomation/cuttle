@@ -25,7 +25,9 @@ type PortReq struct {
 	Authorization bool
 	// OpensPage says a person is opening the page itself in a tab (a
 	// top-level navigation): a link from the front is same-site, and is no
-	// other page reading this one.
+	// other page reading this one. On a twin's port a frame counts too: the
+	// front shows a twin in one. The call doesn't say whose frame it is, so
+	// the answer's frame-ancestors keeps it to the front.
 	OpensPage bool
 }
 

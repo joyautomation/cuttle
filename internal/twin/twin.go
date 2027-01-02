@@ -197,7 +197,7 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	if err != nil {
 		return fail(err)
 	}
-	lease, err := m.Pool.Acquire("twin:" + spec.RequestID + ":" + name)
+	lease, err := m.Pool.AcquireTwin("twin:" + spec.RequestID + ":" + name)
 	if err != nil {
 		return fail(err)
 	}

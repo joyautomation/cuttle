@@ -6,6 +6,8 @@
 TestDiagramFrameInBrowser: run by the overlay job
 TestRefreshWithAWorkerInBrowser: run by the overlay job
 TestRequestsFromAnInstancesPageInBrowser: run by the overlay job
+TestATwinsPageFramesNoUnitInBrowser: run by the overlay job
+TestAFramedTwinIsNotFromTheCacheInBrowser: run by the overlay job
 TestGateRunsAUnitWithTheLimitOn: run by the ubuntu-limit job
 TestGuestFromTheSetup: run by the guest workflow
 TestFirewallFromTheSetup: run by the guest workflow
