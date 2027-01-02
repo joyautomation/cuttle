@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
+	"time"
 
 	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/goahead"
@@ -16,14 +18,18 @@ type leaving struct {
 	done  bool
 	why   string // why it isn't
 	tried string // the hash of the go-ahead by which that was tried last
+	at    time.Time
 }
+
+// tryAgain is how long a unit that is down and can't be released waits for the next try by the same go-ahead.
+const tryAgain = time.Minute
 
 // release stops the units that the go-ahead orders away from here. It goes by the order alone, whatever keeps this instance
 // from bringing the other units to their version. Before the first apply it does nothing: no unit runs under this serve then,
 // and what an earlier one left is ended by that. That holds for a start that waits (hold) too, whose go-ahead may be an old one.
 //
 // One that runs on, as its values can't be copied, is tried once for each go-ahead: it isn't stopped at a later moment that
-// nobody expects. One that is down already is tried at each turn, since the other instance waits for it.
+// nobody expects. One that is down already is tried again each minute, since the other instance waits for it.
 func (f *Follower) release(ctx context.Context) {
 	if !f.began {
 		return
@@ -37,14 +43,14 @@ func (f *Follower) release(ctx context.Context) {
 		ordered[u] = true
 		was := f.leaves[u]
 		_, runs := f.Plant.Running()[u]
-		if was.done || runs && was.tried == hash {
+		if was.done || was.tried == hash && (runs || time.Since(was.at) < tryAgain) {
 			continue
 		}
 		_, err := f.Plant.Release(ctx, u)
 		if errors.Is(err, contract.ErrCutOff) || ctx.Err() != nil {
 			return // the next start does it again
 		}
-		now := leaving{done: err == nil, tried: hash}
+		now := leaving{done: err == nil, tried: hash, at: time.Now()}
 		if err != nil {
 			now.why = err.Error()
 			if was.why != now.why {
@@ -60,6 +66,26 @@ func (f *Follower) release(ctx context.Context) {
 		f.leaves[u] = now
 	}
 	maps.DeleteFunc(f.leaves, func(u string, _ leaving) bool { return !ordered[u] })
+}
+
+// unreleased goes with the reason why the units here have had no start yet: nothing is released before that. It is "" when none
+// of them is to go.
+func (f *Follower) unreleased() string {
+	var out []string
+	for _, m := range f.st.rec.Moves {
+		if m.From == f.id.instance && m.State == goahead.Ordered {
+			out = append(out, m.Unit+" is to go to "+m.To+", and isn't released before the units here have had their start")
+		}
+	}
+	return strings.Join(out, ". ")
+}
+
+// noStart is err with unreleased.
+func (f *Follower) noStart(err error) error {
+	if u := f.unreleased(); u != "" {
+		return fmt.Errorf("%w. %s", err, u)
+	}
+	return err
 }
 
 // forget takes the unit, which doesn't run here any more, off what is known of the units.

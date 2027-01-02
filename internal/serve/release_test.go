@@ -2,6 +2,7 @@ package serve
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -176,7 +177,7 @@ func TestAUnitThatCannotBeCopiedRunsOn(t *testing.T) {
 		"damaged, and nothing copied before": {func(g *releaseRig) { os.Remove(g.h.retainPath("u")); g.put(retainFile, ``) }, func(g *releaseRig) { g.put(retainFile, `{"gen":"good"}`) },
 			"retain.json is damaged", true},
 		"gone": {func(g *releaseRig) { os.Remove(filepath.Join(g.root(), retainFile)) }, func(g *releaseRig) { g.put(retainFile, `{"gen":"good"}`) },
-			"there is an older copy", false},
+			"retain.json is gone, and there is an older copy", false},
 		"a link": {func(g *releaseRig) {
 			os.Remove(filepath.Join(g.root(), retainFile))
 			os.Symlink("/etc/hostname", filepath.Join(g.root(), retainFile))
@@ -371,12 +372,12 @@ func TestAServeKilledInTheMiddleOfARelease(t *testing.T) {
 	}
 }
 
-// It runs on, since its file is damaged, and then it ends in another way. The good copy from before is older, and isn't given
-// as its values.
+// It runs on, since its file is damaged or gone, and then it ends in another way. The good copy from before is older, and isn't
+// given as its values.
 func TestAnEndIsNoWayAroundADamagedFile(t *testing.T) {
 	disk := false
 	full(t, &disk)
-	for name, end := range map[string]func(g *releaseRig){
+	ends := map[string]func(g *releaseRig){
 		"serve was killed": func(g *releaseRig) { g.h.Sup.Stop("unit:u") },
 		"a plain stop":     func(g *releaseRig) { g.h.Stop("u") },
 		"and no room for a note": func(g *releaseRig) {
@@ -384,43 +385,214 @@ func TestAnEndIsNoWayAroundADamagedFile(t *testing.T) {
 			g.h.Stop("u")
 			disk = false
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			g := newReleaseRig(t, `{"gen":"before"}`, "")
-			g.h.SaveRetain()
-			g.put(retainFile, `{"gen":`)
-			var no *reconcile.NoCopyError
-			if _, err := g.h.Release(g.ctx, "u"); !errors.As(err, &no) || !no.Runs || !g.runs() {
-				t.Fatalf("%v, runs %v", err, g.runs())
-			}
-			end(g)
-			h := &NautHost{Naut: g.h.Naut, StateDir: g.h.StateDir, Export: g.h.Export, Sup: NewSupervisor(nil), Ctx: g.ctx}
-			h.EndLeftovers(g.ctx)
-			for range 2 {
-				out, err := h.Release(g.ctx, "u")
-				if !errors.As(err, &no) || no.Runs || out.Values != "" || !strings.Contains(err.Error(), "is damaged") {
-					t.Fatalf("%+v %v", out, err)
+		"and no room for a note or a mark": func(g *releaseRig) {
+			inTheWay := []string{g.h.releasedPath("u"), g.h.markPath("u")}
+			for _, p := range inTheWay {
+				if err := os.MkdirAll(filepath.Join(p, "x"), 0o700); err != nil {
+					g.t.Fatal(err)
 				}
 			}
-			if b, err := os.ReadFile(h.retainPath("u")); err != nil || string(b) != `{"gen":"before"}` {
-				t.Errorf("the older copy: %s %v", b, err)
+			g.h.Stop("u")
+			for _, p := range inTheWay {
+				if err := os.RemoveAll(p); err != nil {
+					g.t.Fatal(err)
+				}
 			}
-			// The note is of that run alone.
-			pool, err := testPool()
+		},
+	}
+	for name, end := range ends {
+		for what, spoil := range map[string]func(g *releaseRig){
+			"is damaged": func(g *releaseRig) { g.put(retainFile, `{"gen":`) },
+			"is gone":    func(g *releaseRig) { os.Remove(filepath.Join(g.root(), retainFile)) },
+		} {
+			t.Run(name+", "+what, func(t *testing.T) {
+				g := newReleaseRig(t, `{"gen":"before"}`, "")
+				g.h.SaveRetain()
+				spoil(g)
+				var no *reconcile.NoCopyError
+				if _, err := g.h.Release(g.ctx, "u"); !errors.As(err, &no) || !no.Runs || !g.runs() {
+					t.Fatalf("%v, runs %v", err, g.runs())
+				}
+				end(g)
+				h := &NautHost{Naut: g.h.Naut, StateDir: g.h.StateDir, Export: g.h.Export, Sup: NewSupervisor(nil), Ctx: g.ctx}
+				h.EndLeftovers(g.ctx)
+				for range 2 {
+					out, err := h.Release(g.ctx, "u")
+					if !errors.As(err, &no) || no.Runs || no.First.IsZero() || out.Values != "" || !strings.Contains(err.Error(), what) {
+						t.Fatalf("%+v %v", out, err)
+					}
+				}
+				if b, err := os.ReadFile(h.retainPath("u")); err != nil || string(b) != `{"gen":"before"}` {
+					t.Errorf("the older copy: %s %v", b, err)
+				}
+				// The note is of that run alone.
+				pool, err := testPool()
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.Sup = NewSupervisor(pool)
+				t.Cleanup(h.Sup.StopAll)
+				g.h, g.r = h, &reconcile.Reconciler{Host: h, Instance: "dev-1", HealthWait: 20 * time.Second}
+				g.start()
+				if b, err := os.ReadFile(filepath.Join(g.root(), retainFile)); err != nil || string(b) != `{"gen":"before"}` {
+					t.Errorf("the next start loads %s %v, and not the copy as before", b, err)
+				}
+				g.put(retainFile, `{"gen":"newer"}`)
+				out, err := g.h.Release(g.ctx, "u")
+				if err != nil {
+					t.Fatal(err)
+				}
+				g.has(out, `{"gen":"newer"}`)
+			})
+		}
+	}
+}
+
+// A plain stop of a unit that saves, and whose controller puts the missing file back at its end, notes nothing. Nor does one of
+// a unit that never saved anything.
+func TestAnEndWithItsFileIsNotNoted(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, `{"gen":"last"}`)
+	g.h.SaveRetain()
+	os.Remove(filepath.Join(g.root(), retainFile))
+	g.h.Stop("u")
+	out, err := g.h.Release(g.ctx, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.has(out, `{"gen":"last"}`)
+
+	g = newReleaseRig(t, `{"gen":"before"}`, "")
+	os.Remove(filepath.Join(g.root(), retainFile))
+	g.h.Stop("u")
+	if _, err := os.Lstat(g.h.releasedPath("u")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("there is a note: %v", err)
+	}
+	if out, err = g.h.Release(g.ctx, "u"); err != nil || out.Values != goahead.NoValues {
+		t.Errorf("%+v %v", out, err)
+	}
+}
+
+// The release is on the disk, and power is cut before the end of the run is: its folder is back, with a file that is cut off,
+// or without one.
+func TestAPowerCutAfterTheLastCopy(t *testing.T) {
+	for name, left := range map[string]func(path string) error{
+		"cut off": func(p string) error { return os.WriteFile(p, []byte(`{"gen":`), 0o600) },
+		"gone":    os.Remove,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newReleaseRig(t, `{"gen":"before"}`, `{"gen":"last"}`)
+			file := filepath.Join(g.root(), retainFile)
+			at(t, "last copy", func() { panic("killed") })
+			func() {
+				defer func() { recover() }()
+				g.h.Release(g.ctx, "u")
+				t.Error("it wasn't killed")
+			}()
+			testHookStep = func(string) {}
+			if err := errors.Join(left(file), os.Rename(g.h.lastPath("u"), g.h.recordPath("u"))); err != nil {
+				t.Fatal(err)
+			}
+			h := &NautHost{Naut: g.h.Naut, StateDir: g.h.StateDir, Export: g.h.Export, Sup: NewSupervisor(nil), Ctx: g.ctx}
+			h.EndLeftovers(g.ctx)
+			out, err := h.Release(g.ctx, "u")
 			if err != nil {
 				t.Fatal(err)
 			}
-			h.Sup = NewSupervisor(pool)
-			t.Cleanup(h.Sup.StopAll)
-			g.h, g.r = h, &reconcile.Reconciler{Host: h, Instance: "dev-1", HealthWait: 20 * time.Second}
-			g.start()
-			g.put(retainFile, `{"gen":"newer"}`)
-			out, err := g.h.Release(g.ctx, "u")
-			if err != nil {
-				t.Fatal(err)
-			}
-			g.has(out, `{"gen":"newer"}`)
+			g.has(out, `{"gen":"last"}`)
 		})
+	}
+}
+
+// Serve ends in the middle, and its Stop is quicker than the release once the controller has ended.
+func TestAStopThatIsQuickerThanTheRelease(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, `{"gen":"last"}`)
+	at(t, "stopped", func() { g.h.Stop("u") })
+	out, err := g.h.Release(g.ctx, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.has(out, `{"gen":"last"}`)
+}
+
+// A copy whose salt isn't whole is made again.
+func TestACopyWithoutItsSaltIsNone(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, "")
+	if _, err := g.h.Release(g.ctx, "u"); err != nil {
+		t.Fatal(err)
+	}
+	run := g.h.nextAfter("u")
+	c := g.h.readReleased("u", run)
+	for _, n := range []int{0, saltLen - 1, saltLen + 1} {
+		c.Salt = make([]byte, n)
+		b, err := json.Marshal(c)
+		if err != nil || os.WriteFile(g.h.releasedPath("u"), b, 0o600) != nil {
+			t.Fatal(err)
+		}
+		if g.h.readReleased("u", run) != nil {
+			t.Errorf("a salt of %d bytes is taken", n)
+		}
+	}
+	out, err := g.h.Release(g.ctx, "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.has(out, `{"gen":"before"}`)
+}
+
+// Three runs in a row whose files can't be copied: the third one's takes the place of the second one's, whose values are
+// nowhere else. A third whose file is damaged has nothing to keep, and leaves it.
+func TestADamagedRunTakesNoKeptRunsPlace(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, "")
+	g.h.SaveRetain()
+	link := func() (export string) {
+		t.Helper()
+		p := filepath.Join(g.root(), retainFile)
+		export = filepath.Dir(filepath.Dir(filepath.Dir(p)))
+		if err := errors.Join(os.Remove(p), os.Mkdir(p, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		g.h.Stop("u")
+		return export
+	}
+	first := link()
+	g.start()
+	second := link()
+	g.start()
+	g.put("last.json", `{"gen":`)
+	third := filepath.Dir(filepath.Dir(g.root()))
+	for range 2 {
+		var no *reconcile.NoCopyError
+		if _, err := g.h.Release(g.ctx, "u"); !errors.As(err, &no) || no.Runs || !strings.Contains(err.Error(), "is damaged") {
+			t.Fatalf("%v", err)
+		}
+	}
+	for _, e := range []string{first, second} {
+		if _, err := os.Stat(e); err != nil || !g.h.wasKept("u", e) {
+			t.Errorf("a kept run is gone: %v", err)
+		}
+	}
+	if _, err := os.Stat(third); !errors.Is(err, fs.ErrNotExist) || g.h.wasKept("u", third) {
+		t.Errorf("the damaged run is still there: %v", err)
+	}
+}
+
+// What a release says of a controller that may still run is no word for a start.
+func TestAReleaseBesideAStranger(t *testing.T) {
+	g := newReleaseRig(t, `{"gen":"before"}`, "")
+	g.h.Stop("u")
+	c := stranger(t, lastRun(t, g.h, "u", ""))
+	_, err := g.h.Release(g.ctx, "u")
+	var no *reconcile.NoCopyError
+	if err == nil || errors.As(err, &no) {
+		t.Fatalf("%v", err)
+	}
+	says(t, err.Error(), "may still run here", "without a restart", "kill ")
+	if strings.Contains(err.Error(), "NOT started") || strings.Contains(err.Error(), "restart reef serve") {
+		t.Errorf("%v", err)
+	}
+	end(t, c)
+	if _, err := g.h.Release(g.ctx, "u"); err != nil {
+		t.Error(err)
 	}
 }
 

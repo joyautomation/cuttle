@@ -561,7 +561,7 @@ func (f *Follower) stay(ctx context.Context) {
 			to[n] = s.Commit
 		}
 	} else if to, back, err = f.heldTo(ctx); err != nil {
-		f.trouble(fmt.Errorf("what the units here are held on can't be read, so none is started: %w", err))
+		f.trouble(f.noStart(fmt.Errorf("what the units here are held on can't be read, so none is started: %w", err)))
 		return
 	} else {
 		f.Plant.EndLeftovers(ctx)

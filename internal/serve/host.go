@@ -756,9 +756,13 @@ func (h *NautHost) noteCopy(unit string, err error) {
 }
 
 // dropExport saves what the ended run in export retained and removes the
-// export, or keeps it when the copy failed: it is then the only one. A file that
-// is not whole is not kept: a run starts on the copy, or on what is written over
-// it, and naut saves in one step, so it holds nothing that the copy lacks.
+// export, or keeps it when the copy failed: it is then the only one. For a file that
+// is not whole the run is not kept: a run starts on the copy, or on what is written over
+// it, and naut saves in one step, so it holds nothing that the copy lacks. That it was
+// so, or that the file was gone, is noted for a release (noteDamaged). Only a run for
+// which the note can't be written is kept all the same. Its mark can then take the place
+// of an older kept run, as any other can (markKept). Release, when its second copy fails,
+// sees to it that a file which isn't whole takes no such place.
 func (h *NautHost) dropExport(unit, root, export string, place savesAnswer) error {
 	if err := h.saveRetain(unit, root, place); err != nil {
 		if !errors.Is(err, errNotWhole) && !errors.Is(err, errNotWholeUnread) {
@@ -767,9 +771,11 @@ func (h *NautHost) dropExport(unit, root, export string, place savesAnswer) erro
 			return nil
 		}
 		log.Printf("reef: WARNING: %s: the ended run's %v; the copy stays as it is", unit, h.plain(err))
-		if !h.noteDamaged(unit, export) {
+		if !h.noteDamaged(unit, export, false) {
 			return nil
 		}
+	} else if h.lostLast(unit, root, place) && !h.noteDamaged(unit, export, true) {
+		return nil
 	}
 	if h.wasKept(unit, export) {
 		return nil // an earlier serve marked it and ended before it forgot the run

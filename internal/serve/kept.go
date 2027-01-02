@@ -169,6 +169,16 @@ func (h *NautHost) markKept(unit, export string) {
 	}
 }
 
+// takesPlace says that markKept would remove an older kept run for the one in export, which has just ended.
+func (h *NautHost) takesPlace(unit, export string) bool {
+	m, err := h.readMark(unit)
+	if err != nil || m.names(filepath.Base(export)) || m.First == nil || m.Newest == nil || h.removed(unit, *m.First) {
+		return false
+	}
+	r, err := readRecord(h.recordPath(unit))
+	return err == nil && r.Export == filepath.Base(export) && r.After == m.Newest.Export
+}
+
 // wasKept says that the mark names export.
 func (h *NautHost) wasKept(unit, export string) bool {
 	m, err := h.readMark(unit)

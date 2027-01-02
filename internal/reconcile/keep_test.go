@@ -394,7 +394,7 @@ func TestRelease(t *testing.T) {
 		want contract.UnitApply
 	}{
 		"released":          {nil, true, contract.UnitApply{Unit: "u", Action: contract.ActionStop, OK: true}},
-		"it runs on":        {&NoCopyError{Runs: true, Err: errors.New("full")}, true, contract.UnitApply{Unit: "u", Action: contract.ActionStop, Error: "its saved values can't be copied, so it wasn't stopped and runs on here: full. Once the cause is gone, it takes the builder's next go-ahead to let it go. A restart of reef serve stops it here in any case", Commit: "a", Untouched: true, RolledBack: true}},
+		"it runs on":        {&NoCopyError{Runs: true, Err: errors.New("full")}, true, contract.UnitApply{Unit: "u", Action: contract.ActionStop, Error: "its saved values can't be copied, so it wasn't stopped and runs on here: full. Once the cause is gone, it takes the builder's next go-ahead to let it go. A restart of reef serve doesn't help: it stops the unit here, which then stays down until its values can be copied", Commit: "a", Untouched: true, RolledBack: true}},
 		"down, and no copy": {&NoCopyError{Err: errors.New("full")}, false, contract.UnitApply{Unit: "u", Action: contract.ActionStop, Error: "it was stopped, and its saved values can't be copied: full"}},
 	} {
 		t.Run(name, func(t *testing.T) {

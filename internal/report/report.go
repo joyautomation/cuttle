@@ -42,7 +42,8 @@ const (
 	//	2: as 1, and each start is checked. The one that a unit left doesn't start it again, whatever version runs. The one
 	//	   that gets it doesn't start it before each instance that had it has let go by the go-ahead.
 	//	   Not checked is a controller that ended by itself and is started again within the same run of serve: the one that a
-	//	   unit leaves stops it by the go-ahead (follow.release), and until then it runs there anyway.
+	//	   unit leaves stops it by the go-ahead (follow.release), and until then it runs there anyway. That is for an
+	//	   instance that follows: a builder's own applies stop it as any unit that a version is without, with no release.
 	KnowsMoves = 2
 )
 

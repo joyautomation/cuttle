@@ -17,6 +17,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/joyautomation/reef/internal/contract"
@@ -26,7 +27,10 @@ import (
 
 var _ reconcile.Releaser = (*NautHost)(nil)
 
-var errHalfFile = errors.New("is damaged: it isn't whole JSON")
+var (
+	errHalfFile = errors.New("is damaged: it isn't whole JSON")
+	errGone     = errors.New("is gone, and there is an older copy")
+)
 
 // releasedCopy is what is in the file.
 type releasedCopy struct {
@@ -37,6 +41,8 @@ type releasedCopy struct {
 	// Damaged: what the run saved last was no whole JSON, and is gone with it. There are no values here, and the saved file
 	// has older ones.
 	Damaged bool `json:"damaged,omitempty"`
+	// Gone is Damaged for a run whose file wasn't there at its end, while the saved file had been copied from it before.
+	Gone bool `json:"gone,omitempty"`
 	// Clean: the controller ended by itself when it was told to, so it had the time to save.
 	Clean bool      `json:"clean,omitempty"`
 	At    time.Time `json:"at"` // of the values
@@ -86,18 +92,35 @@ func (h *NautHost) writeReleased(unit, run string, v savedValues, first, clean b
 	return c, writeSynced(h.releasedPath(unit), b)
 }
 
-// noteDamaged has no later release take the saved file for what the run in export saved last, as the run and its damaged
-// file go. Not noted, the run has to stay, where releaseEnded finds it. The caller holds the unit's savedLock.
-func (h *NautHost) noteDamaged(unit, export string) bool {
+// lostLast reports whether the run in root, which has ended, has no file of saved values although there is an older copy, or
+// one that can't be looked at.
+func (h *NautHost) lostLast(unit, root string, place savesAnswer) bool {
+	if place == savesNot {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(root, retainFile)); !errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	_, err := os.Lstat(h.retainPath(unit))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+// noteDamaged has no later release take the saved file for what the run in export saved last, as the run goes and its file is
+// damaged, or gone. Not noted, the run has to stay, where releaseEnded finds it. The caller holds the unit's savedLock.
+func (h *NautHost) noteDamaged(unit, export string, gone bool) bool {
 	if h.wasKept(unit, export) {
 		return true // the file stays, and a release looks at it
 	}
-	b, err := json.Marshal(releasedCopy{Run: filepath.Base(export), Damaged: true, At: time.Now().UTC(), Salt: make([]byte, saltLen)})
+	run := filepath.Base(export)
+	if c := h.readReleased(unit, run); c != nil && !c.First && !c.Damaged {
+		return true // released already, and a power cut brought the run's folder back with less than was copied from it
+	}
+	b, err := json.Marshal(releasedCopy{Run: run, Damaged: true, Gone: gone, At: time.Now().UTC(), Salt: make([]byte, saltLen)})
 	if err == nil {
 		err = writeSynced(h.releasedPath(unit), b)
 	}
 	if err != nil {
-		log.Printf("reef: WARNING: %s: that its saved values were damaged can't be noted (%v), so its last run is kept", unit, h.plain(err))
+		log.Printf("reef: WARNING: %s: that its last saved values are damaged or gone can't be noted (%v), so its last run is kept", unit, h.plain(err))
 		h.markKept(unit, export)
 	}
 	return err == nil
@@ -119,20 +142,19 @@ func (h *NautHost) copyOf(unit, root string, place savesAnswer) (savedValues, er
 	if b, err := readRun(root, retainFile, MaxSaved); err == nil && !json.Valid(b) {
 		return savedValues{}, damaged
 	}
+	if h.lostLast(unit, root, place) { // saveRetain lets that pass, and keeps the copy from before
+		return savedValues{}, fmt.Errorf("%s %w", filepath.Join(root, retainFile), errGone)
+	}
 	if err := h.saveRetain(unit, root, place); errors.Is(err, errNotWhole) || errors.Is(err, errNotWholeUnread) {
 		return savedValues{}, damaged
 	} else if err != nil {
 		return savedValues{}, err
 	}
 	v, err := h.savedFile(unit)
-	if err != nil || v.b == nil {
-		return v, err
+	if err == nil && v.b != nil && h.lostLast(unit, root, place) { // it went meanwhile
+		return savedValues{}, fmt.Errorf("%s %w", filepath.Join(root, retainFile), errGone)
 	}
-	// saveRetain lets a run without the file pass, and keeps the copy from before.
-	if _, err := os.Lstat(filepath.Join(root, retainFile)); err != nil {
-		return savedValues{}, fmt.Errorf("its controller's file of them can't be looked at, and there is an older copy: %w", err)
-	}
-	return v, nil
+	return v, err
 }
 
 // savedFile is the unit's saved file as it is now.
@@ -191,7 +213,11 @@ func (h *NautHost) Release(ctx context.Context, unit string) (reconcile.Released
 	defer h.forgetCopies(unit)
 	defer h.endRecord(unit)
 	if v, err = h.copyOf(unit, root, place); err != nil {
-		h.markKept(unit, export) // these values may be nowhere else
+		if lost := errors.Is(err, errHalfFile) || errors.Is(err, errGone); !lost || !h.takesPlace(unit, export) {
+			h.markKept(unit, export) // these values may be nowhere else
+		} else if h.noteDamaged(unit, export, errors.Is(err, errGone)) {
+			os.RemoveAll(export) // it holds nothing that can be used, and the kept run that would go for it does
+		}
 		return reconcile.Released{}, h.noLastCopy(err, first)
 	}
 	// From here on the saved file has them too, for another try.
@@ -210,25 +236,25 @@ func (h *NautHost) Release(ctx context.Context, unit string) (reconcile.Released
 
 // releaseEnded is Release for a unit that doesn't run: it ended before, or its serve did in the middle of a release.
 func (h *NautHost) releaseEnded(ctx context.Context, unit string) (reconcile.Released, error) {
-	if err := h.clear(ctx, unit); err != nil { // one that is left over ends, and its values are copied
-		return reconcile.Released{}, err
+	if err := h.clearRun(ctx, unit); err != nil { // one that is left over ends, and its values are copied
+		return reconcile.Released{}, &notEnded{err}
 	}
 	l := h.savedLock(unit)
 	l.Lock()
 	defer l.Unlock()
 	run, err := h.lastRun(unit)
 	if err != nil { // whose values the saved file has isn't known then
-		return reconcile.Released{}, h.noLastCopy(fmt.Errorf("the record of its last run can't be read: %w", err), releasedCopy{})
+		return reconcile.Released{}, h.noLastCopy(fmt.Errorf("the record of its last run, units/%s.run.json or else units/%[1]s.last in the state folder, can't be read: %w", unit, err), releasedCopy{})
 	}
 	c := h.readReleased(unit, run)
 	switch {
 	case c == nil || c.First:
 	case c.Damaged:
-		old := releasedCopy{}
-		if v, err := h.savedFile(unit); err == nil && v.b != nil {
-			old = releasedCopy{Run: run, At: v.at}
+		why := errHalfFile
+		if c.Gone {
+			why = errGone
 		}
-		return reconcile.Released{}, h.noLastCopy(fmt.Errorf("its controller's file of them %w", errHalfFile), old)
+		return reconcile.Released{}, h.noLastCopy(fmt.Errorf("its controller's file of them %w", why), h.olderCopy(unit, run))
 	default:
 		return c.released(), nil
 	}
@@ -238,7 +264,7 @@ func (h *NautHost) releaseEnded(ctx context.Context, unit string) (reconcile.Rel
 	var v savedValues
 	dir := filepath.Join(h.StateDir, "exports", run)
 	root := filepath.Join(dir, "units", unit)
-	if _, gone := os.Lstat(filepath.Join(root, retainFile)); exportName(run) && (h.wasKept(unit, dir) || !errors.Is(gone, os.ErrNotExist)) {
+	if _, gone := os.Lstat(root); exportName(run) && (h.wasKept(unit, dir) || !errors.Is(gone, os.ErrNotExist)) {
 		v, err = h.copyOf(unit, root, saves(root)) // what couldn't be copied at its end
 	} else {
 		v, err = h.savedFile(unit)
@@ -249,7 +275,29 @@ func (h *NautHost) releaseEnded(ctx context.Context, unit string) (reconcile.Rel
 			return done.released(), nil
 		}
 	}
+	if c.Run == "" && (errors.Is(err, errHalfFile) || errors.Is(err, errGone)) {
+		*c = h.olderCopy(unit, run)
+	}
 	return reconcile.Released{}, h.noLastCopy(err, *c)
+}
+
+// olderCopy is the saved file as the copy from before the end of run, empty when it can't be used.
+func (h *NautHost) olderCopy(unit, run string) releasedCopy {
+	v, err := h.savedFile(unit)
+	if err != nil || v.b == nil {
+		return releasedCopy{}
+	}
+	return releasedCopy{Run: run, At: v.at}
+}
+
+// notEnded: a controller of the unit may still run, as clearRun found. Its words are for a start.
+type notEnded struct{ err error }
+
+func (e *notEnded) Unwrap() error { return e.err }
+
+func (e *notEnded) Error() string {
+	return "a controller of it may still run here. " + strings.NewReplacer("the unit is NOT started: ", "", ", then restart reef serve", ". Reef tries again within a minute, without a restart",
+		"restart reef serve. If this comes back", "nothing at first: Reef tries again within a minute. If this comes back").Replace(e.err.Error())
 }
 
 // noLastCopy is the error when a unit that has ended can't be released; first is the copy from before its end, if any.

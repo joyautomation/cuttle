@@ -257,6 +257,9 @@ func (f *Follower) ready(ctx context.Context) (word, ok bool) {
 func quote(d *Dir) string { return strings.TrimSuffix(d.path, "/follow") }
 
 func (f *Follower) holds(h hold, text string) {
+	if u := f.unreleased(); u != "" {
+		text = u + ". " + text // a command can be at the end of it
+	}
 	if f.hold != h {
 		f.Logf("reef serve: NO UNIT IS STARTED. %s", text)
 	}
@@ -856,7 +859,7 @@ func (f *Follower) bring(ctx context.Context) {
 		// Nothing runs under this serve yet. A version that can't be read must not end the
 		// controllers that an earlier one left: they are better than none.
 		if err := f.version(ctx, c, h, func(string, *system.System) error { return nil }); err != nil {
-			f.trouble(fmt.Errorf("the saved version %s can't be read, so no unit is started: %w", c, err))
+			f.trouble(f.noStart(fmt.Errorf("the saved version %s can't be read, so no unit is started: %w", c, err)))
 			return
 		}
 		if f.way.Held == nil {
@@ -890,7 +893,10 @@ func (f *Follower) bring(ctx context.Context) {
 		return // the next start does it again
 	}
 	if err != nil {
-		f.trouble(fmt.Errorf("applying %s: %w", c, err))
+		if err = fmt.Errorf("applying %s: %w", c, err); !f.began {
+			err = f.noStart(err)
+		}
+		f.trouble(err)
 		return
 	}
 	f.began, f.applied, f.last = true, true, c

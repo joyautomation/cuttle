@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/goahead"
@@ -111,7 +112,7 @@ func TestAUnitThatCannotBeReleasedRunsOn(t *testing.T) {
 	b.runs("tank=" + b.main)
 }
 
-// One that is down and has no copy yet is tried at each turn.
+// One that is down and has no copy yet is tried each minute, and at once with the next go-ahead and at a start.
 func TestAUnitThatIsDownIsTriedAgain(t *testing.T) {
 	t.Parallel()
 	b, f, before := newLeave(t)
@@ -120,11 +121,34 @@ func TestAUnitThatIsDownIsTriedAgain(t *testing.T) {
 	delete(b.plant.runs, "pump")
 	b.turn(f)
 	b.turn(f)
+	b.releases(1)
+	later := func(by time.Duration) {
+		l := f.leaves["pump"]
+		l.at = l.at.Add(-by)
+		f.leaves["pump"] = l
+	}
+	later(tryAgain - 10*time.Second)
+	b.turn(f)
+	b.releases(1)
+	later(10 * time.Second)
+	b.turn(f)
+	b.turn(f)
 	b.releases(2)
-	b.plant.noCopy = nil
+	b.orders(before)
 	b.turn(f)
 	b.turn(f)
 	b.releases(3)
+	f = b.start()
+	b.turn(f)
+	b.releases(4)
+	if n := strings.Count(strings.Join(b.log, "\n"), "pump is to go to a, and isn't released: no room"); n != 2 { // one for each serve
+		t.Errorf("logged %d times", n)
+	}
+	b.plant.noCopy = nil
+	later(tryAgain)
+	b.turn(f)
+	b.turn(f)
+	b.releases(5)
 	b.runs("tank=" + b.main)
 }
 
@@ -197,9 +221,29 @@ func TestNoReleaseBeforeTheUnitsHadTheirTurn(t *testing.T) {
 	f = b.start()
 	b.turn(f)
 	b.releases(0)
+	const says = "pump is to go to a, and isn't released before the units here have had their start"
+	if f.began {
+		t.Fatal("the units had their start")
+	}
+	f.turn(ctx)
+	if n := f.News(); !strings.HasSuffix(n.Trouble, "it can't be read. "+says) || strings.Count(strings.Join(b.log, "\n"), says) != 1 {
+		t.Errorf("the page has %q, and the log %q", n.Trouble, b.log)
+	}
+	f.holds(hearHold, "The server is silent")
+	if n := f.News(); n.Waiting != says+". The server is silent" {
+		t.Errorf("the page has %q", n.Waiting)
+	}
+	f.hold = free
 	b.plant.fails = nil
 	b.turn(f)
 	b.releases(1)
+	if f.holds(copyHold, "x"); f.News().Waiting != says+". x" {
+		t.Errorf("the page has %q", f.News().Waiting)
+	}
+	f.st.rec.Moves = nil
+	if f.holds(hearHold, "x"); f.News().Waiting != "x" {
+		t.Errorf("without an order the page has %q", f.News().Waiting)
+	}
 }
 
 // Serve ends in the middle: no word of a failure, and the next start does it.

@@ -115,7 +115,7 @@ func (e *NoCopyError) Unwrap() error { return e.Err }
 func (e *NoCopyError) Error() string {
 	switch {
 	case e.Runs:
-		return "its saved values can't be copied, so it wasn't stopped and runs on here: " + e.Err.Error() + ". Once the cause is gone, it takes the builder's next go-ahead to let it go. A restart of reef serve stops it here in any case"
+		return "its saved values can't be copied, so it wasn't stopped and runs on here: " + e.Err.Error() + ". Once the cause is gone, it takes the builder's next go-ahead to let it go. A restart of reef serve doesn't help: it stops the unit here, which then stays down until its values can be copied"
 	case e.First.IsZero():
 		return "it was stopped, and its saved values can't be copied: " + e.Err.Error()
 	}
