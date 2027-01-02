@@ -17,6 +17,7 @@ import (
 	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/reconcile"
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/system"
 )
@@ -398,19 +399,33 @@ func (r *repoSteps) KeepFetched(ctx context.Context, c string) error {
 // plant stands for the reconciler: it runs what system.yaml has on b, from the files that
 // Export gives.
 type plant struct {
-	b      *box
-	runs   map[string]string
-	bad    map[string]bool // commits that no unit runs
-	fails  error           // what an apply gives in the place of a result
-	full   bool            // the disk has no room, so nothing that runs is stopped
-	reqs   []contract.ApplyRequest
-	ended  int
-	export func(ctx context.Context, commit, dst string) error
-	system func(commit string) (*system.System, error)
+	b     *box
+	runs  map[string]string
+	bad   map[string]bool // commits that no unit runs
+	fails error           // what an apply gives in the place of a result
+	full  bool            // the disk has no room, so nothing that runs is stopped
+	reqs  []contract.ApplyRequest
+	ended int
+	// released are the units that were to be released, each time, and noCopy is why they aren't.
+	released []string
+	noCopy   error
+	export   func(ctx context.Context, commit, dst string) error
+	system   func(commit string) (*system.System, error)
 }
 
 func (p *plant) EndLeftovers(context.Context) { p.ended++ }
-func (p *plant) Running() map[string]string   { return maps.Clone(p.runs) }
+
+func (p *plant) Release(_ context.Context, u string) (reconcile.Released, error) {
+	p.b.at("releasing")
+	p.released = append(p.released, u)
+	if p.noCopy != nil {
+		return reconcile.Released{}, p.noCopy
+	}
+	delete(p.runs, u)
+	p.b.at("released")
+	return reconcile.Released{Values: goahead.NoValues}, nil
+}
+func (p *plant) Running() map[string]string { return maps.Clone(p.runs) }
 
 // bring is an apply with To: it touches just those units.
 func (p *plant) bring(req contract.ApplyRequest) (contract.ApplyResult, error) {
@@ -447,7 +462,10 @@ func (p *plant) Apply(_ context.Context, req contract.ApplyRequest) (contract.Ap
 	res := contract.ApplyResult{Commit: req.Commit, OK: true}
 	want := sys.UnitsOn("b")
 	for u := range p.runs {
-		if !slices.Contains(want, u) {
+		if why := req.Leave[u]; why != "" && !slices.Contains(want, u) {
+			res.OK = false
+			res.Units = append(res.Units, contract.UnitApply{Unit: u, Action: contract.ActionStop, Untouched: true, RolledBack: true, Commit: p.runs[u], Error: why})
+		} else if !slices.Contains(want, u) {
 			delete(p.runs, u)
 			res.Units = append(res.Units, contract.UnitApply{Unit: u, Action: contract.ActionStop, OK: true})
 		}

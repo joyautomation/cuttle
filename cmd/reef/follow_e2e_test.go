@@ -40,6 +40,7 @@ type pair struct {
 	build, tell        []string // the builder's flags, and more of b's
 	env                []string // more of the builder's environment
 	on                 string   // the IP that b listens on, "" for 127.0.0.1
+	goesOn             bool     // what signsFor signs names the go-ahead before it, as b needs once it obeys one
 }
 
 // newPair has a run and its agent edit well, which is b's. b hasn't joined yet. more are

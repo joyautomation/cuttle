@@ -62,6 +62,7 @@ type Plant interface {
 	EndLeftovers(ctx context.Context)
 	// Running are the units that run, each with its version.
 	Running() map[string]string
+	Releaser
 }
 
 // Follower keeps the units of one instance on what the builder has signed for it. Set all
@@ -81,8 +82,9 @@ type Follower struct {
 	last    string                // the version of the last apply that came to its end
 	tried   contract.ApplyRequest // that apply, and what came of it (Took)
 	came    contract.ApplyResult
-	lacks   bool // that one left a unit down, or didn't try the version on it
-	began   bool // the first apply has come: nothing of an earlier serve runs
+	lacks   bool               // that one left a unit down, or didn't try the version on it
+	began   bool               // the first apply has come: nothing of an earlier serve runs
+	leaves  map[string]leaving // the units that go to another instance
 
 	fmu sync.Mutex // an export asks st and way for a hash at any time; only this package's loop changes them
 	st  state
@@ -819,9 +821,22 @@ func (f *Follower) Export(ctx context.Context, commit, dst string) error {
 	return sameFiles(dst, commit, h)
 }
 
-// apply brings the units to what is obeyed, once for each go-ahead and once at a start.
+// apply brings the units to what is obeyed.
 func (f *Follower) apply(ctx context.Context) {
-	if f.applied || !f.st.obeys() || f.hold != free || ctx.Err() != nil {
+	if !f.st.obeys() || f.hold != free || ctx.Err() != nil {
+		return
+	}
+	f.release(ctx)
+	first := !f.began
+	f.bring(ctx)
+	if first { // nothing was released before that
+		f.release(ctx)
+	}
+}
+
+// bring is that for the units that stay or come, once for each go-ahead and once at a start.
+func (f *Follower) bring(ctx context.Context) {
+	if f.applied || ctx.Err() != nil {
 		return
 	}
 	defer f.showWay(ctx)
@@ -836,7 +851,7 @@ func (f *Follower) apply(ctx context.Context) {
 		}
 	}
 	c, h, _ := target(f.st.rec, f.id.instance)
-	req := contract.ApplyRequest{Commit: c}
+	req := contract.ApplyRequest{Commit: c, Leave: f.stuck()}
 	if !f.began {
 		// Nothing runs under this serve yet. A version that can't be read must not end the
 		// controllers that an earlier one left: they are better than none.
