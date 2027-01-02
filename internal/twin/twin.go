@@ -37,6 +37,9 @@ const DefaultIdle = 30 * time.Minute
 // innerPort is naut's port inside the sandbox's own network namespace.
 const innerPort = 18080
 
+// sockName is the forward's socket in a twin's own folder.
+const sockName = "t.sock"
+
 // NautPath is where naut is inside the twin's sandbox: the gate's place.
 const NautPath = "/reef-bin/naut"
 
@@ -53,11 +56,16 @@ type Manager struct {
 	// Guard is who may do what on the twins' ports:
 	// All, SignedIn, Origins and Logf. Each listener adds what it is itself.
 	Guard proxy.Guard
+	// Most is how many requests can have a twin at once, default DefaultMost.
+	Most int
+	// FreeMemory is what the machine has left. Nil, or an error: only Most counts.
+	FreeMemory func() (int64, error)
 
 	stopLimit  time.Duration // for tests, default sandbox.StopLimit
 	startLimit time.Duration // for tests, default defaultStart
 	bannerWait time.Duration // for tests, default 5 s
 	saveLimit  time.Duration // for tests, default defaultSave
+	setLimit   time.Duration // for tests, default defaultSet
 
 	mu    sync.Mutex
 	twins map[string]*twin
@@ -67,6 +75,8 @@ var _ contract.Twins = (*Manager)(nil)
 
 type twin struct {
 	req      string
+	commit   string
+	run      uint64
 	units    []*unit
 	last     atomic.Int64 // unix nanos of the last request start or end through a listener
 	inflight atomic.Int64 // requests being served (a held-open SSE counts as use)
@@ -83,18 +93,24 @@ type unit struct {
 	scr     string
 	sockDir string
 	exited  chan struct{}
-	waitErr error // from Wait; set before exited closes
+	waitErr error         // from Wait; set before exited closes
+	signIn  bool          // its manifest asks who somebody is: it takes values by a new start only
+	setting chan struct{} // holds one Set at a time
 }
 
 // Start replaces any twin the request has and starts one per unit. It is
 // not safe against a concurrent Stop or Start for the same request id; the
-// builder runs one request at a time in phase 1.
+// builder runs one request at a time in phase 1. A request that has a twin keeps
+// its place: only another one is held to Most and FreeMemory (place).
 func (m *Manager) Start(ctx context.Context, spec contract.TwinSpec) ([]contract.TwinLink, error) {
 	if err := validName(spec.RequestID); err != nil {
 		return nil, err
 	}
+	if err := m.place(spec); err != nil {
+		return nil, err
+	}
 	m.Stop(spec.RequestID)
-	t := &twin{req: spec.RequestID, stop: make(chan struct{})}
+	t := &twin{req: spec.RequestID, commit: spec.Commit, run: spec.Run, stop: make(chan struct{})}
 	t.last.Store(time.Now().UnixNano())
 	var links []contract.TwinLink
 	for _, name := range spec.Units {
@@ -150,7 +166,7 @@ func validName(s string) error {
 }
 
 func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec, name string) (*unit, contract.TwinLink, error) {
-	u := &unit{name: name, exited: make(chan struct{})}
+	u := &unit{name: name, exited: make(chan struct{}), setting: make(chan struct{}, 1)}
 	scr := filepath.Join(m.StateDir, "twin", spec.RequestID, name)
 	u.scr = scr
 	fail := func(err error) (*unit, contract.TwinLink, error) {
@@ -177,6 +193,12 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	if _, err := os.Stat(filepath.Join(proj, "units", name, "nautilus.yaml")); err != nil {
 		return fail(fmt.Errorf("unit has no nautilus.yaml in the export"))
 	}
+	// Before Prepare, which writes the manifest anew: these are the files that the values were read from.
+	left, err := writeValues(filepath.Join(proj, "units", name), spec.Values[name])
+	if err != nil {
+		return fail(err)
+	}
+	u.signIn = asksWho(filepath.Join(proj, "units", name))
 	// No broker: a twin reaches nobody.
 	if err := links.Prepare(filepath.Join(proj, "units", name), name, ""); err != nil {
 		return fail(err)
@@ -192,7 +214,7 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 		return fail(err)
 	}
 	u.sockDir = sd
-	sock := filepath.Join(sd, "t.sock")
+	sock := filepath.Join(sd, sockName)
 	naut, err := m.nautPath()
 	if err != nil {
 		return fail(err)
@@ -257,7 +279,11 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	if spec.Ended != nil {
 		go watchEnd(ctx, t, u, out, spec.Ended)
 	}
-	return u, contract.TwinLink{Unit: name, URL: own + "/", Notes: f.notes()}, nil
+	ran := contract.TwinRan{Left: left}
+	if ran.Values, err = m.holds(ctx, u); err != nil {
+		log.Printf("reef: twin %s/%s: what its setpoints have isn't known: %v", spec.RequestID, name, err)
+	}
+	return u, contract.TwinLink{Unit: name, URL: own + "/", Notes: f.notes(), Ran: ran}, nil
 }
 
 // watchEnd tells when u's naut ends by itself. An end that Reef brought about is

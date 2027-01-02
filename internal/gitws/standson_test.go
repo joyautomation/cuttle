@@ -25,6 +25,9 @@ type noTwin struct{}
 func (noTwin) Start(context.Context, contract.TwinSpec) ([]contract.TwinLink, error) {
 	return []contract.TwinLink{}, nil
 }
+func (noTwin) Set(context.Context, contract.TwinSet) (contract.TwinRan, error) {
+	return contract.TwinRan{}, contract.ErrNoTwin
+}
 func (noTwin) Stop(string) error { return nil }
 
 type goodApplier struct{}

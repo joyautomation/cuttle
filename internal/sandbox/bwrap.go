@@ -172,6 +172,9 @@ var defaultLimits = map[Profile]Limits{
 // RenderMemory is the most memory that one render may take.
 func RenderMemory() int64 { return defaultLimits[Render].MemoryBytes }
 
+// TwinMemory is the most memory that one unit of a twin may take.
+func TwinMemory() int64 { return defaultLimits[Twin].MemoryBytes }
+
 func (l Limits) withDefaults(p Profile) Limits {
 	d := defaultLimits[p]
 	if l.CPUQuotaPercent == 0 {

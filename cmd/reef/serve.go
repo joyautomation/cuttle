@@ -34,6 +34,7 @@ import (
 	"github.com/joyautomation/reef/internal/runnertoken"
 	"github.com/joyautomation/reef/internal/sandbox"
 	"github.com/joyautomation/reef/internal/serve"
+	"github.com/joyautomation/reef/internal/twin"
 	"github.com/joyautomation/reef/overlay"
 )
 
@@ -51,6 +52,7 @@ func runServe(args []string) int {
 	window := fs.Duration("rollout-window", builder.DefaultWindow, "with several instances: how long an instance has to be well with a change before the next one gets it (1m to 24h)")
 	lo := fs.Int("port-lo", 18100, "first pool port")
 	hi := fs.Int("port-hi", 18199, "last pool port")
+	maxTwins := fs.Int("max-twins", twin.DefaultMost, "how many requests can have a twin at once (1 to 100); each unit of one may take 1 GiB of memory")
 	runnerAddrFlag := fs.String("runner-addr", "", "the runners' own listen address, a loopback IP and a port: it serves the runner API only, and the front then doesn't. Always there when --addr is not loopback (default 127.0.0.1 and the front's port)")
 	runnerOriginFlag := fs.String("runner-origin", "", "the https://host[:port] runners on other machines use: a proxy there ends TLS and passes on to --runner-addr")
 	linkBrokerFlag := addLinkBroker(fs)
@@ -80,6 +82,10 @@ func runServe(args []string) int {
 	}
 	if *roundTimeout < time.Minute || *roundTimeout > 4*time.Hour {
 		fmt.Fprintln(os.Stderr, "reef serve: --round-timeout must be 1m to 4h")
+		return 2
+	}
+	if *maxTwins < 1 || *maxTwins > 100 {
+		fmt.Fprintln(os.Stderr, "reef serve: --max-twins must be 1 to 100")
 		return 2
 	}
 	rollTimes, err := rolloutTimes(*window, os.Getenv("REEF_TEST_ROLLOUT_TIMES"))
@@ -197,7 +203,8 @@ func runServe(args []string) int {
 		fmt.Fprintf(os.Stderr, "reef serve: "+oldNautForLinks+"\n", links.NautNeeded())
 	}
 	b, err := openBuilding(ctx, buildOpts{Name: name, Repo: *repo, State: *state, Origin: origin, Host: net.ParseIP(host),
-		Sandbox: sb, NautVersion: nautVer, Remote: rem, RemoteTimes: remTimes, Keys: keys,
+		MaxTwins: *maxTwins,
+		Sandbox:  sb, NautVersion: nautVer, Remote: rem, RemoteTimes: remTimes, Keys: keys,
 		Times: times, RoundTimeout: *roundTimeout, Rollout: rollTimes, LinksOff: whyLinksOff(linksAt, oldNaut),
 		RunnerAddr: runnerAddr, RunnerOrigin: runnerOrigin, Fake: fake})
 	if err != nil {

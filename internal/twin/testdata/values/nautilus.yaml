@@ -1,0 +1,15 @@
+name: values
+tasks:
+  - program: main.st
+    scan: 100ms
+tags:
+  - { name: Level, role: state, type: REAL, init: 1.0 }
+  - { name: Start, role: setpoint, type: REAL, init: 50.0, min: 0, max: 100 }
+  - { name: Count, role: setpoint, type: INT, init: 3, min: 1, max: 9 }
+  - { name: Auto, role: setpoint, type: BOOL, init: false }
+  - { name: Wait, role: setpoint, type: TIME, init: 5s }
+  - { name: Own, role: setpoint, type: REAL, init: 2.0 }
+  - { name: High, role: state, type: BOOL, init: false }
+alarms:
+  defs:
+    - { id: high, tag: High, name: Level high, priority: high, on-delay: 5s }

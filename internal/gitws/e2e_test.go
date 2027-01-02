@@ -50,6 +50,9 @@ type noTwins struct{}
 func (noTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.TwinLink, error) {
 	return []contract.TwinLink{}, nil
 }
+func (noTwins) Set(context.Context, contract.TwinSet) (contract.TwinRan, error) {
+	return contract.TwinRan{}, contract.ErrNoTwin
+}
 func (noTwins) Stop(string) error { return nil }
 
 type okApplier struct{ calls []contract.ApplyRequest }
