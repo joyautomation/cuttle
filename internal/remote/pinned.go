@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -74,6 +73,9 @@ func (r *Remote) apart(ctx context.Context) (at []string, done func(), err error
 // each text once.
 var madeRe = regexp.MustCompile(`look-[0-9]+`)
 
+// tryRe is the same for what a try has of its own: the port, which curl writes in two ways, and how long it took.
+var tryRe = regexp.MustCompile(`(127\.0\.0\.1)(?::| port )[0-9]+| after [0-9]+ (?:ms|milliseconds)`)
+
 const (
 	pinTryTime = 30 * time.Second
 	// pinAgain is the least time between a try that failed and the next one.
@@ -82,20 +84,27 @@ const (
 
 // pinTry is whether this machine's git was seen to keep to a pin, since Reef's start. Copies of a Remote share it.
 type pinTry struct {
-	mu    sync.Mutex
+	turn  chan struct{} // has room for one: whoever put something in has the rest
 	ok    bool
 	err   error     // of the last try
 	ended time.Time // it did
 }
 
+func newPinTry() *pinTry { return &pinTry{turn: make(chan struct{}, 1)} }
+
 // passed is nil once a try has passed. Until then it has one made, or gives the error of one that has just failed. One that was cut
-// off with ctx says nothing of git, and doesn't count. Without a pin (p is nil) there is nothing to try.
+// off with ctx says nothing of git, and doesn't count. Who waits for another's try waits no longer than its own ctx. Without a pin
+// (p is nil) there is nothing to try.
 func (p *pinTry) passed(ctx context.Context, try func(context.Context) error) error {
 	if p == nil {
 		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	select {
+	case p.turn <- struct{}{}:
+		defer func() { <-p.turn }()
+	case <-ctx.Done():
+		return errors.New("--follow-pin: the git server isn't asked, as Reef is still trying whether this machine's git keeps to a pin")
+	}
 	if p.ok || p.err != nil && time.Since(p.ended) < pinAgain {
 		return p.err
 	}
@@ -135,7 +144,7 @@ func (r *Remote) keepsPins(ctx context.Context) error {
 		{wrong, tls.VersionTLS13, false, "it talks to a server with another key"},
 		{right, tls.VersionTLS12, false, "it takes TLS 1.2 when told to take 1.3 only"},
 	} {
-		conns, requests, said, err := r.try(ctx, cert, c.pin, c.max)
+		conns, requests, refused, said, err := r.try(ctx, cert, c.pin, c.max)
 		switch {
 		case ctx.Err() != nil:
 			return untried("it took too long, or was stopped")
@@ -148,16 +157,20 @@ func (r *Remote) keepsPins(ctx context.Context) error {
 				return errors.New(why + c.fault + ": " + oneLine(said))
 			}
 			return errors.New(why + c.fault)
+		case !c.takes && !refused: // something else ended it before it could ask
+			return untried("git didn't refuse a server that it has to refuse, but ended in another way: " + oneLine(said))
 		}
 	}
 	return nil
 }
 
 // try has git ask a server on this machine, which has cert and TLS up to most, for its refs. said is git's error.
-func (r *Remote) try(ctx context.Context, cert tls.Certificate, p pin.Pin, most uint16) (conns, requests int32, said string, err error) {
+// refused is whether git ended by itself and says that it couldn't get to the server. The exit code alone doesn't tell: it is 128 also
+// when git's https helper was killed.
+func (r *Remote) try(ctx context.Context, cert tls.Certificate, p pin.Pin, most uint16) (conns, requests int32, refused bool, said string, err error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return 0, 0, "", err
+		return 0, 0, false, "", err
 	}
 	var came, asked atomic.Int32
 	srv := &http.Server{ErrorLog: log.New(io.Discard, "", 0), ReadHeaderTimeout: pinTryTime,
@@ -181,9 +194,11 @@ func (r *Remote) try(ctx context.Context, cert tls.Certificate, p pin.Pin, most 
 	t.cfg.TokenFile = ""                     // nothing here asks for it, and then there is none to give
 	t.looked, t.pins = new(atomic.Bool), nil // this is the try
 	if _, err := t.lsRemote(ctx, mainRef); err != nil {
-		said = strings.ReplaceAll(err.Error(), t.host, "127.0.0.1") // as with madeRe
+		said = tryRe.ReplaceAllString(err.Error(), "$1")
+		var ge *gitErr
+		refused = errors.As(err, &ge) && ge.code > 0 && !ge.own && strings.Contains(said, "fatal: unable to access ")
 	}
-	return came.Load(), asked.Load(), said, nil
+	return came.Load(), asked.Load(), refused, said, nil
 }
 
 // newPinned makes a key, a certificate that only a pin can vouch for, and the pin.

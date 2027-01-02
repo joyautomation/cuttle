@@ -19,9 +19,9 @@ func NewReader(url, tokenFile, gitDir, scratch string) (*Reader, error) {
 	return newReader(Config{URL: url, TokenFile: tokenFile, GitDir: gitDir, Scratch: scratch, NoCI: true})
 }
 
-// NewPinnedReader is NewReader for the one server that has the key p. The Reader's first question to it, and each one until it
-// passes, begins with a try whether this machine's git keeps to a pin (pinTry). Without that the server isn't asked, and the
-// question ends with an error that says why, as when the server can't be reached.
+// NewPinnedReader is NewReader for the one server that has the key p. The Reader's first question to it begins with a try
+// whether this machine's git keeps to a pin (pinTry), and until one has passed the later ones do too, at most every 5 seconds.
+// Without that the server isn't asked, and the question ends with an error that says why, as when the server can't be reached.
 func NewPinnedReader(url string, p pin.Pin, tokenFile, gitDir, scratch string) (*Reader, error) {
 	return newReader(Config{URL: url, TokenFile: tokenFile, GitDir: gitDir, Scratch: scratch, NoCI: true, Pin: &p})
 }

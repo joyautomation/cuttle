@@ -126,7 +126,7 @@ func New(cfg Config) (*Remote, error) {
 	}
 	r := &Remote{over: new(atomic.Pointer[string]), cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook, looked: new(atomic.Bool)}
 	if cfg.Pin != nil {
-		r.pins = new(pinTry)
+		r.pins = newPinTry()
 	}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
