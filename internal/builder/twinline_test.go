@@ -293,3 +293,22 @@ func TestTheLineIsForARequestInReview(t *testing.T) {
 	e.b.stopTwin(x[2])
 	e.runs(x[1])
 }
+
+// A look that finds no place leaves the line as it is, also past one that is out of its review meanwhile.
+func TestALookKeepsTheOrderOfTheLine(t *testing.T) {
+	e, x := lineSetup(t, 1, 3)
+	e.runs(x[0])
+	to := func(s store.State) {
+		t.Helper()
+		_, err := e.st.Transition(x[2], s, func(*store.Request) error { return nil })
+		e.ok(err)
+	}
+	e.comment(x[2], "more")
+	to(store.Working)
+	e.b.TwinFreed()
+	e.b.startWaiting(e.ctx, nil)
+	to(store.Gating)
+	to(store.Review)
+	e.b.stopTwin(x[0])
+	e.runs(x[1])
+}
