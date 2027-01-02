@@ -125,9 +125,11 @@ func Repo(dir string) error {
 	return fmt.Errorf("%s is a system repo of %s: %w. Make a new one with reef init", dir, was, ErrOld)
 }
 
-// Server is the refusal of a git server, without a full stop.
-func Server() string {
-	return "the repo on the git server has a go-ahead of " + was + ": Reef doesn't take it over, and nothing in it was changed. Give a new, empty repo"
+// Server is the refusal of a git server that has ref, one of the old go-aheads, without a full stop. Such a ref can also have
+// come into a repo that is Reef's.
+func Server(ref string) string {
+	return "the repo on the git server has " + ref + ", a go-ahead of " + was + ": Reef doesn't take it over, and nothing in it was changed. " +
+		"Give a new, empty repo. Only if Reef has pushed to this one since it got its new name, delete that ref there instead"
 }
 
 // IsRef reports whether a ref is one of the old go-aheads.

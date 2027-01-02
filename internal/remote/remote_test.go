@@ -661,6 +661,30 @@ func TestHeldHead(t *testing.T) {
 	}
 }
 
+// git matches a name at the end of a ref's too, and sorts by name: a branch whose name ends like main's comes first.
+func TestMainIsReadByItsWholeName(t *testing.T) {
+	f := newFixture(t, nil)
+	c1 := f.commit(t, "", "a", "1")
+	c2 := f.commit(t, c1, "a", "2")
+	git(t, f.remote, "fetch", "-q", f.sys, c2+":refs/heads/a/refs/heads/main")
+
+	// The server has no main yet.
+	if got, err := f.r.HeldHead(ctx, c1); err != nil || got != c1 {
+		t.Errorf("no main: held %q, %v, want %s", got, err, c1)
+	}
+	if ok, err := f.r.MainHolds(ctx, c1); ok || err != nil {
+		t.Errorf("no main holds %s: %v, %v", c1, ok, err)
+	}
+
+	git(t, f.remote, "fetch", "-q", f.sys, c1+":refs/heads/main")
+	if got, err := f.r.HeldHead(ctx, c2); err != nil || got != c1 {
+		t.Errorf("held %q, %v, want main's %s", got, err, c1)
+	}
+	if ok, err := f.r.MainHolds(ctx, c2); ok || err != nil {
+		t.Errorf("main holds the other branch's %s: %v, %v", c2, ok, err)
+	}
+}
+
 // Whether the remote has a commit: only a main that is it, or was built on it, is a yes.
 func TestMainHolds(t *testing.T) {
 	f := newFixture(t, nil)

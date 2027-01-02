@@ -388,7 +388,8 @@ func tooLarge(errs string) bool {
 	return strings.HasPrefix(l, "error: git-") && strings.HasSuffix(l, " died of signal 25")
 }
 
-// lsRemote asks the server for the refs of these names, each line of the answer one of them. Every look asks for
+// lsRemote asks the server for the refs of these names. git matches a name at the end of a ref's too, so the answer can have
+// lines of other refs: pick by the whole name (serverRefs). Every look asks for
 // the old go-aheads too, and refuses a server that has one: read by the new name alone it looks like one
 // that never had any, and the next go-ahead would be number 1.
 func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) {
@@ -398,7 +399,7 @@ func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) 
 	}
 	for _, l := range strings.Split(out, "\n") {
 		if _, name, _ := strings.Cut(l, "\t"); olddata.IsRef(name) {
-			return "", stop("%s", olddata.Server())
+			return "", stop("%s", olddata.Server(oneLine(r.scrubbed(name))))
 		}
 	}
 	r.looked.Store(true)
@@ -495,26 +496,19 @@ func (r *Remote) HeldHead(ctx context.Context, head string) (string, error) {
 	if !oidRe.MatchString(head) {
 		return "", errors.New("remote: bad head")
 	}
-	out, err := r.lsRemote(ctx, mainRef)
+	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return "", err
 	}
-	f := strings.Fields(out)
-	if len(f) == 0 {
-		return head, nil // an empty remote
-	}
-	if !oidRe.MatchString(f[0]) {
-		return "", errors.New("remote: ls-remote answered something else")
-	}
-	if f[0] == head {
+	if srv.main == "" || srv.main == head { // "": an empty remote
 		return head, nil
 	}
-	_, err = r.run(ctx, "merge-base", "--is-ancestor", f[0], head)
+	_, err = r.run(ctx, "merge-base", "--is-ancestor", srv.main, head)
 	if err == nil {
-		return f[0], nil
+		return srv.main, nil
 	}
 	if ge := err.(*gitErr); ge.code == 1 || ge.code == 128 {
-		return "", diverged(f[0])
+		return "", diverged(srv.main)
 	}
 	return "", err
 }
@@ -530,21 +524,17 @@ func (r *Remote) MainHolds(ctx context.Context, commit string) (bool, error) {
 	if !oidRe.MatchString(commit) {
 		return false, errors.New("remote: bad commit")
 	}
-	out, err := r.lsRemote(ctx, mainRef)
+	srv, err := r.serverRefs(ctx)
 	if err != nil {
 		return false, err
 	}
-	f := strings.Fields(out)
-	if len(f) == 0 {
+	if srv.main == "" {
 		return false, nil
 	}
-	if !oidRe.MatchString(f[0]) {
-		return false, errors.New("remote: ls-remote answered something else")
-	}
-	if f[0] == commit {
+	if srv.main == commit {
 		return true, nil
 	}
-	_, err = r.run(ctx, "merge-base", "--is-ancestor", commit, f[0])
+	_, err = r.run(ctx, "merge-base", "--is-ancestor", commit, srv.main)
 	if err == nil {
 		return true, nil
 	}

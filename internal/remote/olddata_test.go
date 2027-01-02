@@ -17,7 +17,7 @@ func TestServerWithOldGoAhead(t *testing.T) {
 	refused := func(what string, err error) {
 		t.Helper()
 		var ref *builder.RefusedError
-		if !errors.As(err, &ref) || ref.Diverged || !strings.Contains(err.Error(), olddata.Server()) {
+		if !errors.As(err, &ref) || ref.Diverged || !strings.Contains(err.Error(), olddata.Server(olddata.Refs+"go")) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
@@ -46,6 +46,18 @@ func TestServerWithOldGoAhead(t *testing.T) {
 		t.Errorf("tip %q, the server has %s, it had %s", tip, now, before)
 	}
 
+	// Where it came into a sound repo, its removal is the cure, as the sentence says.
+	g.server("update-ref", "-d", olddata.Refs+"go")
+	if _, err := g.r.HeldHead(ctx, g.main); err != nil {
+		t.Errorf("the look, with the old ref deleted: %v", err)
+	}
+	if err := g.r.PushMain(ctx, g.main); err != nil {
+		t.Errorf("the push, with the old ref deleted: %v", err)
+	}
+	if _, err := d.Tip(ctx); err != nil {
+		t.Errorf("an instance that follows, with the old ref deleted: %v", err)
+	}
+
 	// A builder without a key, whose look at the start may have failed.
 	f := newFixture(t, nil)
 	c := f.commit(t, "", "a", "a")
@@ -57,5 +69,12 @@ func TestServerWithOldGoAhead(t *testing.T) {
 	refused("whether main holds it", err)
 	if now := git(t, f.remote, "for-each-ref"); now != before {
 		t.Errorf("the server has %s, it had %s", now, before)
+	}
+
+	// The name is the server's word.
+	git(t, f.remote, "update-ref", "-d", olddata.Refs+"go")
+	git(t, f.remote, "update-ref", olddata.Refs+secret, c)
+	if _, err := f.r.HeldHead(ctx, c); err == nil || strings.Contains(err.Error(), secret) || !strings.Contains(err.Error(), olddata.Refs) {
+		t.Errorf("a ref with the token in its name: %v", err)
 	}
 }
