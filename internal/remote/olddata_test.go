@@ -17,7 +17,7 @@ func TestServerWithOldGoAhead(t *testing.T) {
 	refused := func(what string, err error) {
 		t.Helper()
 		var ref *builder.RefusedError
-		if !errors.As(err, &ref) || ref.Diverged || !strings.Contains(err.Error(), olddata.Server()) {
+		if !errors.As(err, &ref) || ref.Diverged || !strings.Contains(err.Error(), olddata.Server(olddata.Refs+"go")) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
@@ -44,6 +44,18 @@ func TestServerWithOldGoAhead(t *testing.T) {
 	refused("an instance that follows", err)
 	if now := g.server("for-each-ref"); now != before || tip != "" {
 		t.Errorf("tip %q, the server has %s, it had %s", tip, now, before)
+	}
+
+	// Where it came into a sound repo, its removal is the cure, as the sentence says.
+	g.server("update-ref", "-d", olddata.Refs+"go")
+	if _, err := g.r.HeldHead(ctx, g.main); err != nil {
+		t.Errorf("the look, with the old ref deleted: %v", err)
+	}
+	if err := g.r.PushMain(ctx, g.main); err != nil {
+		t.Errorf("the push, with the old ref deleted: %v", err)
+	}
+	if _, err := d.Tip(ctx); err != nil {
+		t.Errorf("an instance that follows, with the old ref deleted: %v", err)
 	}
 
 	// A builder without a key, whose look at the start may have failed.
