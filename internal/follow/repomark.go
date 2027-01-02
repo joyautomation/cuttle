@@ -125,6 +125,10 @@ func (o RepoMark) renew(signs bool, floor string) error {
 	name := markerPrefix + hex.EncodeToString(r[:])
 	old, _, _ := o.read()
 	if old.Marker.Name == "" { // the first one: without this, a cut after it would look like an older state folder
+		// One that an earlier cut left goes first: once the record names another, it would look like that too.
+		if err := o.dropNamed(old.Making); err != nil {
+			return err
+		}
 		s := old
 		s.Making = name
 		if err := o.write(s); err != nil {
@@ -145,6 +149,16 @@ func (o RepoMark) renew(signs bool, floor string) error {
 	o.repo.step("marker saved")
 	o.repo.sweepMarkers(name)
 	return nil
+}
+
+// dropNamed removes the marker with that name from the repo, if it is there.
+func (o RepoMark) dropNamed(name string) (err error) {
+	o.repo.each(markerPrefix, func(n string) {
+		if n == name {
+			err = errors.Join(os.Remove(o.repo.file(n)), syncDir(o.repo.path))
+		}
+	})
+	return err
 }
 
 // Begin has Copied say from now on that a catch-up was cut off, until Renew or Drop. It is for before the first ref moves:

@@ -215,6 +215,14 @@ func TestAMarkerThatNoRecordNames(t *testing.T) {
 	for _, at := range []string{"marker named", "marker synced", "marker saved"} {
 		cut(at, func(o RepoMark) error { return o.Renew(false) })
 		sign("the first one, cut at "+at, false)
+		for _, again := range []string{"marker named", "marker synced", "marker saved"} { // and the start after it too
+			if at != "marker saved" {
+				cut(again, func(o RepoMark) error { return o.Renew(false) })
+				sign("cut at "+at+" and at "+again, false)
+			}
+		}
+		ok(o.Renew(false))
+		sign("whole after a cut at "+at, false)
 		os.Remove(filepath.Join(state, ownFile))
 		o.repo.sweepMarkers("")
 	}
