@@ -37,6 +37,7 @@ import (
 
 type followFlags struct {
 	url, tokenFile *string
+	pin            *pinFlag
 	poll           *time.Duration
 	report         reportFlags
 }
@@ -45,6 +46,7 @@ func addFollowFlags(fs *flag.FlagSet) *followFlags {
 	return &followFlags{
 		url:       fs.String("follow", "", "run what another instance, the builder, has signed for this one (reef instance join): the git server that it pushes to, https://... or file:///..."),
 		tokenFile: fs.String("follow-token-file", "", "the git server's token (ours, mode 0600), one that can only read"),
+		pin:       addPinFlag(fs, "follow-pin", "with an https --follow: the git server's key, sha256//<44 characters> as curl has it. It takes the place of the CA and the name in the certificate"),
 		poll:      fs.Duration("follow-poll", 10*time.Second, "how often the git server is asked"),
 		report:    addReportFlags(fs),
 	}
@@ -61,8 +63,8 @@ func (f *followFlags) alone(fs *flag.FlagSet) (err error) {
 }
 
 // withFollow are the flags that a following instance has. Any other one is for a builder.
-var withFollow = map[string]bool{"follow": true, "follow-token-file": true, "follow-poll": true, "state": true, "addr": true,
-	"report": true, "report-token-file": true, "report-ca": true, "front-origin": true, "naut": true, "port-lo": true, "port-hi": true, "unit-sign-in": true, "link-broker": true}
+var withFollow = map[string]bool{"follow": true, "follow-token-file": true, "follow-pin": true, "follow-poll": true, "state": true, "addr": true,
+	"report": true, "report-token-file": true, "report-ca": true, "report-pin": true, "front-origin": true, "naut": true, "port-lo": true, "port-hi": true, "unit-sign-in": true, "link-broker": true}
 
 type followOpts struct {
 	state, addr, origin, naut, unitSignIn, linkBroker string
@@ -90,6 +92,9 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		return fail(2, errors.New("--follow-poll must be 200ms to 1m"))
 	}
 	logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
+	if err := f.pin.check(*f.url, "--follow"); err != nil {
+		return fail(2, err)
+	}
 	reports, err := f.report.sender(fs, logf)
 	if err != nil {
 		return fail(2, err)
@@ -125,7 +130,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	if env := os.Getenv("REEF_INSTANCE"); env != "" && env != name {
 		return fail(2, fmt.Errorf("REEF_INSTANCE is %s, and this instance joined as %s", env, name))
 	}
-	reader, err := remote.NewReader(*f.url, *f.tokenFile, dir.Repo(), filepath.Join(state, "remote"))
+	reader, err := f.reader(dir.Repo(), filepath.Join(state, "remote"))
 	if err != nil {
 		return fail(2, err)
 	}
@@ -260,6 +265,14 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 		return fail(1, err)
 	}
 	return 0
+}
+
+// reader is the git server that is followed. With --follow-pin it is the one with that key, or none.
+func (f *followFlags) reader(repo, scratch string) (*remote.Reader, error) {
+	if f.pin.given() {
+		return remote.NewPinnedReader(*f.url, f.pin.pin, *f.tokenFile, repo, scratch)
+	}
+	return remote.NewReader(*f.url, *f.tokenFile, repo, scratch)
 }
 
 // followedPlant is the units as the follower sees them.

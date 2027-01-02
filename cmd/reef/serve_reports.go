@@ -126,13 +126,17 @@ func homes(repo *gitws.Repo) func(context.Context, string) (map[string]string, e
 }
 
 // reportFlags are the flags of an instance that tells the builder what it runs.
-type reportFlags struct{ url, tokenFile, ca *string }
+type reportFlags struct {
+	url, tokenFile, ca *string
+	pin                *pinFlag
+}
 
 func addReportFlags(fs *flag.FlagSet) reportFlags {
 	return reportFlags{
 		url:       fs.String("report", "", "with --follow: tell the builder what this instance runs. Its address for runners (its --runner-origin), https://host[:port]"),
 		tokenFile: fs.String("report-token-file", "", "with --report: this instance's token (ours, mode 0600), made on the builder with reef instance-token add"),
 		ca:        fs.String("report-ca", "", "with --report: a file with the CA to trust for it, in place of the system's"),
+		pin:       addPinFlag(fs, "report-pin", "with an https --report: that address's key, sha256//<44 characters> as curl has it. It takes the place of the CA and the name in the certificate"),
 	}
 }
 
@@ -152,8 +156,8 @@ func (f reportFlags) sender(fs *flag.FlagSet, logf func(string, ...any)) (*repor
 	given := map[string]bool{}
 	fs.Visit(func(x *flag.Flag) { given[x.Name] = true })
 	if !given["report"] {
-		if given["report-token-file"] || given["report-ca"] {
-			return nil, errors.New("--report-token-file and --report-ca need --report")
+		if given["report-token-file"] || given["report-ca"] || given["report-pin"] {
+			return nil, errors.New("--report-token-file, --report-ca and --report-pin need --report")
 		}
 		return nil, nil
 	}
@@ -164,6 +168,12 @@ func (f reportFlags) sender(fs *flag.FlagSet, logf func(string, ...any)) (*repor
 	if err != nil {
 		return nil, asReport(err)
 	}
+	if err := f.pin.check(*f.url, "--report"); err != nil {
+		return nil, err
+	}
+	if given["report-ca"] && f.pin.given() {
+		return nil, errors.New("--report-pin takes the place of a CA: give it or --report-ca, not both")
+	}
 	var roots *x509.CertPool
 	if given["report-ca"] {
 		if u.Scheme != "https" {
@@ -173,7 +183,11 @@ func (f reportFlags) sender(fs *flag.FlagSet, logf func(string, ...any)) (*repor
 			return nil, asReport(err)
 		}
 	}
-	return &report.Sender{Server: u.Scheme + "://" + u.Host, HTTP: runner.NewHTTPClient(roots), Logf: logf, Words: asReport,
+	client := runner.NewHTTPClient(roots)
+	if f.pin.given() {
+		client = runner.NewPinnedHTTPClient(f.pin.pin)
+	}
+	return &report.Sender{Server: u.Scheme + "://" + u.Host, HTTP: client, Logf: logf, Words: asReport,
 		Token: func() (string, error) { return runner.ReadInstanceTokenFile(*f.tokenFile) }}, nil
 }
 

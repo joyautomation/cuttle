@@ -526,6 +526,13 @@ func TestFollowFlags(t *testing.T) {
 	state := t.TempDir()
 	token := filepath.Join(t.TempDir(), "token")
 	os.WriteFile(token, []byte(e2eToken+"\n"), 0o600)
+	good := "sha256//" + strings.Repeat("A", 43) + "="
+	pinned := func(more ...string) []string {
+		return append([]string{"--follow", "https://127.0.0.1:1/x", "--state", state, "--follow-token-file", token}, more...)
+	}
+	reports := func(more ...string) []string {
+		return append([]string{"--follow", "file:///x", "--state", state, "--report-token-file", token}, more...)
+	}
 	for _, c := range []struct {
 		args []string
 		say  string
@@ -544,12 +551,34 @@ func TestFollowFlags(t *testing.T) {
 		{[]string{"--follow", "file:///x", "--state", state, "--follow-poll", "1ms"}, "--follow-poll must be"},
 		{[]string{"--follow", "file:///x", "--state", state, "--follow-token-file", token}, "hasn't joined yet"},
 		{[]string{"--follow", "file:///x", "--state", filepath.Join(state, "none")}, "reef instance join makes it"},
+
+		{[]string{"--follow-pin", good, "--repo", "x", "--state", state}, "--follow-pin set without --follow"},
+		{[]string{"--follow", "file:///x", "--state", state, "--follow-pin", good}, "--follow-pin is for an https:// --follow only"},
+		{[]string{"--follow", "http://127.0.0.1:1/x", "--state", state, "--follow-pin", good}, "--follow-pin is for an https:// --follow only"},
+		{pinned("--follow-pin", ""), "--follow-pin must be one pin"}, // as from a variable that isn't set
+		{pinned("--follow-pin", good+";"+good), "--follow-pin must be one pin"},
+		{pinned("--follow-pin", good, "--follow-pin", good), "--follow-pin is given twice"},
+		{pinned("--follow-pin", good), "hasn't joined yet"},
+		{[]string{"--follow", "file:///x", "--state", state, "--report-pin", good}, "--report-pin need --report"},
+		{reports("--report", "http://127.0.0.1:1", "--report-pin", good), "--report-pin is for an https:// --report only"},
+		{reports("--report", "https://127.0.0.1:1", "--report-pin", ""), "--report-pin must be one pin"},
+		{reports("--report", "https://127.0.0.1:1", "--report-pin", good, "--report-pin", good), "--report-pin is given twice"},
+		{reports("--report", "https://127.0.0.1:1", "--report-pin", good, "--report-ca", token), "give it or --report-ca, not both"},
+		{reports("--report", "https://127.0.0.1:1", "--report-pin", good), "hasn't joined yet"},
 	} {
 		cmd := exec.Command(bin, append([]string{"serve"}, c.args...)...)
 		cmd.Env = append(os.Environ(), "REEF_TOKEN="+strings.Repeat("t", 40))
 		out, err := cmd.CombinedOutput()
 		if x, ok := err.(*exec.ExitError); !ok || x.ExitCode() != 2 || !strings.Contains(string(out), c.say) {
 			t.Errorf("%v: %v %s", c.args, err, out)
+		}
+	}
+	// A token in the wrong place isn't shown.
+	for _, args := range [][]string{pinned("--follow-pin", e2eToken), reports("--report", "https://127.0.0.1:1", "--report-pin", e2eToken)} {
+		cmd := exec.Command(bin, append([]string{"serve"}, args...)...)
+		cmd.Env = append(os.Environ(), "REEF_TOKEN="+strings.Repeat("t", 40))
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "must be one pin") || strings.Contains(string(out), e2eToken) {
+			t.Errorf("a token as the pin: %v %s", err, out)
 		}
 	}
 }

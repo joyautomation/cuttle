@@ -31,6 +31,7 @@ import (
 	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/olddata"
+	"github.com/joyautomation/reef/internal/pin"
 )
 
 // Config is one remote.
@@ -48,6 +49,7 @@ type Config struct {
 	Exe        string // the reef binary, for askpass; default os.Executable
 	Git        string // git binary; default from PATH
 	GitTimeout time.Duration
+	Pin        *pin.Pin // the key that the server must have, in place of a CA (pinned.go)
 }
 
 // Remote implements builder.Remote.
@@ -70,6 +72,7 @@ type Remote struct {
 	fetch    int                     // and of one that fetches a whole version
 	objects  string                  // Reader.Fetch and runPush: where git writes objects, "" for the repo's own folder
 	pushLook time.Duration           // how often a push's folder is looked at
+	pins     *pinTry                 // with a Pin: whether git keeps to it
 	looked   *atomic.Bool            // the server was seen to have no go-ahead of the old name (lsRemote)
 
 	trace func(argv, env []string) // tests: every git call
@@ -122,6 +125,9 @@ func New(cfg Config) (*Remote, error) {
 		return nil, err
 	}
 	r := &Remote{over: new(atomic.Pointer[string]), cfg: cfg, url: u, host: u.Host, scheme: u.Scheme, most: maxOutput, look: gitws.ReadMemory, fetch: fetchMemory, pushLook: pushLook, looked: new(atomic.Bool)}
+	if cfg.Pin != nil {
+		r.pins = new(pinTry)
+	}
 	if cfg.Git == "" {
 		if r.git, err = exec.LookPath("git"); err != nil {
 			return nil, err
@@ -276,6 +282,7 @@ func (r *Remote) env() []string {
 		"REEF_ASKPASS_FILE=" + r.cfg.TokenFile,
 		"REEF_ASKPASS_HOST=" + r.host,
 		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_DEFAULT_REF_FORMAT=files", // of a new repo, as scratchRepo makes them: apart links to files
 	}
 	if r.objects != "" {
 		env = append(env, "GIT_OBJECT_DIRECTORY="+r.objects,
@@ -295,7 +302,7 @@ func (r *Remote) args(a ...string) []string {
 		"-c", "core.pager=cat",
 		// None of these calls writes to the system repo. One that did would sync it (gitws.Durable).
 		"-c", "core.fsync=objects,derived-metadata,reference", "-c", "core.fsyncMethod=fsync"}
-	return append(out, a...)
+	return append(append(out, r.pinArgs()...), a...)
 }
 
 // gitErr is a failed git call, its text scrubbed.
@@ -393,7 +400,12 @@ func tooLarge(errs string) bool {
 // the old go-aheads too, and refuses a server that has one: read by the new name alone it looks like one
 // that never had any, and the next go-ahead would be number 1.
 func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) {
-	out, err := r.runLimited(ctx, r.look, lookBlocks, append([]string{"ls-remote", serverSide, r.cfg.URL, olddata.Refs + "*"}, names...)...)
+	at, done, err := r.apart(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	out, err := r.runLimited(ctx, r.look, lookBlocks, append(at, append([]string{"ls-remote", serverSide, r.cfg.URL, olddata.Refs + "*"}, names...)...)...)
 	if err != nil {
 		return "", refusal(err.(*gitErr))
 	}

@@ -297,6 +297,8 @@ reef instance join plc-2.join --state ~/state
 reef serve --follow https://git.example.com/plant.git --follow-token-file ~/git.token --state ~/state
 ```
 
+With `--follow-pin`, the instance knows the git server [by its key](#know-a-server-by-its-key), without a CA.
+
 The flags for a builder (`--repo`, `--remote...`, `--signing-key`, runners) are refused with `--follow`. The front page shows
 the version, the number of the go-ahead, when the server was last heard, and why something isn't obeyed.
 
@@ -529,6 +531,8 @@ reef instance-token add --state ~/state --name plc-2 --out plc-2.token
 --report https://<name>:8443 --report-token-file ~/plc-2.token
 ```
 
+   Or give `--report-pin` in place of `--report-ca`, to know the address [by its key](#know-a-server-by-its-key).
+
 **What the page shows is the instance's word.** The builder compares it with what it signed, and checks none of it. A report
 decides one thing: whether a change goes on to the next instance.
 
@@ -551,6 +555,34 @@ decides one thing: whether a change goes on to the next instance.
   instance. It is used within seconds, without a restart. `reef instance-token list` shows them all.
 - **An instance that you took out of the system** is listed until it reports that its units have stopped, or until you
   revoke its token.
+
+### Know a server by its key
+
+For a server whose certificate no CA signed, such as one with a certificate that it made itself, give an instance the key that the
+server must have: `--follow-pin` for the git server, `--report-pin` for the address of `--report`. Each needs an `https://` address.
+
+```sh
+--follow-pin 'sha256//<44 characters>' --report-pin 'sha256//<44 characters>'
+```
+
+This is the form of `curl --pinnedpubkey`: the SHA-256 of the server's public key, in base64. Work it out on the server itself,
+from its certificate, and carry it to the instance as you carry the join file:
+
+```sh
+openssl x509 -in server.crt -noout -pubkey | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
+```
+
+- **Only the key counts.** The CA, the name and the dates in the certificate aren't looked at. A server with another key gets
+  nothing, no token either, and the system's CAs are never tried instead. Redirects aren't followed, and no proxy is used. The server has to
+  speak TLS 1.3.
+- **A new certificate for the same key changes nothing.** With a new key, the instance hears the server no more: its units run on and
+  its page says why. Give it the new pin, and start it again. Whoever has the server's key can pass for it, so make a new one if it is stolen.
+- **Each start with `--follow-pin` tries whether git keeps to a pin,** against a server of Reef's own on this machine, before it asks the git
+  server anything. If git or its TLS library doesn't, or Reef can't try it, the git server isn't asked at all. The units start on the saved
+  version, as when the server can't be reached, and the page and the log say why. Reef tries again when it would next ask, and follows once a try
+  has passed: a git that was put right needs no restart. Reports don't need git, so they go on.
+- **The pins are for following only.** `reef builder promote`, `reef builder catch-up`, a builder's `--remote` and `reef runner --server`
+  check the certificate by a CA, as without a pin.
 
 ### Let the builder take requests from it
 

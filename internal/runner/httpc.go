@@ -25,6 +25,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/joyautomation/reef/internal/pin"
 )
 
 // sendBuffer is how much of an upload the system may hold on to: what is in
@@ -58,8 +60,24 @@ func LocalDialer() *net.Dialer {
 // nil. Whatever URL a call has, plain http reaches loopback only and https
 // gets its certificate checked: both are decided where the connection is made.
 func NewHTTPClient(roots *x509.CertPool) *http.Client {
+	return newHTTPClient(func(host string) *tls.Config {
+		return &tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS13}
+	}, LocalDialer())
+}
+
+// errNotPinned is a plain http call of a client with a pin.
+var errNotPinned = errors.New("plain http has no key that a pin could be compared with: --server must be https")
+
+// NewPinnedHTTPClient is NewHTTPClient for the one server that has the pinned key. Its certificate's CA, name and dates
+// don't count, and the system's CAs are never asked. Nothing is sent before the key was seen to be the right one, and
+// plain http goes nowhere, not even to this machine.
+func NewPinnedHTTPClient(p pin.Pin) *http.Client {
+	return newHTTPClient(p.TLS, &net.Dialer{Control: func(string, string, syscall.RawConn) error { return errNotPinned }})
+}
+
+// newHTTPClient connects with the TLS configuration that secured gives for a host, and with plain for plain http.
+func newHTTPClient(secured func(host string) *tls.Config, plain *net.Dialer) *http.Client {
 	secure := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
-	plain := LocalDialer()
 	tr := &http.Transport{
 		Proxy: nil, // never HTTP_PROXY and friends
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -76,7 +94,7 @@ func NewHTTPClient(roots *x509.CertPool) *http.Client {
 			}
 			// No NextProtos, so HTTP/1.1: on HTTP/2 a heartbeat and an
 			// upload that is stuck would share a connection.
-			tc := tls.Client(c, &tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS13})
+			tc := tls.Client(c, secured(host))
 			ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 			defer cancel()
 			if err := tc.HandshakeContext(ctx); err != nil {
@@ -132,6 +150,9 @@ func (e *tlsError) Error() string {
 		record  tls.RecordHeaderError
 	)
 	switch {
+	case errors.Is(e.err, pin.ErrOther):
+		// A runner has no such flag. The words are for reef serve, which says --report for --server in all of them.
+		return "https: what answers at " + e.host + " has another key than --server-pin names, so nothing was sent: is it the right machine, and did it get a new key?"
 	case errors.As(e.err, &invalid) && invalid.Reason == x509.Expired:
 		s := "https: a certificate of " + e.host + " has expired or is not yet valid"
 		if c := invalid.Cert; c != nil {
