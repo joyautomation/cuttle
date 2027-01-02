@@ -839,9 +839,19 @@ func TestAnApprovalOfWhatMainHasLongHad(t *testing.T) {
 			if c.cut {
 				was := e.b.Store
 				e.b.Store = &noSavedEnd{was, true}
-				e.b.Step(e.ctx) //nolint:errcheck // the cut
+				if _, err := was.Update(id, func(x *store.Request) error { x.RevertOf = store.Reverts("r-20260101-0001"); return nil }); err != nil {
+					t.Fatal(err)
+				}
+				if r, err = was.UpdateApplyNow(id, func(x *store.Request) error { x.Decision.ApplyNow = &store.ApplyNow{By: "admin"}; return nil }); err != nil {
+					t.Fatal(err)
+				}
+				e.b.endsMerged(r, m) //nolint:errcheck // the cut
 				e.b.Store = was
 				e.want(id, store.Applying)
+				all, _ := was.List()
+				if on, err := StartOn(all, func() ([]Merge, error) { return e.ws.Merges(e.ctx, "") }); on != nil || err != nil {
+					t.Errorf("cut off there, a start takes it for the version of all units: %v %v", on, err)
+				}
 				if err := e.b.Recover(e.ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -1187,5 +1197,32 @@ func TestGiveUpApprovedAlreadyMerged(t *testing.T) {
 	m, ok, _ := e.ws.Merged(e.ctx, id)
 	if !ok || r.Merge != m || e.ws.merges != 1 || r.Apply == nil || r.Apply.OK {
 		t.Errorf("merge %q (main %q, %v), merges %d, apply %+v", r.Merge, m, ok, e.ws.merges, r.Apply)
+	}
+}
+
+// What is done before a change lands is done while main hasn't got it yet, with a git server and without one.
+func TestBeforeAChangeLands(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no git server", true: "a git server"}[remote], func(t *testing.T) {
+			e, fr, _ := remoteEnv(t)
+			if fr.noCI = true; !remote {
+				e.b.Remote = nil
+			}
+			var at []string
+			e.b.BeforeLanding = func(ctx context.Context) { h, _ := e.ws.Head(ctx); at = append(at, h) }
+			was, _ := e.ws.Head(e.ctx)
+			id := e.create("x", "lift")
+			e.step()
+			e.approve(id)
+			for range 10 {
+				if h, _ := e.ws.Head(e.ctx); h != was {
+					break
+				}
+				e.b.Step(e.ctx) //nolint:errcheck // the remote may be asked again
+			}
+			if h, _ := e.ws.Head(e.ctx); h == was || !slices.Equal(at, []string{was}) {
+				t.Errorf("main was %s, is %s, and it was called at %v", was, h, at)
+			}
+		})
 	}
 }

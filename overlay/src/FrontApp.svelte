@@ -5,6 +5,8 @@
 	import Card from './Card.svelte';
 	import Hold from './Hold.svelte';
 	import Composer from './Composer.svelte';
+	import Studio from './Studio.svelte';
+	import { routeOf } from './route';
 	import { newDraft, type Draft } from './drafts.svelte';
 	import { stepsEdited } from './plan';
 	import { aheadNotice, reportedState, followLines, promotedLines, reportedLines, startNotice, safeHref, keptValues, linkLines, notCopied, NO_COPY, NAUT_MOVED } from './card';
@@ -13,7 +15,8 @@
 	import { mergeEvents } from './card';
 	import type { AgentEvent, AheadRevert, BuilderPage, Summary, UnitStatus, InstanceEvent, StartFailed, Follows, ReportedInstance, Promoted } from './types';
 
-	// The reef front's own page (/_reef/): the list, and the review card for #/requests/<id>.
+	// The reef front's own page (/_reef/): the list, and the review card for #/requests/<id>. Studio is
+	// at #/studio/<id>; nothing links to it, nor to #/site, before there is something to do there.
 	// An expired session sends the person to sign in, then back here.
 	// Not while something typed would be lost with the page: then the page says so and stays.
 	let ended = $state(false);
@@ -67,17 +70,22 @@
 	const ofPlan = (of: string) => steps.includes(of) || (!!steps.length && !rows.some((r) => r.id === of));
 	let heard = $state(0); // instance events
 	let shown = $state(0); // times the page was shown again after being hidden
-	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; promoted = i.promoted; takenOver = i.taken_over; runners = i.runners?.length ?? 0; others = i.instances ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === id || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list().then((r) => { builder = r.builder; trouble = ''; onlyReports = false; return r; }, (e) => { trouble = farTrouble(e); if (noRight(e)) { onlyReports = true; builder = undefined; rows = []; } throw e; }), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
+	onMount(() => startFeed({ base: FRONT, onInstance: (i) => { heard++; naut = i.naut_moved; follows = i.follows; promoted = i.promoted; takenOver = i.taken_over; runners = i.runners?.length ?? 0; others = i.instances ?? []; unsaved = unsavedOf(i.units); cut = cutOf(i.units); if (i.follows) { units = linked(i.units); all = i.units ?? []; } }, onState: (e) => { if (e.id === on || ofPlan(e.id)) told++; if (ABOUT_AHEAD.includes(e.state) || ahead.some((a) => a.request === e.id)) instance(); }, list: () => client.list().then((r) => { builder = r.builder; trouble = ''; onlyReports = false; return r; }, (e) => { trouble = farTrouble(e); if (noRight(e)) { onlyReports = true; builder = undefined; rows = []; } throw e; }), onRows: (r) => { for (const x of r) draftOf(x.id); rows = r; },  onDown: (x) => (down = x),
 		// Shown again, everything is read at once, and once more when the stream is back.
 		onShown: () => { shown++; told++; instStale = true; instance(); }, onCaughtUp: () => { told++; instStale = true; instance(); },
 		onEvent: (e) => {
 			// Keep events only for the open card; others are fetched when opened.
 			if (e.id === id) live = { [e.id]: mergeEvents(live[e.id] ?? [], [e], 100) };
 		} }));
-	const id = $derived(/^#\/requests\/([^/]+)$/.exec(hash)?.[1] ? decodeURIComponent(/^#\/requests\/([^/]+)$/.exec(hash)![1]) : '');
-	const tick = $derived((() => { const r = rows.find((x) => x.id === id); return `${r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}` : ''}/${told}`; })()); // the list is capped: told counts for a request it doesn't hold too
+	const route = $derived(routeOf(hash));
+	const id = $derived(route.page === 'review' ? route.id : '');
+	const on = $derived(route.page === 'site' ? '' : route.id); // the request that the page is about, as a card or in Studio
+	let full = $state(false);
+	$effect(() => { void hash; full = false; });
+	const toReview = $derived(builder ? 0 : rows.filter((r) => r.state === 'review').length);
+	const tick = $derived((() => { const r = rows.find((x) => x.id === on); return `${r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}` : ''}/${told}`; })()); // the list is capped: told counts for a request it doesn't hold too
 	const NEW = '#/new';
-	const writing = $derived(hash === NEW && mayFile);
+	const writing = $derived(route.page === 'review' && route.writing && mayFile);
 	let begun = $state(false); // the form stays, hidden, while the list or a card is looked at: its text and an unanswered send are kept
 	let holds = $state(false); // there is something in that form
 	$effect(() => { if (writing) { begun = true; sentNote = ''; } });
@@ -96,7 +104,21 @@
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
 {#if ended}<p class="ended" role="alert">Your session has ended. What you typed is still here. <a href={loginUrl(FRONT, { pathname: '/_reef/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one.</p>{/if}
-<main class:open={!!id || writing}>
+{#if route.page !== 'review'}
+	<div class="shell">
+		<header inert={full}>
+			<nav class="pages" aria-label="Pages">
+				{#if route.page === 'studio'}<a href={hash} aria-current="page">Studio</a>{:else}<a href="#/site" aria-current="page">Site</a>{/if}
+				<a href="#/">Review{toReview ? ` (${toReview})` : ''}</a>
+			</nav>
+			{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
+			{#if down}<p class="err" role="alert">Cannot reach Reef</p>{/if}
+		</header>
+		{#if route.page === 'studio'}{#key route.id}<Studio {client} id={route.id} {tick} bind:full />{/key}{:else}<p class="hint">The site has nothing to show yet.</p>{/if}
+	</div>
+{/if}
+<!-- Hidden and not gone while another page is shown: the form in it keeps its text. -->
+<main class:open={!!id || writing} class:away={route.page !== 'review'}>
 	<nav aria-label="Requests">
 		{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 		{#if down}<p class="err" role="alert">Cannot reach Reef</p>{/if}
@@ -149,6 +171,10 @@
 <style>
 	/* minmax(0, 1fr): a plain 1fr grows to its longest line, and a line of a diff scrolls in its own box. */
 	main { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: 12px; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; background: #161614; min-height: 100vh; }
+	main.away { display: none; }
+	.shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; background: #161614; }
+	header { border-bottom: 1px solid #333; } header p { margin: 0; }
+	nav.pages { display: flex; border: 0; } nav.pages a { padding: 0 16px; min-height: 48px; align-items: center; border-bottom: 2px solid transparent; } nav.pages a[aria-current] { color: #e8e6e0; font-weight: 600; border-bottom-color: #9ecbff; }
 	/* A phone shows the list or the open card, never both stacked: the card has a way back to the list. */
 	.back { display: none; }
 	@media (max-width: 700px) {

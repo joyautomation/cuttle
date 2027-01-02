@@ -131,3 +131,116 @@ func TestRepoMarkOfTheStateFolder(t *testing.T) {
 	ok(os.WriteFile(filepath.Join(state, ownFile), []byte("{"), 0o600))
 	is("a damaged one", true, false, false, true)
 }
+
+// The floor stays through every write but that of a later catch-up, and where there is one instance it is there without a marker.
+func TestTheFloorInTheRecord(t *testing.T) {
+	t.Parallel()
+	o := OpenRepoMark(t.TempDir(), t.TempDir())
+	is := func(when, want string, kept bool) {
+		t.Helper()
+		if f, err := o.Floor(); err != nil || f != want || o.Kept() != kept {
+			t.Errorf("%s: the floor is %q (%v), kept %v", when, f, err, o.Kept())
+		}
+	}
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	is("nothing", "", false)
+	ok(o.CaughtUpAlone(false, "x"))
+	is("alone", "x", false)
+	if why := o.Copied(); why != "" {
+		t.Errorf("alone it shows %q", why)
+	}
+	ok(o.Renew(false))
+	is("more instances since", "x", true)
+	ok(o.Begin(false))
+	is("begun", "x", true)
+	ok(o.CaughtUp(true, "y"))
+	is("caught up again", "y", true)
+	ok(o.Renew(false))
+	is("a start", "y", true)
+	ok(o.CaughtUp(true, ""))
+	is("caught up with none", "", true)
+	if signed, _ := o.Signed(); !signed {
+		t.Error("it forgot the key")
+	}
+	ok(os.WriteFile(o.state.file(ownFile), []byte("{"), 0o600))
+	if f, err := o.Floor(); err == nil {
+		t.Errorf("a damaged record: %q", f)
+	}
+}
+
+// The repo has a marker that no record names: the state folder is from before there was one. No cut of a start, of a catch-up of
+// one instance alone or of a join makes that up, and none loses it.
+func TestAMarkerThatNoRecordNames(t *testing.T) {
+	t.Parallel()
+	repo, state := t.TempDir(), t.TempDir()
+	o := OpenRepoMark(repo, state)
+	sign := func(when string, want bool) {
+		t.Helper()
+		if why := OpenRepoMark(repo, state).Copied(); (why != "") != want {
+			t.Errorf("%s: the sign is %q", when, why)
+		}
+	}
+	cut := func(at string, f func(o RepoMark) error) {
+		t.Helper()
+		done := make(chan bool)
+		go func() {
+			defer close(done)
+			c, hit := OpenRepoMark(repo, state), false
+			c.repo.step = func(s string) {
+				if s == at {
+					hit = true
+					panic(at)
+				}
+			}
+			defer func() {
+				if recover(); !hit {
+					t.Errorf("it never came to %s", at)
+				}
+			}()
+			f(c) //nolint:errcheck // it doesn't return
+		}()
+		<-done
+	}
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, at := range []string{"marker named", "marker synced", "marker saved"} {
+		cut(at, func(o RepoMark) error { return o.Renew(false) })
+		sign("the first one, cut at "+at, false)
+		for _, again := range []string{"marker named", "marker synced", "marker saved"} { // and the start after it too
+			if at != "marker saved" {
+				cut(again, func(o RepoMark) error { return o.Renew(false) })
+				sign("cut at "+at+" and at "+again, false)
+			}
+		}
+		ok(o.Renew(false))
+		sign("whole after a cut at "+at, false)
+		os.Remove(filepath.Join(state, ownFile))
+		o.repo.sweepMarkers("")
+	}
+	ok(o.Renew(false))
+	ok(os.Remove(filepath.Join(state, ownFile)))
+	sign("no record", true)
+	ok(o.write(ownSaved{Floor: "x"}))
+	sign("a record that names none", true)
+	cut("marker synced", func(o RepoMark) error { return o.CaughtUp(false, "x") })
+	sign("a catch-up cut off over an older one", true)
+	cut("record alone", func(o RepoMark) error { return o.CaughtUpAlone(false, "x") })
+	sign("alone, cut off", true)
+	ok(o.CaughtUpAlone(false, "x"))
+	sign("alone", false)
+	ok(o.CaughtUp(false, "x"))
+	sign("caught up", false)
+	cut("marker dropped", func(o RepoMark) error { return o.Drop() })
+	sign("a join that was cut off", true)
+	ok(o.Drop())
+	sign("dropped", false)
+}

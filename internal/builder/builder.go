@@ -104,6 +104,8 @@ type Builder struct {
 	// staged, pushed and CI'd before it lands. Nil: nothing changes.
 	Remote      Remote
 	RemoteTimes RemoteTimes
+	// BeforeLanding is called right before a change is merged onto main. nil: nothing is to be done then.
+	BeforeLanding func(ctx context.Context)
 	// RolloutTimes are for a change that goes from one instance to the next (Fleet).
 	RolloutTimes RolloutTimes
 
@@ -1833,6 +1835,12 @@ func (b *Builder) approved(ctx context.Context, r store.Request) error {
 	return b.apply(ctx, r.ID)
 }
 
+func (b *Builder) beforeLanding(ctx context.Context) {
+	if b.BeforeLanding != nil {
+		b.BeforeLanding(ctx)
+	}
+}
+
 // merge puts the approved r on main and moves it to applying. The two are one step
 // against a person's withdrawal, which takes the same lock: main never holds a change
 // whose request was withdrawn. r is read again under it.
@@ -1863,6 +1871,7 @@ func (b *Builder) merge(ctx context.Context, r store.Request, spec MergeSpec) (b
 			return false, err
 		}
 	}
+	b.beforeLanding(ctx)
 	m, err := b.WS.Merge(ctx, spec)
 	if err != nil {
 		return false, err
@@ -2078,6 +2087,11 @@ func (b *Builder) endsMerged(r store.Request, m string) error {
 	_, err := b.Store.Transition(r.ID, store.Applying, store.From(store.Approved, func(x *store.Request) error {
 		x.Merge, x.Record = m, m
 		x.SetResult(res)
+		if x.Decision != nil { // a start would take one that was sent onto the plant for the version of all units (StartOn)
+			d := *x.Decision
+			d.ApplyNow = nil
+			x.Decision = &d
+		}
 		x.Again = &store.Again{} // cut off before the next write, the start after that asks whether it was overtaken
 		noTrouble(x)
 		return nil

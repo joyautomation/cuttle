@@ -50,7 +50,7 @@ func TestTheServerIsAheadOfACopy(t *testing.T) {
 				}
 			}
 			starts(false)
-			if n, err := g.newer(); err != nil || n.Tip != "" || n.Main != "" || n.Over {
+			if n, err := g.newer(); err != nil || n.Tip != "" || n.Main != "" || n.Over || n.Server != on {
 				t.Errorf("%+v %v", n, err)
 			}
 			// Saved as pending, and killed before or after its push: no copy.
@@ -66,7 +66,7 @@ func TestTheServerIsAheadOfACopy(t *testing.T) {
 			git(t, g.sys, "update-ref", "refs/heads/main", old)
 			g.main = old
 			starts(true)
-			if n, err := g.newer(); err != nil || n.Tip != newGo || n.Main != on || n.Known != 1 || n.Record.Number != 2 {
+			if n, err := g.newer(); err != nil || n.Tip != newGo || n.Main != on || n.Server != on || n.Known != 1 || n.Record.Number != 2 {
 				t.Errorf("%+v %v", n, err)
 			}
 			// Only main is.
@@ -109,7 +109,7 @@ func TestACatchUpTakesNothingElse(t *testing.T) {
 	g.put(g.other, 1, 9)
 	refuses(g, "isn't a newer one")
 	g.put(g.other, 2, 9)
-	if n, err := g.newer(); err != nil || !n.Over || n.Tip != "" || n.Main != "" {
+	if n, err := g.newer(); err != nil || !n.Over || n.Tip != "" || n.Main != "" || n.Server != g.at(mainRef) {
 		t.Errorf("%+v %v", n, err)
 	}
 	g.server("update-ref", goRef, last)
