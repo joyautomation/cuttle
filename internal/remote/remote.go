@@ -31,6 +31,7 @@ import (
 	"github.com/joyautomation/reef/internal/builder"
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/olddata"
+	"github.com/joyautomation/reef/internal/pin"
 )
 
 // Config is one remote.
@@ -48,6 +49,7 @@ type Config struct {
 	Exe        string // the reef binary, for askpass; default os.Executable
 	Git        string // git binary; default from PATH
 	GitTimeout time.Duration
+	Pin        *pin.Pin // the key that the server must have, in place of a CA (pinned.go)
 }
 
 // Remote implements builder.Remote.
@@ -295,7 +297,7 @@ func (r *Remote) args(a ...string) []string {
 		"-c", "core.pager=cat",
 		// None of these calls writes to the system repo. One that did would sync it (gitws.Durable).
 		"-c", "core.fsync=objects,derived-metadata,reference", "-c", "core.fsyncMethod=fsync"}
-	return append(out, a...)
+	return append(append(out, r.pinArgs()...), a...)
 }
 
 // gitErr is a failed git call, its text scrubbed.
@@ -392,7 +394,12 @@ func tooLarge(errs string) bool {
 // the old go-aheads too, and refuses a server that has one: read by the new name alone it looks like one
 // that never had any, and the next go-ahead would be number 1.
 func (r *Remote) lsRemote(ctx context.Context, names ...string) (string, error) {
-	out, err := r.runLimited(ctx, r.look, lookBlocks, append([]string{"ls-remote", serverSide, r.cfg.URL, olddata.Refs + "*"}, names...)...)
+	at, done, err := r.apart(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	out, err := r.runLimited(ctx, r.look, lookBlocks, append(at, append([]string{"ls-remote", serverSide, r.cfg.URL, olddata.Refs + "*"}, names...)...)...)
 	if err != nil {
 		return "", refusal(err.(*gitErr))
 	}

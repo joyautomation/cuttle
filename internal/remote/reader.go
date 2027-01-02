@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/joyautomation/reef/internal/gitws"
+	"github.com/joyautomation/reef/internal/pin"
 )
 
 // Reader is the git server as an instance sees it that follows another one's go-aheads. It
@@ -15,7 +16,27 @@ type Reader struct{ r *Remote }
 // NewReader is for the server at url, read into the bare repo gitDir. tokenFile and
 // scratch are as in Config.
 func NewReader(url, tokenFile, gitDir, scratch string) (*Reader, error) {
-	r, err := New(Config{URL: url, TokenFile: tokenFile, GitDir: gitDir, Scratch: scratch, NoCI: true})
+	return newReader(Config{URL: url, TokenFile: tokenFile, GitDir: gitDir, Scratch: scratch, NoCI: true})
+}
+
+// NewPinnedReader is NewReader for the one server that has the key p. It tries first whether this machine's git keeps to a
+// pin (keepsPins), and there is no Reader when it doesn't.
+func NewPinnedReader(ctx context.Context, url string, p pin.Pin, tokenFile, gitDir, scratch string) (*Reader, error) {
+	d, err := newReader(Config{URL: url, TokenFile: tokenFile, GitDir: gitDir, Scratch: scratch, NoCI: true, Pin: &p})
+	if err != nil {
+		return nil, err
+	}
+	if err := d.r.keepsPins(ctx); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func newReader(cfg Config) (*Reader, error) {
+	if cfg.Pin != nil && !strings.HasPrefix(strings.ToLower(cfg.URL), "https://") {
+		return nil, errors.New("--follow-pin is for an https:// --follow only")
+	}
+	r, err := New(cfg)
 	if err != nil {
 		// New speaks of the builder's flags.
 		return nil, errors.New(strings.ReplaceAll(strings.ReplaceAll(err.Error(), "--remote-token-file", "--follow-token-file"), "--remote", "--follow"))
@@ -42,11 +63,16 @@ func (d *Reader) Look(ctx context.Context) (commit string, record, signature []b
 // Fetch brings the go-ahead with all that it has below it to gitws.Incoming, and its objects to
 // gitws.IncomingObjects, as one pack: the limit on a file's size is then one on all of it.
 func (d *Reader) Fetch(ctx context.Context) error {
+	at, done, err := d.r.apart(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
 	long := *d.r
 	long.cfg.GitTimeout = fetchTime
 	long.objects = gitws.IncomingObjects(d.r.cfg.GitDir)
-	_, err := long.runLimited(ctx, long.fetch, fetchBlocks, "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-		"--no-auto-maintenance", serverSide, d.r.cfg.URL, "+"+goRef+":"+gitws.Incoming)
+	_, err = long.runLimited(ctx, long.fetch, fetchBlocks, append(at, "-c", "fetch.unpackLimit=1", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
+		"--no-auto-maintenance", serverSide, d.r.cfg.URL, "+"+goRef+":"+gitws.Incoming)...)
 	if err != nil {
 		return refusal(err.(*gitErr))
 	}
