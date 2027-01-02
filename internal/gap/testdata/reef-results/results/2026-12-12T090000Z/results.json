@@ -1,0 +1,63 @@
+{
+ "run": "2026-12-12T090000Z",
+ "site": "example-water",
+ "results": [
+  {
+   "id": "T-now",
+   "status": "PASS",
+   "at": "2026-12-12T09:00:00Z",
+   "detail": "",
+   "evidence": [],
+   "definition": "sha256:6a757dc9ed442183823336e2df002591ca314f63da6519ca047e050d5aa19829"
+  },
+  {
+   "id": "T-old",
+   "status": "PASS",
+   "at": "2026-12-12T09:00:00Z",
+   "detail": "",
+   "evidence": [],
+   "definition": "sha256:7bd8cb9ae5444a2de00ea60a6a2fe206f067637ee6bfb85cf13cdac09353e090"
+  },
+  {
+   "id": "T-none",
+   "status": "PASS",
+   "at": "2026-12-12T09:00:00Z",
+   "detail": "",
+   "evidence": []
+  },
+  {
+   "id": "T-newest",
+   "status": "PASS",
+   "at": "2026-12-12T09:00:00Z",
+   "detail": "",
+   "evidence": [],
+   "definition": "sha256:7bd8cb9ae5444a2de00ea60a6a2fe206f067637ee6bfb85cf13cdac09353e090"
+  },
+  {
+   "id": "T-hand",
+   "status": "PASS",
+   "at": "2026-12-12T09:00:00Z",
+   "detail": "",
+   "evidence": [],
+   "by": "operator",
+   "definition": "sha256:6caea6486f526ca26c43f08d343b7f5088d5179bc008ea2f45adfde33989da3b"
+  },
+  {
+   "id": "T-hand-old",
+   "status": "PASS",
+   "at": "2026-12-12T09:00:00Z",
+   "detail": "",
+   "evidence": [],
+   "by": "operator",
+   "definition": "sha256:7bd8cb9ae5444a2de00ea60a6a2fe206f067637ee6bfb85cf13cdac09353e090"
+  },
+  {
+   "id": "T-fail-old",
+   "status": "FAIL",
+   "at": "2026-12-12T09:00:00Z",
+   "detail": "",
+   "evidence": [],
+   "definition": "sha256:7bd8cb9ae5444a2de00ea60a6a2fe206f067637ee6bfb85cf13cdac09353e090"
+  }
+ ]
+}

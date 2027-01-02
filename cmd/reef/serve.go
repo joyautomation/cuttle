@@ -247,7 +247,10 @@ func runServe(args []string) int {
 		Rec:  &reconcile.Reconciler{Host: nauts, Instance: name},
 		Naut: watch, Twins: b.twinsOf(pool, host),
 	}
-	newRoleVersions(versions{b.deps.Export, b.deps.Repo}).give(nauts, inst)
+	newRoleVersions(ofBuilder(b.deps)).give(nauts, inst)
+	if keys.key != nil {
+		nauts.SystemLocks = serve.SharedLocks(keys.key.System)
+	}
 	var signIn atomic.Pointer[front.Front]
 	guardPorts(inst, signInAll, &signIn, b.tokens.Logf)
 	defer inst.Close()

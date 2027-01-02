@@ -81,7 +81,10 @@ func (f *Follower) Promote(ctx context.Context, key *goahead.PrivateKey, repo Pr
 	// The same versions, also where they differ: a change that is halfway stays there.
 	next, err := goahead.Record{Term: now.Term + 1, Number: now.Number + 1, Prev: hash, Complete: true,
 		At: time.Now().UTC().Format(time.RFC3339), Instances: now.Instances}.Follow(&now, hash, nil, f.look(ctx))
-	if err != nil {
+	if no := (*goahead.Refused)(nil); errors.As(err, &no) {
+		return r, false, fmt.Errorf("%s can't become the builder: no instance would obey the go-ahead that it has to sign for that, with the versions that they have now: %s. "+
+			"If the builder %s can be reached, put it right there with a change. If it is lost, start over with new keys: see \"A key was stolen or lost\" in docs/Git-server.md", f.id.instance, no.Why, now.Builder)
+	} else if err != nil {
 		return r, false, err
 	}
 	rec, sig, err := key.Sign(next)

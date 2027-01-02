@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/joyautomation/reef/internal/manifest"
 )
 
 func sh(t *testing.T, dir string, args ...string) string {
@@ -43,7 +45,7 @@ func repo(t *testing.T) string {
 
 func TestCommittedUnitGivesGitsTreeID(t *testing.T) {
 	root := repo(t)
-	got := Units(filepath.Join(root, "site"), []string{"u1"})["u1"]
+	got := Units(filepath.Join(root, "site"), manifest.FormatArgonaut, []string{"u1"})["u1"]
 	want := sh(t, root, "rev-parse", "HEAD:site/cuttle/units/u1")
 	if got.ID != want || got.Problem != "" {
 		t.Errorf("got %+v, want %s", got, want)
@@ -60,14 +62,14 @@ func TestUncommittedChangesGiveNoID(t *testing.T) {
 		"untracked": func() { os.WriteFile(filepath.Join(unit, "new.st"), []byte("x"), 0o644) },
 	} {
 		change()
-		got := Units(site, []string{"u1"})["u1"]
+		got := Units(site, manifest.FormatArgonaut, []string{"u1"})["u1"]
 		if got.ID != "" || !strings.Contains(got.Problem, "not committed") {
 			t.Errorf("%s: %+v", name, got)
 		}
 		sh(t, root, "checkout", "--", ".")
 		sh(t, root, "clean", "-fdq")
 	}
-	if got := Units(site, []string{"u1"})["u1"]; got.ID == "" {
+	if got := Units(site, manifest.FormatArgonaut, []string{"u1"})["u1"]; got.ID == "" {
 		t.Errorf("clean again: %+v", got)
 	}
 }
@@ -79,7 +81,7 @@ func TestNoIDWhenGitCannotAnswer(t *testing.T) {
 		"not a unit name":  {filepath.Join(repo(t), "site"), "../u1"},
 		"no such folder":   {filepath.Join(t.TempDir(), "nope"), "u1"},
 	} {
-		got := Units(tc.dir, []string{tc.unit})[tc.unit]
+		got := Units(tc.dir, manifest.FormatArgonaut, []string{tc.unit})[tc.unit]
 		if got.ID != "" || got.Problem == "" {
 			t.Errorf("%s: %+v", name, got)
 		}
@@ -120,7 +122,7 @@ func TestAnOlderGitFetchesNothingIntoTheDesign(t *testing.T) {
 	}
 	before := files()
 	t.Setenv("PATH", old+":"+os.Getenv("PATH"))
-	got := Units(filepath.Join(root, "site"), []string{"u1"})["u1"]
+	got := Units(filepath.Join(root, "site"), manifest.FormatArgonaut, []string{"u1"})["u1"]
 	if got.ID != "" || got.Problem == "" {
 		t.Errorf("an id without the tree: %+v", got)
 	}

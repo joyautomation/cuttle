@@ -161,17 +161,11 @@ type PLC struct {
 }
 
 // PLCCuttle names the cuttle instance that runs a PLC and the unit (a folder of the design's
-// cuttle/units/) that holds its nautilus project. Both must be declared in cuttle/system.yaml.
+// units/, Format.UnitDir) that holds its nautilus project. Both must be declared in system.yaml.
 type PLCCuttle struct {
 	Instance string `yaml:"instance"`
 	Unit     string `yaml:"unit"`
 }
-
-// CuttleDir is where a design folder holds cuttle's system repo, and CuttleUnitDir where it
-// holds one unit.
-const CuttleDir = "cuttle"
-
-func CuttleUnitDir(unit string) string { return CuttleDir + "/units/" + unit }
 
 var cuttleName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
@@ -186,9 +180,10 @@ type System struct {
 	Units     []string
 }
 
-// ReadSystem reads cuttle/system.yaml from a design folder.
-func ReadSystem(fsys fs.FS) (*System, error) {
-	raw, err := fs.ReadFile(fsys, CuttleDir+"/system.yaml")
+// ReadSystem reads the system.yaml of a design folder of the format f.
+func ReadSystem(fsys fs.FS, f Format) (*System, error) {
+	file := f.SystemFile()
+	raw, err := fs.ReadFile(fsys, file)
 	if err != nil {
 		return nil, err
 	}
@@ -201,10 +196,10 @@ func ReadSystem(fsys fs.FS) (*System, error) {
 		} `yaml:"assign"`
 	}
 	if err := CheckYAML(raw); err != nil {
-		return nil, fmt.Errorf("%s/system.yaml: %w", CuttleDir, err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	if err := yamlfile.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("%s/system.yaml: %w", CuttleDir, err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	s := &System{}
 	for _, i := range doc.Instances {
@@ -339,7 +334,7 @@ var MaxAgeKinds = map[string]string{
 	"incus-inventory":   "incus-inventory/v1",
 	"kube-inventory":    "kube-inventory/v1",
 	"naut-check":        "naut-check/v1",
-	"cuttle-instance":   "cuttle-instance/v1",
+	"reef.instance":     "reef.instance/v1",
 	"logix-diff":        "logix-diff/v1",
 	"port-look":         "port-look/",
 	"results":           "results",

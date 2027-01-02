@@ -1,0 +1,19 @@
+# One item of each new section that is unverified, and one that isn't.
+reef: 1
+site: { id: example-water }
+places: { yard: { kind: site } }
+networks:
+  control: { cidr: 10.20.0.0/24 }
+  office: { cidr: "2001:db8::/64", unverified: "nobody has said that there is one" }
+instances:
+  box-1: {}
+  box-2: { unverified: "a second machine; not asked for yet" }
+units:
+  well-1: { role: control, in: yard, redundancy: none }
+  well-2: { role: control, in: yard, redundancy: standby, unverified: "not asked for yet" }
+equipment:
+  P101: { type: Pump, in: yard }
+  P102: { type: Pump, in: yard, unverified: "not asked for yet", about: { ".": { from: agent } } }
+flows:
+  - { from: P101, to: P102 }
+  - { from: P102, to: P101, unverified: "not asked for yet" }

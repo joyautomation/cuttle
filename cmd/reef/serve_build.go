@@ -109,7 +109,7 @@ func openBuilding(ctx context.Context, o buildOpts) (*building, error) {
 	if b.deps, err = newDeps(ctx, o.Repo, o.State, cmp.Or(o.Scratch, "git"), o.Sandbox.Runner, b.tokens.Logf); err != nil {
 		return nil, err
 	}
-	if err := giveKeys(o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, b.tokens.Logf); err != nil {
+	if err := giveKeys(o.Remote, o.Keys, builder.WhoAtStart(b.deps.Store, b.deps.Repo), b.deps.Repo, o.State, b.tokens.Logf); err != nil {
 		b.deps.Store.Close()
 		return nil, fmt.Errorf("go-aheads: %w", err)
 	}

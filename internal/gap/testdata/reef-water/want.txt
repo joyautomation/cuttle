@@ -1,0 +1,36 @@
+reef gap report
+at:     2026-12-12T12:00:00Z
+design: sha256:0c7b59558513c599a57f0634d842030d06850473fcb3aa3a346ed1463b3e167a
+findings: 17, open: 15
+status: unobserved=15 unexpected=1 unverified=1
+freshness: fresh=1 stale=0 none=16
+
+[baseline]
+  plan
+    baseline/plan/tests  unobserved  expected="" observed=""  none  closer=person
+
+[site]
+  booster-1
+    site/booster-1/unit  unobserved  expected="role control, on box-1" observed="this version has no check that proves this unit"  none  closer=agent
+  box-1
+    site/box-1/instance  unobserved  expected="on box1" observed="this version has no check that proves this instance"  none  closer=person
+  control
+    site/control/network  unobserved  expected="10.20.0.0/24" observed="this version has no check that proves this network"  none  closer=person
+  P101
+    site/p101/equipment  unobserved  expected="Pump CentrifugalPump, unit well-1" observed="this version has no check that proves this equipment"  none  closer=person
+    site/p101/flow/tk301  unobserved  expected="to TK301, water" observed="this version has no check that proves this flow"  none  closer=person
+  P201
+    site/p201/equipment  unobserved  expected="Pump CentrifugalPump, unit well-2" observed="this version has no check that proves this equipment"  none  closer=person
+    site/p201/flow/tk301  unobserved  expected="to TK301, water" observed="this version has no check that proves this flow"  none  closer=person
+  P301
+    site/p301/equipment  unobserved  expected="Pump CentrifugalPump, unit booster-1" observed="this version has no check that proves this equipment"  none  closer=person
+  scada
+    site/scada/unit  unobserved  expected="role scada, on box-1" observed="this version has no check that proves this unit"  none  closer=agent
+  TK301
+    site/tk301/equipment  unobserved  expected="Tank Tank, unit booster-1" observed="this version has no check that proves this equipment"  none  closer=person
+    site/tk301/flow/p301  unobserved  expected="to P301, water" observed="this version has no check that proves this flow"  none  closer=person
+    site/tk301/flow/p302  unobserved  expected="to P302, water" observed="this version has no check that proves this flow"  none  closer=person
+  well-1
+    site/well-1/unit  unobserved  expected="role control, on box-1" observed="this version has no check that proves this unit"  none  closer=agent
+  well-2
+    site/well-2/unit  unobserved  expected="role control, on box-1" observed="this version has no check that proves this unit"  none  closer=agent

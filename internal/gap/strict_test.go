@@ -114,7 +114,7 @@ func TestStraysNeverEndTheReport(t *testing.T) {
 		}
 	}
 	putInv(caps, "running-config/fsos/v1", "alone", stamp, invCap{})
-	for _, kind := range []string{"reef-instance", "reef-instance/v1", "reef-instance/v2", "reef.instance/v1", "cuttle-instance/v1", "cuttle-instance/v2"} {
+	for _, kind := range []string{"reef-instance", "reef-instance/v1", "reef-instance/v2", "reef.instance/v1", "reef.instance/v2", "cuttle-instance/v1", "cuttle-instance/v2"} {
 		putInv(caps, kind, "stray", stamp, invCap{})
 	}
 	results := fstest.MapFS{}
@@ -131,7 +131,7 @@ func TestStraysNeverEndTheReport(t *testing.T) {
 		got[f.ID] = f
 	}
 	for _, id := range []string{"switch/ghost/present/running-config_2ffsos_2fv1", "switch/ghost/present/running-config_2fother_2fv1", "switch/ghost/present/running-config_2fother_2fv2",
-		"switch/sw1/present/running-config_2fother_2fv1", "switch/alone/present", "plc/stray/instance", "plc/stray/reef-instance", "plc/stray/reef-instance_2f", "plc/stray/reef-instance_2fv2", "plc/stray/cuttle-instance_2fv2"} {
+		"switch/sw1/present/running-config_2fother_2fv1", "switch/alone/present", "plc/stray/instance", "plc/stray/reef-instance", "plc/stray/reef-instance_2f", "plc/stray/reef-instance_2fv2", "plc/stray/reef.instance_2fv2", "plc/stray/cuttle-instance", "plc/stray/cuttle-instance_2fv2"} {
 		if f, ok := got[id]; !ok || f.Status != StatusUnexpected || f.Open {
 			t.Errorf("%s: %+v", id, f)
 		}

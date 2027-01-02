@@ -88,7 +88,8 @@ func TestNoBadEntryLosesToAnOlderPass(t *testing.T) {
 }
 
 // For every kind that a layer reads: a capture of a declared target in another version of the kind is evidence
-// that can't be read, when it is the newest, and nothing when a newer one of the version that is read is there.
+// that can't be read, when it is the newest, and nothing when a newer one of the version that is read is there. Only for
+// an instance an older one counts too.
 func TestAnotherVersionOfAKindIsUnreadable(t *testing.T) {
 	seen := map[string]bool{}
 	try := func(name string, caps fstest.MapFS, run func(fstest.MapFS) *Report) {
@@ -122,7 +123,9 @@ func TestAnotherVersionOfAKindIsUnreadable(t *testing.T) {
 					if newer && unread == 0 {
 						t.Errorf("%s: a newer %s beside %s keeps nothing open", name, other, kind)
 					}
-					if !newer && string(after) != string(before) {
+					if older := kind == InstanceKind; older && !newer && unread == 0 {
+						t.Errorf("%s: an older %s beside %s keeps nothing open", name, other, kind)
+					} else if !older && !newer && string(after) != string(before) {
 						t.Errorf("%s: an older %s beside %s changes the report", name, other, kind)
 					}
 				}
@@ -169,7 +172,7 @@ func TestAnotherVersionOfAKindIsUnreadable(t *testing.T) {
 	caps = fstest.MapFS{}
 	putInv(caps, KubeKind, "kc", stamp, kubeCap(nodesDoc(node("w1", "True")), ver131))
 	try("kube", caps, run(invDesign()))
-	for _, k := range []string{BMCKind, switchKind(webstaxOS), PortLookKind, IncusKind, KubeKind, NautCheckKind, LogixDiffKind, CuttleInstanceKind} {
+	for _, k := range []string{BMCKind, switchKind(webstaxOS), PortLookKind, IncusKind, KubeKind, NautCheckKind, LogixDiffKind, InstanceKind} {
 		if !seen[k] {
 			t.Errorf("%s was not looked at", k)
 		}

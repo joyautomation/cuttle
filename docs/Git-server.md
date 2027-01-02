@@ -190,6 +190,13 @@ A thief needs the key **and** the right to push. Take the right away first, sinc
    instance run what is on `main`, also one where that change was stopped or hadn't come yet. If an instance must not get it,
    revert the change now, while `serve` still runs.
 
+   **Look also whether a unit is on its way to another instance**, and let that end first if you can. The instance that it
+   leaves may run it still, and the new key knows nothing of the go-aheads that say so. Reef has a note of it in the state
+   folder, and refuses the first go-ahead of the new key while `system.yaml` has such a unit on its new instance. Then put the
+   unit back where it was in `system.yaml`. Or take it out, and give it a new name on the new instance once the old one has
+   ended. After that change the server's `main` isn't Reef's any more, so push Reef's `main` there by hand once, with the line
+   that the log has.
+
    Then stop `reef serve`. The last go-ahead is signed with the old key, and with the new one Reef would refuse every change
    because of it. Remove it here and on the server.
 
@@ -384,9 +391,10 @@ go-ahead that it missed to the same rules, also to the one that a term belongs t
 - **The system doesn't name the instance any more:** its units stop. The builder's card says before the approval which units
   stop, and where.
 - **A unit can't move to another instance yet**, and an instance that has units can't be renamed. The old one could be cut off
-  and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. Give the unit a
-  new name on the new instance, and take the old one out. This also holds for a unit that was put on the wrong instance by
-  mistake. What the old one had saved doesn't come along.
+  and run the unit still. The builder refuses a change that gives an instance a unit that another one ever had. If it
+  must run elsewhere, do it in two changes: first take the unit out of `system.yaml`, and only when it has ended on the old
+  instance, put it on the new one with a new name. With one change both could run at the same time. This also holds for a unit
+  that was put on the wrong instance by mistake. What the old one had saved doesn't come along.
 
   The rule holds on a builder without `--signing-key`, or without a git server, too: as soon as a go-ahead is saved in its
   system repo, or any version of `system.yaml` has named two instances. Only a system that always had one instance is free of

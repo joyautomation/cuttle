@@ -1,0 +1,214 @@
+{
+  "schema": "reef.gap/v1",
+  "at": "2026-12-12T12:00:00Z",
+  "design": "sha256:2307115a0fa56d7aa9f046add0101f21adb652de05afca61e216bdd2182925b9",
+  "summary": {
+    "total": 11,
+    "open": 6,
+    "status": {
+      "blocked": 0,
+      "differs": 0,
+      "failed": 0,
+      "manual": 0,
+      "missing": 0,
+      "ok": 0,
+      "unexpected": 0,
+      "unobserved": 6,
+      "unreachable": 0,
+      "unreadable": 0,
+      "unverified": 5
+    },
+    "freshness": {
+      "fresh": 0,
+      "none": 11,
+      "stale": 0
+    }
+  },
+  "findings": [
+    {
+      "id": "baseline/plan/tests",
+      "layer": "baseline",
+      "entity": "plan",
+      "check": "tests",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "design": {
+        "file": "tests.yaml",
+        "path": "tests"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/box-1/instance",
+      "layer": "site",
+      "entity": "box-1",
+      "check": "instance",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "observed": "this version has no check that proves this instance",
+      "design": {
+        "file": "site.yaml",
+        "path": "instances.box-1"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/box-2/instance",
+      "layer": "site",
+      "entity": "box-2",
+      "check": "instance",
+      "status": "unverified",
+      "freshness": "none",
+      "open": false,
+      "observed": "this version has no check that proves this instance",
+      "design": {
+        "file": "site.yaml",
+        "path": "instances.box-2"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/control/network",
+      "layer": "site",
+      "entity": "control",
+      "check": "network",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "10.20.0.0/24",
+      "observed": "this version has no check that proves this network",
+      "design": {
+        "file": "site.yaml",
+        "path": "networks.control"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/office/network",
+      "layer": "site",
+      "entity": "office",
+      "check": "network",
+      "status": "unverified",
+      "freshness": "none",
+      "open": false,
+      "expected": "2001:db8::/64",
+      "observed": "this version has no check that proves this network",
+      "design": {
+        "file": "site.yaml",
+        "path": "networks.office"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p101/equipment",
+      "layer": "site",
+      "entity": "P101",
+      "check": "equipment",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "Pump",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.P101"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p101/flow/p102",
+      "layer": "site",
+      "entity": "P101",
+      "check": "flow",
+      "key": "P102",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "to P102",
+      "observed": "this version has no check that proves this flow",
+      "design": {
+        "file": "site.yaml",
+        "path": "flows[0]"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p102/equipment",
+      "layer": "site",
+      "entity": "P102",
+      "check": "equipment",
+      "status": "unverified",
+      "freshness": "none",
+      "open": false,
+      "expected": "Pump",
+      "observed": "this version has no check that proves this equipment",
+      "design": {
+        "file": "site.yaml",
+        "path": "equipment.P102"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/p102/flow/p101",
+      "layer": "site",
+      "entity": "P102",
+      "check": "flow",
+      "key": "P101",
+      "status": "unverified",
+      "freshness": "none",
+      "open": false,
+      "expected": "to P101",
+      "observed": "this version has no check that proves this flow",
+      "design": {
+        "file": "site.yaml",
+        "path": "flows[1]"
+      },
+      "evidence": [],
+      "closer": "person"
+    },
+    {
+      "id": "site/well-1/unit",
+      "layer": "site",
+      "entity": "well-1",
+      "check": "unit",
+      "status": "unobserved",
+      "freshness": "none",
+      "open": true,
+      "expected": "role control",
+      "observed": "this version has no check that proves this unit",
+      "design": {
+        "file": "site.yaml",
+        "path": "units.well-1"
+      },
+      "evidence": [],
+      "closer": "agent"
+    },
+    {
+      "id": "site/well-2/unit",
+      "layer": "site",
+      "entity": "well-2",
+      "check": "unit",
+      "status": "unverified",
+      "freshness": "none",
+      "open": false,
+      "expected": "role control",
+      "observed": "this version has no check that proves this unit",
+      "design": {
+        "file": "site.yaml",
+        "path": "units.well-2"
+      },
+      "evidence": [],
+      "closer": "agent"
+    }
+  ]
+}

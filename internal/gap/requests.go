@@ -17,7 +17,7 @@ import (
 // that lists the request as applied. A finding that is still open in a capture taken after that
 // one has recurred. A capture at or before it never counts: it may predate the change.
 
-// CuttleRequest is one request of the service's own list (`requests[]` of cuttle.instance/v1).
+// CuttleRequest is one request of the service's own list (`requests[]` of reef.instance/v1).
 type CuttleRequest struct {
 	ID          string
 	State       string
@@ -40,7 +40,7 @@ const DefaultMaxAttempts = 3
 // the device's unit. It edits fs in place (the device's findings, the tail of the layer's output).
 func annotateRequests(in *Input, d manifest.Device, fs []Finding) {
 	cc := d.PLC.Cuttle
-	cp, have := lookupCapture(in, CuttleInstanceKind, cc.Instance)
+	cp, have := lookupCapture(in, InstanceKind, cc.Instance)
 	_, _, fr, _, ok := captureGate(in, cp, have, plcFreshness(in, cp))
 	if !ok || cp.TakenAt.IsZero() {
 		return
@@ -111,7 +111,7 @@ func annotateRequests(in *Input, d manifest.Device, fs []Finding) {
 		}
 		f.Request = fr
 		f.Observed = strings.TrimSpace(f.Observed + "; " + note)
-		f.Evidence = append(f.Evidence, Evidence{File: cp.Dir + "/" + CuttleInstanceFile, TakenAt: ts(cp.TakenAt)})
+		f.Evidence = append(f.Evidence, Evidence{File: cp.Dir + "/" + InstanceFile, TakenAt: ts(cp.TakenAt)})
 		if fr.Held != "" {
 			f.Closer = CloserPerson
 		}
@@ -189,18 +189,18 @@ func evidenceTime(f Finding) (time.Time, bool) {
 
 // capturedRequests reads requests[] of an instance capture.
 func capturedRequests(in *Input, cp Capture) []CuttleRequest {
-	raw, err := in.Captures.ReadFile(cp, CuttleInstanceFile)
+	raw, err := in.Captures.ReadFile(cp, InstanceFile)
 	if err != nil {
 		return nil
 	}
-	ci, err := parseCuttleInstance(raw)
+	ci, err := parseInstance(raw)
 	if err != nil {
 		return nil
 	}
 	return requestsOf(ci)
 }
 
-func requestsOf(ci *cuttleInstance) []CuttleRequest {
+func requestsOf(ci *instanceDoc) []CuttleRequest {
 	var out []CuttleRequest
 	for _, r := range ci.Requests {
 		cr := CuttleRequest{ID: r.ID, State: r.State, MergeCommit: r.MergeCommit}
@@ -217,7 +217,7 @@ func requestsOf(ci *cuttleInstance) []CuttleRequest {
 // firstApplied is the time of the oldest readable ok capture that lists the request as applied,
 // or the zero time when none does.
 func firstApplied(in *Input, instance, reqID string) time.Time {
-	for _, cp := range in.Captures.History(CuttleInstanceKind, instance) {
+	for _, cp := range in.Captures.History(InstanceKind, instance) {
 		if _, _, _, _, ok := captureGate(in, cp, true, Fresh); !ok || cp.TakenAt.IsZero() {
 			continue
 		}

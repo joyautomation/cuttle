@@ -1,0 +1,13 @@
+{
+  "kind": "reef.instance/v1",
+  "version": "1",
+  "collector": "test",
+  "target": "box-1",
+  "source": "",
+  "taken_at": "2026-12-12T11:00:00Z",
+  "outcome": "ok",
+  "error": "",
+  "files": [
+    "instance.json"
+  ]
+}

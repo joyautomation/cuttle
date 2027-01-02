@@ -198,12 +198,20 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 			return err.Error()
 		}
 		cmd.ExtraFiles = append(cmd.ExtraFiles, lf)
-		// The child holds the lock; our copy would outlive it.
+		// The child holds the locks; our copies would outlive it.
 		defer lf.Close()
+		sf := shareLock(ctx, spec.Lock.Shared)
+		if sf != nil {
+			cmd.ExtraFiles = append(cmd.ExtraFiles, sf)
+			defer sf.Close()
+		}
 		if err := start(&g, cmd, spec); err != nil {
 			return err.Error()
 		}
 		lf.Close()
+		if sf != nil {
+			sf.Close()
+		}
 	} else if err := start(&g, cmd, spec); err != nil {
 		return err.Error()
 	}

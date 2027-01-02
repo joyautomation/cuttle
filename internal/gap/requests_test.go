@@ -9,7 +9,7 @@ import (
 
 // instanceWith is a differs-tree instance document with the given requests JSON.
 func instanceWith(requests string) string {
-	return fmt.Sprintf(`{"schema":"cuttle.instance/v1","instance":"lab-1","units":[{"unit":"unit-a","commit":"c","tree":%q,"applied_at":"2026-12-12T10:00:00Z","apply_result":"ok","health":"ok"}],"requests":%s}`, treeB, requests)
+	return fmt.Sprintf(`{"schema":"reef.instance/v1","instance":"lab-1","units":[{"unit":"unit-a","commit":"c","tree":%q,"applied_at":"2026-12-12T10:00:00Z","apply_result":"ok","health":"ok"}],"requests":%s}`, treeB, requests)
 }
 
 func req(id, state string) string {
@@ -34,7 +34,7 @@ func TestRejectedRequestShowsInTheReport(t *testing.T) {
 		t.Errorf("observed = %q", f.Observed)
 	}
 	last := f.Evidence[len(f.Evidence)-1].File
-	if !strings.HasSuffix(last, "/"+CuttleInstanceFile) {
+	if !strings.HasSuffix(last, "/"+InstanceFile) {
 		t.Errorf("no instance evidence: %v", f.Evidence)
 	}
 	rep, _ := Run(plcDesign(), caps, fstest.MapFS{}, mustTime(t, atBMC), MaxAges{}, WithUnitTrees(treesA))
