@@ -278,7 +278,7 @@ func (h *NautHost) releaseEnded(ctx context.Context, unit string) (reconcile.Rel
 		if c.Gone {
 			why = errGone
 		}
-		err, *c = fmt.Errorf("its controller's file of them %w", why), releasedCopy{}
+		err = fmt.Errorf("its controller's file of them %w", why)
 	default:
 		// A unit that never ran here and has no saved file has no values.
 		if v, err = h.savedFile(unit); err == nil && (run != "" || v.b != nil) {
@@ -291,10 +291,13 @@ func (h *NautHost) releaseEnded(ctx context.Context, unit string) (reconcile.Rel
 			return done.released(), nil
 		}
 	}
-	if c.At.IsZero() && (errors.Is(err, errHalfFile) || errors.Is(err, errGone) || errors.Is(err, errNoWord)) {
-		*c = h.olderCopy(unit)
+	var older releasedCopy
+	if c.First { // the time of a note that the file was damaged is no copy's
+		older = *c
+	} else if errors.Is(err, errHalfFile) || errors.Is(err, errGone) || errors.Is(err, errNoWord) {
+		older = h.olderCopy(unit)
 	}
-	return reconcile.Released{}, h.noLastCopy(err, *c)
+	return reconcile.Released{}, h.noLastCopy(err, older)
 }
 
 // olderCopy is the saved file as the copy from before the end of the last run, empty when it can't be used.

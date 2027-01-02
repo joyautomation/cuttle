@@ -81,10 +81,11 @@ type Supervisor struct {
 }
 
 type child struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	st     Status
-	clean  bool // its last run ended by itself and well
+	cancel   context.CancelFunc
+	done     chan struct{}
+	st       Status
+	clean    bool // its last run ended by itself and well
+	unlocked bool // its run is without the lock that the runs of every state folder share
 }
 
 func NewSupervisor(pool *Pool) *Supervisor {
@@ -201,17 +202,32 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, lf)
 		// The child holds the locks; our copies would outlive it.
 		defer lf.Close()
-		sf := shareLock(ctx, spec.Lock.Shared)
+		sf, has := shareLock(ctx, spec.Lock.Shared)
 		if sf != nil {
 			cmd.ExtraFiles = append(cmd.ExtraFiles, sf)
 			defer sf.Close()
+		}
+		if !has {
+			s.setUnlocked(c, true)
+			defer s.setUnlocked(c, false)
 		}
 		if err := start(&g, cmd, spec); err != nil {
 			return err.Error()
 		}
 		lf.Close()
-		if sf != nil {
+		if has {
 			sf.Close()
+		} else if sf != nil {
+			ended, done := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				if lockLater(sf, ended) {
+					sf.Close()
+					unshared.Delete(spec.Lock.Shared)
+					s.setUnlocked(c, false)
+				}
+			}()
+			defer func() { close(ended); <-done }()
 		}
 	} else if err := start(&g, cmd, spec); err != nil {
 		return err.Error()
@@ -252,6 +268,25 @@ func (s *Supervisor) set(c *child, f func(*Status)) {
 	s.mu.Lock()
 	f(&c.st)
 	s.mu.Unlock()
+}
+
+func (s *Supervisor) setUnlocked(c *child, to bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c.unlocked = to
+}
+
+// Unlocked are the children whose run is without the lock RunLock.Shared, sorted by name.
+func (s *Supervisor) Unlocked() (names []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for n, c := range s.children {
+		if c.unlocked {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Stop stops one child and waits for it to die. Concurrent Stops all wait.

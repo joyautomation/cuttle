@@ -120,7 +120,8 @@ func (f *Follower) adopt(ctx context.Context) error {
 	s := f.st.clone()
 	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
 	s.Files[c] = h
-	if err := unitmoves.MarkFor(f.Dir.state(), r); err != nil {
+	// Each one that it signed was noted as it was made, so none is missing in between.
+	if err := unitmoves.MarkFor(f.Dir.state(), f.box(), r); err != nil {
 		return err
 	}
 	if err := f.Dir.save(&s); err != nil {

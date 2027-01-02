@@ -446,6 +446,41 @@ func TestAnEndIsNoWayAroundADamagedFile(t *testing.T) {
 	}
 }
 
+// The older copy's time is that of its values, and not of the note, also when the run's folder couldn't be removed.
+func TestTheOlderCopysTimeIsNotTheNotes(t *testing.T) {
+	for _, stays := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the folder stays: %v", stays), func(t *testing.T) {
+			g := newReleaseRig(t, `{"gen":"before"}`, "")
+			g.h.SaveRetain()
+			g.put(retainFile, `{"gen":`)
+			root, aside := g.root(), t.TempDir()
+			if err := os.CopyFS(aside, os.DirFS(root)); err != nil {
+				t.Fatal(err)
+			}
+			g.h.Stop("u")
+			if c := g.h.readReleased("u", g.h.nextAfter("u")); c == nil || !c.Damaged {
+				t.Fatalf("no note: %+v", c)
+			}
+			if stays {
+				if err := os.CopyFS(root, os.DirFS(aside)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+			if err := os.Chtimes(g.h.retainPath("u"), old, old); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				_, err := g.h.Release(g.ctx, "u")
+				var no *reconcile.NoCopyError
+				if !errors.As(err, &no) || no.Runs || !no.First.Equal(old) || !strings.Contains(err.Error(), "is damaged") {
+					t.Fatalf("%v, want the copy of %v", err, old)
+				}
+			}
+		})
+	}
+}
+
 // A plain stop of a unit that saves, and whose controller puts the missing file back at its end, notes nothing. Nor does one of
 // a unit that never saved anything.
 func TestAnEndWithItsFileIsNotNoted(t *testing.T) {
@@ -492,7 +527,13 @@ func TestAPowerCutAfterTheLastCopy(t *testing.T) {
 				t.Fatal(err)
 			}
 			h := &NautHost{Naut: g.h.Naut, StateDir: g.h.StateDir, Export: g.h.Export, Sup: NewSupervisor(nil), Ctx: g.ctx}
+			h.SystemLocks = filepath.Join(t.TempDir(), "reef-s-")
 			h.EndLeftovers(g.ctx)
+			if out, err := h.Claim("u"); err != nil {
+				t.Error("no claim before the next release:", err)
+			} else {
+				g.has(out, `{"gen":"last"}`)
+			}
 			out, err := h.Release(g.ctx, "u")
 			if err != nil {
 				t.Fatal(err)

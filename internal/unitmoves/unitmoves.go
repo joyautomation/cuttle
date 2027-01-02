@@ -28,15 +28,18 @@ const markFile = "units-have-moved"
 type note struct {
 	About string         `json:"about"`
 	Moves []goahead.Move `json:"moves"`
+	// Here are the units that one of Moves orders away from this instance, and whether this state folder had them when it was
+	// first told so (memory.go). One that isn't in it counts as not had.
+	Here map[string]bool `json:"here,omitempty"`
 }
 
 const about = "A go-ahead that moves a unit between instances was held here. Leave this file here: without it a unit could start that runs on another instance."
 
 // mark writes the file, which is on the disk when mark returns. It stays for good: when no go-ahead can be read later, it says
 // that the units can't just start.
-func mark(state string, moves []goahead.Move) error {
+func mark(state string, n note) error {
 	p := filepath.Join(state, markFile)
-	data, err := json.MarshalIndent(note{about, moves}, "", "  ")
+	data, err := json.MarshalIndent(n, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -67,30 +70,44 @@ var syncDir = func(dir string) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-// MarkFor notes the moves of r, which is about to be held in the state folder. Where no unit ever
-// moved it does nothing.
-func MarkFor(state string, r goahead.Record) error {
+// MarkFor notes the moves of the last of rs, which is about to be held in the state folder of box. Those before it are the ones
+// that this instance never held, oldest first: an empty one stands for any that it knows nothing of. Where no unit ever moved it
+// does nothing.
+func MarkFor(state string, box Box, rs ...goahead.Record) error {
+	r := rs[len(rs)-1]
 	if len(r.Moves) == 0 && !marked(state) {
 		return nil
 	}
-	if err := mark(state, r.Moves); err != nil {
+	was, err := read(state)
+	if err != nil { // what this folder had isn't known any more, and isn't guessed
+		box.Had = nil
+	}
+	if err := mark(state, note{about, r.Moves, box.here(was, rs)}); err != nil {
 		return fmt.Errorf("that units have moved can't be noted in the state folder: %w", err)
 	}
 	return nil
 }
 
-// Ordered are the moves that no instance was heard to have finished, by the newest go-ahead with moves that was held here.
-func Ordered(state string) ([]goahead.Move, error) {
+// read gives an empty note when there is none.
+func read(state string) (n note, err error) {
 	data, err := os.ReadFile(filepath.Join(state, markFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return note{}, nil
 	}
-	var n note
 	if err == nil {
 		err = json.Unmarshal(data, &n)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("which units have moved can't be read from the state folder: %w", err)
+		return note{}, fmt.Errorf("which units have moved can't be read from the state folder: %w", err)
+	}
+	return n, nil
+}
+
+// Ordered are the moves that no instance was heard to have finished, by the newest go-ahead with moves that was held here.
+func Ordered(state string) ([]goahead.Move, error) {
+	n, err := read(state)
+	if err != nil {
+		return nil, err
 	}
 	return slices.DeleteFunc(n.Moves, func(m goahead.Move) bool { return m.State != goahead.Ordered }), nil
 }
@@ -120,10 +137,19 @@ type Check struct {
 var errNone = errors.New("there is none here")
 
 // MayStart is nil when unit may start here at commit.
+//
+// That it went from here is asked first, before anything that can fail: this instance may have said that it let go of the unit,
+// and the other one runs it by that word. So from the moment that a go-ahead with the order is held, no start gets past this.
 func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 	held, err := c.Held(ctx)
 	if err == nil && len(held.Record.Instances) == 0 {
 		err = errNone
+	}
+	if err == nil {
+		if m, ok := c.away(held.Record.Moves, unit); ok {
+			return fmt.Errorf("the unit is NOT started: it went from here to %s, by the go-ahead number %d. "+
+				"If it must run here, %s", m.To, held.Record.Number, goahead.ByNewName(unit, m.To, c.Instance))
+		}
 	}
 	here := false
 	if err == nil {
@@ -139,12 +165,6 @@ func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 	for _, m := range r.Moves {
 		if m.Unit == unit {
 			moves = append(moves, m)
-		}
-	}
-	for _, m := range moves {
-		if m.From == c.Instance {
-			return fmt.Errorf("the unit is NOT started: it went from here to %s, by the go-ahead number %d. "+
-				"If it must run here, %s", m.To, r.Number, goahead.ByNewName(unit, m.To, c.Instance))
 		}
 	}
 	if here && len(moves) == 0 {
@@ -166,6 +186,15 @@ func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 	return nil
 }
 
+// away is the move that takes unit from this instance.
+func (c Check) away(moves []goahead.Move, unit string) (goahead.Move, bool) {
+	i := slices.IndexFunc(moves, func(m goahead.Move) bool { return m.Unit == unit && m.From == c.Instance })
+	if i < 0 {
+		return goahead.Move{}, false
+	}
+	return moves[i], true
+}
+
 // gives reports whether r has this instance run unit.
 func (c Check) gives(ctx context.Context, r goahead.Record, unit string) (bool, error) {
 	i, ok := r.For(c.Instance)
@@ -180,6 +209,12 @@ func (c Check) gives(ctx context.Context, r goahead.Record, unit string) (bool, 
 func (c Check) unread(ctx context.Context, unit, commit string, why error) error {
 	if !marked(c.State) {
 		return nil
+	}
+	if n, err := read(c.State); err == nil {
+		if m, ok := c.away(n.Moves, unit); ok {
+			return fmt.Errorf("the unit is NOT started: it went from here to %s, by the last go-ahead that was held here, which can't be used now (%w). "+
+				"If it must run here, %s", m.To, why, goahead.ByNewName(unit, m.To, c.Instance))
+		}
 	}
 	homes, err := c.Homes(ctx, commit)
 	if err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/serve"
 	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
@@ -226,9 +227,20 @@ func giveKeys(rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Rep
 		return err
 	}
 	r.Order(who)
-	r.NoteMoves(func(x goahead.Record) error { return unitmoves.MarkFor(state, x) },
+	r.NoteMoves(func(x goahead.Record) error {
+		return unitmoves.MarkFor(state, unitmoves.Box{Name: k.key.Builder, Had: func(unit string) bool { return hadHere(state, unit) }}, x)
+	},
 		func() ([]goahead.Move, error) { return unitmoves.Ordered(state) })
 	return nil
+}
+
+// hadHere reports whether the unit ran here by the files of the state folder: what it took as an instance that follows,
+// which a builder that was made one goes on with, or a run of it where no instance ever joined.
+func hadHere(state, unit string) bool {
+	if had, joined := follow.OpenDir(state).Had(unit); joined {
+		return had
+	}
+	return serve.Ran(state, unit)
 }
 
 // startSigning looks once at what the git server has. That look can sign and push, so giveKeys was there before it.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
 // commitWith puts a version on a's repo that has this system.yaml, after parents, and gives it. No ref names it.
@@ -131,6 +132,7 @@ func TestABuilderThatGetsAUnitWaitsForTheOtherOne(t *testing.T) {
 
 	// And the other way: a has let go of lift, and no version brings it back.
 	away := goahead.Move{Unit: "lift", From: "a", To: "b", State: goahead.Ordered}
+	before := gitOut(t, p.repo, "rev-parse", "refs/reef/go")
 	lands(p.signsFor(moved, moved, 30, "", away, order))
 	p.startBuilder()
 	waitFor(t, "well to run", 60*time.Second, func() bool { return runningIn(t, p.e2e.state) == 1 })
@@ -138,6 +140,23 @@ func TestABuilderThatGetsAUnitWaitsForTheOtherOne(t *testing.T) {
 	p.ends(p.builder)
 	if said := p.builder.out.String(); !strings.Contains(said, "it went from here to b, by the go-ahead number 30") {
 		t.Errorf("it doesn't say why lift is down: %s", said)
+	}
+
+	// Killed before it saved that this one landed, serve takes it up at its start, and notes that lift ran here.
+	goAhead := gitOut(t, p.repo, "rev-parse", "refs/reef/go")
+	gitOut(t, p.repo, "update-ref", "refs/reef/pending", goAhead)
+	gitOut(t, p.repo, "update-ref", "refs/reef/go", before)
+	p.startBuilder()
+	waitFor(t, "well to run once more", 60*time.Second, func() bool { return runningIn(t, p.e2e.state) == 1 })
+	p.ends(p.builder)
+	if got := gitOut(t, p.repo, "rev-parse", "refs/reef/go"); got != goAhead {
+		t.Errorf("it holds %s, not %s", got, goAhead)
+	}
+	if here, err := unitmoves.WasHere(p.e2e.state, "lift"); !here || err != nil {
+		t.Errorf("lift was here: %v %v", here, err)
+	}
+	if here, _ := unitmoves.WasHere(p.e2e.state, "well"); here {
+		t.Error("well isn't ordered away from here")
 	}
 }
 

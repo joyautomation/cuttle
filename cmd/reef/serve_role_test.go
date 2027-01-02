@@ -59,7 +59,7 @@ func TestTheUnitsAskTheRoleOfNow(t *testing.T) {
 	nauts := &serve.NautHost{}
 	inst := &instance.Instance{Nauts: nauts, Rec: &reconcile.Reconciler{Host: nauts}}
 	inst.Name, inst.StateDir = "a", t.TempDir()
-	if err := unitmoves.MarkFor(inst.StateDir, goahead.Record{Moves: []goahead.Move{{Unit: "u"}}}); err != nil {
+	if err := unitmoves.MarkFor(inst.StateDir, unitmoves.Box{}, goahead.Record{Moves: []goahead.Move{{Unit: "u"}}}); err != nil {
 		t.Fatal(err)
 	}
 	r := newRoleVersions(namedHistory("follower").versions())
@@ -69,9 +69,14 @@ func TestTheUnitsAskTheRoleOfNow(t *testing.T) {
 		"export": func() error { return nauts.Export(ctx, "c", "d") },
 		"gaps":   func() error { _, err := nauts.Gaps(ctx, "a", "b", "u"); return err },
 		"homes": func() error {
-			err := nauts.MayStart(ctx, "u", "c")
+			err := nauts.MayStart(ctx, "stays", "c")
 			_, last, _ := strings.Cut(fmt.Sprint(err), "can't be read: ")
 			return errors.New(last)
+		},
+		"order": func() error { // u went to another one by it
+			_, last, _ := strings.Cut(fmt.Sprint(nauts.MayStart(ctx, "u", "c")), "it went from here to ")
+			to, _, _ := strings.Cut(last, ",")
+			return errors.New(to + " order")
 		},
 		"tree": func() error { _, err := inst.UnitTree(ctx, "c", "u"); return err },
 		"cuts": func() error { _, err := inst.Rec.Cuts(ctx, "a", "b"); return err },
