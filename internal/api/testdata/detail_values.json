@@ -1,0 +1,264 @@
+{
+  "id": "r-20261209-0011",
+  "title": "Raise the discharge pressure of the booster",
+  "text": "Raise the discharge pressure to 4.2 bar, and warn sooner when it is low.",
+  "by": "admin",
+  "created_at": "2026-12-09T18:02:11Z",
+  "updated_at": "2026-12-09T18:12:10Z",
+  "state": "review",
+  "where": {
+    "instance": "dev-1",
+    "unit": "booster-1",
+    "page": "/",
+    "x": 0,
+    "y": 0
+  },
+  "base": "0c9e8d7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+  "branch": "req/r-20261209-0011",
+  "rounds": [
+    {
+      "n": 1,
+      "kind": "first",
+      "agent": "claude-code",
+      "model": "claude-sonnet-5-5",
+      "started_at": "2026-12-09T18:02:20Z",
+      "ended_at": "2026-12-09T18:03:50Z",
+      "cost_usd": 0.31,
+      "turns": 12,
+      "minutes": 1.5,
+      "exit_code": 0,
+      "timed_out": false,
+      "questions": [],
+      "final": {
+        "summary": "The booster holds 4.2 bar, and its low alarm comes after 10 s.",
+        "assumptions": [],
+        "overrides": [],
+        "units_changed": [
+          "booster-1"
+        ]
+      },
+      "commit": "5d0f3c2a9e1b7c4d8f6a0b2e3c5d7f9a1b3c5e7d",
+      "tree": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+      "gate": [
+        {
+          "unit": "booster-1",
+          "step": "check",
+          "ok": true,
+          "req_ids": [],
+          "diagnostics": []
+        },
+        {
+          "unit": "booster-1",
+          "step": "test",
+          "ok": true,
+          "req_ids": [],
+          "diagnostics": []
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "kind": "values",
+      "agent": "reef",
+      "model": "",
+      "started_at": "2026-12-09T18:09:00Z",
+      "ended_at": "2026-12-09T18:09:01Z",
+      "cost_usd": 0,
+      "turns": 0,
+      "minutes": 0,
+      "exit_code": 0,
+      "timed_out": false,
+      "questions": [],
+      "final": {
+        "summary": "The values that a person set.",
+        "assumptions": [],
+        "overrides": [],
+        "units_changed": [
+          "booster-1"
+        ]
+      },
+      "commit": "8c1e5a7b9d3f2046a8c0e2b4d6f8a1c3e5b7d9f0",
+      "tree": "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1",
+      "gate": [
+        {
+          "unit": "booster-1",
+          "step": "check",
+          "ok": true,
+          "req_ids": [],
+          "diagnostics": []
+        },
+        {
+          "unit": "booster-1",
+          "step": "test",
+          "ok": true,
+          "req_ids": [],
+          "diagnostics": []
+        }
+      ]
+    }
+  ],
+  "values": [
+    {
+      "unit": "booster-1",
+      "id": "setpoint/PRESSURESP/init",
+      "value": "4.6",
+      "by": "admin",
+      "at": "2026-12-09T18:12:05Z",
+      "was": {
+        "value": "4.2",
+        "type": "number",
+        "unit": "bar",
+        "min": 2,
+        "max": 6
+      },
+      "over": "4.4"
+    },
+    {
+      "unit": "booster-1",
+      "id": "setpoint/MINSPEEDHZ/max",
+      "value": "30",
+      "by": "admin",
+      "at": "2026-12-09T18:12:10Z",
+      "was": {
+        "value": "30",
+        "type": "number",
+        "unit": "Hz"
+      },
+      "over": "35",
+      "back": true
+    },
+    {
+      "unit": "booster-1",
+      "id": "alarm/low-pressure/off-delay",
+      "value": "12s",
+      "by": "admin",
+      "at": "2026-12-09T18:08:12Z",
+      "was": {
+        "value": "10s",
+        "type": "time",
+        "tag": "Pressure"
+      }
+    },
+    {
+      "unit": "booster-1",
+      "id": "alarm/lag-fails/on-delay",
+      "value": "8s",
+      "by": "admin",
+      "at": "2026-12-09T18:08:31Z",
+      "was": {
+        "value": "5s",
+        "type": "time",
+        "tag": "LagFault"
+      }
+    }
+  ],
+  "values_version": 7,
+  "round": 2,
+  "commit": "8c1e5a7b9d3f2046a8c0e2b4d6f8a1c3e5b7d9f0",
+  "tree": "b2c3d4e5f60718293a4b5c6d7e8f9012345678a1",
+  "timed_out": false,
+  "cost_usd": 0.31,
+  "diff": {
+    "screens": [],
+    "logic": [],
+    "tests": [],
+    "config": [
+      {
+        "path": "units/booster-1/nautilus.yaml",
+        "change": "modified",
+        "unified": "@@ -8 +8 @@\n-    init: 3.8\n+    init: 4.4\n"
+      }
+    ],
+    "system": []
+  },
+  "twins": [],
+  "stands_on": [
+    {
+      "unit": "booster-1",
+      "values": [
+        {
+          "kind": "setpoint",
+          "name": "PressureSP",
+          "desc": "\"Discharge pressure setpoint\"",
+          "unit": "bar",
+          "file": "nautilus.yaml",
+          "is": "modified",
+          "sets": [
+            {
+              "key": "init",
+              "now": "4.4",
+              "was": "3.8"
+            }
+          ],
+          "sources": [
+            {
+              "from": "person",
+              "words": "to 4.2 bar",
+              "place": "request"
+            }
+          ]
+        },
+        {
+          "kind": "setpoint",
+          "name": "MinSpeedHz",
+          "unit": "Hz",
+          "file": "nautilus.yaml",
+          "is": "modified",
+          "sets": [
+            {
+              "key": "max",
+              "now": "35",
+              "was": "25"
+            }
+          ],
+          "sources": [
+            {
+              "from": "assumed",
+              "words": "room for the higher pressure"
+            }
+          ]
+        },
+        {
+          "kind": "alarm",
+          "name": "low-pressure",
+          "desc": "\"Pressure is low\"",
+          "file": "alarms.yaml",
+          "is": "modified",
+          "sets": [
+            {
+              "key": "off-delay",
+              "now": "12s",
+              "was": "5s"
+            }
+          ],
+          "sources": [
+            {
+              "keys": [
+                "off-delay"
+              ],
+              "from": "set",
+              "by": "admin",
+              "at": "2026-12-09T18:08:12Z",
+              "was": "10s"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "attachments": [],
+  "refs": [],
+  "flags": [],
+  "comments": [],
+  "answers": [],
+  "values_state": {
+    "open": 2,
+    "aside": [
+      {
+        "unit": "booster-1",
+        "id": "alarm/lag-fails/on-delay",
+        "why": "the alarm watches \"LagTrip\" now, and it was \"LagFault\""
+      }
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 package builder
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -331,4 +332,102 @@ func TestALookKeepsTheOrderOfTheLine(t *testing.T) {
 	to(store.Review)
 	e.b.stopTwin(x[0])
 	e.runs(x[1])
+}
+
+// valuesGate has id's checks run as after a round for values.
+func (e *lineEnv) valuesGate(id string, before func()) {
+	e.t.Helper()
+	r := e.get(id)
+	tree := r.Latest().Tree
+	if _, err := e.st.Transition(id, store.Queued, func(x *store.Request) error { x.NextRound = store.RoundValues; return nil }); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.Transition(id, store.Working, func(x *store.Request) error { x.NextRound = ""; return nil }); err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.Transition(id, store.Gating, func(x *store.Request) error {
+		x.Rounds = append(x.Rounds, store.Round{N: 2, Kind: store.RoundValues, Agent: ReefAgent, Commit: lastCommit(*x), Tree: tree})
+		return nil
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+	if before != nil {
+		before()
+	}
+}
+
+func TestARoundForValuesKeepsThePlaceOfItsTwin(t *testing.T) {
+	e, x := lineSetup(t, 1, 3)
+	e.runs(x[0])
+	e.valuesGate(x[0], nil)
+	e.runs(x[0])
+	e.waits(x[1], "")
+	if e.twins.started[x[0]] != 2 {
+		t.Errorf("%d starts", e.twins.started[x[0]])
+	}
+	// Also when the checks were cut, and something else kept them from starting again at once.
+	e.valuesGate(x[0], func() { e.gate.err = errors.New("cut") })
+	if _, err := e.b.Step(e.ctx); err == nil {
+		t.Fatal("no cut")
+	}
+	if e.b.startWaiting(e.ctx, nil) || len(e.twins.has) != 0 {
+		t.Errorf("somebody took the place: %v", e.twins.has)
+	}
+	e.runs(x[0])
+	// One that comes out of them without a start leaves it too.
+	e.valuesGate(x[0], func() { e.gate.err = errors.New("cut") })
+	e.b.Step(e.ctx) //nolint:errcheck // as above
+	if _, err := e.st.Transition(x[0], store.Review, func(*store.Request) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.runs(x[1])
+	// Other checks give the place of a twin up.
+	e.b.keepPlace(x[1], false)
+	if _, ok := e.b.twinKept[x[1]]; ok {
+		t.Error("kept through other checks")
+	}
+	e.b.stopTwin(x[1])
+	e.runs(x[2])
+	e.b.stopTwin(x[2])
+	e.anew(x[0])
+	e.anew(x[1])
+	e.runs(x[0])
+	// One that is withdrawn in them leaves it.
+	e.valuesGate(x[0], func() { e.gate.err = errors.New("cut") })
+	e.b.Step(e.ctx) //nolint:errcheck // as above
+	if _, err := e.st.Transition(x[0], store.Rejected, func(r *store.Request) error {
+		r.Decision = &store.Decision{Kind: store.Reject, By: "admin", Round: 2}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.runs(x[1])
+}
+
+// A click for another request, with nobody in the line, doesn't take it either.
+func TestAClickLeavesAKeptPlace(t *testing.T) {
+	e, x := lineSetup(t, 1, 2)
+	e.runs(x[0])
+	e.b.stopTwin(x[1]) // out of the line
+	e.valuesGate(x[0], func() { e.gate.err = errors.New("cut") })
+	if _, err := e.b.Step(e.ctx); err == nil {
+		t.Fatal("no cut")
+	}
+	e.b.startTwinOf(e.ctx, e.get(x[1]), dueTwin{spec: contract.TwinSpec{RequestID: x[1], Commit: lastCommit(e.get(x[1])), Units: []string{"overview"}}, fresh: true})
+	e.waits(x[1], whyKept)
+	e.runs(x[0])
+	e.b.stopTwin(x[0])
+	e.runs(x[1])
+}
+
+func TestARoundForValuesKeepsThePlaceInTheLine(t *testing.T) {
+	e, x := lineSetup(t, 1, 4)
+	e.runs(x[0])
+	e.valuesGate(x[2], func() { e.b.stopTwin(x[0]) })
+	e.runs(x[1]) // who waited longest, though the place is free as those checks end
+	e.b.stopTwin(x[1])
+	e.runs(x[2]) // and not behind the fourth
+	// At the front of the line, with a place that gets free meanwhile, it starts at once.
+	e.valuesGate(x[3], func() { e.b.stopTwin(x[2]) })
+	e.runs(x[3])
 }

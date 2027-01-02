@@ -37,7 +37,7 @@ export interface Final {
 	/** as the agent wrote them; the card shows StandsValue.sources */ sources?: string[]; sources_cut?: boolean;
 }
 export interface Round {
-	n: number; kind: 'first' | 'answers' | 'gate' | 'comment' | 'rebase' | 'revert' | 'restart' | string; agent: string; model: string; started_at: string; ended_at?: string;
+	n: number; kind: 'first' | 'answers' | 'gate' | 'comment' | 'rebase' | 'revert' | 'restart' | 'values' | string; agent: string; model: string; started_at: string; ended_at?: string;
 	cost_usd: number; turns: number; minutes: number; exit_code: number; timed_out: boolean; over_budget?: boolean;
 	/** the steps that the round proposes instead of a change, what stands above them, and why a list that came wasn't taken */
 	plan?: string[]; plan_note?: string; plan_refused?: string;
@@ -96,6 +96,7 @@ export interface Twin { unit: string; url: string; notes?: TwinNote[] }
 export interface ApplyOffer { round: number; commit: string; tree: string; at: string; why?: string; along: string[]; starts?: string[]; named?: string[]; blocked?: string; dropped?: string }
 export interface AgainOffer { result: number; units: { unit: string; commit?: string; has?: boolean }[]; ticked?: boolean }
 export interface Decision { kind: string; by: string; at: string; round: number; commit?: string; tree?: string; reason?: string;
+	/** the values that a person set and that the approved change has, for a person */ values?: SetValue[];
 	/** on a rejection that ended a request on its way to main: where it was, and who had approved it. Reef's words */
 	withdrawn?: string;
 	/** on the approval of a revert whose checks failed: what the person took upon themselves */
@@ -182,7 +183,7 @@ export type Steer = { do: 'stop' | 'end' } | { do: 'skip'; step: number; last: s
 /** What the change sets in one unit, read by Reef from its manifest; unread: what the list lacks. */
 export interface StandsOn { unit: string; new?: boolean; values?: StandsValue[]; more?: number; unread?: string[] }
 /** Where a value came from: words are the agent's, in quotes. keys: none for all. from: none when it gave no source. */
-export interface StandsSource { keys?: string[]; from?: 'person' | 'assumed'; /** a person's own with what stands around them, else the agent's: escaped as inside quotes */ words?: string; before?: string; after?: string; /** the agent's question, when the words are one word and the whole answer */ asked?: string; place?: 'request' | 'answer' | 'comment'; /** the request with the plan that they stand on */ plan?: string; why?: 'not-found' | 'short' | 'proposal' | 'no-why' }
+export interface StandsSource { keys?: string[]; from?: 'person' | 'assumed' | 'set'; /** who set the value itself, when, and what the files said before: for set */ by?: string; at?: string; was?: string; /** a person's own with what stands around them, else the agent's: escaped as inside quotes */ words?: string; before?: string; after?: string; /** the agent's question, when the words are one word and the whole answer */ asked?: string; place?: 'request' | 'answer' | 'comment'; /** the request with the plan that they stand on */ plan?: string; why?: 'not-found' | 'short' | 'proposal' | 'no-why' }
 export interface StandsValue {
 	sources?: StandsSource[];
 	kind: string; name?: string; desc?: string; unit?: string; file: string; is: 'added' | 'modified' | 'deleted';
@@ -214,10 +215,12 @@ export interface PlanView {
 	next?: number; again?: boolean; why?: string;
 }
 /** a value that a person set, and what the unit's files said of it then */
-export interface SetValue { unit: string; id: string; value: string; by: string; at: string; was: { value: string; type: string; unit?: string; min?: number; max?: number; tag?: string } }
+export interface SetValue { unit: string; id: string; value: string; by: string; at: string; was: { value: string; type: string; unit?: string; min?: number; max?: number; tag?: string }; /** another one of theirs that the change had when they set this */ over?: string; /** they took it back, and value is what goes in its place */ back?: boolean }
 export interface Detail {
-	/** those that a person set on the change, also the ones that don't fit it any more: only GET value-list tells them apart. An approval doesn't look at them yet */
+	/** those that a person set on the change, also the ones that don't fit it any more: only GET value-list tells them apart */
 	values?: SetValue[]; values_version?: number;
+	/** how they stand to the change, for a person: it can't be approved while open isn't 0, and leaves those aside out */
+	values_state?: { open: number; aside?: { unit: string; id: string; why: string }[] };
 	plan?: Plan; of_plan?: { wish: string; step: number; of: number; skipped?: number[] }; plan_view?: PlanView;
 	/** on a plan's step: the instance at whose page the plan's request was filed */
 	plan_from?: string;
@@ -257,7 +260,7 @@ export interface Detail {
 	/** main's HEAD after the merge */
 	merge?: string; apply?: Apply;
 	/** why a queued request will run again */
-	next_round?: 'answers' | 'comment' | 'gate' | 'rebase' | 'restart';
+	next_round?: 'answers' | 'comment' | 'gate' | 'rebase' | 'restart' | 'values';
 	/** rebase conflict text, when next_round is rebase (plain text) */
 	conflict?: string;
 	/** rounds cut off after the agent may have started; the request fails at 3 */

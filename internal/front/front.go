@@ -673,7 +673,7 @@ func (f *Front) request(w http.ResponseWriter, r *http.Request) {
 }
 
 var opActions = map[string]authz.Action{
-	"answer": authz.Answer, "comment": authz.Comment, "values": authz.Values, "value-list": authz.ValueList, "start-twin": authz.StartTwin, "approve": authz.Approve, "apply-now": authz.ApplyNow, "apply-again": authz.ApplyAgain, "rollout": authz.Rollout,
+	"answer": authz.Answer, "comment": authz.Comment, "values": authz.Values, "value-list": authz.ValueList, "values-round": authz.PutValues, "start-twin": authz.StartTwin, "approve": authz.Approve, "apply-now": authz.ApplyNow, "apply-again": authz.ApplyAgain, "rollout": authz.Rollout,
 	"reject": authz.Reject, "plan": authz.Plan, "plan-step": authz.Plan, "plan-steer": authz.Plan, "stop": authz.Stop, "revert": authz.Revert, "events": authz.Events, "lost": authz.Lost, "diagram": authz.Diagram,
 	"pickup": authz.Pickup, "drop": authz.Drop, "share": authz.Share,
 }
@@ -720,6 +720,12 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 		var b api.ValuesBody
 		if decode(w, r, &b) {
 			res, err := f.role().Service.SetValues(ctx, c, id, b)
+			reply(w, http.StatusOK, res, err)
+		}
+	case "values-round":
+		var b api.ValuesRoundBody
+		if decode(w, r, &b) {
+			res, err := f.role().Service.ValuesRound(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
 	case "start-twin":

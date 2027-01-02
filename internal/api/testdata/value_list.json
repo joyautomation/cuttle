@@ -23,7 +23,8 @@
         "value": "4.4",
         "by": "admin",
         "at": "2026-12-09T18:08:05Z",
-        "was": "4.2"
+        "was": "4.2",
+        "open": true
       },
       "proposed": true,
       "twin": {
@@ -39,12 +40,14 @@
       "type": "time",
       "desc": "Pressure is low",
       "file": "alarms.yaml",
-      "now": "10s",
+      "now": "12s",
       "set": {
-        "value": "12s",
+        "value": "10s",
         "by": "admin",
         "at": "2026-12-09T18:08:12Z",
-        "was": "10s"
+        "was": "10s",
+        "open": true,
+        "back": true
       },
       "twin": {
         "state": "left",
@@ -62,6 +65,15 @@
       "at": "2026-12-09T18:08:31Z",
       "was": "5s",
       "why": "the alarm watches \"Flow\" now, and it was \"Pressure\""
+    },
+    {
+      "id": "setpoint/LAGSPEED/max",
+      "value": "45",
+      "by": "admin",
+      "at": "2026-12-09T18:08:40Z",
+      "was": "45",
+      "back": true,
+      "why": "its unit is \"%\" now, and it was \"Hz\""
     }
   ],
   "not": [

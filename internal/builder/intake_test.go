@@ -135,8 +135,9 @@ func TestIntakeServiceReachesNoDecision(t *testing.T) {
 			_, err := s.Pickup(e.ctx, c, res.ID, api.PickupBody{Text: "mine"})
 			return err
 		},
-		"ValueList": func(c api.Caller) error { _, err := s.ValueList(e.ctx, c, res.ID, "lift"); return err },
-		"StartTwin": func(c api.Caller) error { _, err := s.StartTwin(e.ctx, c, res.ID); return err },
+		"ValueList":   func(c api.Caller) error { _, err := s.ValueList(e.ctx, c, res.ID, "lift"); return err },
+		"ValuesRound": func(c api.Caller) error { _, err := s.ValuesRound(e.ctx, c, res.ID, api.ValuesRoundBody{}); return err },
+		"StartTwin":   func(c api.Caller) error { _, err := s.StartTwin(e.ctx, c, res.ID); return err },
 		"SetValues": func(c api.Caller) error {
 			_, err := s.SetValues(e.ctx, c, res.ID, api.ValuesBody{})
 			return err

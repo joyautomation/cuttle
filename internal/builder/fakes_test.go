@@ -468,6 +468,27 @@ func (w *memWS) Stage(ctx context.Context, m MergeSpec) (string, error) {
 }
 
 // DropStage counts the drop.
+func (w *memWS) Replace(ctx context.Context, id, parent string, files map[string][]byte) (Ingested, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pc := w.commits[parent]
+	if pc == nil {
+		return Ingested{}, fmt.Errorf("replace on %s: no such commit", parent)
+	}
+	next := clone(pc.files)
+	for p, data := range files {
+		if _, ok := next[p]; !ok {
+			return Ingested{}, fmt.Errorf("replace: no file %s", p)
+		}
+		next[p] = string(data)
+	}
+	ing := Ingested{Commit: parent, Tree: treeOf(next), Changed: diffPaths(pc.files, next)}
+	if len(ing.Changed) > 0 {
+		ing.Commit = w.put(parent, next, "values of "+id, nil)
+	}
+	return ing, nil
+}
+
 func (w *memWS) Back(ctx context.Context, id, commit string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

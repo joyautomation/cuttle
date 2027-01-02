@@ -109,7 +109,7 @@ func openDrawing(r *store.Request) *store.Round {
 // passed, and this round comes only once.
 func (b *Builder) mayDraw(r store.Request) (why string, ok bool) {
 	l := r.Latest()
-	if r.State != store.Gating || r.RevertOf != "" || l.Kind == store.RoundRevert {
+	if r.State != store.Gating || r.RevertOf != "" || l.Kind == store.RoundRevert || l.Kind == store.RoundValues {
 		return "", false
 	}
 	// Once for each thing that a person says. A rebase isn't a word of a person's.
@@ -123,7 +123,7 @@ func (b *Builder) mayDraw(r store.Request) (why string, ok bool) {
 		}
 	}
 	switch {
-	case flagged(r.Flags, store.FlagTimedOut) || flagged(r.Flags, store.FlagOverBudget) || flagged(r.Flags, store.FlagRunnerFailed):
+	case flagged(r.Flags, store.FlagTimedOut) || flagged(r.Flags, store.FlagOverBudget) || flagged(r.Flags, store.FlagRunnerFailed) || flagged(r.Flags, store.FlagValuesOut):
 		return store.LeftFlagged, false
 	case b.drawingBudget(r) < float64(runnerapi.MinLeaseMicro)/1e6:
 		return store.LeftBudget, false

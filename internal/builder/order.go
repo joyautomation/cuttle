@@ -119,8 +119,10 @@ func wouldGate(r store.Request, main string) bool {
 	switch r.State {
 	case store.Gating:
 		return true
+	case store.Queued:
+		return r.NextRound == store.RoundValues
 	case store.Working:
-		return endSaved(l)
+		return endSaved(l) || valuesRound(r)
 	case store.Approved:
 		return l == nil || len(l.Gate) == 0 || main == "" || r.Base != main
 	}
@@ -129,8 +131,8 @@ func wouldGate(r store.Request, main string) bool {
 
 // pick chooses the loop's next job, in this order: a merge to apply, a revert, an
 // approval (the one that waits longest), a request mid-way (working or gating), a
-// rejection to record, a queued request no runner runs and no revert (one whose cap
-// is spent).
+// rejection to record, a queued request no runner runs and no revert (one that gets a person's values, or whose cap
+// is spent). A round for values waits for the runner that is out, as an approval does.
 //
 // What a person decided comes before a round to gate: a request whose checks
 // keep failing goes from gate to round to gate, and an approval would wait for
@@ -523,7 +525,7 @@ func waitingTurn(all []store.Request, r store.Request, v turnView) *api.Waiting 
 		return say(api.WaitChecks, "waiting for the checks of "+v.gating+" to end. "+long)
 	case v.stopped != "":
 		return say(api.WaitChecks, "its checks were stopped for the revert "+v.stopped+", and start again from the beginning")
-	case round != "" && r.State == store.Approved && r.RevertOf == "":
+	case round != "" && r.RevertOf == "" && (r.State == store.Approved || r.State == store.Queued):
 		return say(api.WaitRound, "waiting for the runner that works on "+round+" to end its round")
 	}
 	return nil

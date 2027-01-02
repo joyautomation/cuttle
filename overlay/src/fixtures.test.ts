@@ -46,6 +46,14 @@ describe('fixtures match the overlay types', () => {
 		expect(r).not.toHaveProperty('ended_at');
 		expect(r).not.toHaveProperty('final');
 	});
+	it('a person\'s values: what the change lacks, what was taken back, and what was approved', () => {
+		const d = fx<Detail>('detail_values'), a = fx<Detail>('detail_values_approved');
+		expect([d.values_state!.open, d.values_state!.aside!.map((x) => x.id)]).toEqual([2, ['alarm/lag-fails/on-delay']]);
+		expect(d.values!.map((v) => [v.over, v.back])).toEqual([['4.4', undefined], ['35', true], [undefined, undefined], [undefined, undefined]]);
+		expect(a.values_state!.open).toBe(0);
+		expect(a.decision!.values!.map((v) => v.value)).toEqual(['4.4', '12s']);
+		expect(a.stands_on![0].values![0].sources![0]).toMatchObject({ from: 'set', by: 'admin', was: '4.2' });
+	});
 	it('a queued request says why it will run again', () => {
 		const d = fx<Detail>('detail_queued');
 		expect(d.state).toBe('queued');

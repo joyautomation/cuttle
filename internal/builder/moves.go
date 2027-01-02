@@ -141,11 +141,11 @@ func (b *Builder) movesIn(ctx context.Context, base, commit string, changed []st
 	return store.MovesUnsure, nil
 }
 
-// workedRound is the round whose work the latest one carries: that itself, or, after a clean
-// rebase, which is Reef's own, the round that was rebased. Nil: there is none.
+// workedRound is the round whose work the latest one carries: that itself, or, after one of
+// Reef's own (reefsOwn), the round before that. Nil: there is none.
 func workedRound(r store.Request) *store.Round {
 	for i := len(r.Rounds) - 1; i >= 0; i-- {
-		if x := &r.Rounds[i]; x.Kind != store.RoundRebase || x.Agent != ReefAgent {
+		if x := &r.Rounds[i]; !reefsOwn(*x) {
 			return x
 		}
 	}

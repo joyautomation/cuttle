@@ -396,11 +396,17 @@ func rowsNamed(names []standsName, n string) []int {
 	return pick(func(x standsName) bool { return x.kind == "alarm" && strings.EqualFold(x.name, bareWords(low)) })
 }
 
+// reefsOwn: x is a clean rebase, or put a person's values into the change. What the agent said of the round before it
+// still is what there is to say.
+func reefsOwn(x store.Round) bool {
+	return x.Agent == ReefAgent && (x.Kind == store.RoundRebase || x.Kind == store.RoundValues)
+}
+
 // changedRound is the round whose work the card shows (tip): a later one can have ended with questions or with
-// nothing, and a clean rebase is Reef's own. Nil: there is none.
+// nothing, or be Reef's own. Nil: there is none.
 func changedRound(r store.Request) *store.Round {
 	for i := len(r.Rounds) - 1; i >= 0; i-- {
-		if x := &r.Rounds[i]; x.Commit != "" && (x.Kind != store.RoundRebase || x.Agent != ReefAgent) {
+		if x := &r.Rounds[i]; x.Commit != "" && !reefsOwn(*x) {
 			return x
 		}
 	}

@@ -317,7 +317,7 @@ func TestChecksKeepThePlaceInTheLine(t *testing.T) {
 	e.runs(x[0])
 	checks := func(id string, before func()) {
 		t.Helper()
-		e.b.keepPlace(id)
+		e.b.keepPlace(id, false)
 		e.b.stopTwin(id)
 		before()
 		e.b.startTwin(e.ctx, e.get(id), contract.TwinSpec{RequestID: id, Commit: lastCommit(e.get(id)), Units: []string{"overview"}})
@@ -351,7 +351,7 @@ func TestChecksKeepThePlaceInTheLine(t *testing.T) {
 func TestAKeptPlaceEndsWithATwin(t *testing.T) {
 	e, x := lineSetup(t, 1, 3)
 	e.runs(x[0])
-	e.b.keepPlace(x[1]) // its checks begin, and don't pass: no start follows
+	e.b.keepPlace(x[1], false) // its checks begin, and don't pass: no start follows
 	e.b.stopTwin(x[1])
 	e.b.stopTwin(x[2])
 	e.b.stopTwin(x[0])
@@ -360,7 +360,7 @@ func TestAKeptPlaceEndsWithATwin(t *testing.T) {
 	e.b.mu.Unlock()
 	e.runs(x[1])
 	e.waitsAgain(x[2])
-	e.b.keepPlace(x[1]) // its checks run again, and pass
+	e.b.keepPlace(x[1], false) // its checks run again, and pass
 	e.anew(x[1])
 	e.runs(x[2])
 	e.waits(x[1], "")

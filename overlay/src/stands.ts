@@ -1,3 +1,4 @@
+import { when } from './card';
 import type { StandsOn, StandsSource, StandsValue } from './types';
 
 /** What a change stands on, in the card's words. A name or a value is the agent's text: cleaned where it is shown. */
@@ -33,6 +34,7 @@ export function sourceLine(s: StandsSource): SourceLine {
 	const keys = s.keys?.length ? `${s.keys.map((k) => KEY[k] ?? k).join(', ')}: ` : '';
 	const said = s.words ? { before: s.before ?? '', words: s.words, after: s.after ?? '' } : undefined;
 	if (s.from === 'person') return { before: `${keys}A person ${s.place === 'answer' ? 'answered' : s.place === 'comment' ? 'commented' : 'said'}`, plan: s.plan, said, asked: s.asked };
+	if (s.from === 'set') return { before: `${keys}Set by ${s.by}, ${when(s.at ?? '')}${s.was ? ` (before: ${s.was})` : ''}` };
 	if (s.from !== 'assumed') return { before: `${keys}no source given`, amber: true };
 	const why = {
 		'not-found': said ? ". The agent quotes a person, and Reef didn't find it" : '. The agent says that a person said it, and gives no words',

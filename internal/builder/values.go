@@ -97,9 +97,9 @@ func (s *settable) was(v unitvalue.Value) store.ValueWas {
 
 // judge parts the values that a person set in this unit: those that hold, by ID, and why the others don't.
 func (s *settable) judge(vs []store.SetValue) (kept map[string]string, aside map[string]string) {
-	theirs, to := map[string]string{}, map[string]string{}
+	theirs, to := map[string][]string{}, map[string]string{}
 	for _, v := range vs {
-		theirs[v.ID] = v.Value
+		theirs[v.ID] = []string{v.Value, v.Over}
 	}
 	aside = map[string]string{}
 	for _, v := range vs {
@@ -116,9 +116,9 @@ func (s *settable) judge(vs []store.SetValue) (kept map[string]string, aside map
 			aside[v.ID] = fmt.Sprintf("its unit is %s now, and it was %s", orNoUnit(now.Unit), orNoUnit(v.Was.Unit))
 		case now.Tag != v.Was.Tag:
 			aside[v.ID] = fmt.Sprintf("the alarm watches %s now, and it was %s", inQuotes(now.Tag), inQuotes(v.Was.Tag))
-		case !sameLimit(now.Min, v.Was.Min, theirs[of+"/min"]):
+		case !sameLimit(now.Min, v.Was.Min, theirs[of+"/min"]...):
 			aside[v.ID] = "its min is another one now"
-		case !sameLimit(now.Max, v.Was.Max, theirs[of+"/max"]):
+		case !sameLimit(now.Max, v.Was.Max, theirs[of+"/max"]...):
 			aside[v.ID] = "its max is another one now"
 		default:
 			to[v.ID] = v.Value
@@ -138,13 +138,16 @@ func orNoUnit(s string) string {
 	return inQuotes(s)
 }
 
-// sameLimit: a limit is as it was, or is the one that the person set themselves.
-func sameLimit(now, was *float64, theirs string) bool {
+// sameLimit: a limit is as it was, or is one that the person set themselves.
+func sameLimit(now, was *float64, theirs ...string) bool {
 	if now == nil || was == nil {
 		return now == was
 	}
-	return *now == *was || theirs != "" && *now == limit(theirs)
+	return *now == *was || slices.ContainsFunc(theirs, func(t string) bool { return t != "" && *now == limit(t) })
 }
+
+// isOf says whether now, which the files have, is v's: the person's own value, or the one that v took the place of.
+func isOf(v store.SetValue, now string) bool { return now == v.Value || v.Over != "" && now == v.Over }
 
 // limit is a limit's text as a number: Check saw to it that it is one.
 func limit(s string) float64 {
@@ -245,6 +248,9 @@ func (b *Builder) keptAt(ctx context.Context, r store.Request, commit string, un
 		for _, v := range vs {
 			if _, ok := kept[v.ID]; ok {
 				in, _ := s.list.Find(v.ID)
+				if v.Back && in.Now == v.Value {
+					continue // it was taken back, and is
+				}
 				out = append(out, keptValue{v, in})
 			}
 		}
@@ -320,7 +326,7 @@ func (s *Service) SetValues(ctx context.Context, c api.Caller, id string, b api.
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
-	next, err := l.set(r.Values, c.User, b, s)
+	next, err := l.set(r.Values, c.User, b, s, len(units))
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
@@ -372,27 +378,42 @@ func takesValues(c api.Caller, r *store.Request, b api.ValuesBody) error {
 }
 
 // set gives all values of the request with those of b. Each of b's has to hold, and each of the unit's that held
-// before still has to: nobody's value goes aside by a click on another.
-func (s *settable) set(all []store.SetValue, by string, b api.ValuesBody, svc *Service) ([]store.SetValue, error) {
+// before still has to: nobody's value goes aside by a click on another. One that a commit has isn't just forgotten when
+// it is taken back: what the files said before it becomes the value, and that has to fit too. units are how many the
+// change touches.
+func (s *settable) set(all []store.SetValue, by string, b api.ValuesBody, svc *Service, units int) ([]store.SetValue, error) {
 	in := func(all []store.SetValue) []store.SetValue { return valuesOf(store.Request{Values: all}, b.Unit) }
 	before, _ := s.judge(in(all))
 	next := slices.Clone(all)
 	for _, id := range slices.Sorted(maps.Keys(b.Set)) {
 		at := slices.IndexFunc(next, func(v store.SetValue) bool { return v.Unit == b.Unit && v.ID == id })
 		to := b.Set[id]
+		cur, ok := s.list.Find(id)
 		if to == nil {
-			if at >= 0 {
+			if at < 0 {
+				continue
+			}
+			old := next[at]
+			_, held := before[id]
+			delete(before, id)
+			switch {
+			case old.Back && held: // it is on its way back
+			case !old.Back && ok && isOf(old, cur.Now) && cur.Now != old.Was.Value:
+				old.Value, old.Over, old.Back, old.By, old.At = old.Was.Value, cur.Now, true, by, svc.Now().UTC()
+				next[at] = old
+			default:
 				next = slices.Delete(next, at, at+1)
 			}
-			delete(before, id)
 			continue
 		}
-		cur, ok := s.list.Find(id)
 		if !ok {
 			return nil, verr(fmt.Sprintf("the change has no value %s that can be set", inQuotes(id)))
 		}
 		v := store.SetValue{Unit: b.Unit, ID: id, Value: *to, By: by, At: svc.Now().UTC(), Was: s.was(cur)}
 		if at >= 0 {
+			if old := next[at]; isOf(old, cur.Now) && cur.Now != old.Was.Value {
+				v.Was.Value, v.Over = old.Was.Value, cur.Now
+			}
 			next[at] = v
 		} else {
 			next = append(next, v)
@@ -402,7 +423,10 @@ func (s *settable) set(all []store.SetValue, by string, b api.ValuesBody, svc *S
 	kept, aside := s.judge(mine)
 	for _, v := range mine {
 		_, held := before[v.ID]
-		if why := aside[v.ID]; why != "" && b.Set[v.ID] != nil {
+		_, called := b.Set[v.ID]
+		if why := aside[v.ID]; why != "" && called && v.Back {
+			return nil, verr(fmt.Sprintf("the change has the value of %s that a person set, and it can't go back to %s: %s", inQuotesTo(v.ID, maxValueText), v.Value, why))
+		} else if why != "" && called {
 			return nil, verr(why)
 		} else if why != "" && held {
 			return nil, verr(fmt.Sprintf("then the value of %s that a person set wouldn't hold: %s. Both can be set, or taken back, together", inQuotesTo(v.ID, maxValueText), why))
@@ -415,18 +439,21 @@ func (s *settable) set(all []store.SetValue, by string, b api.ValuesBody, svc *S
 	for i := range next {
 		if t, ok := kept[next[i].ID]; ok && next[i].Unit == b.Unit {
 			next[i].Value = t // 65 as 65.0, where the file has decimals
+			if next[i].Over == t {
+				next[i].Over = ""
+			}
 		}
 	}
 	// One that is set again to what it is stays as it was, with who set it and when.
 	for i, v := range next {
 		at := slices.IndexFunc(all, func(x store.SetValue) bool { return x.Unit == v.Unit && x.ID == v.ID })
-		if at >= 0 && all[at].Value == v.Value && reflect.DeepEqual(all[at].Was, v.Was) {
+		if at >= 0 && all[at].Value == v.Value && all[at].Back == v.Back && reflect.DeepEqual(all[at].Was, v.Was) {
 			next[i] = all[at]
 		}
 	}
 	if slices.ContainsFunc(mine, func(v store.SetValue) bool { return b.Set[v.ID] != nil }) {
-		if n := tagsOf(mine); n > maxValueTags {
-			return nil, verr(fmt.Sprintf("this would be values of %d tags and alarms of the unit, and at most %d can have one", n, maxValueTags))
+		if n, most := tagsOf(mine), cardRows(units); n > most {
+			return nil, verr(fmt.Sprintf("this would be values of %d tags and alarms of the unit, and at most %d can have one, as the card shows no more of a unit when the change touches %d", n, most, units))
 		}
 		if n := tagsOf(next); n > maxValueAll {
 			return nil, verr(fmt.Sprintf("this would be values of %d tags and alarms, and at most %d can have one in a request", n, maxValueAll))
@@ -460,6 +487,8 @@ func valuesView(r store.Request, units []string, unit, commit string, s *settabl
 		theirs[v.ID] = v
 		if why := aside[v.ID]; why != "" {
 			out.Aside = append(out.Aside, api.AsideValue{ID: v.ID, PersonValue: personValue(v), Why: why})
+		} else if cur, _ := s.list.Find(v.ID); v.Back && cur.Now == v.Value {
+			delete(kept, v.ID) // it was taken back, and is
 		}
 	}
 	// First those that have a person's value, so that none of these is left out.
@@ -483,7 +512,8 @@ func valuesView(r store.Request, units []string, unit, commit string, s *settabl
 		}
 		if _, ok := kept[v.ID]; ok {
 			p := personValue(theirs[v.ID])
-			x.Set, x.Proposed = &p, v.Now != p.Was && v.Now != p.Value
+			p.Open = v.Now != p.Value
+			x.Set, x.Proposed = &p, v.Now != p.Was && !isOf(theirs[v.ID], v.Now)
 		}
 		out.Values = append(out.Values, x)
 	}
@@ -500,7 +530,7 @@ func limitOf(kept map[string]string, id string, now *float64) *float64 {
 }
 
 func personValue(v store.SetValue) api.PersonValue {
-	return api.PersonValue{Value: v.Value, By: v.By, At: v.At, Was: v.Was.Value}
+	return api.PersonValue{Value: v.Value, By: v.By, At: v.At, Was: v.Was.Value, Back: v.Back}
 }
 
 func cutShown(s string) string {
