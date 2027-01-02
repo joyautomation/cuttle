@@ -423,7 +423,11 @@ func TestTwoApprovalsAtOnce(t *testing.T) {
 	rv := w.revertInReview(h)
 	second := make(chan error, 1)
 	then := func() { // the first has saved its stop
-		go func() { second <- w.approves(rv, "") }()
+		d, s := w.card(rv), w.service() // made here: making one sets the store's OnChange, which the first reads
+		go func() {
+			_, err := s.Approve(w.ctx, front, rv, api.ApproveBody{Round: d.Round, Commit: d.Commit, Tree: d.Tree})
+			second <- err
+		}()
 		select {
 		case err := <-second:
 			second <- err
@@ -450,9 +454,9 @@ func TestTryAgainDuringAnApproval(t *testing.T) {
 	rv := w.revertInReview(h)
 	click := make(chan error, 1)
 	then := func() {
-		seen := w.offer(h).Seen
+		seen, s := w.offer(h).Seen, w.service() // made here: making one sets the store's OnChange, which the approval reads
 		go func() {
-			_, err := w.service().Rollout(w.ctx, front, h, api.RolloutBody{Do: api.RolloutAgain, Seen: seen})
+			_, err := s.Rollout(w.ctx, front, h, api.RolloutBody{Do: api.RolloutAgain, Seen: seen})
 			click <- err
 		}()
 		select {
