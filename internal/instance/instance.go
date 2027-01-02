@@ -85,13 +85,25 @@ func (i *Instance) Apply(ctx context.Context, req contract.ApplyRequest) (contra
 			fmt.Fprintln(os.Stderr, "reef: noting the commit that every unit runs:", err)
 		}
 	}
+	i.follow()
+	return res, err
+}
+
+// Release stops a unit that goes to another instance.
+func (i *Instance) Release(ctx context.Context, unit string) (reconcile.Released, error) {
+	out, err := i.Rec.Release(ctx, unit)
+	i.follow()
+	return out, err
+}
+
+// follow brings the rest to the units that run now.
+func (i *Instance) follow() {
 	i.syncListeners()
 	if i.Pool != nil {
 		running := i.Nauts.Running()
 		i.Pool.UnitsStarted(len(running) + len(failedDown(running, i.Rec.Units(), i.Rec.LastApply)))
 	}
 	i.writeRunJSON()
-	return res, err
 }
 
 var _ contract.Applier = (*Instance)(nil)

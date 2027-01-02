@@ -370,3 +370,70 @@ func TestAStartWithoutACopyIsNoTry(t *testing.T) {
 		}
 	}
 }
+
+// releaseHost can release its units.
+type releaseHost struct {
+	*keepHost
+	err error
+}
+
+func (h releaseHost) Release(_ context.Context, u string) (Released, error) {
+	h.calls = append(h.calls, "release "+u)
+	if h.err == nil {
+		delete(h.run, u)
+	}
+	return Released{Values: "x"}, h.err
+}
+
+// What became of a release is the unit's last outcome, and a unit in Leave is not stopped by the apply.
+func TestRelease(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		err  error
+		runs bool
+		want contract.UnitApply
+	}{
+		"released":          {nil, true, contract.UnitApply{Unit: "u", Action: contract.ActionStop, OK: true}},
+		"it runs on":        {&NoCopyError{Runs: true, Err: errors.New("full")}, true, contract.UnitApply{Unit: "u", Action: contract.ActionStop, Error: "its saved values can't be copied, so it wasn't stopped and runs on here: full. Once the cause is gone, it takes the builder's next go-ahead to let it go. A restart of reef serve stops it here in any case", Commit: "a", Untouched: true, RolledBack: true}},
+		"down, and no copy": {&NoCopyError{Err: errors.New("full")}, false, contract.UnitApply{Unit: "u", Action: contract.ActionStop, Error: "it was stopped, and its saved values can't be copied: full"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run := ""
+			if c.runs {
+				run = "a"
+			}
+			k, r := keepRig(run)
+			r.Host = releaseHost{k, c.err}
+			out, err := r.Release(ctx, "u")
+			if err != c.err || out.Values != "x" {
+				t.Errorf("%+v %v", out, err)
+			}
+			got, _ := r.LastApply("u")
+			got.At = c.want.At
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%+v, want %+v", got, c.want)
+			}
+		})
+	}
+	k, r := keepRig("a")
+	r.Host = releaseHost{k, contract.ErrCutOff}
+	if _, err := r.Release(ctx, "u"); !errors.Is(err, contract.ErrCutOff) {
+		t.Error(err)
+	}
+	if ua, ok := r.LastApply("u"); ok {
+		t.Errorf("serve ended, and it says %+v", ua)
+	}
+	r.Instance, k.calls = "another", nil // so that the unit isn't for this one
+	res, err := r.Apply(ctx, contract.ApplyRequest{Commit: "b", Leave: map[string]string{"u": "no copy"}})
+	if err != nil || res.OK || len(k.calls) != 0 || k.run["u"] != "a" || res.Units[0].Error != "no copy" || !res.Units[0].Untouched || res.Units[0].Commit != "a" {
+		t.Errorf("%+v %v, calls %q", res, err, k.calls)
+	}
+	if res, err = r.Apply(ctx, contract.ApplyRequest{Commit: "b"}); err != nil || !res.OK || k.run["u"] != "" {
+		t.Errorf("%+v %v", res, err)
+	}
+	// One that the version has here gets it, whatever Leave says.
+	k, r = keepRig("a")
+	if res, err = r.Apply(ctx, contract.ApplyRequest{Commit: "b", Leave: map[string]string{"u": "no copy"}}); err != nil || !res.OK || k.run["u"] != "b" {
+		t.Errorf("%+v %v, runs %q", res, err, k.run["u"])
+	}
+}

@@ -241,14 +241,26 @@ func readRecord(path string) (r runRecord, err error) {
 // one whose record is still there, else the one that ended last. A record that
 // can't be read says nothing, and hides the older one.
 func (h *NautHost) nextAfter(unit string) string {
+	export, _ := h.lastRun(unit)
+	return export
+}
+
+// lastRun is nextAfter, with an error for a record that can't be read; "" alone says that there was no run.
+func (h *NautHost) lastRun(unit string) (string, error) {
 	r, err := readRecord(h.recordPath(unit))
 	if errors.Is(err, os.ErrNotExist) {
 		r, err = readRecord(h.lastPath(unit))
 	}
-	if err != nil {
-		return ""
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	return r.Export
+	if err != nil {
+		return "", err
+	}
+	if !exportName(r.Export) {
+		return r.Export, errors.New("it names no run")
+	}
+	return r.Export, nil
 }
 
 func (h *NautHost) writeRecord(unit, export string) error {
@@ -755,6 +767,9 @@ func (h *NautHost) dropExport(unit, root, export string, place savesAnswer) erro
 			return nil
 		}
 		log.Printf("reef: WARNING: %s: the ended run's %v; the copy stays as it is", unit, h.plain(err))
+		if !h.noteDamaged(unit, export) {
+			return nil
+		}
 	}
 	if h.wasKept(unit, export) {
 		return nil // an earlier serve marked it and ended before it forgot the run
@@ -780,21 +795,8 @@ func (h *NautHost) retainPath(unit string) string {
 // removes the run's export.
 func (h *NautHost) Stop(unit string) error {
 	h.Sup.Stop("unit:" + unit)
-	h.mu.Lock()
-	root, export, place := h.roots[unit], h.exports[unit], h.places[unit]
-	delete(h.units, unit)
-	delete(h.roots, unit)
-	delete(h.places, unit)
-	delete(h.exports, unit)
-	delete(h.carried, unit)
-	delete(h.linked, unit)
-	delete(h.versions, unit)
-	h.mu.Unlock()
-	defer func() { // the run is over, and so is what is said of its copies
-		h.mu.Lock()
-		delete(h.notCopied, unit)
-		h.mu.Unlock()
-	}()
+	root, export, place := h.forget(unit)
+	defer h.forgetCopies(unit)
 	if root == "" {
 		return nil
 	}
@@ -812,6 +814,29 @@ func (h *NautHost) Stop(unit string) error {
 	}
 	h.endRecord(unit)
 	return nil
+}
+
+// forget takes unit off those that run, and gives what its run had, "" when another call was quicker.
+func (h *NautHost) forget(unit string) (root, export string, place savesAnswer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	root, export, place = h.roots[unit], h.exports[unit], h.places[unit]
+	delete(h.units, unit)
+	delete(h.roots, unit)
+	delete(h.places, unit)
+	delete(h.exports, unit)
+	delete(h.carried, unit)
+	delete(h.linked, unit)
+	delete(h.versions, unit)
+	return root, export, place
+}
+
+// forgetCopies drops what is said of the copies of a run that is over. Not before the last copy: one that the timer
+// began can still say something.
+func (h *NautHost) forgetCopies(unit string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.notCopied, unit)
 }
 
 // Activate: not available. A live unit runs from a plain export with no git

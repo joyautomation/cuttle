@@ -89,6 +89,39 @@ type Keeper interface {
 	Lost(ctx context.Context, unit, commit string, k Kept) (lost, stays *contract.Lost, err error)
 }
 
+// Releaser is an optional part of a Host: it stops a unit that goes to another instance.
+type Releaser interface {
+	// Release stops unit and keeps a copy of what it had saved, also when it has ended already. The error is a *NoCopyError
+	// when there is no such copy, and contract.ErrCutOff when Reef ends. Any other one: it may still run here.
+	Release(ctx context.Context, unit string) (Released, error)
+}
+
+// Released is what a unit left that was stopped for another instance.
+type Released struct {
+	Values string    // as goahead.Move.Values: the hash of its saved values, or goahead.NoValues
+	At     time.Time // when they were saved
+	Clean  bool      // its controller ended by itself when it was told to; else they can lack the last seconds
+}
+
+// NoCopyError: a unit can't go to another instance, as its saved values can't be copied.
+type NoCopyError struct {
+	Runs  bool      // the unit wasn't stopped
+	First time.Time // when it was: the time of the values in an older copy, zero for none
+	Err   error
+}
+
+func (e *NoCopyError) Unwrap() error { return e.Err }
+
+func (e *NoCopyError) Error() string {
+	switch {
+	case e.Runs:
+		return "its saved values can't be copied, so it wasn't stopped and runs on here: " + e.Err.Error() + ". Once the cause is gone, it takes the builder's next go-ahead to let it go. A restart of reef serve stops it here in any case"
+	case e.First.IsZero():
+		return "it was stopped, and its saved values can't be copied: " + e.Err.Error()
+	}
+	return "it was stopped, and what it saved last can't be copied. There is an older copy, of " + e.First.UTC().Format("2006-01-02 15:04:05 MST") + ": " + e.Err.Error()
+}
+
 // Linker is an optional part of a Host: its units read tags of each other, and a link whose owner has other
 // tags than the reader wants is cut when the reader starts.
 type Linker interface {
@@ -521,6 +554,9 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		return ua
 	}
 	switch {
+	case !wanted && isRunning && req.Leave[unit] != "":
+		ua.Action, ua.RolledBack, ua.Untouched = contract.ActionStop, true, true
+		return fail(errors.New(req.Leave[unit]))
 	case !wanted && isRunning:
 		ua.Action = contract.ActionStop
 		if err := r.Host.Stop(unit); err != nil {
@@ -633,6 +669,29 @@ func (r *Reconciler) applyUnit(ctx context.Context, req contract.ApplyRequest, u
 		}
 	}
 	return r.restart(ctx, ua, unit, req.Commit, cur)
+}
+
+// Release stops unit, which goes to another instance (Releaser). Like an apply, it is the only one at its time.
+func (r *Reconciler) Release(ctx context.Context, unit string) (Released, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rl, ok := r.Host.(Releaser)
+	if !ok {
+		return Released{}, errors.New("nothing here can release a unit")
+	}
+	was := r.Host.Running()[unit]
+	out, err := rl.Release(ctx, unit)
+	if errors.Is(err, contract.ErrCutOff) {
+		return out, err
+	}
+	ua := contract.UnitApply{Unit: unit, Action: contract.ActionStop, OK: err == nil, At: time.Now()}
+	if err != nil {
+		ua.Error, ua.Commit = err.Error(), was
+		_, ua.Untouched = r.Host.Running()[unit]
+		ua.RolledBack = ua.Untouched
+	}
+	r.remember(ua, "")
+	return out, err
 }
 
 func (r *Reconciler) changes(ctx context.Context, from, to string) (map[string][]string, error) {

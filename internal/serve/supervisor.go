@@ -84,6 +84,7 @@ type child struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	st     Status
+	clean  bool // its last run ended by itself and well
 }
 
 func NewSupervisor(pool *Pool) *Supervisor {
@@ -237,7 +238,11 @@ func (s *Supervisor) runOnce(ctx context.Context, c *child, spec Spec) string {
 		spec.Started()
 	}
 	// Nothing the child started may outlive it.
-	if err := g.wait(cmd); err != nil {
+	err := g.wait(cmd)
+	s.mu.Lock()
+	c.clean = cmd.ProcessState != nil && cmd.ProcessState.Success() // err isn't nil when it was told to end
+	s.mu.Unlock()
+	if err != nil {
 		return fmt.Sprint(err)
 	}
 	return "exited"
@@ -250,14 +255,22 @@ func (s *Supervisor) set(c *child, f func(*Status)) {
 }
 
 // Stop stops one child and waits for it to die. Concurrent Stops all wait.
-func (s *Supervisor) Stop(name string) {
+func (s *Supervisor) Stop(name string) { s.Halt(name) }
+
+// Halt is Stop, and says whether the child ran and ended by itself as it was told to: not after a crash, and not when it
+// had to be killed.
+func (s *Supervisor) Halt(name string) (clean bool) {
 	s.mu.Lock()
 	c := s.children[name]
 	s.mu.Unlock()
-	if c != nil {
-		c.cancel()
-		<-c.done
+	if c == nil {
+		return false
 	}
+	c.cancel()
+	<-c.done
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return c.clean
 }
 
 // StopAll stops every child and waits for all of them.

@@ -33,6 +33,8 @@ type ApplyRequest struct {
 	// brought to in the place of Commit. Every other unit stays as it is, whatever Commit says of it, and isn't
 	// in the result. What a unit gets is compared with what it runs, so Prev, Changed and Stay don't count.
 	To map[string]string
+	// Leave says of a unit that runs, and that Commit doesn't have here, why it isn't stopped.
+	Leave map[string]string
 }
 
 // NotTried is what the outcome of a unit says that is in Stay.
