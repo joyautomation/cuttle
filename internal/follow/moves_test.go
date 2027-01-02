@@ -1,6 +1,8 @@
 package follow
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -89,6 +91,44 @@ func TestAUnitComesOnceTheOtherOneLetGo(t *testing.T) {
 			b.start()
 			b.runs("tank="+b.main, "pump="+b.main)
 		})
+	}
+}
+
+// That units have moved is noted before the first go-ahead that says so is held, and not by any other.
+func TestTheFirstMoveIsNoted(t *testing.T) {
+	t.Parallel()
+	b, before := newMove(t)
+	noted := func() bool {
+		_, err := os.Stat(filepath.Join(b.state, "units-have-moved"))
+		return err == nil
+	}
+	f := b.start()
+	b.version(map[string]string{"units/x": "1"})
+	b.sign(func(r *goahead.Record) { b.stays(r, 0, before); b.stays(r, 1, before) })
+	b.turn(f)
+	if s := b.saved(); s.rec.Number != b.last.Number || noted() {
+		t.Fatalf("it obeys %d, noted %v", s.rec.Number, noted())
+	}
+	b.order(before)
+	b.kill = "save: marker written"
+	if !b.turn(f) {
+		t.Fatal("it didn't die")
+	}
+	if s := b.saved(); s.rec.Number == b.last.Number || !noted() {
+		t.Errorf("it obeys %d, noted %v", s.rec.Number, noted())
+	}
+	// One that can't be noted isn't obeyed.
+	os.Remove(filepath.Join(b.state, "units-have-moved"))
+	if err := os.Symlink("nowhere", filepath.Join(b.state, "units-have-moved")); err != nil {
+		t.Fatal(err)
+	}
+	f = b.start()
+	b.turn(f)
+	if s := b.saved(); s.rec.Number == b.last.Number || !strings.Contains(f.News().Trouble, "can't be noted") {
+		t.Errorf("it obeys %d: %+v", s.rec.Number, f.News())
+	}
+	if h, err := f.Obeyed(ctx); err != nil || h.Record.Number != b.saved().rec.Number || h.Mine {
+		t.Errorf("%+v %v", h, err)
 	}
 }
 

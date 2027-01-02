@@ -651,10 +651,23 @@ func (r *Reconciler) start(ctx context.Context, unit, commit string, need bool) 
 	return Kept{}, r.Host.Start(ctx, unit, commit)
 }
 
+// Allower is a Host that can say, before a unit is stopped, that its start would be refused.
+type Allower interface {
+	// Allowed is nil when unit may start at commit.
+	Allowed(ctx context.Context, unit, commit string) error
+}
+
 // restart replaces the running version cur. Without a copy of what it saved it isn't stopped,
 // unless it is sick: the change may be what cures it. With no room it never is.
 func (r *Reconciler) restart(ctx context.Context, ua contract.UnitApply, unit, commit, cur string) contract.UnitApply {
 	ua.Action = contract.ActionRestart
+	if al, ok := r.Host.(Allower); ok {
+		if err := al.Allowed(ctx, unit, commit); err != nil { // the way back would be refused too
+			ua.OK, ua.Error = false, "not applied, and the unit was not stopped: "+err.Error()
+			ua.RolledBack, ua.Untouched, ua.Commit = true, true, cur
+			return ua
+		}
+	}
 	if kp, ok := r.Host.(Keeper); ok {
 		if err := kp.TryKeep(unit); err != nil && (errors.Is(err, ErrNoRoom) || r.Host.Health(ctx, unit) == nil) {
 			// Before the stop: afterwards the old version may not come back either.

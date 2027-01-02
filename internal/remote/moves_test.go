@@ -1,6 +1,10 @@
 package remote
 
 import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +44,22 @@ func TestEachPushCarriesTheMovesOn(t *testing.T) {
 		t.Fatalf("%+v", r.Moves)
 	}
 	g.signs(fromPlc3)
+	// Each one that is saved is shown first, and isn't saved when that fails.
+	var held []string
+	full := errors.New("the disk is full")
+	g.r.BeforeHeld(func(x goahead.Record) error {
+		held = append(held, fmt.Sprint(x.Number, len(x.Moves), g.goRefs()["pending"] != ""))
+		return full
+	})
+	was := g.goRefs()
+	if err := g.r.PushMain(ctx, g.merge("f", "1")); !errors.Is(err, full) || !maps.Equal(was, g.goRefs()) {
+		t.Fatalf("%v, saved %v", err, g.goRefs())
+	}
+	full, held = nil, nil
 	g.change("2")
+	if want := []string{"3 1 false", "3 1 true"}; !slices.Equal(held, want) {
+		t.Errorf("held %q, want %q", held, want)
+	}
 	if r := g.has(g.main); len(r.Moves) != 1 || r.Moves[0] != fromPlc3 {
 		t.Errorf("%+v", r.Moves)
 	}

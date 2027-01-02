@@ -1207,7 +1207,7 @@ func (s *Service) keepsBuilder(ctx context.Context, id, commit string) error {
 	if l := r.Latest(); l == nil || l.Commit != commit {
 		return nil // a stale round, which the approval itself says
 	}
-	if why, err := s.Builder.cantFollow(ctx, r.Base, commit); err != nil {
+	if why, err := s.Builder.cantMerge(ctx, r, r.Base, commit); err != nil {
 		return err
 	} else if why != "" {
 		return &store.WrongStateError{State: r.Shown(), Why: why}

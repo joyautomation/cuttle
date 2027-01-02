@@ -17,6 +17,7 @@ import (
 	"github.com/joyautomation/reef/internal/gitws"
 	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/system"
+	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
 const (
@@ -175,6 +176,16 @@ func (f *Follower) Obeys() (seen goahead.State, refused map[string]string) {
 		return goahead.State{}, refused
 	}
 	return goahead.State{Term: f.st.Seen.Term, Number: f.st.Seen.Number, Hash: f.st.Seen.Hash}, refused
+}
+
+// Obeyed is the go-ahead that this instance obeys, for the check at each start of a unit.
+func (f *Follower) Obeyed(context.Context) (unitmoves.Held, error) {
+	f.fmu.Lock()
+	defer f.fmu.Unlock()
+	if !f.st.obeys() {
+		return unitmoves.Held{}, nil
+	}
+	return unitmoves.Held{Record: f.st.rec}, nil
 }
 
 // System is the id of the system, once Open has run.
@@ -717,6 +728,9 @@ func (f *Follower) obey(ctx context.Context, rec, sig []byte, r goahead.Record, 
 	need[c] = h
 	s.Files = need
 	if err := f.Repo.KeepFetched(ctx, c); err != nil {
+		return err
+	}
+	if err := unitmoves.MarkFor(f.Dir.state(), r); err != nil {
 		return err
 	}
 	if err := f.Dir.save(&s); err != nil {

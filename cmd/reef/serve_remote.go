@@ -19,6 +19,7 @@ import (
 	"github.com/joyautomation/reef/internal/goahead"
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/sandbox"
+	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
 func init() {
@@ -210,8 +211,9 @@ func keyPlaces(files []string, own ...string) error {
 // noLimits is for the log of a machine where remote.LimitsHold says no.
 const noLimits = "reef serve: WARNING: this machine doesn't hold git to a limit on its memory. So the git server can make it take all there is: use one that you trust"
 
-// giveKeys has rem sign with the keys from now on, for those that who allows. Nothing is signed by it.
-func giveKeys(rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Repo, logf func(string, ...any)) error {
+// giveKeys has rem sign with the keys from now on, for those that who allows. state is serve's state
+// folder. Nothing is signed by it.
+func giveKeys(rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Repo, state string, logf func(string, ...any)) error {
 	r, ok := rem.(*remote.Remote)
 	switch {
 	case !ok: // no remote
@@ -224,6 +226,7 @@ func giveKeys(rem builder.Remote, k signingKeys, who remote.Who, repo *gitws.Rep
 		return err
 	}
 	r.Order(who)
+	r.BeforeHeld(func(x goahead.Record) error { return unitmoves.MarkFor(state, x) })
 	return nil
 }
 

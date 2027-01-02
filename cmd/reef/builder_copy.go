@@ -24,6 +24,7 @@ import (
 	"github.com/joyautomation/reef/internal/remote"
 	"github.com/joyautomation/reef/internal/serve"
 	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
 // notStarted is before the reason of a start that ends before it touches a unit.
@@ -220,6 +221,9 @@ func catchUp(ctx context.Context, o catchUpOpts, stdin io.Reader, stdout io.Writ
 			return err
 		}
 		o.step("kept")
+		if err := unitmoves.MarkFor(state, n.Record); err != nil {
+			return err
+		}
 		if err := repo.SetGoRef(ctx, "go", n.Tip); err != nil {
 			return err
 		}

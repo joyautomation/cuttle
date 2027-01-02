@@ -8,6 +8,7 @@ import (
 
 	"github.com/joyautomation/reef/internal/contract"
 	"github.com/joyautomation/reef/internal/goahead"
+	"github.com/joyautomation/reef/internal/unitmoves"
 )
 
 // An instance that was made the builder can come to a start at which it can't build: a key's disk isn't there, the runners'
@@ -119,6 +120,9 @@ func (f *Follower) adopt(ctx context.Context) error {
 	s := f.st.clone()
 	s.Seen, s.Floor, s.Record, s.Signature, s.rec = next, nil, rec, sig, r
 	s.Files[c] = h
+	if err := unitmoves.MarkFor(f.Dir.state(), r); err != nil {
+		return err
+	}
 	if err := f.Dir.save(&s); err != nil {
 		return err
 	}
