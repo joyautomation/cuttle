@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,25 @@ func (p *pair) asked(ok bool, in string, args ...string) string {
 	return string(out)
 }
 
+// letsGo waits until the lock of a state folder that a command here let go is free, before the next command takes it. A program that
+// a test beside this one starts has each open file of this process until its exec is through, and the lock lasts as long. The
+// unlocking here is for all who have the file, so it leaves nothing behind itself. A reef that runs by itself takes the lock once.
+func letsGo(t *testing.T, state string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(state, "serve.lock"), os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return // no command came that far
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	waitFor(t, "the state folder's lock to be free", 10*time.Second, func() bool { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil })
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A repo from before the list of who was handed a file: anybody may have joined, so the join asks, and keeps nothing
 // before the right name is typed.
 func TestAJoinUnderANameThatMayBeTaken(t *testing.T) {
@@ -49,6 +69,7 @@ func TestAJoinUnderANameThatMayBeTaken(t *testing.T) {
 	}
 	repo := signedRepo(t, k, "version: 1\ninstances: [{name: a}, {name: b}]\nassign: []\nroles: [{role: builder, on: a}]\n")
 	run := func(in string, args ...string) (int, string) {
+		defer letsGo(t, at("s"))
 		var out bytes.Buffer
 		return instanceCmd(args, strings.NewReader(in), &out, &out), out.String()
 	}
