@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/authz"
 	"github.com/joyautomation/reef/internal/store"
+	"github.com/joyautomation/reef/internal/unitvalue"
 )
 
 const tankYAML = `name: tank
@@ -575,8 +577,11 @@ func TestNothingIsSetInAUnitOutsideTheChange(t *testing.T) {
 		t.Fatalf("the same in the change's own: %v", err)
 	}
 	b.Unit, b.Version = "lift", 1
-	if _, err := s.SetValues(e.ctx, front, id, b); code(err) != api.CodeValidation || len(e.get(id).Values) != 1 {
+	if _, err := s.SetValues(e.ctx, front, id, b); code(err) != api.CodeValidation || !strings.Contains(err.Error(), noValueUnit) || len(e.get(id).Values) != 1 {
 		t.Errorf("%v %+v", err, e.get(id).Values)
+	}
+	if o, err := e.b.offered(e.ctx, l.Units, l.Commit, "lift"); err != nil || !reflect.DeepEqual(o, &settable{list: unitvalue.Empty()}) {
+		t.Errorf("offered without the look at the call's unit: %+v %v", o, err)
 	}
 }
 
