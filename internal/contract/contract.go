@@ -489,7 +489,17 @@ type TwinNote struct {
 
 // TwinRefused is Twins.Start's error for a unit whose twin must not run. Why
 // and Naut are for the card, as TwinNote's Text and Naut.
-type TwinRefused struct{ Unit, Why, Naut string }
+type TwinRefused struct {
+	Unit, Why, Naut string
+	// Wait says what such a twin can wait for: one of the Wait values below, "" when it is no matter of time.
+	Wait string
+}
+
+// The values of TwinRefused.Wait.
+const (
+	WaitPlace  = "place"  // as many requests have a twin as can have one
+	WaitMemory = "memory" // the machine has too little left
+)
 
 func (e *TwinRefused) Error() string {
 	if e.Naut == "" {
@@ -502,6 +512,8 @@ func (e *TwinRefused) Error() string {
 // the twin sandbox (sandbox.Twin). Start replaces any twin the request
 // already has. The 30-minute idle stop is the implementation's.
 type Twins interface {
+	// Place says why Start would have no place for spec now, as a *TwinRefused with its Wait. nil: it has one.
+	Place(spec TwinSpec) error
 	Start(ctx context.Context, spec TwinSpec) ([]TwinLink, error)
 	// Set gives the request's running twin other values: all of them or, with an error, none as far as is known.
 	// It never reaches anything but that twin. Another error than ErrNoTwin is for a twin that runs and doesn't

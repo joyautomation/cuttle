@@ -187,6 +187,9 @@ func TestStartReplacesExistingTwin(t *testing.T) {
 func TestIdleTwinStops(t *testing.T) {
 	r := &fakeRunner{}
 	m := manager(t, r, 80*time.Millisecond)
+	freed := make(chan error, 9)
+	m.Most = 1
+	m.Freed = func() { freed <- m.Place(contract.TwinSpec{RequestID: "another"}) }
 	if _, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r4", ExportDir: export(t), Units: []string{"lift"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +198,18 @@ func TestIdleTwinStops(t *testing.T) {
 		n := r.stopped
 		r.mu.Unlock()
 		if n == 1 {
+			select {
+			case err := <-freed:
+				if err != nil {
+					t.Errorf("told before the place was free: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("nobody was told that a place is free")
+			}
+			m.Stop("r4") // has ended already
+			if len(freed) != 0 {
+				t.Error("told twice")
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

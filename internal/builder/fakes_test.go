@@ -647,6 +647,8 @@ func (t *fakeTwins) Set(_ context.Context, s contract.TwinSet) (contract.TwinRan
 	return ran, err
 }
 
+func (t *fakeTwins) Place(contract.TwinSpec) error { return nil }
+
 func (t *fakeTwins) Stop(id string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

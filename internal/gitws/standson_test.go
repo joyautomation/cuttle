@@ -28,7 +28,8 @@ func (noTwin) Start(context.Context, contract.TwinSpec) ([]contract.TwinLink, er
 func (noTwin) Set(context.Context, contract.TwinSet) (contract.TwinRan, error) {
 	return contract.TwinRan{}, contract.ErrNoTwin
 }
-func (noTwin) Stop(string) error { return nil }
+func (noTwin) Place(contract.TwinSpec) error { return nil }
+func (noTwin) Stop(string) error             { return nil }
 
 type goodApplier struct{}
 

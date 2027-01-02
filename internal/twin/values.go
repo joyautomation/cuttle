@@ -43,8 +43,8 @@ const (
 	maxHeld     = 60000    // values kept of one: three for each row that unitvalue reads
 )
 
-// place says why no twin can start for spec now. Nothing is ended for it. A request that has a twin has its place.
-func (m *Manager) place(spec contract.TwinSpec) error {
+// Place implements contract.Twins. Nothing is ended for spec. A request that has a twin has its place.
+func (m *Manager) Place(spec contract.TwinSpec) error {
 	m.mu.Lock()
 	_, has := m.twins[spec.RequestID]
 	var others []string
@@ -56,13 +56,15 @@ func (m *Manager) place(spec contract.TwinSpec) error {
 		return nil
 	}
 	slices.Sort(others)
-	no := func(why string) error { return &contract.TwinRefused{Unit: strings.Join(spec.Units, ", "), Why: why} }
+	no := func(wait, why string) error {
+		return &contract.TwinRefused{Unit: strings.Join(spec.Units, ", "), Why: why, Wait: wait}
+	}
 	which := "No twin runs now."
 	if len(others) > 0 {
 		which = "These requests have one: " + strings.Join(others, ", ") + "."
 	}
 	if most := cmp.Or(m.Most, DefaultMost); len(others) >= most {
-		return no(fmt.Sprintf("at most %d requests have a twin at once. %s", most, which))
+		return no(contract.WaitPlace, fmt.Sprintf("at most %d requests have a twin at once. %s", most, which))
 	}
 	if m.FreeMemory == nil {
 		return nil
@@ -70,7 +72,7 @@ func (m *Manager) place(spec contract.TwinSpec) error {
 	free, err := m.FreeMemory()
 	need := int64(len(spec.Units))*sandbox.TwinMemory() + spareMemory
 	if err == nil && free < need {
-		return no(fmt.Sprintf("the machine has %d MiB of memory left, and a twin of this change needs %d, so that the running units keep theirs. %s", free>>20, need>>20, which))
+		return no(contract.WaitMemory, fmt.Sprintf("the machine has %d MiB of memory left, and a twin of this change needs %d, so that the running units keep theirs. %s", free>>20, need>>20, which))
 	}
 	return nil
 }

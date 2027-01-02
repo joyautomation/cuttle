@@ -277,18 +277,18 @@ func TestHowManyTwins(t *testing.T) {
 		_, err := m.Start(context.Background(), contract.TwinSpec{RequestID: id, ExportDir: export(t), Units: []string{"lift"}})
 		return err
 	}
-	refused := func(id, say string) {
+	refused := func(id, wait, say string) {
 		t.Helper()
 		err := start(id)
 		var no *contract.TwinRefused
-		if !errors.As(err, &no) || !strings.Contains(no.Why, say) || no.Unit != "lift" {
+		if !errors.As(err, &no) || !strings.Contains(no.Why, say) || no.Unit != "lift" || no.Wait != wait {
 			t.Errorf("%s: %v", id, err)
 		}
 	}
 	if err := errors.Join(start("req-1"), start("req-2")); err != nil {
 		t.Fatal(err)
 	}
-	refused("req-3", "at most 2 requests have a twin at once. These requests have one: req-1, req-2.")
+	refused("req-3", contract.WaitPlace, "at most 2 requests have a twin at once. These requests have one: req-1, req-2.")
 	free = 0
 	if err := start("req-1"); err != nil {
 		t.Errorf("one that runs starts anew in its place: %v", err)
@@ -296,7 +296,7 @@ func TestHowManyTwins(t *testing.T) {
 	m.Stop("req-2")
 	need := sandbox.TwinMemory() + spareMemory
 	free = need - 1
-	refused("req-3", "the machine has 2047 MiB of memory left, and a twin of this change needs 2048")
+	refused("req-3", contract.WaitMemory, "the machine has 2047 MiB of memory left, and a twin of this change needs 2048")
 	if r.stopped != 2 {
 		t.Errorf("%d twins were ended, and not only req-1's first and req-2", r.stopped)
 	}
@@ -309,5 +309,5 @@ func TestHowManyTwins(t *testing.T) {
 	if err := start("req-3"); err != nil {
 		t.Errorf("memory that can't be read: only the number counts: %v", err)
 	}
-	refused("req-4", "at most 2")
+	refused("req-4", contract.WaitPlace, "at most 2")
 }

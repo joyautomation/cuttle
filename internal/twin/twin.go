@@ -60,6 +60,8 @@ type Manager struct {
 	Most int
 	// FreeMemory is what the machine has left. Nil, or an error: only Most counts.
 	FreeMemory func() (int64, error)
+	// Freed, when not nil, is called after each twin that has ended and given its place back. Set before the first Start.
+	Freed func()
 
 	stopLimit  time.Duration // for tests, default sandbox.StopLimit
 	startLimit time.Duration // for tests, default defaultStart
@@ -101,12 +103,12 @@ type unit struct {
 // Start replaces any twin the request has and starts one per unit. It is
 // not safe against a concurrent Stop or Start for the same request id; the
 // builder runs one request at a time in phase 1. A request that has a twin keeps
-// its place: only another one is held to Most and FreeMemory (place).
+// its place: only another one is held to Most and FreeMemory (Place).
 func (m *Manager) Start(ctx context.Context, spec contract.TwinSpec) ([]contract.TwinLink, error) {
 	if err := validName(spec.RequestID); err != nil {
 		return nil, err
 	}
-	if err := m.place(spec); err != nil {
+	if err := m.Place(spec); err != nil {
 		return nil, err
 	}
 	m.Stop(spec.RequestID)
@@ -390,9 +392,13 @@ func (m *Manager) Stop(requestID string) error {
 func (m *Manager) end(t *twin) {
 	m.teardown(t)
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.twins[t.req] == t {
+	mine := m.twins[t.req] == t
+	if mine {
 		delete(m.twins, t.req)
+	}
+	m.mu.Unlock()
+	if mine && m.Freed != nil {
+		m.Freed()
 	}
 }
 
