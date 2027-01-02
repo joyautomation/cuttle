@@ -3,9 +3,12 @@ package twin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -294,9 +297,18 @@ func TestHowManyTwins(t *testing.T) {
 		t.Errorf("one that runs starts anew in its place: %v", err)
 	}
 	m.Stop("req-2")
-	need := sandbox.TwinMemory() + spareMemory
+	// What req-1's twin may still take is kept for it: all of its limit but for what it uses.
+	need := 2*sandbox.TwinMemory() + spareMemory
 	free = need - 1
-	refused("req-3", contract.WaitMemory, "the machine has 2047 MiB of memory left, and a twin of this change needs 2048")
+	refused("req-3", contract.WaitMemory, "there are 3071 MiB of memory left, and a twin of this change needs 2048 beside the 1024 that the running twins may still take")
+	r.used.Store(300 << 20)
+	need -= 300 << 20
+	free = need - 1
+	refused("req-3", contract.WaitMemory, "needs 2048 beside the 724 that")
+	r.used.Store(5 << 30) // never less than nothing
+	free = sandbox.TwinMemory() + spareMemory - 1
+	refused("req-3", contract.WaitMemory, "needs 2048, so that")
+	r.used.Store(300 << 20)
 	if r.stopped != 2 {
 		t.Errorf("%d twins were ended, and not only req-1's first and req-2", r.stopped)
 	}
@@ -310,4 +322,88 @@ func TestHowManyTwins(t *testing.T) {
 		t.Errorf("memory that can't be read: only the number counts: %v", err)
 	}
 	refused("req-4", contract.WaitPlace, "at most 2")
+}
+
+func TestWhetherAUnitAsksWhoSomebodyIs(t *testing.T) {
+	for name, c := range map[string]struct {
+		manifest string
+		want     bool
+	}{
+		"no auth":         {"name: lift\n", false},
+		"auth":            {"name: lift\nauth:\n  session: 8h\n", true},
+		"too large":       {"name: lift\n#" + strings.Repeat("x", maxManifest), true},
+		"can't be parsed": {"name: [\n", true},
+		"not there":       {"", true},
+	} {
+		dir := t.TempDir()
+		if c.manifest != "" {
+			if err := os.WriteFile(filepath.Join(dir, "nautilus.yaml"), []byte(c.manifest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := asksWho(dir); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if !asksWho(filepath.Join(t.TempDir(), "gone")) {
+		t.Error("no folder")
+	}
+}
+
+// A link in the twin's copy leads the values nowhere.
+func TestValuesGoThroughNoLink(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out.yaml")
+	was, err := os.ReadFile("testdata/values/nautilus.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := errors.Join(os.WriteFile(out, was, 0o644), os.Symlink(out, filepath.Join(dir, "nautilus.yaml"))); err != nil {
+		t.Fatal(err)
+	}
+	left, err := writeValues(dir, []contract.TwinValue{startAt("62.5")})
+	if err == nil && left["setpoint/START/init"] == "" {
+		t.Error("nothing says that the value isn't in it")
+	}
+	if now, _ := os.ReadFile(out); string(now) != string(was) {
+		t.Error("a file outside was written")
+	}
+}
+
+func TestHowMuchIsKeptOfWhatATwinSays(t *testing.T) {
+	var say string
+	get := func() (map[string]string, error) {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set(simHeader, "1")
+			io.WriteString(w, say)
+		}))
+		defer srv.Close()
+		c := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
+		}}}
+		defer c.CloseIdleConnections()
+		return parameters(context.Background(), c)
+	}
+	most := strings.Repeat("n", maxName)
+	say = `{"parameters":[{"name":"` + most + `","value":1},{"name":"` + most + `n","value":2},{"name":"Start","value":3}]}`
+	if got, err := get(); err != nil || !maps.Equal(got, map[string]string{most + "/init": "1", "Start/init": "3"}) {
+		t.Errorf("long names: %d values, %v", len(got), err)
+	}
+	var b strings.Builder
+	for i := range maxHeld/3 + 500 {
+		fmt.Fprintf(&b, `,{"name":"%d","value":1,"min":1,"max":1}`, i)
+	}
+	say = `{"parameters":[` + b.String()[1:] + `]}`
+	if got, err := get(); err != nil || len(got) != maxHeld {
+		t.Errorf("many: %d values, %v", len(got), err)
+	}
+	say = strings.Repeat(" ", 1<<20-2) + "{}"
+	if _, err := get(); err != nil {
+		t.Errorf("the longest answer: %v", err)
+	}
+	say += " "
+	if _, err := get(); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("one byte more: %v", err)
+	}
 }
