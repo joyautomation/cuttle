@@ -60,16 +60,16 @@ func TestMayStart(t *testing.T) {
 		"ordered":                               {held: "tank:a", homes: "pump:a pump:b tank:a", moves: []goahead.Move{mv("pump", "b", "a", ordered)}, want: "it was on b"},
 		"ordered, and signed by its old name":   {held: "tank:a", homes: "pump:a pump:b", builder: "b", mine: true, moves: []goahead.Move{mv("pump", "b", "a", ordered)}, want: "it was on b"},
 		"released":                              {held: "pump:a", homes: "pump:a pump:b", moves: []goahead.Move{mv("pump", "b", "a", released)}},
-		"released, and another home has no say": {held: "pump:a", homes: "pump:a pump:b pump:c", moves: []goahead.Move{mv("pump", "b", "a", released)}, want: "it was on c"},
+		"released, and another home has no say": {held: "pump:a", homes: "pump:a pump:b pump:c", moves: []goahead.Move{mv("pump", "b", "a", released)}, want: "once a go-ahead says so of c. Or do it in two changes: first take pump out of system.yaml, and only when it has ended on c, put it on a with a new name"},
 
 		// It went away: whatever version starts.
-		"away, ordered":   {held: "tank:a", homes: "pump:a tank:a", moves: []goahead.Move{mv("pump", "a", "b", ordered)}, want: "it went from here to b"},
+		"away, ordered":   {held: "tank:a", homes: "pump:a tank:a", moves: []goahead.Move{mv("pump", "a", "b", ordered)}, want: "it went from here to b, by the go-ahead number 7. If it must run here, do it in two changes: first take pump out of system.yaml, and only when it has ended on b, put it on a with a new name"},
 		"away, released":  {held: "tank:a", homes: "pump:a tank:a", moves: []goahead.Move{mv("pump", "a", "b", released)}, want: "it went from here to b"},
 		"away, and given": {held: "pump:a", homes: "pump:a", moves: []goahead.Move{mv("pump", "a", "b", released)}, want: "it went from here to b"},
 
 		// Units have moved here once, and nothing says now where they run.
-		"marked, no go-ahead":                 {homes: "pump:a pump:b", marked: true, want: "start reef serve again while the git server answers"},
-		"marked, unread":                      {held: "pump:a", homes: "pump:a pump:b", err: errGit, marked: true, want: "can't be used here (git is broken)"},
+		"marked, no go-ahead":                 {homes: "pump:a pump:b", marked: true, want: "is held here yet. What to do: see in the log why none has come"},
+		"marked, unread":                      {held: "pump:a", homes: "pump:a pump:b", err: errGit, marked: true, want: "can't be used here (git is broken). What to do: start reef serve again while the git server answers"},
 		"marked, its version unread":          {held: "pump:a", homes: "pump:a pump:b", errAt: errGit, marked: true, want: "its version can't be read: git is broken"},
 		"marked, unread, and no other home":   {held: "pump:a", homes: "pump:a tank:b", err: errGit, marked: true},
 		"marked, and it was here all along":   {held: "pump:a", homes: "pump:a pump:old", marked: true},
@@ -106,6 +106,29 @@ func TestMayStart(t *testing.T) {
 				t.Errorf("%v, want %q", err, c.want)
 			}
 		})
+	}
+}
+
+// The file can be there from a serve that was killed before the folder was synced.
+func TestTheMarkIsSyncedOnceMore(t *testing.T) {
+	state, r := t.TempDir(), goahead.Record{Moves: []goahead.Move{{}}}
+	was := syncDir
+	defer func() { syncDir = was }()
+	n, fails := 0, error(nil)
+	syncDir = func(dir string) error {
+		if n++; dir != state {
+			t.Errorf("synced %s", dir)
+		}
+		return fails
+	}
+	for want := 1; want <= 2; want++ {
+		if err := MarkFor(state, r); err != nil || n != want {
+			t.Errorf("synced %d times, want %d: %v", n, want, err)
+		}
+	}
+	fails = errors.New("the disk is broken")
+	if err := MarkFor(state, r); !errors.Is(err, fails) {
+		t.Errorf("%v", err)
 	}
 }
 

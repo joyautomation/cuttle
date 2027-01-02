@@ -41,7 +41,7 @@ func mark(state string, moves []goahead.Move) error {
 		return err
 	}
 	if was, err := os.ReadFile(p); err == nil && bytes.Equal(was, data) {
-		return nil // it was synced then
+		return syncDir(state) // a serve that was killed after the rename hadn't done that yet
 	}
 	f, err := os.CreateTemp(state, markFile+".*")
 	if err != nil {
@@ -55,7 +55,12 @@ func mark(state string, moves []goahead.Move) error {
 	if err := os.Rename(f.Name(), p); err != nil {
 		return err
 	}
-	d, err := os.Open(state)
+	return syncDir(state)
+}
+
+// syncDir is a variable for the tests.
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
@@ -112,11 +117,13 @@ type Check struct {
 	Homes    func(ctx context.Context, commit string) (goahead.Places, error) // and by any version up to it
 }
 
+var errNone = errors.New("there is none here")
+
 // MayStart is nil when unit may start here at commit.
 func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 	held, err := c.Held(ctx)
 	if err == nil && len(held.Record.Instances) == 0 {
-		err = errors.New("there is none here")
+		err = errNone
 	}
 	here := false
 	if err == nil {
@@ -136,7 +143,8 @@ func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 	}
 	for _, m := range moves {
 		if m.From == c.Instance {
-			return fmt.Errorf("the unit is NOT started: it went from here to %s, by the go-ahead number %d", m.To, r.Number)
+			return fmt.Errorf("the unit is NOT started: it went from here to %s, by the go-ahead number %d. "+
+				"If it must run here, %s", m.To, r.Number, goahead.ByNewName(unit, m.To, c.Instance))
 		}
 	}
 	if here && len(moves) == 0 {
@@ -151,7 +159,9 @@ func (c Check) MayStart(ctx context.Context, unit, commit string) error {
 		delete(others, r.Builder) // this instance had that name
 	}
 	if left := r.Unfinished(unit, c.Instance, others); len(left) > 0 {
-		return fmt.Errorf("the unit is NOT started: it was on %s, which may run it still, and the go-ahead number %d doesn't say that it has let go", strings.Join(left, " and "), r.Number)
+		who := strings.Join(left, " and ")
+		return fmt.Errorf("the unit is NOT started: it was on %[1]s, which may run it still, and the go-ahead number %[2]d doesn't say that it has let go. "+
+			"It can start here once a go-ahead says so of %[1]s. Or %[3]s", who, r.Number, goahead.ByNewName(unit, who, c.Instance))
 	}
 	return nil
 }
@@ -183,6 +193,10 @@ func (c Check) unread(ctx context.Context, unit, commit string, why error) error
 	}
 	if len(others) == 0 {
 		return nil
+	}
+	if errors.Is(why, errNone) {
+		return fmt.Errorf("the unit is NOT started: it was on %s too, and no signed go-ahead, which says where it runs now, is held here yet. "+
+			"What to do: see in the log why none has come, as after a start over with new keys. Once there is one, start reef serve again", strings.Join(others, " and "))
 	}
 	return fmt.Errorf("the unit is NOT started: it was on %s too, and the signed go-ahead, which says where it runs now, can't be used here (%w). "+
 		"What to do: start reef serve again while the git server answers, which gives the go-ahead again", strings.Join(others, " and "), why)

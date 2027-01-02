@@ -97,7 +97,7 @@ func moveCase(t *testing.T, name, before, after string, homes map[string]map[str
 			t.Fatal(err)
 		}
 		_, err = s.Approve(e.ctx, front, id, approveBody(d))
-		if no != (code(err) == api.CodeWrongState && strings.Contains(fmt.Sprint(err), "give it a new name on ")) || !no && err != nil {
+		if no != (code(err) == api.CodeWrongState && strings.Contains(fmt.Sprint(err), "first take lift out of system.yaml, and only when it has ended on ")) || !no && err != nil {
 			t.Errorf("%s, remote %v: approve: %v", name, remote, err)
 		}
 		if said := strings.Contains(fmt.Sprint(card), "This can't be merged: lift goes to ") && strings.Contains(fmt.Sprint(card), ", and it was on b, "); said != no {
@@ -252,11 +252,11 @@ func TestARevertDoesNotMoveAUnit(t *testing.T) {
 		others        bool
 		want          string
 	}{
-		"of a move":              {"{unit: lift, on: c}", "{unit: lift, on: b}", all, true, "it puts lift back on b, and c has it now"},
+		"of a move":              {"{unit: lift, on: c}", "{unit: lift, on: b}", all, true, "If it must run on b, do it in two changes: first take lift out of system.yaml, and only when it has ended on c, put it on b with a new name"},
 		"whatever the homes say": {"{unit: lift, on: c}", "{unit: lift, on: b}", nil, true, "it puts lift back on b, and c has it now"},
 		"of a unit put on":       {"{unit: lift, on: c}", "", nil, true, ""},
 		"of a unit taken off":    {"", "{unit: lift, on: c}", map[string]map[string]bool{"lift": {"c": true}}, true, ""},
-		"taken off, then moved":  {"", "{unit: lift, on: b}", all, true, "give it a new name on "},
+		"taken off, then moved":  {"", "{unit: lift, on: b}", all, true, "first take lift out of system.yaml, and only when it has ended on c, put it on b with a new name"},
 		"one instance, renamed":  {"{unit: lift, on: c}", "{unit: lift, on: b}", all, false, ""},
 	} {
 		e, _, _ := topologyEnvOf(t, c.before, c.after, c.others, c.others, true, c.homes)
