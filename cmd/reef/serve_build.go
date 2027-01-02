@@ -209,6 +209,7 @@ func (b *building) join(inst *instance.Instance, twins *twin.Manager) error {
 		return err
 	}
 	b.svc.Builder.BeforeLanding = b.beforeLanding
+	twins.Freed = b.svc.Builder.TwinFreed
 	// Before the builder's loop, which asks it before a merge.
 	var instances *front.Instances
 	b.book, instances = newBook(b.o.Remote, b.deps.Repo, b.o.State, b.tokens.Logf)

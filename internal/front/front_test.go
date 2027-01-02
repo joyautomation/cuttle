@@ -84,6 +84,10 @@ func (s *fakeSvc) ValueList(_ context.Context, c api.Caller, _, unit string) (ap
 	s.rec(c, "value-list")
 	return api.ValuesResponse{Unit: unit}, nil
 }
+func (s *fakeSvc) StartTwin(_ context.Context, c api.Caller, _ string) (api.TwinStarts, error) {
+	s.rec(c, "start-twin")
+	return api.TwinStarts{Starts: true}, nil
+}
 func (s *fakeSvc) SetValues(_ context.Context, c api.Caller, _ string, b api.ValuesBody) (api.ValuesResponse, error) {
 	s.rec(c, "values")
 	s.set = b
@@ -328,6 +332,14 @@ func TestOriginRulesReachService(t *testing.T) {
 	}
 	if r := post("/_reef/api/requests/r1/share", frontO, ""); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "share" {
 		t.Fatalf("front share: %d %v", r.StatusCode, svc.calls)
+	}
+	for _, o := range []string{twinO, unitO, "", "null"} {
+		if r := post("/_reef/api/requests/r1/start-twin", o, ""); r.StatusCode != 403 {
+			t.Errorf("start-twin from %q: %d", o, r.StatusCode)
+		}
+	}
+	if r := post("/_reef/api/requests/r1/start-twin", frontO, ""); r.StatusCode != 200 || svc.calls[len(svc.calls)-1] != "start-twin" {
+		t.Fatalf("front start-twin: %d %v", r.StatusCode, svc.calls)
 	}
 	// A person's values for the change: the front only, as is the list of them.
 	vals := `{"unit":"tank","commit":"c","version":3,"set":{"setpoint/SP/init":"62.5","setpoint/SP/max":null}}`

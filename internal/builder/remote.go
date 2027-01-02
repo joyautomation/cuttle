@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -838,7 +836,7 @@ func (b *Builder) Stop(ctx context.Context, id, by string, s api.StopBody) (stor
 	// (for an ended request) the agent dir, as every other ending does.
 	b.endRemote(ctx, out)
 	if out.State.Terminal() {
-		os.RemoveAll(filepath.Join(b.State, "agent", id))
+		b.endFiles(id)
 	}
 	return out, nil
 }

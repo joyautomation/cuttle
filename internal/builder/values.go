@@ -226,6 +226,11 @@ func (b *Builder) keptValues(ctx context.Context, r store.Request) ([]keptValue,
 	if err != nil {
 		return nil, err
 	}
+	return b.keptAt(ctx, r, commit, units)
+}
+
+// keptAt are those that hold at commit, of which units are the change's.
+func (b *Builder) keptAt(ctx context.Context, r store.Request, commit string, units []string) ([]keptValue, error) {
 	var out []keptValue
 	for _, u := range unitsOf(r, units) {
 		vs := valuesOf(r, u)
@@ -281,7 +286,7 @@ func (s *Service) ValueList(ctx context.Context, c api.Caller, id, unit string) 
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
-	return valuesView(r, shown, unit, commit, l), nil
+	return s.view(r, shown, unit, commit, l), nil
 }
 
 // SetValues implements api.Service. What it decides on is read before the record's lock is taken, so the save
@@ -320,7 +325,7 @@ func (s *Service) SetValues(ctx context.Context, c api.Caller, id string, b api.
 		return api.ValuesResponse{}, err
 	}
 	if reflect.DeepEqual(next, r.Values) { // no save: each makes the lists that others have open stale
-		return valuesView(r, shown, b.Unit, b.Commit, l), nil
+		return s.view(r, shown, b.Unit, b.Commit, l), nil
 	}
 	r, err = s.Store.Update(id, func(x *store.Request) error {
 		if err := takesValues(c, x, b); err != nil {
@@ -333,7 +338,15 @@ func (s *Service) SetValues(ctx context.Context, c api.Caller, id string, b api.
 	if err != nil {
 		return api.ValuesResponse{}, err
 	}
-	return valuesView(r, shown, b.Unit, b.Commit, l), nil
+	// They are saved: whatever becomes of the call or of the twin, that holds.
+	s.Builder.tellTwin(context.WithoutCancel(ctx), id)
+	return s.view(r, shown, b.Unit, b.Commit, l), nil
+}
+
+func (s *Service) view(r store.Request, units []string, unit, commit string, l *settable) api.ValuesResponse {
+	out := valuesView(r, units, unit, commit, l)
+	s.Builder.twinView(r.ID, &out)
+	return out
 }
 
 // takesValues checks that r takes b from c, and that b is for its newest commit and the values that it has.

@@ -174,10 +174,11 @@ var errSignIn = errors.New("the unit asks for a sign-in, so its twin takes value
 
 // Set implements contract.Twins.
 func (m *Manager) Set(ctx context.Context, set contract.TwinSet) (contract.TwinRan, error) {
-	u := m.runs(set)
-	if u == nil {
-		return contract.TwinRan{}, contract.ErrNoTwin
+	t, u, err := m.runs(set)
+	if err != nil {
+		return contract.TwinRan{}, err
 	}
+	defer t.use()() // a person's value: they look at the twin
 	if u.signIn {
 		return contract.TwinRan{}, errSignIn
 	}
@@ -215,13 +216,13 @@ func (m *Manager) Set(ctx context.Context, set contract.TwinSet) (contract.TwinR
 	return contract.TwinRan{Values: held}, nil
 }
 
-// runs is the unit of the twin that set is for, nil when none runs.
-func (m *Manager) runs(set contract.TwinSet) *unit {
+// runs is the twin and the unit of it that set is for. The error is ErrNoTwin or ErrUnitEnded.
+func (m *Manager) runs(set contract.TwinSet) (*twin, *unit, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := m.twins[set.RequestID]
 	if t == nil || t.stopping() || t.commit != set.Commit || t.run != set.Run {
-		return nil
+		return nil, nil, contract.ErrNoTwin
 	}
 	for _, u := range t.units {
 		if u.name != set.Unit {
@@ -229,18 +230,18 @@ func (m *Manager) runs(set contract.TwinSet) *unit {
 		}
 		select {
 		case <-u.exited:
-			return nil
+			return nil, nil, contract.ErrUnitEnded
 		default:
-			return u
+			return t, u, nil
 		}
 	}
-	return nil
+	return nil, nil, contract.ErrNoTwin
 }
 
-// orGone is err, or ErrNoTwin when the twin ended meanwhile, which is why then.
+// orGone is err, or that of runs when the twin or the unit ended meanwhile, which is why then.
 func (m *Manager) orGone(set contract.TwinSet, err error) error {
-	if m.runs(set) == nil {
-		return contract.ErrNoTwin
+	if _, _, gone := m.runs(set); gone != nil {
+		return gone
 	}
 	return err
 }

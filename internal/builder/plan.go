@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -270,9 +268,7 @@ func (s *Service) ApprovePlan(ctx context.Context, c api.Caller, id string, b ap
 // that ends in one of its steps, and a planned one has none.
 func (b *Builder) dropFiles(id string) {
 	b.stopTwin(id) // of a change that a later round took back
-	if err := os.RemoveAll(filepath.Join(b.State, "agent", id)); err != nil {
-		b.Logf("builder: %s: removing its rounds' files: %v", id, err)
-	}
+	b.endFiles(id)
 }
 
 // planNext is where a plan stands: i is the step that it is at (len(Steps) when all are done).

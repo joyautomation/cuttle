@@ -25,7 +25,11 @@
         "at": "2026-12-09T18:08:05Z",
         "was": "4.2"
       },
-      "proposed": true
+      "proposed": true,
+      "twin": {
+        "state": "other",
+        "runs": "4.2"
+      }
     },
     {
       "id": "alarm/low-pressure/off-delay",
@@ -35,10 +39,21 @@
       "type": "time",
       "desc": "Pressure is low",
       "file": "alarms.yaml",
-      "now": "10s"
+      "now": "10s",
+      "set": {
+        "value": "12s",
+        "by": "admin",
+        "at": "2026-12-09T18:08:12Z",
+        "was": "10s"
+      },
+      "twin": {
+        "state": "left",
+        "why": "alarms.yaml has changed since it was read"
+      }
     }
   ],
   "more": 3,
+  "twin": "runs",
   "aside": [
     {
       "id": "alarm/low-pressure/on-delay",

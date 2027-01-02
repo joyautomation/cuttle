@@ -673,7 +673,7 @@ func (f *Front) request(w http.ResponseWriter, r *http.Request) {
 }
 
 var opActions = map[string]authz.Action{
-	"answer": authz.Answer, "comment": authz.Comment, "values": authz.Values, "value-list": authz.ValueList, "approve": authz.Approve, "apply-now": authz.ApplyNow, "apply-again": authz.ApplyAgain, "rollout": authz.Rollout,
+	"answer": authz.Answer, "comment": authz.Comment, "values": authz.Values, "value-list": authz.ValueList, "start-twin": authz.StartTwin, "approve": authz.Approve, "apply-now": authz.ApplyNow, "apply-again": authz.ApplyAgain, "rollout": authz.Rollout,
 	"reject": authz.Reject, "plan": authz.Plan, "plan-step": authz.Plan, "plan-steer": authz.Plan, "stop": authz.Stop, "revert": authz.Revert, "events": authz.Events, "lost": authz.Lost, "diagram": authz.Diagram,
 	"pickup": authz.Pickup, "drop": authz.Drop, "share": authz.Share,
 }
@@ -722,6 +722,9 @@ func (f *Front) requestOp(w http.ResponseWriter, r *http.Request) {
 			res, err := f.role().Service.SetValues(ctx, c, id, b)
 			reply(w, http.StatusOK, res, err)
 		}
+	case "start-twin":
+		res, err := f.role().Service.StartTwin(ctx, c, id)
+		reply(w, http.StatusOK, res, err)
 	case "value-list":
 		res, err := f.role().Service.ValueList(ctx, c, id, r.URL.Query().Get("unit"))
 		reply(w, http.StatusOK, res, err)

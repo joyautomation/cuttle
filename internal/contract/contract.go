@@ -371,6 +371,10 @@ type TwinSpec struct {
 	// after the unit has started, with what the card says of it. Never for a twin
 	// that Reef ends. It can be called before Start has returned.
 	Ended func(unit string, note TwinNote)
+	// Gone, when not nil, is called at most twice when the twin ends though nobody stopped it: why has the reason for the
+	// card, and no Text when each unit ended by itself, of which Ended has told by then. Start can have begun another one
+	// by then, or not have returned yet.
+	Gone func(why TwinNote)
 }
 
 // KeptValues is a run that ended with its saved values not copied: File holds what it
@@ -476,8 +480,11 @@ type TwinRan struct {
 	Left map[string]string
 }
 
-// ErrNoTwin is Twins.Set's error when that start of the twin doesn't run the unit any more.
+// ErrNoTwin is Twins.Set's error when that start of the twin is there no more, or never had the unit.
 var ErrNoTwin = errors.New("no twin of this change runs the unit")
+
+// ErrUnitEnded is Twins.Set's error for a unit whose naut ended by itself, in a twin that is there still.
+var ErrUnitEnded = errors.New("the unit's twin has ended")
 
 // TwinNote is one thing the card says of a twin. Text is Reef's own words.
 // Naut is what naut said, which quotes the change: untrusted text, shown apart
