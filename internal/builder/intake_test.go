@@ -135,6 +135,11 @@ func TestIntakeServiceReachesNoDecision(t *testing.T) {
 			_, err := s.Pickup(e.ctx, c, res.ID, api.PickupBody{Text: "mine"})
 			return err
 		},
+		"ValueList": func(c api.Caller) error { _, err := s.ValueList(e.ctx, c, res.ID, "lift"); return err },
+		"SetValues": func(c api.Caller) error {
+			_, err := s.SetValues(e.ctx, c, res.ID, api.ValuesBody{})
+			return err
+		},
 		"Drop":         func(c api.Caller) error { _, err := s.Drop(e.ctx, c, res.ID); return err },
 		"Share":        func(c api.Caller) error { _, err := s.Share(e.ctx, c, res.ID); return err },
 		"Instance":     func(c api.Caller) error { _, err := s.Instance(e.ctx, c); return err },
