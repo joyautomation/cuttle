@@ -182,10 +182,36 @@ func (r *Repo) syncAll(ctx context.Context, base string) error {
 
 // syncEach syncs each file and directory below objects, a directory after what
 // is in it. What is empty was lost before, and no sync brings it back: that is
-// no reason to stop a change that doesn't need it.
+// no reason to stop a change that doesn't need it. The packs come last: another
+// git may put objects into one meanwhile, and take their own files away.
 func (r *Repo) syncEach(ctx context.Context) error {
+	objects := filepath.Join(r.dir, "objects")
+	all, err := os.ReadDir(objects)
+	if err != nil {
+		return err
+	}
+	for _, d := range all {
+		if d.Name() == "pack" {
+			continue
+		}
+		if err := r.syncBelow(ctx, filepath.Join(objects, d.Name())); err != nil {
+			return err
+		}
+	}
+	if err := r.syncBelow(ctx, filepath.Join(objects, "pack")); err != nil {
+		return err
+	}
+	_, err = r.sync(objects)
+	return err
+}
+
+// syncBelow is syncEach for root, which is below objects, with all that is in
+// it. What goes away meanwhile is no error, root neither: another git removes
+// its temporary files, and the files of objects that it has put into a pack,
+// with their directories.
+func (r *Repo) syncBelow(ctx context.Context, root string) error {
 	var dirs []string
-	err := filepath.WalkDir(filepath.Join(r.dir, "objects"), func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -203,7 +229,7 @@ func (r *Repo) syncEach(ctx context.Context) error {
 				return nil
 			}
 		}
-		if errors.Is(err, fs.ErrNotExist) { // git's temporary file
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err
@@ -215,11 +241,11 @@ func (r *Repo) syncEach(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, err := r.sync(d); err != nil {
+		if _, err := r.sync(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 // isDurable: what a durable commit comes after is durable, too. Main is the one
@@ -237,8 +263,10 @@ func (r *Repo) isDurable(ctx context.Context, commit string) bool {
 // left out. What this process synced for an earlier ref is only looked at,
 // unless its file has another time now: somebody may have pruned it, and git
 // wrote it again (or git, about to write it, only touched it). An object that
-// isn't a file of its own is in a pack, which git syncs when it writes one with
-// its defaults; Reef makes none.
+// isn't a file of its own is in a pack. Reef syncs the ones that it makes, but
+// another git may make one at any moment, and then it removes the files and
+// their directories. Git doesn't sync the directory of a pack, so that is done here, and then git is
+// asked whether all of it is there: what went away may not be in a pack.
 func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 	args := []string{"rev-list", "--objects", "--no-object-names", commit}
 	if base != "" {
@@ -254,10 +282,11 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 	if err != nil {
 		return err
 	}
+	oids := strings.Fields(string(out))
 	synced := map[string]time.Time{}
 	objects := filepath.Join(r.dir, "objects")
-	dirs := map[string]bool{objects: true}
-	for _, oid := range strings.Fields(string(out)) {
+	dirs := map[string]bool{}
+	for _, oid := range oids {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -285,9 +314,27 @@ func (r *Repo) syncObjects(ctx context.Context, commit, base string) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if _, err := r.sync(d); err != nil {
+		if _, err := r.sync(d); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+	// Looked at after the directories: until then a file that was synced can go.
+	if slices.ContainsFunc(oids, func(oid string) bool {
+		_, err := os.Lstat(filepath.Join(objects, oid[:2], oid[2:]))
+		return errors.Is(err, fs.ErrNotExist)
+	}) {
+		if err := r.syncBelow(ctx, filepath.Join(objects, "pack")); err != nil {
+			return err
+		}
+		if _, err := r.run(ctx, nil, nil, args...); err != nil {
+			return err
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, err := r.sync(objects); err != nil {
+		return err
 	}
 	maps.Copy(r.synced, synced)
 	return nil

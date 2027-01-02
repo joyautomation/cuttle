@@ -2,13 +2,14 @@
 	import { ApiError, type Client } from './api';
 	import { safeHref, reportedState } from './card';
 	import Places from './Places.svelte';
+	import TwinNotes from './TwinNotes.svelte';
 	import { RETRY } from './panel';
 	import { cardHref } from './route';
 	import { clean } from './safe';
 	import type { Detail } from './types';
 
-	// One change, with its twin beside its values and its thread. So far the frame: the twin opens by its link, and values
-	// and answers are on the card. Nothing is approved here, ever: pages that nobody approved are to run beside this one.
+	// One change: its twins open by their links, and its values and answers are on its card. Nothing is approved here, ever:
+	// that is for the card.
 	let { client, id, tick = '', full = $bindable(false) }: { client: Client; id: string; tick?: string; full?: boolean } = $props();
 	let d = $state<Detail>();
 	let err = $state('');
@@ -30,12 +31,13 @@
 	const twins = $derived((d?.twins ?? []).filter((t) => safeHref(t.url)));
 </script>
 
-<Places title={d ? clean(d.title) : id} note={d ? reportedState(d, d.state) : ''} bind:full>
+<Places title={d ? clean(d.title) : 'Studio'} note={d ? reportedState(d, d.state) : ''} bind:full>
 	{#snippet stage()}
 		<div class="in">
 			{#if err}<p class="err" role="alert">{err}</p>{/if}
 			{#each twins as t (t.unit)}<p><a href={safeHref(t.url)} target="_blank" rel="noopener">Open the twin of {clean(t.unit)}</a></p>
 			{:else}{#if d}<p>No twin of this change runs now.</p>{/if}{/each}
+			{#if d}<TwinNotes twins={d.twins ?? []} />{/if}
 		</div>
 	{/snippet}
 	{#snippet values()}<p>The values of this change are on its card.</p>{/snippet}

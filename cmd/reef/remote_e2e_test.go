@@ -39,7 +39,7 @@ func gitServer(t *testing.T, dir, how string, args ...string) {
 
 func gitOut(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"--git-dir", dir}, args...)...)
+	cmd := exec.Command("git", append([]string{"--git-dir", dir, "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "HOME=/nonexistent"}
 	out, err := cmd.Output()
 	if err != nil {

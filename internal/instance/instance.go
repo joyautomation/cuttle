@@ -86,6 +86,10 @@ func (i *Instance) Apply(ctx context.Context, req contract.ApplyRequest) (contra
 		}
 	}
 	i.syncListeners()
+	if i.Pool != nil {
+		running := i.Nauts.Running()
+		i.Pool.UnitsStarted(len(running) + len(failedDown(running, i.Rec.Units(), i.Rec.LastApply)))
+	}
 	i.writeRunJSON()
 	return res, err
 }

@@ -165,6 +165,7 @@ func (f *Front) routes() []route {
 		{"/_reef/service/", f.byRole(func(r Role) http.Handler { return r.ServiceAPI })},
 		{AgentPath, f.byRole(func(r Role) http.Handler { return r.Agent })},
 		{AgentPath + "/", http.HandlerFunc(http.NotFound)},
+		{"GET " + TwinFramePath, TwinFrame(func() authz.Origins { return f.Origins() })},
 		{"/_reef/", http.HandlerFunc(f.assets)},
 	}
 }

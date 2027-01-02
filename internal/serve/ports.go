@@ -3,13 +3,9 @@
 package serve
 
 import (
-	"errors"
 	"fmt"
-	"maps"
 	"net"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 )
 
@@ -27,6 +23,14 @@ type Pool struct {
 	lo, hi int
 	used   map[int]*Lease
 	kept   map[int]string // never handed out: port to the flag that names it
+
+	twins    map[int]bool // twinports.go: only twins get these
+	twinFile string
+	twinErr  error
+	// How many ports the units had at once, or need, at the most since the start. Nobody
+	// knows it before the units of this start have been started.
+	need    int
+	started bool
 }
 
 // Lease is one reserved port. Releasing a lease frees the port only if the
@@ -43,7 +47,7 @@ func NewPool(lo, hi int) (*Pool, error) {
 	if lo <= 0 || hi > 65535 || lo > hi {
 		return nil, fmt.Errorf("port pool: invalid range %d-%d", lo, hi)
 	}
-	return &Pool{lo: lo, hi: hi, used: map[int]*Lease{}, kept: map[int]string{}}, nil
+	return &Pool{lo: lo, hi: hi, used: map[int]*Lease{}, kept: map[int]string{}, twins: map[int]bool{}}, nil
 }
 
 // Keep makes Acquire pass over port, which the flag why names: a listener
@@ -57,36 +61,38 @@ func (p *Pool) Keep(port int, why string) {
 	p.kept[port] = why
 }
 
-// Acquire reserves a free port for owner.
+// Acquire reserves a free port for a unit: never one that a twin had.
 func (p *Pool) Acquire(owner string) (*Lease, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for port := p.lo; port <= p.hi; port++ {
-		if _, ok := p.used[port]; ok {
-			continue
-		}
-		if _, ok := p.kept[port]; ok {
-			continue
-		}
-		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-		if err != nil {
-			continue
-		}
-		ln.Close()
-		l := &Lease{Port: port, Owner: owner, pool: p}
-		p.used[port] = l
-		return l, nil
-	}
-	var kept []string
-	for _, port := range slices.Sorted(maps.Keys(p.kept)) {
-		if port >= p.lo && port <= p.hi {
-			kept = append(kept, fmt.Sprintf("%d for %s", port, p.kept[port]))
+		if !p.twins[port] && p.free(port) {
+			l := p.lease(port, owner)
+			p.need = max(p.need, p.unitsHave())
+			return l, nil
 		}
 	}
-	if kept != nil {
-		return nil, fmt.Errorf("port pool exhausted: of %d-%d, kept free are %s", p.lo, p.hi, strings.Join(kept, ", "))
+	return nil, p.exhausted()
+}
+
+// free reports whether port can be handed out now: nobody has it, no flag names
+// it and no other program is on it.
+func (p *Pool) free(port int) bool {
+	if p.used[port] != nil || p.kept[port] != "" {
+		return false
 	}
-	return nil, errors.New("port pool exhausted")
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
+func (p *Pool) lease(port int, owner string) *Lease {
+	l := &Lease{Port: port, Owner: owner, pool: p}
+	p.used[port] = l
+	return l
 }
 
 // Release frees the lease's port if it still holds it. It is safe to call

@@ -153,6 +153,7 @@ func (f *followFlags) run(fs *flag.FlagSet, o followOpts) int {
 	if err != nil {
 		return fail(2, err)
 	}
+	rememberTwinPorts(pool, state)
 	keepPort(pool, o.addr, "--addr")
 	// Nobody listens there until this instance is made the builder, and then no unit may have it.
 	runnerAddr, err := runnerListenAddr(o.addr, "")

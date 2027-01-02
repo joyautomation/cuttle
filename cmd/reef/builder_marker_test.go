@@ -290,6 +290,7 @@ func TestCatchUpByName(t *testing.T) {
 					t.Error("refused, it took the sign away")
 				}
 				out.Reset()
+				letsGo(t, state)
 				if code := builderCmd(t.Context(), []string{"catch-up", "--repo", dir, "--state", state, "--name", c.id}, strings.NewReader(c.id+"\nno key\n"), &out, &out); code != 0 {
 					t.Errorf("%d %s", code, out.String())
 				}

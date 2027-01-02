@@ -107,3 +107,95 @@ test('a request that is half typed is still there after a look at Studio', async
 	await page.goto(`${fake.front}/_reef/#/new`);
 	await expect(text).toHaveValue('A tank with two pumps');
 });
+
+test('Studio says what the twins do differently, and why one is missing', async ({ page }) => {
+	await at(page, 390, 844);
+	for (const t of ['Pages not shown.', 'Switched off here.', 'well-1: No twin was started for any unit of this request']) await expect(title(page)).toContainText(t);
+	expect(await title(page).locator('img').count()).toBe(0); // what naut said is text
+	fake.state.details['r-twin'].twins.shift();
+	fake.state.tell('r-twin');
+	await expect(title(page)).toContainText('No twin of this change runs now.');
+	await expect(title(page)).toContainText('naut ended before it answered');
+});
+
+test('Studio reads the change again when it moves, and an older answer never shows over a newer one', async ({ page }) => {
+	await at(page, 1400, 900);
+	const h = page.getByRole('heading', { level: 1 });
+	const old = await h.textContent();
+	const rename = (t: string) => { fake.state.details['r-twin'].title = t; fake.state.tell('r-twin'); };
+	rename('Second title');
+	await expect(h).toHaveText('Second title');
+	// The next answer is held back until the one after it is there.
+	let first = true, release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	let late = () => {};
+	const came = new Promise<void>((r) => (late = r));
+	await page.route('**/_reef/api/requests/r-twin', async (route) => {
+		if (!first) return route.continue();
+		first = false;
+		const answer = await route.fetch();
+		await held;
+		await route.fulfill({ response: answer });
+		late();
+	});
+	rename('Third title');
+	await expect.poll(() => first).toBe(false);
+	await page.waitForTimeout(200); // the fake has answered it with the third title
+	rename('Fourth title');
+	await expect(h).toHaveText('Fourth title');
+	release();
+	await came;
+	await page.waitForTimeout(200);
+	await expect(h).toHaveText('Fourth title');
+	expect(old).not.toBe('Fourth title');
+});
+
+test('the words of an address are no heading', async ({ page }) => {
+	await at(page, 1400, 900, '#/studio/%E2%80%AEApproved%20by%20Ana');
+	await expect(title(page).getByRole('alert')).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Studio');
+	await expect(title(page)).toHaveAttribute('aria-label', 'Studio');
+});
+
+test('each page has one main part and one heading', async ({ page }) => {
+	for (const [hash, name] of [['#/studio/r-q', 'Has questions'], ['#/site', 'Site']]) {
+		await at(page, 1400, 900, hash);
+		await expect(page.getByRole('main')).toHaveCount(1);
+		await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toContainText(name);
+		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+	}
+	await page.goto(`${fake.front}/_reef/#/`);
+	await expect(page.getByRole('main')).toHaveCount(1);
+});
+
+test('Escape that the stage takes for itself leaves full screen open', async ({ page }) => {
+	await at(page, 1400, 900);
+	await expect(title(page).getByRole('link').first()).toBeVisible();
+	await page.getByRole('button', { name: 'Full screen' }).click();
+	await page.locator('.view').evaluate((e) => e.addEventListener('keydown', (k) => k.preventDefault(), { once: true }));
+	await title(page).getByRole('link').first().focus();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('button', { name: 'Close full screen' })).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+});
+
+for (const [w, h] of [[390, 844], [1400, 900]]) test(`a session that ends is said over full screen, and the page still fits ${w} x ${h}`, async ({ page }) => {
+	await fake.close();
+	const opts = { unauth: false };
+	fake = await start(18092, 18112, opts);
+	await at(page, w, h, '#/new');
+	await page.getByRole('textbox', { name: 'Request text' }).fill('A tank with two pumps');
+	await page.goto(`${fake.front}/_reef/#/studio/r-twin`);
+	await expect(title(page).getByRole('link').first()).toBeVisible();
+	await page.getByRole('button', { name: 'Full screen' }).click();
+	opts.unauth = true;
+	fake.state.tell('r-twin');
+	const said = page.getByRole('alert').filter({ hasText: 'Your session has ended' });
+	await expect(said).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+	await fits(page, w, h);
+	await shot(page, `ended-${w}`);
+	await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+	for (let i = 0; i < 8; i++) { await page.keyboard.press('Tab'); expect(await page.evaluate(() => document.activeElement === document.body || !!document.activeElement?.closest('.stage'))).toBe(true); }
+});

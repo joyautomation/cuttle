@@ -281,8 +281,9 @@ func TestManyPartsOff(t *testing.T) {
 		fmt.Fprintf(&b, `{"key":"channels","action":"offline","name":"c%d"},`, i)
 	}
 	b.WriteString(`{"key":"cameras","action":"off"}]}}`)
-	from := time.Now()
-	f := readSimState(strings.NewReader(b.String())).facts()
+	st := readSimState(strings.NewReader(b.String()))
+	from := time.Now() // not the reading above: it is most of the time, and grows with the text alone
+	f := st.facts()
 	notes := f.notes()
 	if d := time.Since(from); d > 5*time.Second || len(f.off) != maxOff || len(notes) != 1 ||
 		notes[0].Text != "Switched off here (149998 more than are named here)." {
