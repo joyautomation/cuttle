@@ -54,6 +54,7 @@ type buildOpts struct {
 	LinksOff          string // why no link gives a value here (whyLinksOff)
 	RunnerAddr        string // the runners' own listener, "" for none
 	RunnerOrigin      string
+	MaxTwins          int  // requests with a twin at once, 0 for the default
 	Fake              bool // the fake agent plays the agent
 }
 
@@ -187,7 +188,8 @@ func beforeList(ctx context.Context, repo *gitws.Repo) (x follow.Before, err err
 
 // twinsOf are the twins of an instance that builds.
 func (b *building) twinsOf(pool *serve.Pool, host string) *twin.Manager {
-	return &twin.Manager{Runner: b.deps.Runner, Naut: b.o.Sandbox.Naut, StateDir: b.o.State, Pool: pool, Host: host, FrontOrigin: b.o.Origin}
+	return &twin.Manager{Runner: b.deps.Runner, Naut: b.o.Sandbox.Naut, StateDir: b.o.State, Pool: pool, Host: host, FrontOrigin: b.o.Origin,
+		Most: b.o.MaxTwins, FreeMemory: freeMemory}
 }
 
 // join makes the builder over inst, with these twins. inst isn't changed by it (take).

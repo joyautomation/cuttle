@@ -603,6 +603,11 @@ type fakeTwins struct {
 	entered chan string
 	release chan struct{}
 	ctxs    map[string]context.Context // what each running twin was started with
+	specs   []contract.TwinSpec
+	sets    []contract.TwinSet
+	setErr  error
+	ran     contract.TwinRan // what each start and each Set says
+	onSet   func()
 }
 
 func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.TwinLink, error) {
@@ -624,11 +629,25 @@ func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.
 	}
 	t.ctxs[s.RequestID] = ctx
 	t.started[s.RequestID]++
+	t.specs = append(t.specs, s)
 	if t.err != nil {
 		return nil, t.err
 	}
-	return []contract.TwinLink{{Unit: s.Units[0], URL: "http://twin"}}, nil
+	return []contract.TwinLink{{Unit: s.Units[0], URL: "http://twin", Ran: t.ran}}, nil
 }
+
+func (t *fakeTwins) Set(_ context.Context, s contract.TwinSet) (contract.TwinRan, error) {
+	t.mu.Lock()
+	t.sets = append(t.sets, s)
+	on, ran, err := t.onSet, t.ran, t.setErr
+	t.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	return ran, err
+}
+
+func (t *fakeTwins) Place(contract.TwinSpec) error { return nil }
 
 func (t *fakeTwins) Stop(id string) error {
 	t.mu.Lock()

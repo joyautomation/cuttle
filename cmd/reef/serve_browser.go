@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -119,13 +121,38 @@ func (b *gateBrowser) mayRender() error {
 	return nil
 }
 
-// freeMemory is what the kernel says can be used without swapping.
+// limits is what freeMemory asks for the limits around the sandboxes.
+var limits = &memoryLimits{left: sandbox.MemoryLeft, logf: log.Printf}
+
+type memoryLimits struct {
+	left func() (int64, error)
+	logf func(string, ...any)
+	said sync.Once
+}
+
+// atMost is free, or less when a limit leaves less. One that can't be read doesn't count, and the log says so once.
+func (l *memoryLimits) atMost(free int64) int64 {
+	n, err := l.left()
+	if err != nil {
+		l.said.Do(func() {
+			l.logf("reef serve: a memory limit around the twins and the gate's browser can't be read, so only the machine's free memory counts: %v. This is said once", err)
+		})
+		return free
+	}
+	return min(free, n)
+}
+
+// freeMemory is what the kernel says can be used without swapping, or less when a limit around the sandboxes leaves less.
 func freeMemory() (int64, error) {
 	b, err := os.ReadFile("/proc/meminfo")
 	if err != nil {
 		return 0, err
 	}
-	return memAvailable(string(b))
+	free, err := memAvailable(string(b))
+	if err != nil {
+		return 0, err
+	}
+	return limits.atMost(free), nil
 }
 
 func memAvailable(meminfo string) (int64, error) {

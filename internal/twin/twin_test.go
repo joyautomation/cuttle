@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,10 +27,11 @@ type fakeRunner struct {
 
 	// What the next run is like, when not a naut that says nothing differs.
 	handler http.HandlerFunc
-	output  string // what it prints as it starts
-	exit    bool   // it ends without answering
-	waitErr error  // what Wait gives once it has ended
-	late    string // what it prints a moment after it starts to answer
+	output  string       // what it prints as it starts
+	exit    bool         // it ends without answering
+	waitErr error        // what Wait gives once it has ended
+	late    string       // what it prints a moment after it starts to answer
+	used    atomic.Int64 // the memory that each run has in use
 }
 
 // plainSim answers as a naut in sim-only with nothing left out.
@@ -81,6 +83,8 @@ func (r *fakeRunner) Start(_ context.Context, s sandbox.Spec) (sandbox.Handle, e
 	}
 	return h, nil
 }
+
+func (h *fakeHandle) MemoryUsed() int64 { return h.r.used.Load() }
 
 func (h *fakeHandle) Wait() (int, error) { <-h.done; return 0, h.r.waitErr }
 func (h *fakeHandle) Stop(time.Duration) error {
@@ -187,14 +191,33 @@ func TestStartReplacesExistingTwin(t *testing.T) {
 func TestIdleTwinStops(t *testing.T) {
 	r := &fakeRunner{}
 	m := manager(t, r, 80*time.Millisecond)
+	freed := make(chan error, 9)
+	m.Most = 1
+	m.Freed = func() { freed <- m.Place(contract.TwinSpec{RequestID: "another"}) }
 	if _, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r4", ExportDir: export(t), Units: []string{"lift"}}); err != nil {
 		t.Fatal(err)
 	}
+	m.mu.Lock()
+	tw := m.twins["r4"]
+	m.mu.Unlock()
 	for i := 0; i < 200; i++ {
 		r.mu.Lock()
 		n := r.stopped
 		r.mu.Unlock()
 		if n == 1 {
+			select {
+			case err := <-freed:
+				if err != nil {
+					t.Errorf("told before the place was free: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("nobody was told that a place is free")
+			}
+			m.Stop("r4") // has ended already
+			m.end(tw)    // as a Stop does that waited for the same end
+			if len(freed) != 0 {
+				t.Error("told twice")
+			}
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
