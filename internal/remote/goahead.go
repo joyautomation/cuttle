@@ -64,6 +64,10 @@ const (
 type GoStore interface {
 	FilesSum(ctx context.Context, commit string) (string, error)
 	InstancesAt(ctx context.Context, commit string) ([]string, error)
+	// UnitsAt is who has which unit by system.yaml at commit, and Homes who had it by any version up to commit.
+	UnitsAt(ctx context.Context, commit string) (map[string]map[string]bool, error)
+	Homes(ctx context.Context, commit string) (map[string]map[string]bool, error)
+	Parents(ctx context.Context, commit string) ([]string, error)
 	GoRefs(ctx context.Context) (map[string]string, error)
 	SetGoRef(ctx context.Context, name, commit string) error
 	DropGoRef(ctx context.Context, name string) error
@@ -464,6 +468,16 @@ func (s *signing) next(ctx context.Context, last known, commit string, all []goa
 		if rec.Instances[i].Commit == commit {
 			rec.Instances[i].Files = files
 		}
+	}
+	var before *goahead.Record
+	if last.oid != "" {
+		before = &last.rec
+	}
+	rec, err = rec.Follow(before, last.hash, nil, s.look(ctx))
+	if no := (*goahead.Refused)(nil); errors.As(err, &no) {
+		return known{}, stop("a go-ahead for this version can't be signed: %s", no.Why)
+	} else if err != nil {
+		return known{}, err
 	}
 	if s.same(last, rec) {
 		return last, nil // it landed, and main didn't

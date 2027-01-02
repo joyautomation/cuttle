@@ -79,8 +79,12 @@ func (f *Follower) Promote(ctx context.Context, key *goahead.PrivateKey, repo Pr
 		return r, false, errMoved
 	}
 	// The same versions, also where they differ: a change that is halfway stays there.
-	rec, sig, err := key.Sign(goahead.Record{Term: now.Term + 1, Number: now.Number + 1, Prev: hash, Complete: true,
-		At: time.Now().UTC().Format(time.RFC3339), Instances: now.Instances})
+	next, err := goahead.Record{Term: now.Term + 1, Number: now.Number + 1, Prev: hash, Complete: true,
+		At: time.Now().UTC().Format(time.RFC3339), Instances: now.Instances}.Follow(&now, hash, nil, f.look(ctx))
+	if err != nil {
+		return r, false, err
+	}
+	rec, sig, err := key.Sign(next)
 	if err != nil {
 		return r, false, err
 	}

@@ -42,6 +42,8 @@ type Repo interface {
 	ReadGoAhead(ctx context.Context, commit string) (record, signature []byte, err error)
 	Parents(ctx context.Context, commit string) ([]string, error)
 	HasCommit(ctx context.Context, commit string) bool
+	// UnitsAt is who has which unit by system.yaml at commit, and Homes who had it by any version up to commit.
+	UnitsAt(ctx context.Context, commit string) (map[string]map[string]bool, error)
 	Homes(ctx context.Context, commit string) (map[string]map[string]bool, error)
 	Export(ctx context.Context, commit, dst string) error
 	// Changes lists the paths that differ between two versions, by unit.
@@ -531,34 +533,49 @@ func (f *Follower) follows(ctx context.Context, tip string, r goahead.Record, ha
 		}
 	}
 	s := base
+	var before *goahead.Record // the one before, when it is known here
+	if f.st.obeys() && f.st.Floor == nil {
+		before = &f.st.rec
+	}
 	var no *goahead.Refused
 	for i, l := range slices.Backward(way) {
 		next, err := s.Next(l.Record, l.hash)
+		if err == nil && before != nil {
+			err = l.Steps(*before, s.Hash, f.look(ctx))
+		}
 		if i > 0 && errors.As(err, &no) {
 			return base, refuse("the go-ahead number %d, which came before it, doesn't hold: %s", l.Number, no.Why)
 		} else if err != nil {
 			return base, err
 		}
-		s = next
+		s, before = next, &l.Record
 	}
 	return s, nil
 }
 
-// check exports each version that r has for this instance and refuses r unless it may run
-// here. It gives the hashes of what it looked at.
+// look is what the rules on moves ask of the repo here.
+func (f *Follower) look(ctx context.Context) goahead.Look {
+	return goahead.Look{
+		At:    func(c string) (goahead.Places, error) { return f.Repo.UnitsAt(ctx, c) },
+		Homes: func(c string) (goahead.Places, error) { return f.Repo.Homes(ctx, c) },
+	}
+}
+
+// check exports each version that r names, and refuses r unless the one for this instance may run here, and no two of them
+// have a unit on two instances. It gives the hashes of what this instance needs.
 func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]string, error) {
 	me := f.id.instance
-	files := map[string]string{}
+	files, others := map[string]string{}, map[string]string{}
 	mine, named := r.For(me)
 	for _, i := range r.Instances {
-		// One that doesn't name this instance stops its units. So all that it names must agree.
-		if named && i.Name != me {
-			continue
-		}
-		if was, ok := files[i.Commit]; ok && was != i.Files {
+		if was, ok := others[i.Commit]; ok && was != i.Files {
 			return nil, refuse("it has two different hashes for the files of %s", i.Commit)
 		}
-		files[i.Commit] = i.Files
+		others[i.Commit] = i.Files
+		// One that doesn't name this instance stops its units. So all that it names must agree.
+		if !named || i.Name == me {
+			files[i.Commit] = i.Files
+		}
 	}
 	for c, h := range files {
 		if err := f.version(ctx, c, h, func(dir string, sys *system.System) error {
@@ -584,10 +601,20 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 					return refuse("reef check refuses the version %s: %s", c, x)
 				}
 			}
-			return f.moves(ctx, c, sys)
+			return f.moves(ctx, r, c, sys)
 		}); err != nil {
 			return nil, err
 		}
+		delete(others, c)
+	}
+	// Of a version that only others run, it counts who has which unit. Whether they can run it is for them to say.
+	for c, h := range others {
+		if err := f.exported(ctx, c, h, func(string) error { return nil }); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.Fits(f.look(ctx)); err != nil {
+		return nil, err
 	}
 	if named && !f.Repo.HasCommit(ctx, mine.Commit) {
 		return nil, refuse("the version %s didn't come with it", mine.Commit)
@@ -597,6 +624,21 @@ func (f *Follower) check(ctx context.Context, r goahead.Record) (map[string]stri
 
 // version exports the commit c, refuses it unless its files have the hash h, and hands it to look.
 func (f *Follower) version(ctx context.Context, c, h string, look func(dir string, sys *system.System) error) error {
+	return f.exported(ctx, c, h, func(dir string) error {
+		sys, err := system.Load(dir + "/system.yaml")
+		var no system.Refused
+		if errors.As(err, &no) {
+			return refuse("the version %s can't be used here: %v", c, err)
+		}
+		if err != nil {
+			return err
+		}
+		return look(dir, sys)
+	})
+}
+
+// exported is version, whatever is in system.yaml.
+func (f *Follower) exported(ctx context.Context, c, h string, look func(dir string) error) error {
 	if !f.Repo.HasCommit(ctx, c) {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -614,15 +656,7 @@ func (f *Follower) version(ctx context.Context, c, h string, look func(dir strin
 	if err := sameFiles(dir, c, h); err != nil {
 		return err
 	}
-	sys, err := system.Load(dir + "/system.yaml")
-	var no system.Refused
-	if errors.As(err, &no) {
-		return refuse("the version %s can't be used here: %v", c, err)
-	}
-	if err != nil {
-		return err
-	}
-	return look(dir, sys)
+	return look(dir)
 }
 
 func sameFiles(dir, commit, want string) error {
@@ -636,18 +670,21 @@ func sameFiles(dir, commit, want string) error {
 	return nil
 }
 
-// moves refuses the version c when it puts a unit here that another instance ever had: that
-// one may be cut off, and then it runs the unit still. All of the history counts, also for a
-// unit that is here already: the version obeyed now has passed the same look.
-func (f *Follower) moves(ctx context.Context, c string, sys *system.System) error {
+// moves refuses r when its version c puts a unit here that another instance ever had, and r doesn't say why that one
+// doesn't run it: it may be cut off, and then it runs the unit still. All of the history counts, also for a unit that is
+// here already: the version obeyed now has passed the same look.
+func (f *Follower) moves(ctx context.Context, r goahead.Record, c string, sys *system.System) error {
 	me := f.id.instance
 	homes, err := f.Repo.Homes(ctx, c)
 	if err != nil {
 		return err
 	}
 	for _, m := range system.Moves(nil, sys, homes) {
-		if m.To == me {
-			return refuse("it moves the unit %s here, which was on %s: that one may run it still, so Reef can't move a unit yet. Give the unit another name on %s", m.Unit, strings.Join(m.From, " and "), me)
+		if m.To != me {
+			continue
+		}
+		if left := r.Unfinished(m.Unit, me, homes[m.Unit]); len(left) > 0 {
+			return refuse("it moves the unit %s here, which was on %s: that one may run it still, so Reef can't move a unit yet. Give the unit another name on %s", m.Unit, strings.Join(left, " and "), me)
 		}
 	}
 	return nil

@@ -1,0 +1,142 @@
+package remote
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/joyautomation/reef/internal/goahead"
+)
+
+func assigned(units string) string {
+	return "version: 1\ninstances: [{name: plc-1}, {name: plc-2}]\nassign: [" + units + "]\nroles: [{role: builder, on: plc-1}]\n"
+}
+
+// signs puts a go-ahead on the server that follows the last one, with these moves, as a builder that moves units will.
+func (g *goFixture) signs(ms ...goahead.Move) goahead.Record {
+	g.t.Helper()
+	s := g.r.sign
+	last, err := s.mine(ctx, g.goRefs()["go"])
+	g.ok(err)
+	rec := goahead.Record{Term: last.rec.Term, Number: last.rec.Number + 1, Prev: last.hash, At: last.rec.At, Complete: true, Instances: last.rec.Instances}
+	rec, err = rec.Follow(&last.rec, last.hash, ms, s.look(ctx))
+	g.ok(err)
+	data, sig, err := g.key.Sign(rec)
+	g.ok(err)
+	oid, err := g.repo.WriteGoAhead(ctx, data, sig, parents(last, g.main, rec.Instances))
+	g.ok(err)
+	g.ok(g.repo.SetGoRef(ctx, "go", oid))
+	g.server("fetch", "-q", g.sys, "+"+oid+":"+goRef)
+	return rec
+}
+
+var fromPlc3 = goahead.Move{Unit: "pump", From: "plc-3", To: "plc-2", State: goahead.Never, Values: goahead.NoValues}
+
+// The pushes that come after a move say of it what the one before said, and a try that is given up changes nothing of that.
+func TestEachPushCarriesTheMovesOn(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, assigned("{unit: pump, on: plc-2}"))
+	g.ok(g.r.PushMain(ctx, g.main))
+	if r := g.has(g.main); len(r.Moves) != 0 {
+		t.Fatalf("%+v", r.Moves)
+	}
+	g.signs(fromPlc3)
+	g.change("2")
+	if r := g.has(g.main); len(r.Moves) != 1 || r.Moves[0] != fromPlc3 {
+		t.Errorf("%+v", r.Moves)
+	}
+	// The same once more, also after a restart, is the same go-ahead.
+	tip := g.at(goRef)
+	g.open()
+	g.ok(g.r.PushMain(ctx, g.main))
+	if g.at(goRef) != tip {
+		t.Error("it signed again")
+	}
+}
+
+// A version that puts a unit where another instance may run it isn't signed, whoever asks.
+func TestAMoveIsNotSigned(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, assigned("{unit: pump, on: plc-1}"))
+	g.ok(g.r.PushMain(ctx, g.main))
+	was, tip := g.main, g.at(goRef)
+	g.merge("system.yaml", assigned("{unit: pump, on: plc-2}"))
+	g.refused(g.r.PushMain(ctx, g.main), "it gives the unit pump to plc-2, and plc-1 may run it still")
+	if g.at(goRef) != tip || g.at(mainRef) != was {
+		t.Error("something went to the server")
+	}
+	// In two steps it is the same.
+	g.main = was
+	g.merge("system.yaml", assigned(""))
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.merge("system.yaml", assigned("{unit: pump, on: plc-2}"))
+	g.refused(g.r.PushMain(ctx, g.main), "plc-1 may run it still")
+}
+
+func (g *goFixture) gives(unit, instance string, want bool) {
+	g.t.Helper()
+	got, err := g.r.sign.gave(ctx, unit, instance)
+	if err != nil || got != want {
+		g.t.Errorf("%s on %s: %v %v, want %v", unit, instance, got, err, want)
+	}
+}
+
+func TestWhoWasEverGivenAUnit(t *testing.T) {
+	t.Parallel()
+	// Before the first go-ahead pump was on plc-9, and this builder signed nothing.
+	g := newGoFixture(t, strings.Replace(assigned("{unit: pump, on: plc-9}"), "{name: plc-2}", "{name: plc-2}, {name: plc-9}", 1))
+	g.merge("system.yaml", assigned("{unit: tank, on: plc-1}"))
+	g.server("fetch", "-q", g.sys, "+"+g.main+":refs/heads/main")
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.gives("pump", "plc-9", true)
+	g.gives("pump", "plc-2", false)
+	g.gives("tank", "plc-1", true)
+	g.gives("tank", "plc-2", false)
+	g.merge("system.yaml", assigned("{unit: tank, on: plc-1}, {unit: lift, on: plc-2}"))
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.merge("system.yaml", assigned("{unit: tank, on: plc-1}"))
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.gives("lift", "plc-2", true) // two go-aheads back
+	g.gives("lift", "plc-1", false)
+
+	// One that waits, and one that was given up: the server may have them.
+	main := g.main
+	waits := func(unit string) {
+		t.Helper()
+		g.main = main
+		g.merge("system.yaml", assigned("{unit: tank, on: plc-1}, {unit: "+unit+", on: plc-2}"))
+		g.hook("pre-receive", "exit 1")
+		if err := g.r.PushMain(ctx, g.main); err == nil {
+			t.Fatal("the server took it")
+		}
+		g.hook("pre-receive", "")
+	}
+	waits("quay")
+	if g.goRefs()["pending"] == "" {
+		t.Fatalf("nothing waits: %v", g.goRefs())
+	}
+	g.gives("quay", "plc-2", true)
+	waits("rake")
+	if n := len(g.goRefs()); n != 3 {
+		t.Fatalf("none was given up: %v", g.goRefs())
+	}
+	g.gives("quay", "plc-2", true)
+	g.gives("rake", "plc-2", true)
+	g.gives("rake", "plc-1", false)
+}
+
+// What can't be read back to the first go-ahead is no "never".
+func TestAChainThatIsNotWhole(t *testing.T) {
+	t.Parallel()
+	g := newGoFixture(t, assigned("{unit: tank, on: plc-1}"))
+	g.ok(g.r.PushMain(ctx, g.main))
+	g.change("2")
+	g.gives("pump", "plc-2", false)
+	data, sig, err := g.repo.ReadGoAhead(ctx, g.goRefs()["go"])
+	g.ok(err)
+	oid, err := g.repo.WriteGoAhead(ctx, data, sig, []string{g.main}) // without the one before it
+	g.ok(err)
+	g.ok(g.repo.SetGoRef(ctx, "go", oid))
+	if got, err := g.r.sign.gave(ctx, "pump", "plc-2"); err == nil {
+		t.Errorf("nobody can say, and it says %v", got)
+	}
+}

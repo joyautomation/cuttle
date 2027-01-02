@@ -185,7 +185,7 @@ func filerOf(s *report.Sender) *report.Filer {
 // reportOf is what the instance says of itself: st is its status as it is now.
 func reportOf(fo *follow.Follower, st api.InstanceStatus, naut string) report.Report {
 	obeys, refused := fo.Obeys()
-	p := report.Report{System: fo.System(), Instance: fo.Name(), Reef: reefVersion(), Naut: naut, Reads: system.Reads, State: report.OK,
+	p := report.Report{System: fo.System(), Instance: fo.Name(), Reef: reefVersion(), Naut: naut, Reads: system.Reads, Moves: report.KnowsMoves, State: report.OK,
 		Obeys: report.Obeys{Term: obeys.Term, Number: obeys.Number, Hash: obeys.Hash}, Units: []report.Unit{}}
 	switch n := st.Follows; {
 	case n.Waiting != "":

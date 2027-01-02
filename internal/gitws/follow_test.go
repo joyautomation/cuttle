@@ -72,6 +72,23 @@ func TestHomes(t *testing.T) {
 	}
 }
 
+// A version that breaks a rule still says who has a unit; one that isn't YAML, or has no system.yaml, says nothing.
+func TestUnitsAt(t *testing.T) {
+	r, c1 := newRepo(t, assign("a"))
+	two := seed(t, r, c1, map[string]string{"system.yaml": "assign: [{unit: lift, on: c}, {unit: lift, on: d}, {unit: tank, on: c}]\n"}, nil)
+	bad := seed(t, r, two, map[string]string{"system.yaml": "{"}, nil)
+	for c, want := range map[string]map[string]map[string]bool{c1: {"lift": {"a": true}}, two: {"lift": {"c": true, "d": true}, "tank": {"c": true}}} {
+		if got, err := r.UnitsAt(ctx, c); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%v %v, want %v", got, err, want)
+		}
+	}
+	for _, c := range []string{bad, "main", strings.Repeat("1", 40)} {
+		if got, err := r.UnitsAt(ctx, c); err == nil {
+			t.Errorf("%s: %v", c, got)
+		}
+	}
+}
+
 // Others may run when one version named two instances, or a go-ahead is saved. One box that got another name is alone.
 func TestOthersMayRun(t *testing.T) {
 	sys := func(names ...string) map[string]string {

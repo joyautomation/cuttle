@@ -34,6 +34,11 @@ const (
 	maxUnits = 256
 
 	maxCount = 1 << 53 // what every JSON reader holds exactly
+
+	// KnowsMoves is how far this Reef goes in moving a unit between instances, for Report.Moves. Each step that it learns
+	// raises it, and a builder that moves units wants the newest from every instance.
+	//	1: it reads the moves in a go-ahead. It doesn't take part in one.
+	KnowsMoves = 1
 )
 
 // The values of Report.State.
@@ -57,7 +62,9 @@ type Report struct {
 	Reef string    `json:"reef"`
 	Naut string    `json:"naut,omitempty"`
 	// Reads is the newest version of system.yaml that it can read. Absent: 1.
-	Reads int    `json:"reads,omitempty"`
+	Reads int `json:"reads,omitempty"`
+	// Moves is its KnowsMoves. Absent: it obeys no go-ahead that has a move.
+	Moves int    `json:"moves,omitempty"`
 	Obeys Obeys  `json:"obeys"`
 	State string `json:"state"`
 	Units []Unit `json:"units"`
@@ -150,6 +157,8 @@ func (p Report) check() error {
 		return bad("state")
 	case p.Reads < 0 || p.Reads > 1<<20:
 		return bad("reads")
+	case p.Moves < 0 || p.Moves > 1<<20:
+		return bad("moves")
 	case len(p.Units) > maxUnits:
 		return bad("units: too many")
 	}
