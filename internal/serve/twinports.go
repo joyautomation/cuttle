@@ -18,7 +18,8 @@ import (
 // so the ports are in a file.
 //
 // Units come first. They take a port anew at every restart, so a twin gets a port of
-// its own only while enough are left, and does without otherwise.
+// its own only while enough are left, and does without otherwise. What counts is how many ports the
+// units need when all of them run: one that is down for a moment wants its ports back.
 
 // TwinPortsFile is the file's name in the state folder.
 const TwinPortsFile = "twin-ports.json"
@@ -28,7 +29,7 @@ type twinPortsJSON struct {
 }
 
 // RememberTwins has the pool keep the twins' ports in file, and reads those of
-// earlier. After an error the file stays as it is: no twin gets a port, and units get
+// earlier. Until UnitsStarted a twin gets only one of those. After an error the file stays as it is: no twin gets a port, and units get
 // any port, since nobody knows which ones twins had.
 func (p *Pool) RememberTwins(file string) error {
 	p.mu.Lock()
@@ -60,6 +61,44 @@ func (p *Pool) RememberTwins(file string) error {
 	return nil
 }
 
+// portsOfAUnit: its listener's and its naut's.
+const portsOfAUnit = 2
+
+// UnitsStarted tells the pool that this many units have been started or should run, also
+// those that failed to: after the start, and after each change.
+func (p *Pool) UnitsStarted(units int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.started = true
+	p.need = max(p.need, units*portsOfAUnit)
+}
+
+// unitsHave is how many ports units have now: twins have none but their own.
+func (p *Pool) unitsHave() int {
+	n := 0
+	for port := range p.used {
+		if !p.twins[port] {
+			n++
+		}
+	}
+	return n
+}
+
+// twinsMost is how many ports of the range twins may have for good.
+func (p *Pool) twinsMost() int { return (p.hi - p.lo + 1) / 4 }
+
+// TooManyTwinPorts says so when twins had more of the range than they get now: the range was
+// larger then. "" otherwise.
+func (p *Pool) TooManyTwinPorts() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	had, size := len(p.twinsInRange()), p.hi-p.lo+1
+	if had <= p.twinsMost() {
+		return ""
+	}
+	return fmt.Sprintf("twins had %d of the %d ports %d-%d before, and a port that a twin had never goes to a unit: %d are left for units. Give more ports with --port-hi", had, size, p.lo, p.hi, size-had)
+}
+
 // AcquireTwin reserves a port for a twin: one that a twin had before, or else one that
 // from now on only twins get. That is on the disk before this returns.
 func (p *Pool) AcquireTwin(owner string) (*Lease, error) {
@@ -74,18 +113,20 @@ func (p *Pool) AcquireTwin(owner string) (*Lease, error) {
 			return p.lease(port, owner), nil
 		}
 	}
-	// What twins have for good is at most a quarter, and some stay for units (10 of the usual 100).
-	size := p.hi - p.lo + 1
-	most, spare := size/4, min(10, size/10)
-	left := 0
+	if p.twinFile != "" && !p.started {
+		return nil, errors.New("no port for a twin: the units of this start come first. Try again when they have been started")
+	}
+	// What twins have for good is at most a quarter, and some stay beside what the units need (10 of the usual 100).
+	most, spare := p.twinsMost(), min(10, (p.hi-p.lo+1)/10)
+	left := -p.need
 	for port := p.lo; port <= p.hi; port++ {
-		if p.used[port] == nil && p.kept[port] == "" && !p.twins[port] {
+		if p.kept[port] == "" && !p.twins[port] {
 			left++
 		}
 	}
 	if len(had) >= most || left-1 < spare {
-		return nil, fmt.Errorf("no port for a twin: a port that a twin had never goes to a unit, so of the ports %d-%d twins get at most %d, and %d stay free for units. Twins have %d now, and %d others are free. Stop a twin, or give more ports with --port-hi",
-			p.lo, p.hi, most, spare, len(had), left)
+		return nil, fmt.Errorf("no port for a twin: a port that a twin had never goes to a unit, so of the ports %d-%d twins get at most %d, and %d stay free beside the %d that the units need. Twins have %d now, and beside those and the units' %d are left. Stop a twin, or give more ports with --port-hi",
+			p.lo, p.hi, most, spare, p.need, len(had), max(left, 0))
 	}
 	for port := p.lo; port <= p.hi; port++ {
 		if p.twins[port] || !p.free(port) {

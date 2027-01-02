@@ -39,6 +39,9 @@ type stage struct {
 }
 
 func (s *stage) hit(where string, r *http.Request) {
+	if r.URL.Path == "/favicon.ico" { // the browser's own, for a tab that shows the page
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hits = append(s.hits, where+" "+r.URL.Query().Get("c"))
@@ -194,6 +197,7 @@ func TestATwinsPageFramesNoUnitInBrowser(t *testing.T) {
 				pool, err := serve.NewPool(s.port, min(s.port+49, 65535))
 				if err == nil {
 					err = pool.RememberTwins(file)
+					pool.UnitsStarted(0)
 				}
 				if err != nil {
 					t.Error(err)

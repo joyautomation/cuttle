@@ -27,6 +27,10 @@ type Pool struct {
 	twins    map[int]bool // twinports.go: only twins get these
 	twinFile string
 	twinErr  error
+	// How many ports the units had at once, or need, at the most since the start. Nobody
+	// knows it before the units of this start have been started.
+	need    int
+	started bool
 }
 
 // Lease is one reserved port. Releasing a lease frees the port only if the
@@ -63,7 +67,9 @@ func (p *Pool) Acquire(owner string) (*Lease, error) {
 	defer p.mu.Unlock()
 	for port := p.lo; port <= p.hi; port++ {
 		if !p.twins[port] && p.free(port) {
-			return p.lease(port, owner), nil
+			l := p.lease(port, owner)
+			p.need = max(p.need, p.unitsHave())
+			return l, nil
 		}
 	}
 	return nil, p.exhausted()

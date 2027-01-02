@@ -702,6 +702,9 @@ no unit until you say that no other copy of the instance runs:
 reef instance confirm --state ~/state
 ```
 
+Before that, close the pages in which a twin is open. The copy doesn't know which ports twins have had since it was made: a unit can
+get one of them, and a page that is still open would show that unit in the place of the twin.
+
 | Put back how | Does it see it? |
 |---|---|
 | The state folder, copied with `cp`, `tar` or `rsync` into an empty place | yes |

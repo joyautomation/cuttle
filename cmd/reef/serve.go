@@ -529,6 +529,9 @@ func rememberTwinPorts(pool *serve.Pool, state string) {
 	if err := pool.RememberTwins(filepath.Join(state, serve.TwinPortsFile)); err != nil {
 		log.Printf("reef serve: NO TWIN STARTS: %v. Units start as ever, and one may get a port that a twin had: close the pages of old twins. Once nobody has such a page open, the file can be deleted, and serve started again", err)
 	}
+	if many := pool.TooManyTwinPorts(); many != "" {
+		log.Printf("reef serve: %s", many)
+	}
 }
 
 // keepPort keeps addr's port out of the units' pool, whatever host addr names.

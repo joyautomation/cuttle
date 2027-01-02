@@ -28,6 +28,7 @@ func again(t *testing.T, lo, n int, file string) *Pool {
 	if err := p.RememberTwins(file); err != nil {
 		t.Fatal(err)
 	}
+	p.UnitsStarted(0)
 	return p
 }
 
@@ -81,7 +82,7 @@ func TestAPortThatATwinHadGoesToNoUnit(t *testing.T) {
 func TestTwinsLeavePortsForUnits(t *testing.T) {
 	p, lo, _ := twinPool(t, 40)
 	got, err := all(p.AcquireTwin)
-	if len(got) != 10 || !strings.Contains(err.Error(), fmt.Sprintf("of the ports %d-%d twins get at most 10, and 4 stay free for units. Twins have 10 now, and 30 others are free.", lo, lo+39)) {
+	if len(got) != 10 || !strings.Contains(err.Error(), fmt.Sprintf("of the ports %d-%d twins get at most 10, and 4 stay free beside the 0 that the units need. Twins have 10 now, and beside those and the units' 30 are left.", lo, lo+39)) {
 		t.Errorf("twins got %v, then %v", got, err)
 	}
 	if got, _ := all(p.Acquire); len(got) != 30 {
@@ -92,7 +93,7 @@ func TestTwinsLeavePortsForUnits(t *testing.T) {
 	for range 35 {
 		must(t, p.Acquire)
 	}
-	if got, err := all(p.AcquireTwin); len(got) != 1 || !strings.Contains(err.Error(), "Twins have 1 now, and 4 others are free.") {
+	if got, err := all(p.AcquireTwin); len(got) != 1 || !strings.Contains(err.Error(), "4 stay free beside the 35 that the units need. Twins have 1 now, and beside those and the units' 4 are left.") {
 		t.Errorf("with 5 ports left, twins got %v, then %v", got, err)
 	}
 	if got, _ := all(p.Acquire); len(got) != 4 {
@@ -100,18 +101,13 @@ func TestTwinsLeavePortsForUnits(t *testing.T) {
 	}
 
 	p, _ = NewPool(18100, 18199)
-	p.used = map[int]*Lease{}
-	for port := 18100; port < 18189; port++ {
-		p.used[port] = &Lease{}
-	}
+	p.need = 89
 	if _, err := p.AcquireTwin("x"); err != nil && !strings.Contains(err.Error(), "other programs") {
 		t.Errorf("11 of the usual ports free: %v", err)
 	}
 	p, _ = NewPool(18100, 18199)
-	for port := 18100; port < 18190; port++ {
-		p.used[port] = &Lease{}
-	}
-	if _, err := p.AcquireTwin("x"); err == nil || !strings.Contains(err.Error(), "10 stay free for units") {
+	p.need = 90
+	if _, err := p.AcquireTwin("x"); err == nil || !strings.Contains(err.Error(), "10 stay free beside the 90") {
 		t.Errorf("10 of the usual ports free: %v", err)
 	}
 }
@@ -176,5 +172,71 @@ func TestAUnitsRestartPassesOverTwinPorts(t *testing.T) {
 			t.Fatal("no start")
 		}
 		b.Release()
+	}
+}
+
+// A unit that is down for a moment gets its ports back, however many twins start meanwhile.
+func TestTwinsTakeNoPortOfAUnitThatIsDown(t *testing.T) {
+	p, _, _ := twinPool(t, 100)
+	var units []*Lease
+	for range 95 {
+		units = append(units, must(t, p.Acquire))
+	}
+	for _, l := range units[:15] {
+		l.Release()
+	}
+	must(t, p.Acquire) // the first is back
+	if got, err := all(p.AcquireTwin); len(got) != 0 || !strings.Contains(err.Error(), "the 95 that the units need") {
+		t.Errorf("with 14 of 95 down, twins got %v, then %v", got, err)
+	}
+	for i := range 14 {
+		if _, err := p.Acquire("u"); err != nil {
+			t.Fatalf("%d of the 14 came back, then: %v", i, err)
+		}
+	}
+}
+
+// Before the units of a start have their ports nobody knows how many they need. And one that failed to
+// start has none, and needs them once it is mended.
+func TestTwinsWaitForTheUnitsOfAStart(t *testing.T) {
+	lo, file := freeRange(t, 40), filepath.Join(t.TempDir(), TwinPortsFile)
+	p, _ := NewPool(lo, lo+39)
+	if err := p.RememberTwins(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.AcquireTwin("x"); err == nil || !strings.Contains(err.Error(), "the units of this start come first") {
+		t.Errorf("before the units were started: %v", err)
+	}
+	p.UnitsStarted(17)
+	p.UnitsStarted(3) // fewer later: the most counts
+	if got, _ := all(p.AcquireTwin); len(got) != 2 {
+		t.Errorf("with 17 units to run twins got %v, want 40 - 34 - 4 ports", got)
+	}
+	// What twins had before they get at once.
+	p, _ = NewPool(lo, lo+39)
+	if err := p.RememberTwins(file); err != nil {
+		t.Fatal(err)
+	}
+	if l := must(t, p.AcquireTwin); l.Port != lo {
+		t.Errorf("the next start: %d, want %d", l.Port, lo)
+	}
+}
+
+// With a smaller range than before, twins can have had more of it than they get now.
+func TestTwinPortsOfALargerRange(t *testing.T) {
+	p, lo, file := twinPool(t, 80)
+	if got, _ := all(p.AcquireTwin); len(got) != 20 {
+		t.Fatalf("twins got %v", got)
+	}
+	if many := p.TooManyTwinPorts(); many != "" {
+		t.Errorf("a quarter: %q", many)
+	}
+	small := again(t, lo, 25, file)
+	want := fmt.Sprintf("twins had 20 of the 25 ports %d-%d before, and a port that a twin had never goes to a unit: 5 are left for units. Give more ports with --port-hi", lo, lo+24)
+	if many := small.TooManyTwinPorts(); many != want {
+		t.Errorf("%q, want %q", many, want)
+	}
+	if got, _ := all(small.Acquire); len(got) != 5 {
+		t.Errorf("units got %v", got)
 	}
 }

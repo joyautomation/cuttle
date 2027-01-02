@@ -17,8 +17,8 @@ const browser = await chromium.launch({ ...(exe ? { executablePath: exe } : { ch
 console.log(browser.version());
 
 /** Opens the front's page and waits until the twin's page is in the frame, then gives that frame. */
-async function pane(ctx) {
-	const page = await ctx.newPage();
+async function pane(ctx, page) {
+	page ??= await ctx.newPage();
 	const loaded = page.waitForResponse((r) => /^\/(\?reef=\w+)?$/.test(r.url().slice(twin.length)) && r.url().startsWith(twin) && r.request().isNavigationRequest(), { timeout: 20000 });
 	await page.goto(front + '/studio');
 	await loaded;
@@ -88,6 +88,15 @@ try {
 			want(`${who}: its own write is not refused for where it comes from`, await f.evaluate(async () => (await fetch('/api/tags', { method: 'POST', body: '{}' })).status !== 403), true);
 			want(`${who}: naut's worker registers, and is gone after`, await f.evaluate(async () => { await navigator.serviceWorker.register('/sw.js'); await new Promise((r) => setTimeout(r, 700)); return (await navigator.serviceWorker.getRegistrations()).length; }), 0);
 			await page.close();
+			// The tab showed the unit before. Going back is the tab's, not the frame's, so no policy on frames covers it.
+			const tab = await ctx.newPage();
+			await tab.goto(`${unit}/?c=earlier-${who}`);
+			const went = await pane(ctx, tab);
+			await went.f.evaluate(() => { history.back(); }).catch(() => {});
+			await sleep(1000);
+			want(`${who}: the tab after the frame went back: the front's page`, tab.url(), front + '/studio');
+			want(`${who}: the unit's page was loaded once`, (await hits(`earlier-${who}`)).length, 1);
+			await tab.close();
 			const todo = Object.keys(attacks).flatMap((n) => [[n, 'unit', unit], [n, 'other', other], [n, 'front', front + '/any']]);
 			await Promise.all(Array.from({ length: 6 }, async () => { while (todo.length) await attack(ctx, who, ...todo.shift()); }));
 		}
