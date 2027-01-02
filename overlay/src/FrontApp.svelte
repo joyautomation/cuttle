@@ -16,7 +16,7 @@
 	import type { AgentEvent, AheadRevert, BuilderPage, Summary, UnitStatus, InstanceEvent, StartFailed, Follows, ReportedInstance, Promoted } from './types';
 
 	// The reef front's own page (/_reef/): the list, and the review card for #/requests/<id>. Studio is
-	// at #/studio/<id>; nothing links to it, nor to #/site, before there is something to do there.
+	// at #/studio/<id> and the site at #/site; nothing links to them.
 	// An expired session sends the person to sign in, then back here.
 	// Not while something typed would be lost with the page: then the page says so and stays.
 	let ended = $state(false);
@@ -81,7 +81,7 @@
 	const id = $derived(route.page === 'review' ? route.id : '');
 	const on = $derived(route.page === 'site' ? '' : route.id); // the request that the page is about, as a card or in Studio
 	let full = $state(false);
-	$effect(() => { void hash; full = false; });
+	$effect(() => { void hash; void ended; full = false; }); // full screen would hide that the session has ended
 	const toReview = $derived(builder ? 0 : rows.filter((r) => r.state === 'review').length);
 	const tick = $derived((() => { const r = rows.find((x) => x.id === on); return `${r ? `${r.state}/${r.round}/${r.picked_by ?? ''}/${r.remote_wait ?? ''}` : ''}/${told}`; })()); // the list is capped: told counts for a request it doesn't hold too
 	const NEW = '#/new';
@@ -103,10 +103,11 @@
 </script>
 
 <svelte:window onhashchange={() => (hash = location.hash)} />
-{#if ended}<p class="ended" role="alert">Your session has ended. What you typed is still here. <a href={loginUrl(FRONT, { pathname: '/_reef/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one.</p>{/if}
-{#if route.page !== 'review'}
-	<div class="shell">
+{#snippet gone()}{#if ended}<p class="ended" role="alert">Your session has ended. What you typed is still here. <a href={loginUrl(FRONT, { pathname: '/_reef/', search: '', hash: '' })} target="_blank" rel="noopener">Sign in in a new tab</a>, then come back to this one.</p>{/if}{/snippet}
+{#if route.page === 'review'}{@render gone()}{:else}
+	<div class="shell" role="main">
 		<header inert={full}>
+			{@render gone()}
 			<nav class="pages" aria-label="Pages">
 				{#if route.page === 'studio'}<a href={hash} aria-current="page">Studio</a>{:else}<a href="#/site" aria-current="page">Site</a>{/if}
 				<a href="#/">Review{toReview ? ` (${toReview})` : ''}</a>
@@ -114,7 +115,7 @@
 			{#if stub}<p class="err" role="status">Development stand-in: no real agent runs here.</p>{/if}
 			{#if down}<p class="err" role="alert">Cannot reach Reef</p>{/if}
 		</header>
-		{#if route.page === 'studio'}{#key route.id}<Studio {client} id={route.id} {tick} bind:full />{/key}{:else}<p class="hint">The site has nothing to show yet.</p>{/if}
+		{#if route.page === 'studio'}{#key route.id}<Studio {client} id={route.id} {tick} bind:full />{/key}{:else}<h1>Site</h1><p class="hint">The site has nothing to show yet.</p>{/if}
 	</div>
 {/if}
 <!-- Hidden and not gone while another page is shown: the form in it keeps its text. -->
@@ -173,6 +174,7 @@
 	main { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr); gap: 12px; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; background: #161614; min-height: 100vh; }
 	main.away { display: none; }
 	.shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; color: #e8e6e0; background: #161614; }
+	h1 { margin: 0; padding: 16px 16px 0; font: inherit; font-weight: 600; }
 	header { border-bottom: 1px solid #333; } header p { margin: 0; }
 	nav.pages { display: flex; border: 0; } nav.pages a { padding: 0 16px; min-height: 48px; align-items: center; border-bottom: 2px solid transparent; } nav.pages a[aria-current] { color: #e8e6e0; font-weight: 600; border-bottom-color: #9ecbff; }
 	/* A phone shows the list or the open card, never both stacked: the card has a way back to the list. */
