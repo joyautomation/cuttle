@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joyautomation/reef/internal/api"
 	"github.com/joyautomation/reef/internal/goahead"
 )
 
@@ -41,7 +45,7 @@ func (p *pair) sharesLock(unit string) {
 		p.t.Fatal(err)
 	}
 	if fi, err := os.Stat("/run/lock"); err != nil || fi.Mode()&os.ModeSticky == 0 {
-		p.t.Log("no /run/lock here, so the shared lock isn't looked at")
+		p.t.Errorf("no /run/lock that everybody can write, which the tests' namespace makes: %v", err)
 		return
 	}
 	path := "/run/lock/reef-" + key.System + "-" + unit + ".lock"
@@ -107,14 +111,32 @@ func TestABuilderThatGetsAUnitWaitsForTheOtherOne(t *testing.T) {
 	lands(p.signsFor(moved, moved, 21, "", order))
 	p.startsJust(2, "released")
 
+	// The next go-ahead is one that serve signs itself at its start. It carries the move, and that is noted here first.
+	mark := filepath.Join(p.e2e.state, "units-have-moved")
+	if _, err := os.Stat(mark); !os.IsNotExist(err) {
+		t.Fatalf("noted before: %v", err)
+	}
+	was := gitOut(t, p.repo, "rev-parse", "refs/reef/go")
+	next := p.commitWith(strings.Replace(followedSystem, "{unit: well, on: b}", "{unit: well, on: a}", 1)+"# more\n", moved)
+	gitOut(t, p.repo, "update-ref", "refs/heads/main", next)
+	gitOut(t, p.repo, "push", "-q", p.server, next+":refs/heads/main")
+	p.startsJust(2, "signed by serve")
+	if gitOut(t, p.repo, "rev-parse", "refs/reef/go") == was {
+		t.Error("serve signed no go-ahead")
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Error(err)
+	}
+	moved = next
+
 	// And the other way: a has let go of lift, and no version brings it back.
 	away := goahead.Move{Unit: "lift", From: "a", To: "b", State: goahead.Ordered}
-	lands(p.signsFor(moved, moved, 22, "", away, order))
+	lands(p.signsFor(moved, moved, 30, "", away, order))
 	p.startBuilder()
 	waitFor(t, "well to run", 60*time.Second, func() bool { return runningIn(t, p.e2e.state) == 1 })
 	p.sharesLock("well")
 	p.ends(p.builder)
-	if said := p.builder.out.String(); !strings.Contains(said, "it went from here to b, by the go-ahead number 22") {
+	if said := p.builder.out.String(); !strings.Contains(said, "it went from here to b, by the go-ahead number 30") {
 		t.Errorf("it doesn't say why lift is down: %s", said)
 	}
 }
@@ -122,7 +144,9 @@ func TestABuilderThatGetsAUnitWaitsForTheOtherOne(t *testing.T) {
 // A unit that the history has on another name too, which no go-ahead moved, starts as it always did: by main, with the last
 // go-ahead, without one, and on the instance that follows.
 func TestARenamedInstanceStartsAsBefore(t *testing.T) {
-	p := newPair(t)
+	addr := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	p := newPairOf(t, followedSystem, []string{"lift", "well"}, "--runner-addr", addr)
+	p.reports(addr)
 	p.signed()
 	p.ends(p.builder)
 	old := gitOut(t, p.repo, "rev-parse", "main")
@@ -135,9 +159,29 @@ func TestARenamedInstanceStartsAsBefore(t *testing.T) {
 	}
 	p.add(true, "b", "b.join")
 	p.join()
-	f, _ := p.follow()
+	f, fc := p.follow()
 	waitFor(t, "well to run", 60*time.Second, func() bool { return runningIn(t, p.state) == 1 })
 	p.sharesLock("well")
+
+	// A change restarts lift on a and well on b. The fake naut isn't well with the next one, so lift goes back.
+	p.startBuilder()
+	c := p.login(p.origin, p.frontToken)
+	lift := func() string { return unitCommit(t, c, "lift") }
+	waitFor(t, "lift to run", 60*time.Second, func() bool { return lift() == main })
+	id, _ := p.approve(c)
+	waitFor(t, "both units to run the change", 2*time.Minute, func() bool { return lift() == c.detail(id).Merge && p.edits(fc) == 1 })
+	first := c.detail(id).Merge
+	id, _ = p.approve(c)
+	waitFor(t, "the second change to be refused", 2*time.Minute, func() bool { a := c.detail(id).Apply; return a != nil && !a.OK && len(a.Units) > 0 })
+	back := false
+	for _, u := range c.detail(id).Apply.Units {
+		back = back || u.Unit == "lift" && !u.OK && u.RolledBack && !u.Untouched && u.Commit == first
+	}
+	if !back {
+		t.Errorf("lift wasn't tried and put back: %+v", c.detail(id).Apply.Units)
+	}
+	waitFor(t, "lift to be back", 30*time.Second, func() bool { return lift() == first && runningIn(t, p.e2e.state) == 1 })
+	p.ends(p.builder)
 	p.ends(f)
 	// No go-ahead, as where none was ever signed.
 	gitOut(t, p.repo, "update-ref", "-d", "refs/reef/go")
@@ -158,4 +202,19 @@ func TestCatchUpNotesThatUnitsHaveMoved(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(p.e2e.state, "units-have-moved")); err != nil {
 		t.Error(err)
 	}
+}
+
+// unitCommit is the version that the instance at c runs the unit on and is well with, "" for none.
+func unitCommit(t *testing.T, c *client, unit string) string {
+	t.Helper()
+	var st api.InstanceStatus
+	if code, b := c.do("GET", "/_reef/api/instance", "", nil); code != http.StatusOK || json.Unmarshal(b, &st) != nil {
+		t.Fatalf("instance: %d %s", code, b)
+	}
+	for _, u := range st.Units {
+		if u.Unit == unit && u.Healthy {
+			return u.Commit
+		}
+	}
+	return ""
 }
