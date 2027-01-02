@@ -505,3 +505,36 @@ func TestHowManyTagsHaveValues(t *testing.T) {
 		t.Errorf("another value of one that has one: %v", err)
 	}
 }
+
+// A unit that the change takes away has nothing to set. What a person had set there is aside, and can go.
+func TestValuesOfAUnitThatIsTakenAway(t *testing.T) {
+	e, s, id, _ := valuesEnv(t)
+	mustSet(t, e, s, id, levelSP, "60")
+	r := e.get(id)
+	e.ws.commitOnMain(map[string]string{"units/tank/nautilus.yaml": tankYAML, "units/lift/nautilus.yaml": tankYAML})
+	with, err := e.ws.Head(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// From a main that has both units to one that has neither.
+	r.Base = with
+	if units, err := e.b.valueUnits(e.ctx, r, e.get(id).Base); err != nil || len(units) != 0 {
+		t.Errorf("%v %v", units, err)
+	}
+	if _, err := e.st.Update(id, func(x *store.Request) error {
+		x.Rounds[len(x.Rounds)-1].Commit = x.Base
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := list(t, e, s, id)
+	if !slices.Equal(l.Units, []string{"tank"}) || len(l.Values) != 0 || len(l.Aside) != 1 || l.Aside[0].ID != levelSP {
+		t.Fatalf("%+v", l)
+	}
+	if _, err := s.SetValues(e.ctx, front, id, sets(l, levelSP, "61")); code(err) != api.CodeValidation {
+		t.Errorf("set in it: %v", err)
+	}
+	if l = mustSet(t, e, s, id, levelSP, "null"); len(l.Aside) != 0 || len(e.get(id).Values) != 0 {
+		t.Errorf("%+v", l)
+	}
+}
