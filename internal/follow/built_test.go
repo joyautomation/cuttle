@@ -69,7 +69,7 @@ func (b *promoBox) brings(f *Follower, v string, no ...string) {
 }
 
 // signs saves b's own go-ahead for v, the newest version, and sends it to the git server.
-func (b *promoBox) signs(f *Follower, v string) {
+func (b *promoBox) signs(f *Follower, v string, moves ...goahead.Move) {
 	b.t.Helper()
 	repo := b.own(f, v)
 	refs, err := repo.GoRefs(ctx)
@@ -86,6 +86,7 @@ func (b *promoBox) signs(f *Follower, v string) {
 	}
 	r := b.record()
 	r.Term, r.Number, r.Builder, r.Key, r.Prev = was.Term, was.Number+1, "b", b.mine.ID(), goahead.Hash(last)
+	r.Moves = moves
 	rec, sig, err := b.mine.Sign(r)
 	if err != nil {
 		b.t.Fatal(err)

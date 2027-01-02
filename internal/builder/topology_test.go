@@ -278,3 +278,38 @@ func TestARevertDoesNotMoveAUnit(t *testing.T) {
 		}
 	}
 }
+
+// The approval and the last look before the merge refuse it too, whatever the card said.
+func TestARevertThatMovesAUnitIsNotApprovedOrMerged(t *testing.T) {
+	// No homes, so that nothing else refuses it.
+	e, s, id := topologyEnvOf(t, "{unit: lift, on: c}", "{unit: lift, on: b}", true, true, true, nil)
+	reverts := func(of store.RevertList) {
+		t.Helper()
+		if _, err := e.st.Update(id, func(r *store.Request) error { r.RevertOf = of; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve := func() error {
+		d, err := s.Get(e.ctx, front, id)
+		if err == nil {
+			_, err = s.Approve(e.ctx, front, id, approveBody(d))
+		}
+		return err
+	}
+	reverts(store.Reverts("20270101-000000-aaaa"))
+	if err := approve(); code(err) != api.CodeWrongState || !strings.Contains(fmt.Sprint(err), "a revert can't move a unit") {
+		t.Errorf("approve: %v", err)
+	}
+	reverts("")
+	if err := approve(); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := e.b.notToMerge(e.ctx, e.get(id)); back || err != nil {
+		t.Errorf("no revert: back %v, %v", back, err)
+	}
+	reverts(store.Reverts("20270101-000000-aaaa"))
+	if back, err := e.b.notToMerge(e.ctx, e.get(id)); !back || err != nil {
+		t.Errorf("before the merge: back %v, %v", back, err)
+	}
+	e.want(id, store.Review)
+}

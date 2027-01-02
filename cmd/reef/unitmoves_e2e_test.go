@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,6 +33,30 @@ func (p *pair) holds(main, goAhead string) {
 	gitOut(p.t, p.repo, "update-ref", "refs/reef/go", goAhead)
 }
 
+// sharesLock fails unless some run of unit has the lock that every state folder of this machine knows.
+func (p *pair) sharesLock(unit string) {
+	p.t.Helper()
+	key, err := goahead.ReadPrivate(p.key)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	if fi, err := os.Stat("/run/lock"); err != nil || fi.Mode()&os.ModeSticky == 0 {
+		p.t.Log("no /run/lock here, so the shared lock isn't looked at")
+		return
+	}
+	path := "/run/lock/reef-" + key.System + "-" + unit + ".lock"
+	p.t.Cleanup(func() { os.Remove(path) })
+	f, err := os.Open(path)
+	if err != nil {
+		p.t.Error(err)
+		return
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != syscall.EWOULDBLOCK {
+		p.t.Errorf("the lock of %s can be had alone while it runs: %v", unit, err)
+	}
+}
+
 // startsJust has a's serve start, and run n controllers and no more for some time; then it ends.
 func (p *pair) startsJust(n int, when string) string {
 	p.t.Helper()
@@ -43,6 +69,9 @@ func (p *pair) startsJust(n int, when string) string {
 			p.t.Fatalf("%s: %d controllers run, want %d: %s", when, got, n, p.builder.out)
 		}
 		time.Sleep(200 * time.Millisecond)
+	}
+	if slices.Contains(p.build, "--signing-key") { // without a key there is no id of the system
+		p.sharesLock("lift")
 	}
 	p.ends(p.builder)
 	return p.builder.out.String()
@@ -61,19 +90,33 @@ func TestABuilderThatGetsAUnitWaitsForTheOtherOne(t *testing.T) {
 	gitOut(t, p.repo, "push", "-q", p.server, moved+":refs/heads/main")
 	p.startsJust(1, "merged, and no go-ahead has it")
 
+	// From here on main is there too, so the start is on the version that gives well to a.
+	lands := func(goAhead string) {
+		t.Helper()
+		p.holds(moved, goAhead)
+		gitOut(t, p.repo, "push", "-q", p.server, moved+":refs/heads/main")
+	}
 	order := goahead.Move{Unit: "well", From: "b", To: "a", State: goahead.Ordered}
-	p.holds(moved, p.signsFor(old, moved, 20, "", order))
-	p.startsJust(1, "ordered")
+	lands(p.signsFor(old, moved, 20, "", order))
+	if said := p.startsJust(1, "ordered"); !strings.Contains(said, "well can't run "+moved) || !strings.Contains(said, "it was on b, which may run it still") {
+		t.Errorf("it doesn't say why well is down: %s", said)
+	}
 	p.startsJust(1, "ordered, and started once more")
 
 	order.State, order.Order, order.Values = goahead.Released, strings.Repeat("1", 64), goahead.NoValues
-	p.holds(moved, p.signsFor(moved, moved, 21, "", order))
+	lands(p.signsFor(moved, moved, 21, "", order))
 	p.startsJust(2, "released")
 
 	// And the other way: a has let go of lift, and no version brings it back.
 	away := goahead.Move{Unit: "lift", From: "a", To: "b", State: goahead.Ordered}
-	p.holds(moved, p.signsFor(moved, moved, 22, "", away, order))
-	p.startsJust(1, "lift is ordered away")
+	lands(p.signsFor(moved, moved, 22, "", away, order))
+	p.startBuilder()
+	waitFor(t, "well to run", 60*time.Second, func() bool { return runningIn(t, p.e2e.state) == 1 })
+	p.sharesLock("well")
+	p.ends(p.builder)
+	if said := p.builder.out.String(); !strings.Contains(said, "it went from here to b, by the go-ahead number 22") {
+		t.Errorf("it doesn't say why lift is down: %s", said)
+	}
 }
 
 // A unit that the history has on another name too, which no go-ahead moved, starts as it always did: by main, with the last
@@ -94,10 +137,25 @@ func TestARenamedInstanceStartsAsBefore(t *testing.T) {
 	p.join()
 	f, _ := p.follow()
 	waitFor(t, "well to run", 60*time.Second, func() bool { return runningIn(t, p.state) == 1 })
+	p.sharesLock("well")
 	p.ends(f)
 	// No go-ahead, as where none was ever signed.
 	gitOut(t, p.repo, "update-ref", "-d", "refs/reef/go")
 	gitOut(t, p.server, "update-ref", "-d", "refs/reef/go")
 	p.build = []string{"--fake-agent", p.script("agent-2", "#!/bin/sh\n")}
 	p.startsJust(1, "without a git server, a key or a go-ahead")
+}
+
+// A copy of the builder takes over a go-ahead that moves a unit, and notes that before it holds it.
+func TestCatchUpNotesThatUnitsHaveMoved(t *testing.T) {
+	p := newPair(t)
+	p.signed()
+	p.ends(p.builder)
+	putBack, main := p.copyOf(), gitOut(t, p.repo, "rev-parse", "main")
+	p.signsFor(main, main, 9, "", goahead.Move{Unit: "well", From: "a", To: "b", State: goahead.Released, Order: strings.Repeat("1", 64), Values: goahead.NoValues})
+	putBack()
+	p.catchesUp(true, "a")
+	if _, err := os.Stat(filepath.Join(p.e2e.state, "units-have-moved")); err != nil {
+		t.Error(err)
+	}
 }

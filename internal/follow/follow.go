@@ -178,13 +178,11 @@ func (f *Follower) Obeys() (seen goahead.State, refused map[string]string) {
 	return goahead.State{Term: f.st.Seen.Term, Number: f.st.Seen.Number, Hash: f.st.Seen.Hash}, refused
 }
 
-// Obeyed is the go-ahead that this instance obeys, for the check at each start of a unit.
+// Obeyed is the go-ahead that this instance obeys, for the check at each start of a unit: without an
+// instance when it obeys none.
 func (f *Follower) Obeyed(context.Context) (unitmoves.Held, error) {
 	f.fmu.Lock()
 	defer f.fmu.Unlock()
-	if !f.st.obeys() {
-		return unitmoves.Held{}, nil
-	}
 	return unitmoves.Held{Record: f.st.rec}, nil
 }
 

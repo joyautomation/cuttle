@@ -245,3 +245,19 @@ func TestAPromoteKeepsTheMoves(t *testing.T) {
 		}
 	}
 }
+
+// A builder that can't build takes up the newest go-ahead that it signed itself, and notes its moves first.
+func TestAnOwnGoAheadWithMovesIsNoted(t *testing.T) {
+	t.Parallel()
+	b, f, _ := leads(t)
+	v2 := b.version(map[string]string{"units/tank/nautilus.yaml": tankTwo})
+	b.signs(f, v2, pumpAway)
+	b.down = true
+	b.comes()
+	if s := b.saved(); len(s.rec.Moves) != 1 {
+		t.Fatalf("it obeys %+v", s.rec)
+	}
+	if _, err := os.Stat(filepath.Join(b.state, "units-have-moved")); err != nil {
+		t.Error(err)
+	}
+}
