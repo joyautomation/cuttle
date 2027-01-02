@@ -133,6 +133,7 @@ func TestServerGoneIsForThisBuilder(t *testing.T) {
 	}
 	says := func(code int, want, word string, keys ...string) {
 		t.Helper()
+		defer letsGo(t, dir)
 		var out bytes.Buffer
 		if got := builderCmd(t.Context(), append([]string{"catch-up", "--server-gone", "--repo", repo, "--state", dir, "--remote", "file://" + at("none.git"), "--remote-token-file", at("token"),
 			"--signing-key"}, keys...), strings.NewReader(word), &out, &out); got != code || !strings.Contains(out.String(), want) {
