@@ -62,6 +62,30 @@ type undoer struct {
 	dir string
 }
 
+// patient lets each call to git finish, also when the time that a card has for its look is over. For a test of what a look finds:
+// beside other tests a single git can take longer than that.
+type patient struct{ builder.Workspace }
+
+func (w patient) Head(ctx context.Context) (string, error) {
+	return w.Workspace.Head(context.WithoutCancel(ctx))
+}
+
+func (w patient) Merges(ctx context.Context, without string) ([]builder.Merge, error) {
+	return w.Workspace.Merges(context.WithoutCancel(ctx), without)
+}
+
+func (w patient) Touching(ctx context.Context, without string, paths []string) ([]builder.Merge, error) {
+	return w.Workspace.Touching(context.WithoutCancel(ctx), without, paths)
+}
+
+func (w patient) Diff(ctx context.Context, from, to string) ([]api.FileDiff, error) {
+	return w.Workspace.Diff(context.WithoutCancel(ctx), from, to)
+}
+
+func (w patient) RevertTree(ctx context.Context, commits []string, onto string) (builder.Replayed, error) {
+	return w.Workspace.RevertTree(context.WithoutCancel(ctx), commits, onto)
+}
+
 func newUndoer(t *testing.T, r *Repo) *undoer {
 	t.Helper()
 	dir := t.TempDir()
@@ -70,7 +94,7 @@ func newUndoer(t *testing.T, r *Repo) *undoer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return &undoer{t, r, &builder.Builder{Store: st, WS: r, Logf: t.Logf, Now: time.Now}, st, dir}
+	return &undoer{t, r, &builder.Builder{Store: st, WS: patient{r}, Logf: t.Logf, Now: time.Now}, st, dir}
 }
 
 // applied has the request id on main and on the plant.
@@ -117,7 +141,7 @@ func TestOnlyWhatIsInTheWayGoesOutToo(t *testing.T) {
 	applied(z, map[string]string{f: lines("one more", "two", "THREE"), g: lines("ONE", "two")}) // the newest in f, not in the way
 	applied(w, map[string]string{g: lines("one again", "two")})                                 // in the way of z only
 	u := p.undo(id1)
-	if !u.Overlap || together(u) != y+" "+id1 || len(u.Way) != 2 {
+	if u.Unsure || !u.Overlap || together(u) != y+" "+id1 || len(u.Way) != 2 {
 		t.Errorf("%+v", u)
 	}
 }
@@ -131,6 +155,7 @@ func TestALongChainIsFoundInTime(t *testing.T) {
 	}
 	r, _ := newRepo(t, files)
 	p := newUndoer(t, r)
+	p.b.WS = r // with the limit
 	want := ""
 	for i := range 8 {
 		id := fmt.Sprintf("r-20261210-%04d", i+1)
@@ -204,11 +229,11 @@ func TestARevertOfAnOlderChangeIsNotOffered(t *testing.T) {
 	p.applied(id1, map[string]string{f: lines("ONE", "two", "three")})
 	p.applied(id2, map[string]string{f: lines("ONE", "two", "THREE")})
 	p.reverted(id3, id1)
-	if u := p.undo(id2); !u.Clean || len(u.Same) != 0 || len(u.Together) != 0 || len(u.Later) != 1 {
+	if u := p.undo(id2); u.Unsure || !u.Clean || len(u.Same) != 0 || len(u.Together) != 0 || len(u.Later) != 1 {
 		t.Errorf("%+v", u)
 	}
 	p.applied(id4, map[string]string{f: lines("one", "TWO", "THREE")})
-	if u := p.undo(id2); together(u) != id4+" "+id2 || len(u.Back) != 0 {
+	if u := p.undo(id2); u.Unsure || together(u) != id4+" "+id2 || len(u.Back) != 0 {
 		t.Errorf("with a change after it: %+v", u)
 	}
 }
