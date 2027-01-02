@@ -82,7 +82,7 @@ func (f *Follower) Promote(ctx context.Context, key *goahead.PrivateKey, repo Pr
 	next, err := goahead.Record{Term: now.Term + 1, Number: now.Number + 1, Prev: hash, Complete: true,
 		At: time.Now().UTC().Format(time.RFC3339), Instances: now.Instances}.Follow(&now, hash, nil, f.look(ctx))
 	if err != nil {
-		return r, false, err
+		return r, false, fmt.Errorf("%s can't become the builder, since the go-ahead that it would sign isn't one that an instance obeys: %w", f.id.instance, err)
 	}
 	rec, sig, err := key.Sign(next)
 	if err != nil {
