@@ -404,6 +404,22 @@ func TestARoundForValuesKeepsThePlaceOfItsTwin(t *testing.T) {
 	e.runs(x[1])
 }
 
+// A click for another request, with nobody in the line, doesn't take it either.
+func TestAClickLeavesAKeptPlace(t *testing.T) {
+	e, x := lineSetup(t, 1, 2)
+	e.runs(x[0])
+	e.b.stopTwin(x[1]) // out of the line
+	e.valuesGate(x[0], func() { e.gate.err = errors.New("cut") })
+	if _, err := e.b.Step(e.ctx); err == nil {
+		t.Fatal("no cut")
+	}
+	e.b.startTwinOf(e.ctx, e.get(x[1]), dueTwin{spec: contract.TwinSpec{RequestID: x[1], Commit: lastCommit(e.get(x[1])), Units: []string{"overview"}}, fresh: true})
+	e.waits(x[1], whyKept)
+	e.runs(x[0])
+	e.b.stopTwin(x[0])
+	e.runs(x[1])
+}
+
 func TestARoundForValuesKeepsThePlaceInTheLine(t *testing.T) {
 	e, x := lineSetup(t, 1, 4)
 	e.runs(x[0])
