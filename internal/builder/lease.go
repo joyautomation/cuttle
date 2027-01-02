@@ -280,7 +280,7 @@ func (b *Builder) endLease(id, leaseID string, reason runnerapi.Reason, started 
 			delete(b.l.unheard, leaseID)
 			b.l.mu.Unlock()
 			if d.to == store.Failed {
-				os.RemoveAll(filepath.Join(b.State, "agent", id)) // terminal
+				b.endFiles(id)
 			}
 			b.Wake()
 		}
@@ -1278,7 +1278,7 @@ func (b *Builder) recoverLeases() error {
 			}
 		}
 		if r.State.Terminal() {
-			os.RemoveAll(filepath.Join(b.State, "agent", r.ID))
+			b.endFiles(r.ID)
 		}
 		if r.Lease == nil {
 			continue

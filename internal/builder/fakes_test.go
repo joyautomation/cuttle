@@ -608,6 +608,7 @@ type fakeTwins struct {
 	setErr  error
 	ran     contract.TwinRan // what each start and each Set says
 	onSet   func()
+	onStart func(contract.TwinSpec) // before Start returns
 	// most, when set, is how many requests have a twin at once, and big are those that there is no memory for.
 	most  int
 	has   map[string]bool
@@ -644,10 +645,38 @@ func (t *fakeTwins) Start(ctx context.Context, s contract.TwinSpec) ([]contract.
 		t.has = map[string]bool{}
 	}
 	t.has[s.RequestID] = true
+	if t.onStart != nil {
+		t.mu.Unlock()
+		t.onStart(s)
+		t.mu.Lock()
+	}
 	return []contract.TwinLink{{Unit: s.Units[0], URL: "http://twin", Ran: t.ran}}, nil
 }
 
-func (t *fakeTwins) Set(_ context.Context, s contract.TwinSet) (contract.TwinRan, error) {
+// gone ends id's twin as the manager does when nobody uses it, and when each unit has ended.
+func (t *fakeTwins) gone(id, why string) {
+	t.mu.Lock()
+	var tell func(contract.TwinNote)
+	for _, s := range t.specs {
+		if s.RequestID == id {
+			tell = s.Gone
+		}
+	}
+	t.mu.Unlock()
+	tell(contract.TwinNote{Text: why})
+	t.mu.Lock()
+	delete(t.has, id)
+	freed := t.freed
+	t.mu.Unlock()
+	if freed != nil {
+		freed()
+	}
+}
+
+func (t *fakeTwins) Set(ctx context.Context, s contract.TwinSet) (contract.TwinRan, error) {
+	if err := ctx.Err(); err != nil {
+		return contract.TwinRan{}, err
+	}
 	t.mu.Lock()
 	t.sets = append(t.sets, s)
 	on, ran, err := t.onSet, t.ran, t.setErr

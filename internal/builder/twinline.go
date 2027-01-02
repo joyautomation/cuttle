@@ -21,6 +21,24 @@ const lookForMemory = time.Minute
 // waitTurn is the Wait of a twin that joins the line behind others: contract's are for one that was refused.
 const waitTurn = "turn"
 
+const whyTurn = "others wait for one too, and who waited longest goes first."
+
+// keptPlace is since when a request waited in the line before its checks, and for what.
+type keptPlace struct {
+	since time.Time
+	waits string
+}
+
+// keepPlace is for a request whose checks begin, which ends what it had of a twin: one that only waited goes on waiting
+// from when it did. One that had a twin gives its place up.
+func (b *Builder) keepPlace(id string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if due := b.twinDue[id]; !due.since.IsZero() {
+		b.twinKept[id] = keptPlace{due.since, due.waits}
+	}
+}
+
 // TwinFreed is for the twins' runner: a place is free.
 func (b *Builder) TwinFreed() {
 	b.mu.Lock()
@@ -51,7 +69,7 @@ func (b *Builder) toldToWait(due dueTwin) bool {
 		b.twinLook = b.twinLook || others
 		b.mu.Unlock()
 		if others {
-			b.waitTwin(due, &contract.TwinRefused{Wait: waitTurn, Why: "others wait for one too, and who waited longest goes first."})
+			b.waitTwin(due, &contract.TwinRefused{Wait: waitTurn, Why: whyTurn})
 			return true
 		}
 	}

@@ -2,7 +2,10 @@ package twin
 
 import (
 	"context"
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -90,6 +93,114 @@ func TestANautThatEndsIsTold(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The twin's place is free once each of its units has ended, and the units' own words are told first.
+func TestATwinWhoseUnitsAllEndedGivesItsPlaceBack(t *testing.T) {
+	r := &keptRunner{}
+	m := manager(t, r, time.Hour)
+	t.Cleanup(m.StopAll)
+	m.Most = 1
+	exp := export(t)
+	if err := os.CopyFS(filepath.Join(exp, "units", "two"), os.DirFS(filepath.Join(exp, "units", "lift"))); err != nil {
+		t.Fatal(err)
+	}
+	ch, freed := make(chan string, 10), make(chan bool, 10)
+	m.Freed = func() { freed <- true }
+	spec := contract.TwinSpec{RequestID: "r1", Commit: "c1", ExportDir: exp, Units: []string{"lift", "two"},
+		Ended: func(u string, _ contract.TwinNote) { ch <- u }, Gone: func(n contract.TwinNote) { ch <- "gone" + n.Text }}
+	if _, err := m.Start(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	next := func() string {
+		t.Helper()
+		select {
+		case s := <-ch:
+			return s
+		case <-time.After(20 * time.Second):
+			t.Fatal("not told")
+			return ""
+		}
+	}
+	m.mu.Lock()
+	units := m.twins["r1"].units
+	m.mu.Unlock()
+	units[0].h.Stop(0)
+	first := next()
+	if _, err := m.Set(context.Background(), contract.TwinSet{RequestID: "r1", Commit: "c1", Unit: first}); !errors.Is(err, contract.ErrUnitEnded) {
+		t.Errorf("a unit that ended: %v", err)
+	}
+	select {
+	case s := <-ch:
+		t.Fatalf("one of two: %q", s)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if m.Place(contract.TwinSpec{RequestID: "r2", Units: []string{"lift"}}) == nil {
+		t.Error("its place was given away with a unit that runs")
+	}
+	units[1].h.Stop(0)
+	if a, b := next(), next(); a == first || b != "gone" {
+		t.Errorf("%q, %q", a, b)
+	}
+	select {
+	case <-freed:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the place isn't free")
+	}
+	if err := m.Place(contract.TwinSpec{RequestID: "r2", Units: []string{"lift"}}); err != nil {
+		t.Error(err)
+	}
+}
+
+// Whoever stops a twin isn't told that it is gone.
+func TestAStoppedTwinIsNotToldAsGone(t *testing.T) {
+	m := manager(t, &fakeRunner{}, time.Hour)
+	ch := make(chan ending, 10)
+	spec := contract.TwinSpec{RequestID: "r1", ExportDir: export(t), Units: []string{"lift"}, Gone: func(n contract.TwinNote) { ch <- ending{"", n} }}
+	for range 2 { // the second start ends the first twin
+		if _, err := m.Start(context.Background(), spec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Stop("r1")
+	quiet(t, ch, "a stop")
+}
+
+// A value that a person sets is use of the twin, as a page that is open is.
+func TestASetIsUse(t *testing.T) {
+	n := &setNaut{start: "50"}
+	m, set := started1(t, n, "")
+	m.mu.Lock()
+	tw := m.twins["req-1"]
+	m.mu.Unlock()
+	tw.last.Store(0)
+	if _, err := m.Set(context.Background(), set); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(time.Unix(0, tw.last.Load())) > time.Minute || tw.inflight.Load() != 0 {
+		t.Errorf("last used %v, %d in flight", time.Unix(0, tw.last.Load()), tw.inflight.Load())
+	}
+}
+
+// Before its teardown, which can take a while, an idle twin is told as gone, with why.
+func TestAnIdleTwinIsToldAsGone(t *testing.T) {
+	r := &heldRunner{stopping: make(chan struct{}), release: make(chan struct{})}
+	m := manager(t, r, 20*time.Millisecond)
+	ch := make(chan contract.TwinNote, 1)
+	if _, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "r1", ExportDir: export(t), Units: []string{"lift"}, Gone: func(n contract.TwinNote) { ch <- n }}); err != nil {
+		t.Fatal(err)
+	}
+	<-r.stopping
+	select {
+	case n := <-ch:
+		if n.Text != "Reef stopped this twin after 0 minutes without use." {
+			t.Errorf("%+v", n)
+		}
+	default:
+		t.Error("not told before it is stopped")
+	}
+	close(r.release)
+	m.StopAll()
 }
 
 // A crash line of the start is not what ended it later.

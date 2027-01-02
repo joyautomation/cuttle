@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/joyautomation/reef/internal/api"
@@ -68,21 +69,25 @@ func twinValues(of map[string]map[string]given) map[string][]contract.TwinValue 
 // tellTwin brings the request's twin in line with the values that its record has now. It does nothing when the twin
 // has them, when none runs, or when one is about to start, which reads the record then.
 func (b *Builder) tellTwin(ctx context.Context, id string) {
-	ctx, cancel := context.WithTimeout(ctx, twinTell)
+	defer b.tellAlone(id)()
+	ctx, cancel := context.WithTimeout(ctx, b.twinTell) // from here on: who waited has all of it
 	defer cancel()
-	b.tellMu.Lock()
-	defer b.tellMu.Unlock()
 	b.mu.Lock()
 	run := b.twinNow[id]
 	_, due := b.twinDue[id]
+	failed := b.twinFail[id]
 	b.mu.Unlock()
-	if run == nil {
+	if run == nil && (failed == "" || due) {
 		return
 	}
-	// Read under tellMu: whoever comes later reads what is newer.
+	// Read under the lock: whoever comes later reads what is newer.
 	r, err := b.Store.Get(id)
 	if err != nil {
 		b.Logf("builder: %s: twin: %v", id, err)
+		return
+	}
+	if run == nil {
+		b.tryAgain(r, failed)
 		return
 	}
 	if lastCommit(r) != run.spec.Commit {
@@ -95,6 +100,9 @@ func (b *Builder) tellTwin(ctx context.Context, id string) {
 	want, err := b.givenOf(ctx, r, run.spec.Commit, run.spec.Units)
 	if err != nil {
 		b.Logf("builder: %s: the twin isn't told of the values that a person set: %v", id, err)
+		if ctx.Err() != nil { // no time was left for it: a new start reads them
+			b.twinAgain(id, run)
+		}
 		return
 	}
 	for _, unit := range run.spec.Units {
@@ -110,7 +118,11 @@ func (b *Builder) tellTwin(ctx context.Context, id string) {
 			return
 		}
 		ran, err := b.Twins.Set(ctx, contract.TwinSet{RequestID: id, Commit: run.spec.Commit, Unit: unit, Run: run.spec.Run, Values: send})
+		if errors.Is(err, contract.ErrUnitEnded) {
+			continue // its card says so
+		}
 		if errors.Is(err, contract.ErrNoTwin) {
+			b.twinGone(id, run, contract.TwinNote{Text: "This twin has stopped, so it no longer answers."})
 			return
 		}
 		if err != nil {
@@ -122,6 +134,51 @@ func (b *Builder) tellTwin(ctx context.Context, id string) {
 		ran.Left = run.ran[unit].Left
 		run.with[unit], run.ran[unit] = want[unit], ran
 		b.mu.Unlock()
+	}
+}
+
+// tellLock has the callers of tellTwin for one request go one at a time.
+type tellLock struct {
+	sync.Mutex
+	n int // who has it or waits for it, under Builder.mu
+}
+
+// tellAlone waits until nobody else tells the request's twin. Each caller reads the record after that.
+func (b *Builder) tellAlone(id string) (done func()) {
+	b.mu.Lock()
+	l := b.tellOne[id]
+	if l == nil {
+		l = &tellLock{}
+		b.tellOne[id] = l
+	}
+	l.n++
+	b.mu.Unlock()
+	l.Lock()
+	return func() {
+		l.Unlock()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if l.n--; l.n == 0 {
+			delete(b.tellOne, id)
+		}
+	}
+}
+
+// tryAgain has the loop start r's twin after a start of commit that failed: a value is another one since.
+func (b *Builder) tryAgain(r store.Request, commit string) {
+	if at, err := takesTwin(r); err != nil || at != commit {
+		return
+	}
+	b.mu.Lock()
+	_, due := b.twinDue[r.ID]
+	ok := !due && b.twinNow[r.ID] == nil && b.twinFail[r.ID] == commit
+	if ok {
+		b.twinDue[r.ID] = dueTwin{spec: contract.TwinSpec{RequestID: r.ID, Commit: commit}, fresh: true, at: time.Now().Add(b.twinWait)}
+	}
+	b.mu.Unlock()
+	if ok {
+		b.dropMoved(r, commit)
+		b.Wake()
 	}
 }
 
@@ -182,6 +239,11 @@ func takesTwin(r store.Request) (commit string, err error) {
 	return commit, err
 }
 
+// twinExport is where freshSpec has the change's files.
+func (b *Builder) twinExport(id string) string {
+	return filepath.Join(b.State, "export", id, "twin")
+}
+
 // freshSpec is the twin of r's newest commit, from an export of its own: that of the gate may be gone.
 func (b *Builder) freshSpec(ctx context.Context, r store.Request) (contract.TwinSpec, error) {
 	commit := lastCommit(r)
@@ -193,7 +255,7 @@ func (b *Builder) freshSpec(ctx context.Context, r store.Request) (contract.Twin
 	if err != nil {
 		return contract.TwinSpec{}, err
 	}
-	dir := filepath.Join(b.State, "export", r.ID, "twin")
+	dir := b.twinExport(r.ID)
 	if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
 		return contract.TwinSpec{}, err
 	}
@@ -219,6 +281,9 @@ func (s *Service) StartTwin(_ context.Context, c api.Caller, id string) (api.Twi
 	if err != nil {
 		return api.TwinStarts{}, err
 	}
+	if err := ownerOnly(c, &r, "starts its twin", "start its twin"); err != nil {
+		return api.TwinStarts{}, err
+	}
 	b := s.Builder
 	b.mu.Lock()
 	run := b.twinNow[id]
@@ -230,6 +295,7 @@ func (s *Service) StartTwin(_ context.Context, c api.Caller, id string) (api.Twi
 	}
 	b.mu.Unlock()
 	if due {
+		b.dropMoved(r, commit)
 		b.Wake()
 	}
 	return api.TwinStarts{Starts: due}, nil

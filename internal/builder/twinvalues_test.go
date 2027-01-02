@@ -232,7 +232,7 @@ func TestANewStartThatIsCutShort(t *testing.T) {
 	e.twins.entered, e.twins.release = make(chan string, 1), make(chan struct{})
 	e.twins.mu.Unlock()
 	done := make(chan struct{})
-	go func() { e.b.startDue(e.ctx, nil); close(done) }()
+	go func() { e.b.startDue(e.ctx, nil, true); close(done) }()
 	<-e.twins.entered
 	to := func(st store.State) {
 		t.Helper()
@@ -249,7 +249,7 @@ func TestANewStartThatIsCutShort(t *testing.T) {
 	e.twins.mu.Lock()
 	e.twins.entered = nil
 	e.twins.mu.Unlock()
-	if !e.b.startDue(e.ctx, nil) || e.twins.started[id] != 2 || e.b.TwinLinks(id)[0].URL == "" {
+	if !e.b.startDue(e.ctx, nil, true) || e.twins.started[id] != 2 || e.b.TwinLinks(id)[0].URL == "" {
 		t.Errorf("no start while the agent's round waits: %d", e.twins.started[id])
 	}
 }

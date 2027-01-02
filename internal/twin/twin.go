@@ -80,8 +80,9 @@ type twin struct {
 	commit   string
 	run      uint64
 	units    []*unit
-	last     atomic.Int64 // unix nanos of the last request start or end through a listener
-	inflight atomic.Int64 // requests being served (a held-open SSE counts as use)
+	last     atomic.Int64   // unix nanos of the last request start or end through a listener
+	inflight atomic.Int64   // requests being served (a held-open SSE counts as use)
+	told     sync.WaitGroup // until each unit has ended, and that is told
 	stop     chan struct{}
 	stopped  sync.Once
 }
@@ -151,8 +152,33 @@ func (m *Manager) Start(ctx context.Context, spec contract.TwinSpec) ([]contract
 	}
 	m.twins[spec.RequestID] = t
 	m.mu.Unlock()
-	go m.watchIdle(t)
+	gone := spec.Gone
+	if gone == nil {
+		gone = func(contract.TwinNote) {}
+	}
+	go m.watchIdle(t, gone)
+	go m.watchAll(ctx, t, gone)
 	return links, nil
+}
+
+// use says that t is used until the returned func is called, and then starts its idle time anew.
+func (t *twin) use() (done func()) {
+	t.inflight.Add(1)
+	t.last.Store(time.Now().UnixNano())
+	return func() {
+		t.last.Store(time.Now().UnixNano())
+		t.inflight.Add(-1)
+	}
+}
+
+// watchAll gives t's place back when each of its units has ended by itself: it is nothing anymore that a page could show.
+func (m *Manager) watchAll(ctx context.Context, t *twin, gone func(contract.TwinNote)) {
+	t.told.Wait()
+	if ctx.Err() != nil || t.stopping() {
+		return
+	}
+	gone(contract.TwinNote{})
+	m.end(t)
 }
 
 func validName(s string) error {
@@ -269,18 +295,16 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 	g.Kind, g.ID, g.Name, g.Own = authz.Twin, spec.RequestID, name, own
 	px := proxy.New(proxy.Config{Guard: g, Target: target, FrontOrigin: m.FrontOrigin, Twin: true, Socket: sock})
 	u.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.inflight.Add(1)
-		t.last.Store(time.Now().UnixNano())
-		defer func() {
-			t.last.Store(time.Now().UnixNano())
-			t.inflight.Add(-1)
-		}()
+		defer t.use()()
 		px.ServeHTTP(w, r)
 	}), ReadHeaderTimeout: 10 * time.Second}
 	go u.srv.Serve(ln)
-	if spec.Ended != nil {
-		go watchEnd(ctx, t, u, out, spec.Ended)
-	}
+	t.told.Go(func() {
+		<-u.exited
+		if spec.Ended != nil {
+			watchEnd(ctx, t, u, out, spec.Ended)
+		}
+	})
 	ran := contract.TwinRan{Left: left}
 	if ran.Values, err = m.holds(ctx, u); err != nil {
 		log.Printf("reef: twin %s/%s: what its setpoints have isn't known: %v", spec.RequestID, name, err)
@@ -291,7 +315,6 @@ func (m *Manager) startUnit(ctx context.Context, t *twin, spec contract.TwinSpec
 // watchEnd tells when u's naut ends by itself. An end that Reef brought about is
 // none: a teardown closes t.stop first, and ctx's end kills the sandbox.
 func watchEnd(ctx context.Context, t *twin, u *unit, out *said, ended func(string, contract.TwinNote)) {
-	<-u.exited
 	if ctx.Err() != nil || t.stopping() {
 		return
 	}
@@ -447,7 +470,7 @@ func (m *Manager) StopAll() {
 	wg.Wait()
 }
 
-func (m *Manager) watchIdle(t *twin) {
+func (m *Manager) watchIdle(t *twin, gone func(contract.TwinNote)) {
 	idle := m.Idle
 	if idle <= 0 {
 		idle = DefaultIdle
@@ -468,6 +491,8 @@ func (m *Manager) watchIdle(t *twin) {
 		case <-tk.C:
 			if t.inflight.Load() == 0 && time.Since(time.Unix(0, t.last.Load())) >= idle {
 				log.Printf("reef: twin %s idle for %s, stopping", t.req, idle)
+				// Before it stops: whoever asks for it from here on gets a new one.
+				gone(contract.TwinNote{Text: fmt.Sprintf("Reef stopped this twin after %d minutes without use.", int(idle.Minutes()))})
 				m.end(t)
 				return
 			}
