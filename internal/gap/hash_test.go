@@ -114,7 +114,7 @@ func TestWhatTheHashCovers(t *testing.T) {
 	for name, in := range map[string]bool{
 		".reef/results/2026-12-10T000000Z/results.json": false, ".reef/log": false, "runner-labels.yaml": false, "AGENTS.md": false, "README.md": false, ".md": false,
 		"notes.txt": true, ".gitignore": true, "approvers.yaml": true, "cuttle/README.md": true, "switches/AGENTS.md": true, "cuttle/runner-labels.yaml": true,
-		"cuttle/.reef/x": true, "docs.md/x": true, ".reefs/x": true, "README.MD": true,
+		"cuttle/.reef/x": false, "cuttle/.reef/results/a/results.json": false, "cuttle/units/.reef/x": true, "cuttle/units/u/.reef/x": true, "cuttle/.reefs": true, "sub/cuttle/.reef/x": true, "docs.md/x": true, ".reefs/x": true, "README.MD": true,
 	} {
 		got, err := LoadDesign(with(d, name, "x"))
 		if err != nil {
@@ -122,6 +122,24 @@ func TestWhatTheHashCovers(t *testing.T) {
 		} else if (got.Hash != first.Hash) != in {
 			t.Errorf("%s: in the hash %v, want %v", name, !in, in)
 		}
+	}
+}
+
+// A file in cuttle/.reef/ that the design names is in the hash, and the others beside it are not.
+func TestANamedFileInCuttlesReefFolder(t *testing.T) {
+	d := with(designFS("argonaut: 1\nsite: {id: t}\ndevices: {d: {kind: server, bmc: {addr: 192.0.2.1, serial: S, tls: {ca: cuttle/.reef/ca/x.pem}}}}\n", "tests: []\n", nil), "cuttle/.reef/ca/x.pem", "x")
+	hash := func(d fstest.MapFS) string {
+		got, err := LoadDesign(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Hash
+	}
+	if hash(d) == hash(with(d, "cuttle/.reef/ca/x.pem", "y")) {
+		t.Error("another file, and the same hash")
+	}
+	if hash(d) != hash(with(with(d, "cuttle/.reef/ca/y.pem", "y"), "cuttle/.reef/log", "y")) {
+		t.Error("a file that nothing names changes the hash")
 	}
 }
 

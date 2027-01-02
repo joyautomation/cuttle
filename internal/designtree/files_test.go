@@ -181,3 +181,15 @@ func TestTheUnitsOfAReefDesign(t *testing.T) {
 		t.Errorf("with a changed u2: %+v", got)
 	}
 }
+
+// The time for git is for all units together, so those that a check needs come first.
+func TestTheUnitsOfAPLCComeFirst(t *testing.T) {
+	plc := func(unit string) manifest.Device {
+		return manifest.Device{PLC: &manifest.PLC{Cuttle: &manifest.PLCCuttle{Unit: unit}}}
+	}
+	m := &manifest.Manifest{Devices: map[string]manifest.Device{"a": plc("y"), "b": plc("x")},
+		Units: map[string]manifest.Unit{"a": {}, "b": {}, "x": {}, "z": {}}}
+	if got := strings.Join(UnitsOf(m), " "); got != "x y a b z" {
+		t.Errorf("%s", got)
+	}
+}

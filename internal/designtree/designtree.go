@@ -196,7 +196,8 @@ func committedTree(ctx context.Context, dir, rel string) (string, error) {
 	return "", errors.New("no repository, one that git does not trust or cannot read, or not committed")
 }
 
-// UnitsOf lists the units that a design's PLCs name, and those of its section units.
+// UnitsOf lists the units that a design's PLCs name, and then those of its section units. The time for git is for all
+// together, and the applied check needs the first ones.
 func UnitsOf(m *manifest.Manifest) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -206,13 +207,15 @@ func UnitsOf(m *manifest.Manifest) []string {
 			out = append(out, d.PLC.Cuttle.Unit)
 		}
 	}
+	sort.Strings(out)
+	var others []string
 	for u := range m.Units {
 		if !seen[u] {
-			out = append(out, u)
+			others = append(others, u)
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(others)
+	return append(out, others...)
 }
 
 // ForDir loads the design in dir, which design reads, and returns the tree ids of its units. A
