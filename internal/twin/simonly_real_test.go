@@ -21,6 +21,12 @@ import (
 // (REEF_TEST_NAUT, or one on PATH) in the real sandbox.
 func realTwin(t *testing.T, unit string, change func(dir string)) (contract.TwinLink, error) {
 	t.Helper()
+	return realTwinOn(t, unit, change, nil)
+}
+
+// realTwinOn is realTwin with a manager that set has changed.
+func realTwinOn(t *testing.T, unit string, change func(dir string), set func(*Manager)) (contract.TwinLink, error) {
+	t.Helper()
 	naut := os.Getenv("REEF_TEST_NAUT")
 	if naut == "" {
 		naut, _ = exec.LookPath("naut")
@@ -59,6 +65,9 @@ func realTwin(t *testing.T, unit string, change func(dir string)) (contract.Twin
 	pool, _ := serve.NewPool(19160, 19250)
 	m := &Manager{Runner: &sandbox.Bwrap{Roots: []string{state}, UnscopedForTests: true, Tools: map[string]string{"naut": naut}},
 		Naut: naut, StateDir: state, Pool: pool, FrontOrigin: "http://127.0.0.1:8080", Grace: time.Second}
+	if set != nil {
+		set(m)
+	}
 	t.Cleanup(m.StopAll)
 	links, err := m.Start(context.Background(), contract.TwinSpec{RequestID: "req-1", ExportDir: exp, Units: []string{unit}})
 	if err != nil {

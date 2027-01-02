@@ -441,3 +441,10 @@ jobs:
         env:
           REEF_TEST_BROWSER: "1"
         run: go test -count=1 -timeout 10m -run 'InstancesPageInBrowser' ./cmd/reef
+      # A real twin in the front's frame, in the browser that the gate is pinned to.
+      - if: steps.has.outputs.yes
+        env:
+          REEF_TEST_BROWSER: "1"
+        run: |
+          go run ./cmd/reef gate-browser install
+          REEF_TEST_SHELL=$(echo ~/.local/share/reef/browser/*) go test -count=1 -timeout 10m -v -run 'InBrowser$' ./internal/twin

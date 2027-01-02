@@ -100,7 +100,8 @@ func (g Guard) wrap(front string, h http.Handler) http.Handler {
 			Own:           g.Own,
 			All:           g.All,
 			Authorization: len(r.Header.Values("Authorization")) > 0,
-			OpensPage:     r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document",
+			OpensPage: r.Header.Get("Sec-Fetch-Mode") == "navigate" && (r.Header.Get("Sec-Fetch-Dest") == "document" ||
+				g.Kind == authz.Twin && r.Header.Get("Sec-Fetch-Dest") == "iframe"),
 		}
 		if len(r.Header.Values("Origin")) > 1 {
 			req.Origin = "more than one"

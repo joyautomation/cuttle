@@ -36,7 +36,8 @@ type Config struct {
 	// FrontOrigin is the reef front, e.g. http://127.0.0.1:8080. The
 	// overlay and its API are served from there.
 	FrontOrigin string
-	// Twin marks a twin listener: the overlay script gets ?mode=twin.
+	// Twin marks a twin listener: the overlay script gets ?mode=twin, and
+	// every answer twinRules.
 	Twin bool
 	// Socket, if set, is a unix socket the proxy dials instead of the
 	// Target's host (the twin's forward). Target still names the
@@ -54,6 +55,13 @@ func New(c Config) http.Handler {
 	if c.Resolve != nil && c.Target == nil {
 		c.Target = &url.URL{Scheme: "http", Host: "unit.invalid"}
 	}
+	if c.Twin {
+		return twinRules(c.FrontOrigin, portHandler(c))
+	}
+	return portHandler(c)
+}
+
+func portHandler(c Config) http.Handler {
 	inner := newProxy(c)
 	if c.Resolve == nil {
 		return runnerless(c.Guard.wrap(c.FrontOrigin, inner))
@@ -119,7 +127,8 @@ func newProxy(c Config) http.Handler {
 	rp.ModifyResponse = func(resp *http.Response) error {
 		// A page another page framed could be clicked through: with a
 		// session, its writes would pass as the unit's own.
-		if resp.Request != nil && resp.Request.Context().Value(ctxSignedIn) != nil {
+		// (A twin's has its own rule, on every answer: twinRules.)
+		if !c.Twin && resp.Request != nil && resp.Request.Context().Value(ctxSignedIn) != nil {
 			resp.Header.Add("Content-Security-Policy", "frame-ancestors 'self'")
 		}
 		// So no cache gives a signed-in person the copy without it.
