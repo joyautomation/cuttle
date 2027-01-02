@@ -193,6 +193,10 @@ func (*Service) SetValues(context.Context, api.Caller, string, api.ValuesBody) (
 	return api.ValuesResponse{}, no()
 }
 
+func (*Service) StartTwin(context.Context, api.Caller, string) (api.TwinStarts, error) {
+	return api.TwinStarts{}, no()
+}
+
 func (*Service) Share(context.Context, api.Caller, string) (api.Detail, error) {
 	return api.Detail{}, no()
 }

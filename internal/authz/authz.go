@@ -32,6 +32,7 @@ const (
 	Answer     Action = "answer"      // POST /requests/{id}/answer
 	Comment    Action = "comment"     // POST /requests/{id}/comment
 	Values     Action = "values"      // POST /requests/{id}/values: a person's values for the change
+	StartTwin  Action = "start-twin"  // POST /requests/{id}/start-twin
 	ValueList  Action = "value-list"  // GET  /requests/{id}/value-list: those that they can set
 	Approve    Action = "approve"     // POST /requests/{id}/approve
 	ApplyNow   Action = "apply-now"   // POST /requests/{id}/apply-now
@@ -72,6 +73,7 @@ var methods = map[Action]string{
 	Answer:     http.MethodPost,
 	Comment:    http.MethodPost,
 	Values:     http.MethodPost,
+	StartTwin:  http.MethodPost,
 	ValueList:  http.MethodGet,
 	Approve:    http.MethodPost,
 	ApplyNow:   http.MethodPost,
@@ -127,7 +129,7 @@ const (
 
 // rights is the rule table Twin origins get nothing.
 var rights = map[Kind]map[Action]bool{
-	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true, Values: true, ValueList: true,
+	Front: {Login: true, Create: true, List: true, Get: true, Answer: true, Comment: true, Values: true, ValueList: true, StartTwin: true,
 		Approve: true, ApplyNow: true, ApplyAgain: true, Rollout: true, Reject: true, Plan: true, Stop: true, Revert: true, Pickup: true, Drop: true, Share: true, Events: true, Lost: true, Diagram: true, Logic: true, Stream: true, Instance: true, Hold: true},
 	// A live unit's pages may create and list requests. Stream is the
 	// list's live updates for the requests panel, and carries only

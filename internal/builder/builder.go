@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/joyautomation/reef/internal/api"
@@ -48,13 +49,18 @@ type Builder struct {
 	undoLimit time.Duration
 	// togetherOf is what goes out together, by main's head and what was asked for (Builder.findWayOut).
 	togetherOf map[string]wayOut
-	valuesMu   sync.Mutex  // a unit's values are read for one call at a time
-	stands     standsCache // what changes stand on (standsOn)
-	Store      store.Store
-	WS         Workspace
-	Gate       Gate
-	Twins      contract.Twins
-	Applier    contract.Applier
+	valuesMu   sync.Mutex // a unit's values are read for one call at a time
+	// tellMu: a twin is told of values by one call at a time, each of which reads the record under it.
+	tellMu   sync.Mutex
+	twinRuns atomic.Uint64 // counts the starts of twins
+	// twinWait is twinWait for a test.
+	twinWait time.Duration
+	stands   standsCache // what changes stand on (standsOn)
+	Store    store.Store
+	WS       Workspace
+	Gate     Gate
+	Twins    contract.Twins
+	Applier  contract.Applier
 	// Instance is this instance's name, and System is system.yaml at a commit: an apply's
 	// result names the units that run elsewhere. Nil System: none is named.
 	Instance string
@@ -161,6 +167,7 @@ type Builder struct {
 	wouldBe   map[[3]string]string           // by request, commit and head: wouldGo
 	hand      map[[2]string][]api.HandCommit // by a try and head: byHand
 	twinNow   map[string]*twinRun            // the start that twinOf's links are of
+	twinBeing string                         // the request whose twin starts now by startDue, "" for none
 	gating    string                         // the request whose gate runs now, "" for none
 	stopped   map[string]string              // requests whose gate run was stopped, until it starts again: the revert it was for
 	heldBack  map[string]time.Time           // requests that what an earlier gate run left keeps waiting, since when
@@ -203,14 +210,14 @@ func (b *Builder) stopTwin(id string) {
 	}
 	b.mu.Lock()
 	_, linked := b.twinOf[id]
-	_, due := b.twinDue[id]
+	due, isDue := b.twinDue[id]
 	end := b.twinEnd[id]
 	delete(b.twinOf, id)
 	delete(b.twinEnd, id)
 	delete(b.twinDue, id)
 	delete(b.twinNow, id)
 	b.mu.Unlock()
-	if !linked || due {
+	if !linked || isDue && !due.again {
 		return // twins live in this process: after a restart none runs
 	}
 	if err := b.Twins.Stop(id); err != nil {
@@ -221,8 +228,13 @@ func (b *Builder) stopTwin(id string) {
 	}
 }
 
-// twinRun is one start of a twin: the units of it whose naut has ended, under b.mu.
-type twinRun struct{ ended map[string]contract.TwinNote }
+// twinRun is one start of a twin. What it holds is under b.mu, but for spec.
+type twinRun struct {
+	spec  contract.TwinSpec
+	ended map[string]contract.TwinNote // the units of it whose naut has ended
+	with  map[string]map[string]given  // by unit and ID, the values of a person that it was given
+	ran   map[string]contract.TwinRan  // by unit, what it said of its setpoints last
+}
 
 // twinEnded takes a unit's link off the card and says why. An end of an earlier
 // start is kept in that run, which nothing reads any more.
@@ -234,8 +246,8 @@ func (b *Builder) twinEnded(id string, run *twinRun, unit string, note contract.
 		run.apply(b.twinOf[id])
 	}
 	b.mu.Unlock()
-	if shown && b.TwinChanged != nil {
-		b.TwinChanged(id)
+	if shown {
+		b.tellCard(id)
 	}
 }
 
@@ -250,8 +262,14 @@ func (run *twinRun) apply(links []contract.TwinLink) []contract.TwinLink {
 	return links
 }
 
-// dueTwin is a twin still to start: for the commit it was cut short for.
-type dueTwin struct{ spec contract.TwinSpec }
+// dueTwin is a twin still to start, for its spec's commit.
+type dueTwin struct {
+	spec contract.TwinSpec
+	// again: one ran before it, and runs until this one starts.
+	again bool
+	fresh bool      // a person asked for it: spec has the commit alone (freshSpec)
+	at    time.Time // not before this
+}
 
 const noTwin = "No twin was started for any unit of this request"
 
@@ -273,6 +291,11 @@ func unitNames(units []string) string {
 // first: it can take naut minutes, and the loop does one thing at a time. One cut
 // short for a revert is started after it (startDue).
 func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contract.TwinSpec) {
+	b.startTwinOf(ctx, was, dueTwin{spec: spec})
+}
+
+func (b *Builder) startTwinOf(ctx context.Context, was store.Request, due dueTwin) {
+	spec := due.spec
 	if b.Twins == nil || len(spec.Units) == 0 {
 		return
 	}
@@ -282,16 +305,43 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 		b.Logf("builder: %s: twin: what goes first is unread: %v", id, err)
 	}
 	if stop != nil {
-		b.putOffTwin(spec, stop)
+		b.putOffTwin(due, stop)
 		return
+	}
+	with, err := b.givenOf(ctx, was, spec.Commit, spec.Units)
+	if err != nil {
+		b.Logf("builder: %s: its twin starts without the values that a person set: %v", id, err)
+		with = map[string]map[string]given{}
+	}
+	spec.Values, spec.Run = twinValues(with), b.twinRuns.Add(1)
+	late := due.again || due.fresh // the card is there already, and nothing else tells it
+	b.mu.Lock()
+	old := b.twinEnd[id]
+	delete(b.twinEnd, id)
+	delete(b.twinNow, id)
+	if late {
+		b.twinBeing, b.twinOf[id] = id, []contract.TwinLink{againNote(spec.Units)}
+	}
+	b.mu.Unlock()
+	if late {
+		b.tellCard(id)
+		defer func() {
+			b.mu.Lock()
+			b.twinBeing = ""
+			b.mu.Unlock()
+			b.tellCard(id)
+		}()
 	}
 	// Not cancelled when the start is over: the sandbox would end with it.
 	tctx, cancel := context.WithCancelCause(ctx)
 	unwatch := b.watch(tctx, was, cancel)
-	run := &twinRun{ended: map[string]contract.TwinNote{}}
+	run := &twinRun{spec: spec, ended: map[string]contract.TwinNote{}, with: with, ran: map[string]contract.TwinRan{}}
 	spec.Ended = func(unit string, note contract.TwinNote) { b.twinEnded(id, run, unit, note) }
 	links, err := b.Twins.Start(tctx, spec)
 	unwatch()
+	if old != nil {
+		old(nil) // of the twin that this one took the place of
+	}
 	// The cause first: whatever Start returned then, the twin is not kept.
 	if stop, ok := context.Cause(tctx).(*gateStopped); ok {
 		if err == nil {
@@ -299,7 +349,7 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 				b.Logf("builder: %s: twin stop: %v", id, serr)
 			}
 		}
-		b.putOffTwin(spec, stop)
+		b.putOffTwin(due, stop)
 		return
 	}
 	if err != nil {
@@ -308,39 +358,50 @@ func (b *Builder) startTwin(ctx context.Context, was store.Request, spec contrac
 			return
 		}
 		b.Logf("builder: %s: twin: %v", id, err)
-		link := contract.TwinLink{Unit: unitNames(spec.Units),
-			Notes: []contract.TwinNote{{Text: noTwin + ": the log of reef serve says why."}}}
-		var no *contract.TwinRefused
-		if errors.As(err, &no) {
-			link = contract.TwinLink{Unit: no.Unit, Notes: []contract.TwinNote{{Text: noTwin + ": " + no.Why, Naut: no.Naut}}}
-		}
-		links = []contract.TwinLink{link}
+		links = []contract.TwinLink{failedLink(spec.Units, err)}
 	}
 	b.mu.Lock()
 	b.twinOf[id] = links
-	delete(b.twinNow, id)
 	if err == nil {
+		for _, l := range links {
+			run.ran[l.Unit] = l.Ran
+		}
 		b.twinOf[id], b.twinNow[id], b.twinEnd[id] = run.apply(links), run, cancel
 	}
 	b.mu.Unlock()
+	if err == nil {
+		b.tellTwin(ctx, id) // of what was set since the record was read
+	}
+}
+
+// tellCard has an open card read again what its twin says.
+func (b *Builder) tellCard(id string) {
+	if b.TwinChanged != nil {
+		b.TwinChanged(id)
+	}
 }
 
 // putOffTwin keeps a twin that was cut short for a revert, and says so on the
-// card. A request that moved on wants none.
-func (b *Builder) putOffTwin(spec contract.TwinSpec, stop *gateStopped) {
-	b.Logf("builder: %s: its twin's start was stopped: %v", spec.RequestID, stop)
-	if stop.revert == nil {
+// card. A request that moved on wants none, but for a twin that a person's values or click
+// started: that one is looked at again (startDue), as the change can still be the same.
+func (b *Builder) putOffTwin(due dueTwin, stop *gateStopped) {
+	id := due.spec.RequestID
+	b.Logf("builder: %s: its twin's start was stopped: %v", id, stop)
+	if stop.revert == nil && !due.again && !due.fresh {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.twinDue[spec.RequestID] = dueTwin{spec}
-	b.twinOf[spec.RequestID] = []contract.TwinLink{{Unit: unitNames(spec.Units),
+	b.twinDue[id] = due
+	if b.twinNow[id] != nil {
+		return // the one before it runs on
+	}
+	b.twinOf[id] = []contract.TwinLink{{Unit: unitNames(due.spec.Units),
 		Notes: []contract.TwinNote{{Text: "No twin yet for this request: it starts once no revert goes first."}}}}
 }
 
-// startDue starts one twin that a revert held up, once none goes first, for a
-// request that is still in review with the same commit. It says whether it did.
+// startDue starts one twin that a revert held up, that a person asked for, or that values of theirs are for, once
+// no revert goes first, for a request that still has the same commit. It says whether it did.
 func (b *Builder) startDue(ctx context.Context, live []store.Request) bool {
 	if b.firstRevert(live, b.waitsForRemote) != nil {
 		return false
@@ -357,17 +418,43 @@ func (b *Builder) startDue(ctx context.Context, live []store.Request) bool {
 		b.mu.Lock()
 		due, ok := b.twinDue[id]
 		b.mu.Unlock()
-		if !ok {
+		if !ok || time.Now().Before(due.at) {
 			continue
 		}
-		if r.State != store.Review || lastCommit(r) != due.spec.Commit {
+		if lastCommit(r) != due.spec.Commit {
 			continue // not at its review yet, or it moved on: stopTwin drops it
+		}
+		if due.again || due.fresh {
+			if _, err := takesTwin(r); err != nil {
+				continue
+			}
+		} else if r.State != store.Review {
+			continue
+		}
+		if len(due.spec.Units) == 0 {
+			if due.spec, err = b.freshSpec(ctx, r); err == nil && len(due.spec.Units) == 0 {
+				err = &contract.TwinRefused{Why: "the change is of no unit."}
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					return true
+				}
+				b.Logf("builder: %s: twin: %v", id, err)
+				b.mu.Lock()
+				delete(b.twinDue, id)
+				b.twinOf[id] = []contract.TwinLink{failedLink(nil, err)}
+				b.mu.Unlock()
+				b.tellCard(id)
+				return true
+			}
 		}
 		b.mu.Lock()
 		delete(b.twinDue, id)
-		delete(b.twinOf, id)
+		if !due.again {
+			delete(b.twinOf, id)
+		}
 		b.mu.Unlock()
-		b.startTwin(ctx, r, due.spec)
+		b.startTwinOf(ctx, r, due)
 		return true
 	}
 	return false
@@ -423,6 +510,9 @@ func (b *Builder) init() {
 		b.twinDue = map[string]dueTwin{}
 		b.savedBy = map[string]savedCheck{}
 		b.twinNow = map[string]*twinRun{}
+		if b.twinWait == 0 {
+			b.twinWait = twinWait
+		}
 		b.stopped = map[string]string{}
 		b.heldBack = map[string]time.Time{}
 	})
@@ -469,7 +559,7 @@ func (b *Builder) Run(ctx context.Context) error {
 		}
 		wait := b.Times.Sweep
 		b.mu.Lock()
-		due := []time.Time{b.nextLapse, b.holdEnd, b.lookAgain, b.savedDue}
+		due := []time.Time{b.nextLapse, b.holdEnd, b.lookAgain, b.savedDue, b.nextTwin()}
 		b.mu.Unlock()
 		for _, next := range due {
 			if d := time.Until(next); !next.IsZero() && d < wait {

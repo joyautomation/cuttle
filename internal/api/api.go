@@ -620,6 +620,9 @@ type ValuesResponse struct {
 	// Values has all of a tag's or an alarm's, or none. More is how many tags and alarms are left out.
 	Values []SettableValue `json:"values"`
 	More   int             `json:"more,omitempty"`
+	// Twin says whether the request's twin runs this unit at Commit: one of the Twin values below. After TwinNone
+	// POST /requests/{id}/start-twin starts one.
+	Twin string `json:"twin"`
 	// Aside are values that a person set and that don't fit the change any more. They count for nothing. One
 	// fits again when the change says again what it said then.
 	Aside []AsideValue `json:"aside"`
@@ -646,6 +649,37 @@ type SettableValue struct {
 	Set *PersonValue `json:"set,omitempty"`
 	// Proposed: the agent wrote Now after the person set theirs, and it is another one.
 	Proposed bool `json:"proposed,omitempty"`
+	// Twin says what the running twin has, as naut said after its start and after each set: for a value that a person
+	// set, and for a setpoint where the twin has another one. nil: nothing to say.
+	Twin *TwinValue `json:"twin,omitempty"`
+}
+
+// The values of ValuesResponse.Twin.
+const (
+	TwinNone     = "none"
+	TwinStarting = "starting" // or starts anew in a moment, for values that one that runs can't take
+	TwinRuns     = "runs"
+)
+
+// TwinValue is what the twin has in place of a value.
+type TwinValue struct {
+	State string `json:"state"`          // one of the TwinValue values below
+	Runs  string `json:"runs,omitempty"` // with TwinValueOther: what it runs with. The change's own word
+	Why   string `json:"why,omitempty"`  // with TwinValueLeft
+}
+
+// The values of TwinValue.State.
+const (
+	TwinValueRuns      = "runs"      // the twin says that it has it
+	TwinValueOther     = "other"     // the twin says another value: a retained one wins, or the program writes it
+	TwinValueDue       = "due"       // the next start of the twin, which comes by itself, brings it
+	TwinValueLeft      = "left"      // it couldn't be written into the twin's files, so the twin runs without it
+	TwinValueUnchecked = "unchecked" // the twin was given it, if it could be, and nobody knows that it has it
+)
+
+// TwinStarts is the answer to POST /requests/{id}/start-twin: false when the twin runs already.
+type TwinStarts struct {
+	Starts bool `json:"starts"`
 }
 
 // PersonValue is a value that a person set. Was is what the file had then.
@@ -1527,6 +1561,9 @@ type Service interface {
 	// An approval doesn't look at these values yet, and says nothing of them: what is approved is the commit.
 	ValueList(ctx context.Context, c Caller, id, unit string) (ValuesResponse, error)
 	SetValues(ctx context.Context, c Caller, id string, b ValuesBody) (ValuesResponse, error)
+	// StartTwin is POST /requests/{id}/start-twin, for a person at the front only: the twin of the newest commit
+	// starts when none runs, as after an end of reef serve, in a moment. The card says what became of it.
+	StartTwin(ctx context.Context, c Caller, id string) (TwinStarts, error)
 	// Approve is one compare-and-set, store.Transition(id, Approved,
 	// store.Approval(...)): wrong_state if the request isn't in review or
 	// its latest round has no commit, tree or gate result; then
