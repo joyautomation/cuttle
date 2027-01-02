@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/joyautomation/reef/internal/api"
+	"github.com/joyautomation/reef/internal/authz"
 	"github.com/joyautomation/reef/internal/store"
 )
 
@@ -122,10 +123,43 @@ func TestTheCardSaysThatAPersonSetIt(t *testing.T) {
 		t.Errorf("before it is in: %+v", x)
 	}
 	puts(t, e, s, id)
+	if _, err := e.st.Update(id, func(x *store.Request) error { x.Rounds[0].Final.Sources = nil; return nil }); err != nil { // from before agents were asked
+		t.Fatal(err)
+	}
 	for range 2 { // what is kept for the next card isn't written to
 		if x := source(); len(x) != 1 || x[0].From != api.FromSet || x[0].By != "admin" || x[0].Was != "50.0" || x[0].At == nil {
 			t.Errorf("%+v", x)
 		}
+	}
+	// A person's agent doesn't get to see it, also after the person looked.
+	d, err := s.Get(e.ctx, api.Caller{User: "admin", From: authz.Agent, Token: "laptop"}, id)
+	if err != nil || len(d.StandsOn) != 1 || d.ValuesState != nil {
+		t.Fatalf("%+v, %v", d.StandsOn, err)
+	}
+	for _, v := range d.StandsOn[0].Values {
+		if slices.ContainsFunc(v.Sources, func(x api.StandsSource) bool { return x.From == api.FromSet }) {
+			t.Errorf("%+v", v)
+		}
+	}
+	// What the agent said of its work is still what there is to say.
+	if r := e.get(id); changedRound(r).N != 1 || workedRound(r).N != 1 {
+		t.Error("Reef's round counts as the agent's")
+	}
+}
+
+// The agent itself wrote their limit, and then they set another one: the start value that goes by it still holds.
+func TestAnotherLimitAfterTheAgentTookTheirs(t *testing.T) {
+	e, s, id, put := valuesEnv(t)
+	mustSet(t, e, s, id, levelMax, "120", levelSP, "110")
+	put(in("max: 100", "max: 120"))
+	e.comment(id, "as I set it")
+	e.step()
+	if l := mustSet(t, e, s, id, levelMax, "130"); len(l.Aside) != 0 || valueOf(l, levelSP).Set == nil {
+		t.Errorf("%+v", l.Aside)
+	}
+	puts(t, e, s, id)
+	if e.manifest(id) != in("max: 100", "max: 130", "50.0", "110.0") {
+		t.Error(e.manifest(id))
 	}
 }
 
@@ -199,6 +233,12 @@ func TestALeaseThatIsLeftIsNoValuesRounds(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// Its first try fails. The next one comes only if the round isn't taken for that runner's.
+	e.b.WS = &afterReplace{Workspace: e.ws, err: errors.New("disk full")}
+	if _, err := e.b.Step(e.ctx); err == nil {
+		t.Fatal("no failure")
+	}
+	e.b.WS = e.ws
 	e.step()
 	if r := e.want(id, store.Review); r.Latest().Kind != store.RoundValues || r.Lease != nil {
 		t.Errorf("%+v", r.Latest())
@@ -524,6 +564,15 @@ func TestWhenValuesCanBePutIn(t *testing.T) {
 	if _, err := e.st.Update(id, func(r *store.Request) error { r.Personal, r.By = false, "admin"; return nil }); err != nil {
 		t.Fatal(err)
 	}
+	e.want(id, store.Review)
+	// One that is set between the look and the write.
+	ws := &duringWS{Workspace: e.ws}
+	ws.do = func() { ws.armed = false; now = mustSet(t, e, s, id, levelSP, "70") }
+	e.b.WS, ws.armed = ws, true
+	if err := call(front, now); code(err) != api.CodeStaleValues {
+		t.Errorf("set meanwhile: %v", err)
+	}
+	e.b.WS = e.ws
 	e.want(id, store.Review)
 	if err := call(front, now); err != nil {
 		t.Fatal(err)

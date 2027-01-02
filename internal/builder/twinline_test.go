@@ -389,10 +389,8 @@ func TestARoundForValuesKeepsThePlaceOfItsTwin(t *testing.T) {
 func TestARoundForValuesKeepsThePlaceInTheLine(t *testing.T) {
 	e, x := lineSetup(t, 1, 4)
 	e.runs(x[0])
-	e.valuesGate(x[2], nil)
-	e.runs(x[0])
-	e.b.stopTwin(x[0])
-	e.runs(x[1]) // who waited longest
+	e.valuesGate(x[2], func() { e.b.stopTwin(x[0]) })
+	e.runs(x[1]) // who waited longest, though the place is free as those checks end
 	e.b.stopTwin(x[1])
 	e.runs(x[2]) // and not behind the fourth
 	// At the front of the line, with a place that gets free meanwhile, it starts at once.
